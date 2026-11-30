@@ -21,7 +21,7 @@ export default function WelcomePage() {
           body="Performance and reporting for the people Meridian manages capital for."
         />
         <DoorCard
-          href="/operator"
+          href="/login?next=/operator"
           eyebrow="For the desk"
           title="Operator"
           body="Sign in to choose an algorithm and run the trading desk."

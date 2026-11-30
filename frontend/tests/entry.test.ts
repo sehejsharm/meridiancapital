@@ -81,3 +81,10 @@ test("the activity log reads the new paged shape and the old one", () => {
   assert.equal(old.next_before_id, null);
   assert.equal(auditTime("2026-11-30T09:00:00+05:30"), "30 Nov 2026, 09:00:00");
 });
+
+test("the welcome page's Operator door always asks for the password", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /href="\/login\?next=\/operator"/);
+  assert.doesNotMatch(page, /href="\/operator"/);
+});
