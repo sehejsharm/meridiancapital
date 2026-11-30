@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app import audit as audit_log
 from app import ledger
 from app.deps import ctx, system_status
+from app.log_redact import redact_events
 from app.program_status import live_snapshot_key
 from app.security import Principal, client_ip, require_auth
 from engine.clock import now_ist
@@ -63,7 +64,9 @@ def events(
 ) -> dict:
     """The journal, optionally for one algorithm (or ``system`` for desk-wide
     events) and one IST calendar day."""
-    return {"events": ctx().db.events(limit=limit, after_id=after_id, levels=level, algo_id=algo, day=day)}
+    # Shown on screen: anything shaped like a credential is blanked (app/log_redact.py).
+    return {"events": redact_events(ctx().db.events(limit=limit, after_id=after_id, levels=level, algo_id=algo,
+                                                    day=day))}
 
 
 @router.get("/equity")

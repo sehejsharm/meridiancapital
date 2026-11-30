@@ -18,7 +18,7 @@ from app.algo_store import MAX_SOURCE_BYTES, run_gate, sha256, slugify
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, paper_first, program_control, shadow
+from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
@@ -123,7 +123,7 @@ def _recent(db, algo_id: str, sup: dict) -> list[dict]:
     rows = [r for r in db.events(limit=RECENT_SCAN, algo_id=algo_id) if str(r.get("ts") or "") >= since]
     return [
         {"ts": r["ts"], "level": r.get("level") or "info", "source": r.get("source") or "",
-         "message": str(r.get("message") or "")[:300]}
+         "message": log_redact.redact(str(r.get("message") or ""))[:300]}
         for r in reversed(rows[:RECENT_LINES])
     ]
 

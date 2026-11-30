@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app import health, logs, market, reports, research, tax, tearsheet
 from app.deps import ctx
 from app.feeds import NewsFeed
-from app.security import Principal, client_ip, require_auth
+from app.security import Principal, client_ip, require_auth, require_owner
 from engine.clock import now_ist
 
 router = APIRouter(prefix="/api", tags=["desk"], dependencies=[Depends(require_auth)])
@@ -315,7 +315,9 @@ async def log_summary(day: str | None = None, algo_id: str | None = None) -> dic
 
 
 @router.get("/logs.csv", response_class=PlainTextResponse)
-async def log_csv(day: str | None = None, algo_id: str | None = None) -> Response:
+async def log_csv(day: str | None = None, algo_id: str | None = None,
+                  _owner: Principal = Depends(require_owner)) -> Response:
+    """The day's full journal, unredacted: the owner's."""
     day = day or now_ist().strftime("%Y-%m-%d")
     events = _log_payload(day, algo_id)
     return Response(
@@ -328,7 +330,9 @@ async def log_csv(day: str | None = None, algo_id: str | None = None) -> Respons
 
 
 @router.get("/logs.txt", response_class=PlainTextResponse)
-async def log_text(day: str | None = None, algo_id: str | None = None) -> Response:
+async def log_text(day: str | None = None, algo_id: str | None = None,
+                   _owner: Principal = Depends(require_owner)) -> Response:
+    """The day's full journal, unredacted: the owner's."""
     day = day or now_ist().strftime("%Y-%m-%d")
     events = _log_payload(day, algo_id)
     return Response(
