@@ -1,3 +1,5 @@
+import { MASK, presenting } from "./presentation.ts";
+
 // Every rupee figure to the paisa, as Angel One shows it: a figure rounded to
 // whole rupees can never be checked against the Angel app.
 const INR = new Intl.NumberFormat("en-IN", {
@@ -15,11 +17,14 @@ const INR_PRECISE = new Intl.NumberFormat("en-IN", {
 
 export function money(value: number | null | undefined, precise = false): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  // Presentation mode: no rupee figure leaves the formatter (lib/presentation.ts).
+  if (presenting()) return MASK;
   return (precise ? INR_PRECISE : INR).format(value);
 }
 
 export function signedMoney(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (presenting()) return MASK;
   const formatted = money(Math.abs(value));
   if (value > 0) return `+${formatted}`;
   if (value < 0) return `−${formatted}`;
@@ -31,10 +36,19 @@ export function percent(value: number | null | undefined, digits = 1): string {
   return `${(value * 100).toFixed(digits)}%`;
 }
 
+/** A signed change, nearly always a P&L return: masked while presenting. */
 export function signedPercent(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (presenting()) return MASK;
   const sign = value > 0 ? "+" : value < 0 ? "−" : "";
   return `${sign}${Math.abs(value * 100).toFixed(digits)}%`;
+}
+
+/** A quantity or lot count, which reveals the size of the account: masked while presenting. */
+export function qty(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (presenting()) return MASK;
+  return String(value);
 }
 
 export function points(value: number | null | undefined, digits = 1): string {

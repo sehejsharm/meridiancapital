@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { isPublicPath } from "./lib/publicPaths";
 import { openSession, sessionCookieName, staleSessionCookieNames } from "./lib/session-cookie";
 
-// /api/session covers its /passkey and /claim children via the startsWith check
-// below: they have to answer before a session exists.
-// /sw.js and /offline must answer without a session: the service worker is fetched by the
-// browser on its own schedule, and the offline page is stored before anyone is signed in.
-const PUBLIC_PATHS = ["/login", "/api/session", "/offline", "/sw.js"];
+// The public paths — the welcome, the investor page, sign-in and what the browser
+// fetches before anyone is signed in — are listed in lib/publicPaths.ts.
 
 /**
  * The door to the desk. No page, and no relayed call, is served without a
@@ -17,7 +15,7 @@ const PUBLIC_PATHS = ["/login", "/api/session", "/offline", "/sw.js"];
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+  if (isPublicPath(pathname)) {
     return NextResponse.next();
   }
 

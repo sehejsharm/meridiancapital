@@ -3,7 +3,8 @@
 import Link from "next/link";
 
 import { Badge, Breakable, Button } from "@/components/ui";
-import { duration, istTime, money, signedMoney, pnlClass } from "@/lib/format";
+import { duration, istTime, money, signedMoney, pnlClass, qty } from "@/lib/format";
+import { maskMoneyText, sensitive } from "@/lib/presentation";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { accountFigures, valueLabel } from "@/lib/account";
 import { gateText } from "@/lib/gate";
@@ -113,7 +114,7 @@ export function AlgoCard({
             label="Position"
             value={
               position
-                ? `${position.side ?? ""} ${position.strike ?? ""} × ${position.lots ?? 0}`
+                ? `${position.side ?? ""} ${position.strike ?? ""} × ${qty(position.lots ?? 0)}`
                 : starting
                   ? "—"
                   : "flat"
@@ -124,7 +125,7 @@ export function AlgoCard({
             value={
               position && (position.live_premium ?? position.entry_premium) != null
                 ? `₹${(position.live_premium ?? position.entry_premium)!.toFixed(2)}${
-                    position.gain_pct != null ? ` (${position.gain_pct >= 0 ? "+" : ""}${position.gain_pct.toFixed(1)}%)` : ""
+                    position.gain_pct != null ? ` (${sensitive(`${position.gain_pct >= 0 ? "+" : ""}${position.gain_pct.toFixed(1)}%`)})` : ""
                   }`
                 : "—"
             }
@@ -288,7 +289,7 @@ function RecentLines({ lines, starting }: { lines: AlgoLine[]; starting: boolean
       <ol className="mt-1.5 space-y-0.5 font-mono text-2xs leading-snug">
         {lines.map((line, i) => (
           <li key={`${line.ts}-${i}`} className={`[overflow-wrap:anywhere] ${LINE_TONE[line.level] ?? "text-ink-secondary"}`}>
-            <span className="text-ink-muted">{istTime(line.ts).slice(0, 5)}</span> {line.message}
+            <span className="text-ink-muted">{istTime(line.ts).slice(0, 5)}</span> {maskMoneyText(line.message)}
           </li>
         ))}
       </ol>

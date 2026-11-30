@@ -8,6 +8,7 @@ import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { CommandPalette } from "@/components/CommandPalette";
 import { CrashLoopBanner } from "@/components/CrashLoopBanner";
 import { PhoneKeeper } from "@/components/PhoneKeeper";
+import { PresentToggle } from "@/components/Presentation";
 import { Wordmark } from "@/components/Logo";
 import {
   IconAlgos,
@@ -33,7 +34,7 @@ import { useLinkView } from "@/lib/link";
 import { playSplash } from "@/lib/splash";
 
 const NAV = [
-  { href: "/", label: "Deck", short: "Deck", Icon: IconDeck },
+  { href: "/desk", label: "Deck", short: "Deck", Icon: IconDeck },
   { href: "/metrics", label: "Metrics", short: "Metrics", Icon: IconGauge },
   { href: "/algos", label: "Algorithms", short: "Algos", Icon: IconAlgos },
   { href: "/trades", label: "Blotter", short: "Trades", Icon: IconTrades },
@@ -52,11 +53,11 @@ const NAV = [
  * emergency stop. Controls is therefore always a tab; the pages you visit
  * rather than act from sit behind More.
  */
-const TABS = ["/", "/algos", "/trades", "/controls"];
+const TABS = ["/desk", "/algos", "/trades", "/controls"];
 const MORE = NAV.filter((n) => !TABS.includes(n.href));
 
 function isActive(pathname: string, href: string): boolean {
-  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+  return href === "/desk" ? pathname === "/desk" : pathname.startsWith(href);
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -99,7 +100,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <header className="pt-safe relative z-10 border-b border-hairline bg-surface/80 backdrop-blur">
         <div className="mx-auto flex max-w-[2200px] items-center gap-3 px-4 py-3 sm:px-6 xl:px-8">
-          <Link href="/" onClick={playSplash} className="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck">
+          <Link href="/desk" onClick={playSplash} className="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck">
             {/* Below 1536 px the full rail, the name and a "1 on real money" badge
                 do not all fit (1366 and 1440 laptops overflowed): the mark alone
                 stands for the name there. */}
@@ -125,6 +126,17 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
 
           <div className="ml-auto flex min-w-0 items-center gap-2">
+            {/* Back to the algorithm picker — only worth a place when there is a choice. */}
+            {(fleet?.total ?? 0) > 1 && (
+              <Link
+                href="/operator"
+                title="Switch algorithm"
+                className="hidden shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-2xs uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-brand sm:inline-flex"
+              >
+                Switch<span className="hidden 2xl:inline">&nbsp;algorithm</span>
+              </Link>
+            )}
+            <PresentToggle />
             {fleet && <FleetChip running={fleet.running} live={liveCount} />}
             <DataLink ts={snapshot?.ts} />
             <button
@@ -153,7 +165,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         read from Angel One
       </footer>
 
-      <TabBar pathname={pathname} />
+      <TabBar pathname={pathname} switchable={(fleet?.total ?? 0) > 1} />
     </div>
   );
 }
@@ -229,7 +241,7 @@ function DataLink({ ts }: { ts?: string }) {
   );
 }
 
-function TabBar({ pathname }: { pathname: string }) {
+function TabBar({ pathname, switchable }: { pathname: string; switchable: boolean }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreActive = MORE.some((n) => isActive(pathname, n.href));
 
@@ -280,6 +292,16 @@ function TabBar({ pathname }: { pathname: string }) {
           );
         })}
         <div className="my-1 h-px bg-hairline" />
+        {switchable && (
+          <Link
+            href="/operator"
+            role="menuitem"
+            className="flex min-h-[52px] items-center gap-3 rounded-lg px-3 text-sm text-ink-secondary transition-colors hover:bg-surface-raised"
+          >
+            <IconAlgos className="shrink-0" />
+            Switch algorithm
+          </Link>
+        )}
         <button
           type="button"
           role="menuitem"

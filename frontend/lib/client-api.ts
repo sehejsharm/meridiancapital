@@ -3,6 +3,7 @@
 /** Browser-side calls. Everything goes through the Next relay, never direct. */
 
 import { EtagCache } from "./etagCache";
+import { storePresenting } from "./presentation";
 
 export class ClientApiError extends Error {
   constructor(
@@ -73,12 +74,23 @@ export function apiPost<T>(path: string, body?: unknown): Promise<T> {
   });
 }
 
+/** Renames and labels (operators, algorithms): the control plane takes PATCH for a partial change. */
+export function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(relayUrl(path), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
 export function apiDelete<T>(path: string): Promise<T> {
   return request<T>(relayUrl(path), { method: "DELETE" });
 }
 
 export async function signOut(): Promise<void> {
   answers.clear();
+  // Leaving presentation mode takes the password: signing out and in again is one way to give it.
+  storePresenting(false);
   await fetch("/api/session", { method: "DELETE" });
   window.location.href = "/login";
 }

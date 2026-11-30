@@ -1,5 +1,5 @@
 import type { AngelMoney, Position } from "@/lib/types";
-import { money, signedMoney } from "@/lib/format";
+import { money, qty, signedMoney } from "@/lib/format";
 import { Card } from "@/components/ui";
 
 /**
@@ -45,7 +45,7 @@ export function AngelBalance({
       ? [{
           label: "Premium paid, open trade",
           value: `−${money(paid)}`,
-          hint: `${position.side} ${position.strike} × ${position.qty} at ${position.entry_premium.toFixed(2)}, back in the balance when it sells`,
+          hint: `${position.side} ${position.strike} × ${qty(position.qty)} at ${position.entry_premium.toFixed(2)}, back in the balance when it sells`,
           tone: "text-ink",
         }]
       : []),

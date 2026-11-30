@@ -6,7 +6,7 @@ import { use, useEffect, useState } from "react";
 import { TradeGreeksCard } from "@/components/TradeGreeksCard";
 import { Badge, Card, Empty, Field, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
-import { dayLabel, minutes, money, pnlClass, signedMoney, signedPercent, tradeTime } from "@/lib/format";
+import { dayLabel, minutes, money, pnlClass, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
 import { minuteOfDay, polyline, range, type PathPoint } from "@/lib/tradePath";
 import type { TradeDetail } from "@/lib/types";
 
@@ -58,7 +58,7 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
           <dl className="divide-y divide-hairline">
             <Field label="Bought at" value={money(t.entry_prem, true)} />
             <Field label="Sold at" value={t.exit_prem != null ? money(t.exit_prem, true) : "—"} />
-            <Field label="Size" value={`${t.lots ?? "—"} lot · ${t.qty ?? "—"} qty`} />
+            <Field label="Size" value={`${qty(t.lots)} lot · ${qty(t.qty)} qty`} />
             <Field label="Best gain" value={t.peak_pct != null ? signedPercent(t.peak_pct / 100, 1) : "—"} />
             <Field label="Held" value={minutes(t.hold_min)} />
             <Field label="Why it was sold" value={t.reason ?? "—"} />
@@ -140,7 +140,7 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
             <ul className="divide-y divide-hairline text-xs">
               {d.fills.map((f, i) => (
                 <li key={`${f.order_id}-${i}`} className="flex flex-wrap justify-between gap-2 py-2">
-                  <span className="text-ink">{f.side} {f.qty} at {money(f.price, true)}</span>
+                  <span className="text-ink">{f.side} {qty(f.qty)} at {money(f.price, true)}</span>
                   <span className="break-all tabular-nums text-ink-secondary">{f.time} · order {f.order_id}</span>
                 </li>
               ))}

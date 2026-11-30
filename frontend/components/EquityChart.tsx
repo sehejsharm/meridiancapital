@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { istTime, money, signedMoney } from "@/lib/format";
+import { sensitive } from "@/lib/presentation";
 
 export interface ChartPoint {
   label: string;
@@ -229,7 +230,7 @@ export function EquityChart({
                 className="absolute left-2 -translate-y-1/2 whitespace-nowrap text-[10px] tabular-nums text-ink-muted"
                 style={{ top: pct(fy(value)) }}
               >
-                {WHOLE_RUPEES.format(value)}
+                {sensitive(WHOLE_RUPEES.format(value))}
               </span>
             ))}
           <span

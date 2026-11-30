@@ -16,7 +16,9 @@ import { ApiError, ConfigError, apiBase, clearSessionCookie, clientIpHeaders, se
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const ALLOWED_METHODS = new Set(["GET", "POST", "DELETE"]);
+// PATCH carries the partial edits (an operator's display name, an algorithm's name and
+// Angel account label). Like POST and DELETE it must come from the desk's own pages.
+const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH", "DELETE"]);
 
 // Reads that are asked for once, not polled, and can take a while on the small VM the first
 // time (a year of research paths, a year's report, the tax year): two minutes, like downloads.
@@ -60,7 +62,7 @@ async function relay(request: NextRequest, segments: string[]) {
   const target = `${apiBase()}/api/${segments.map(encodeURIComponent).join("/")}${search}`;
 
   let body: string | undefined;
-  if (request.method === "POST") {
+  if (request.method === "POST" || request.method === "PATCH") {
     body = await request.text();
     // The largest legitimate body is an uploaded program (the control plane caps it too).
     if (body.length > 2 * 1024 * 1024) {
@@ -146,6 +148,10 @@ export async function GET(request: NextRequest, ctx: Ctx) {
 }
 
 export async function POST(request: NextRequest, ctx: Ctx) {
+  return relay(request, (await ctx.params).path);
+}
+
+export async function PATCH(request: NextRequest, ctx: Ctx) {
   return relay(request, (await ctx.params).path);
 }
 

@@ -10,7 +10,10 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Meridian Capital",
     short_name: "Meridian",
     description: "Trading desk",
-    start_url: "/",
+    // The installed app opens on the desk (sign-in first if needed), not the
+    // public welcome page that now lives at "/". The id stays "/" so an app
+    // already on a home screen is still the same app.
+    start_url: "/desk",
     scope: "/",
     display: "standalone",
     background_color: "#0a0a0a",

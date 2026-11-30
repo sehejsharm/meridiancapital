@@ -12,6 +12,7 @@ import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 
+import { signInDetail } from "./relayError";
 import { deviceLabel } from "./request-guard";
 import {
   deviceCookieName,
@@ -212,4 +213,25 @@ export function clearSessionCookie(response: NextResponse): void {
 function clearCookie(response: NextResponse, name: string): void {
   // A "__Host-" cookie can only be replaced by one that is Secure with Path=/.
   response.cookies.set({ name, value: "", path: "/", maxAge: 0, httpOnly: true, secure: name.startsWith("__Host-") || sessionCookieOptions(0).secure, sameSite: "lax" });
+}
+
+// ── sign-in errors ───────────────────────────────────────────────────────────
+export { RELAY_MISMATCH_MESSAGE, signInDetail } from "./relayError";
+
+/**
+ * A control-plane error body for the sign-in and passkey routes, with the detail
+ * made actionable: above all a 403 "forbidden" — the relay lock refusing this
+ * deployment — becomes the instruction to fix MERIDIAN_RELAY_SECRET.
+ * Any other fields (a pending approval's code) are kept.
+ */
+export function signInErrorBody(status: number, raw: string, fallback = "sign-in failed"): Record<string, unknown> {
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
+  } catch {
+    /* non-JSON error body */
+  }
+  if (data.pending === true) return data;
+  return { ...data, detail: signInDetail(status, data.detail, fallback) };
 }

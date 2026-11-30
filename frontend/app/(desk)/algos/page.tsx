@@ -9,6 +9,7 @@ import { Badge, Breakable, Button, Card, Empty, Skeleton } from "@/components/ui
 import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
 import { gateText, gateTone } from "@/lib/gate";
 import { fetchAlgos } from "@/lib/algos";
+import { pickedAlgo } from "@/lib/algoSelection";
 import { istDateTime } from "@/lib/format";
 import type { Algo, AlgoList, GateCheck, GateReport as Report } from "@/lib/types";
 
@@ -79,6 +80,14 @@ export default function AlgosPage() {
 
   const updatable = (data?.algos ?? []).filter((a) => a.kind !== "builtin");
   const updating = updatable.find((a) => a.id === target) ?? null;
+
+  // New algorithms are added on the algorithm picker (/operator); here the form
+  // only ever updates one, aimed by default at the algorithm this desk has open.
+  useEffect(() => {
+    if (updating || !updatable.length) return;
+    const picked = pickedAlgo();
+    setTarget(updatable.some((a) => a.id === picked) ? picked! : updatable[0].id);
+  }, [updating, updatable]);
   const sameName = !updating && name.trim() ? updatable.find((a) => a.id === slugOf(name)) ?? null : null;
 
   const submit = useCallback(async () => {
@@ -304,7 +313,6 @@ export default function AlgosPage() {
                 onChange={(e) => setTarget(e.target.value)}
                 className="mt-1.5 block w-full rounded-md border border-hairline bg-surface-raised px-3 py-2 text-xs normal-case tracking-normal text-ink outline-none focus:border-brand"
               >
-                <option value="">A new algorithm</option>
                 {updatable.map((a) => (
                   <option key={a.id} value={a.id}>
                     A new version of {a.name} (becomes v{nextVersion(a)})
@@ -312,6 +320,15 @@ export default function AlgosPage() {
                 ))}
               </select>
             </label>
+            {!updating && (
+              <p className="text-2xs leading-relaxed text-ink-muted">
+                To add a new algorithm, use{" "}
+                <Link href="/operator" className="text-brand underline underline-offset-4">
+                  the algorithm picker
+                </Link>
+                .
+              </p>
+            )}
             <p className="text-2xs leading-relaxed text-ink-muted">
               {updating
                 ? `Replaces ${updating.name}'s code with this file as v${nextVersion(updating)}. Its trades, reports, journal and the program's saved state are all kept. Uploading switches off its automatic start, so press Start afterwards${
@@ -322,15 +339,6 @@ export default function AlgosPage() {
                   : "Creates a new algorithm with its own, empty history."}
             </p>
             <div className="flex flex-wrap items-center gap-3">
-              {!updating && (
-              <input
-                aria-label="Algorithm name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Strategy name"
-                className="min-w-0 flex-1 rounded-md border border-hairline bg-surface-raised px-3 py-2 text-xs text-ink outline-none focus:border-brand"
-              />
-              )}
               <input
                 ref={fileInput}
                 type="file"
@@ -360,7 +368,7 @@ export default function AlgosPage() {
               <span className="text-2xs text-ink-muted">
                 {new Blob([source]).size.toLocaleString()} bytes
               </span>
-              <Button variant="primary" onClick={submit} disabled={busy || (!updating && !name.trim()) || !source.trim()}>
+              <Button variant="primary" onClick={submit} disabled={busy || !updating || !source.trim()}>
                 {busy
                   ? "Uploading…"
                   : updating

@@ -8,6 +8,7 @@ import { Badge, Button, Card } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
 import type { TuningParam, TuningPayload } from "@/lib/types";
+import { sensitive } from "@/lib/presentation";
 
 type Notice = { tone: "good" | "critical"; text: string } | null;
 type Draft = Record<string, string>;
@@ -22,7 +23,7 @@ function formatValue(p: TuningParam, raw: number | string): string {
   const n = Number(raw);
   if (!Number.isFinite(n)) return String(raw);
   if (p.kind === "pct") return `${(n * 100).toFixed(0)}%`;
-  if (p.kind === "money") return `₹${n.toLocaleString("en-IN")}`;
+  if (p.kind === "money") return sensitive(`₹${n.toLocaleString("en-IN")}`);
   return String(n);
 }
 

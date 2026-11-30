@@ -1,5 +1,6 @@
 import { Card, Empty } from "@/components/ui";
 import { pnlClass, signedMoney } from "@/lib/format";
+import { sensitive } from "@/lib/presentation";
 import type { TradeGreeks, TradeGreeksAt } from "@/lib/types";
 
 const num = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
@@ -13,7 +14,7 @@ function Column({ label, g }: { label: string; g: TradeGreeksAt | null }) {
       ) : (
         <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
           <div><dt className="text-ink-muted">Delta</dt><dd className="font-semibold tabular-nums text-ink">{num(g.delta, 3)}</dd></div>
-          <div><dt className="text-ink-muted">Position delta</dt><dd className="tabular-nums text-ink">{num(g.delta_position, 1)} <span className="text-ink-muted">₹/pt</span></dd></div>
+          <div><dt className="text-ink-muted">Position delta</dt><dd className="tabular-nums text-ink">{sensitive(num(g.delta_position, 1))} <span className="text-ink-muted">₹/pt</span></dd></div>
           <div><dt className="text-ink-muted">Gamma</dt><dd className="tabular-nums text-ink">{num(g.gamma, 5)}</dd></div>
           <div><dt className="text-ink-muted">Theta / day</dt><dd className="tabular-nums text-ink">{num(g.theta)} <span className="text-ink-muted">({signedMoney(g.theta_position)})</span></dd></div>
           <div><dt className="text-ink-muted">Vega / 1% IV</dt><dd className="tabular-nums text-ink">{num(g.vega)}</dd></div>

@@ -6,7 +6,8 @@ import { Badge, Card, Empty } from "@/components/ui";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { apiGet } from "@/lib/client-api";
 import { oiPct, signedCompact, skewChart } from "@/lib/chain";
-import { istTime } from "@/lib/format";
+import { istTime, qty } from "@/lib/format";
+import { MASK, presenting } from "@/lib/presentation";
 import { calendarDay } from "@/lib/holidays";
 import type { ChainAnalytics, ChainPayload, ChainRow, ChainSide, ProgramContract } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
@@ -276,7 +277,7 @@ function ContractDetail({
         </p>
         <Badge tone={focus.held ? "brand" : "neutral"}>
           {focus.held
-            ? `held · ${holding?.qty ?? "?"} qty${holding?.source === "account" ? " · from Angel" : ""}`
+            ? `held · ${holding?.qty != null ? qty(holding.qty) : "?"} qty${holding?.source === "account" ? " · from Angel" : ""}`
             : "at the money — nothing held"}
         </Badge>
       </div>
@@ -296,7 +297,9 @@ function ContractDetail({
 const rupees = (v: number | null | undefined, digits = 2) =>
   v === null || v === undefined || !Number.isFinite(v)
     ? "—"
-    : `${v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+    : presenting()
+      ? MASK
+      : `${v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 
 function Stat({ label, value, tone, hint }: { label: string; value: string; tone?: string; hint?: string }) {
   return (
@@ -341,7 +344,7 @@ function ProgramPanel({ program }: { program: ProgramContract }) {
           <div className="text-base font-semibold text-ink">
             {h.side === "CE" ? "Call" : "Put"} {h.strike?.toLocaleString("en-IN")}
             <span className="ml-2 text-xs font-normal text-ink-muted">
-              {h.tsym} · expires {calendarDay(h.expiry)}{h.dte != null ? ` (${h.dte}d)` : ""} · {h.lots} lot ({h.qty})
+              {h.tsym} · expires {calendarDay(h.expiry)}{h.dte != null ? ` (${h.dte}d)` : ""} · {qty(h.lots)} lot ({qty(h.qty)})
             </span>
           </div>
           <Badge tone={up ? "good" : "critical"}>{h.gain_pct != null ? `${up ? "+" : ""}${h.gain_pct.toFixed(1)}%` : "—"}</Badge>

@@ -67,7 +67,7 @@ export function CrashNotice({
         </a>
         {!standalone && (
           <Link
-            href="/"
+            href="/desk"
             className="inline-flex min-h-[44px] items-center px-3 text-xs uppercase tracking-[0.1em] text-ink-muted underline underline-offset-4"
           >
             Deck

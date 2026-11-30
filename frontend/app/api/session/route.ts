@@ -22,6 +22,7 @@ import {
   keepDevice,
   sessionToken,
   setSessionCookie,
+  signInDetail,
 } from "@/lib/server-api";
 
 export const runtime = "nodejs";
@@ -49,6 +50,9 @@ export async function POST(request: NextRequest) {
   }
 
   let password: string;
+  // Who is signing in. Blank is the owner: a control plane from before named
+  // operators reads only the password, so nothing is sent for it then.
+  let operator = "";
   try {
     const body = (await request.json()) as Record<string, unknown>;
     // Anything in the honeypot is a bot. It gets the same answer a wrong
@@ -62,6 +66,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ detail: "password is required" }, { status: 400 });
     }
     password = body.password;
+    if (body.operator !== undefined && body.operator !== null) {
+      if (typeof body.operator !== "string" || body.operator.length > 64) {
+        return NextResponse.json({ detail: "operator name is too long" }, { status: 400 });
+      }
+      operator = body.operator.trim();
+    }
   } catch {
     return NextResponse.json({ detail: "malformed request" }, { status: 400 });
   }
@@ -71,7 +81,7 @@ export async function POST(request: NextRequest) {
     const res = await controlPlane("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clientIpHeaders(request), ...deviceHeaders(device, request) },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(operator ? { operator, password } : { password }),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     let response: NextResponse;
@@ -85,8 +95,10 @@ export async function POST(request: NextRequest) {
         { status: 403, headers: NO_STORE },
       );
     } else {
+      // 403 "forbidden" is the relay lock refusing this deployment, not a wrong
+      // password: say which setting to fix.
       response = NextResponse.json(
-        { detail: typeof data.detail === "string" ? data.detail : "sign-in failed" },
+        { detail: signInDetail(res.status, data.detail) },
         { status: res.status, headers: NO_STORE },
       );
     }

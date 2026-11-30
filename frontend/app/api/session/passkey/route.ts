@@ -24,6 +24,7 @@ import {
   deviceHeaders,
   keepDevice,
   setSessionCookie,
+  signInErrorBody,
 } from "@/lib/server-api";
 
 export const runtime = "nodejs";
@@ -54,7 +55,13 @@ function unreachable(error: unknown) {
 export async function GET() {
   try {
     const res = await controlPlane("/api/auth/passkeys/available");
-    return new NextResponse(await res.text(), { status: res.status, headers: JSON_NO_STORE });
+    const text = await res.text();
+    // A refusal here is usually the relay lock (403 "forbidden"): the login page
+    // shows the fix before anyone types a password.
+    if (!res.ok) {
+      return NextResponse.json(signInErrorBody(res.status, text, "Face ID unavailable"), { status: res.status, headers: JSON_NO_STORE });
+    }
+    return new NextResponse(text, { status: res.status, headers: JSON_NO_STORE });
   } catch {
     // Not being able to ask is not a failure worth showing — the PIN still works.
     return NextResponse.json({ available: false, configured: false });
@@ -70,7 +77,11 @@ export async function POST(request: NextRequest) {
       headers: { "Content-Type": "application/json", ...clientIpHeaders(request) },
       body: "{}",
     });
-    return new NextResponse(await res.text(), { status: res.status, headers: JSON_NO_STORE });
+    const text = await res.text();
+    if (!res.ok) {
+      return NextResponse.json(signInErrorBody(res.status, text, "could not start Face ID"), { status: res.status, headers: JSON_NO_STORE });
+    }
+    return new NextResponse(text, { status: res.status, headers: JSON_NO_STORE });
   } catch (error) {
     return unreachable(error);
   }
@@ -97,7 +108,7 @@ export async function PUT(request: NextRequest) {
     });
     const body = await res.text();
     if (res.status !== 200) {
-      return new NextResponse(body, { status: res.status, headers: JSON_NO_STORE });
+      return NextResponse.json(signInErrorBody(res.status, body, "Face ID was refused"), { status: res.status, headers: JSON_NO_STORE });
     }
     const { token, expires_in } = JSON.parse(body) as { token: string; expires_in: number };
     const response = NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
