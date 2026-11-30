@@ -135,6 +135,8 @@ def test_operator_cannot_use_owner_only_routes(client, raghav):
         ("delete", "/api/operators/Raghav", None),
         ("post", "/api/auth/sessions/revoke-all", None),
         ("delete", "/api/auth/devices/any-device", None),
+        ("post", "/api/auth/devices/any-device/approve", {"code": "ABCD-EFGH"}),
+        ("post", "/api/auth/devices/any-device/deny", None),
     ]:
         kw = {"json": body} if body is not None else {}
         r = getattr(client, method)(path, headers=raghav, **kw)

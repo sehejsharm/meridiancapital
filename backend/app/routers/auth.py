@@ -342,7 +342,7 @@ async def list_devices(principal: Principal = Depends(require_auth)) -> dict:
 
 @router.post("/devices/{device_id}/approve")
 async def approve_device(device_id: str, body: ApproveRequest, request: Request,
-                         principal: Principal = Depends(require_auth)) -> dict:
+                         principal: Principal = Depends(require_owner)) -> dict:
     db = ctx().db
     ip = client_ip(request)
     via = f"approved on {_actor_label(principal)}"
@@ -359,7 +359,7 @@ async def approve_device(device_id: str, body: ApproveRequest, request: Request,
 
 
 @router.post("/devices/{device_id}/deny")
-async def deny_device(device_id: str, request: Request, principal: Principal = Depends(require_auth)) -> dict:
+async def deny_device(device_id: str, request: Request, principal: Principal = Depends(require_owner)) -> dict:
     db = ctx().db
     try:
         device = devices.deny(db, device_id)

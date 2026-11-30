@@ -25,7 +25,8 @@ test("the desk, the picker, admin and the relay need a session", () => {
 test("a 403 'forbidden' from the control plane reads as the relay secret mismatch", () => {
   assert.equal(signInDetail(403, "forbidden"), RELAY_MISMATCH_MESSAGE);
   assert.equal(signInDetail(403, "Forbidden "), RELAY_MISMATCH_MESSAGE);
-  assert.match(RELAY_MISMATCH_MESSAGE, /MERIDIAN_RELAY_SECRET in Vercel/);
+  assert.match(RELAY_MISMATCH_MESSAGE, /Dashboard says forbidden/);
+  assert.doesNotMatch(RELAY_MISMATCH_MESSAGE, /MERIDIAN_|secret/i);
 });
 
 test("other refusals keep their own words", () => {

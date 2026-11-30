@@ -170,3 +170,11 @@ signed in) approve as in section 12.
 - **Who did what:** Journal → audit log, filterable by person, action and algorithm.
 
 No operator or password is ever put in the server's settings, a script or the repository.
+
+## 14. Dashboard says forbidden
+
+The sign-in page says the dashboard "cannot reach the trading server". The VM refused the
+dashboard's relay check: the two sides do not hold the same `MERIDIAN_RELAY_SECRET`, or the
+VM runs older code. Outside market hours: update the VM (section 4); if it persists, make a
+new value on the VM and put the same value in Vercel (Settings → Environment Variables →
+`MERIDIAN_RELAY_SECRET`, Production), then redeploy. Never paste the value into a chat.

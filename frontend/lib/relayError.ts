@@ -9,7 +9,7 @@
  * and "forbidden" alone told the operator nothing.
  */
 export const RELAY_MISMATCH_MESSAGE =
-  "The dashboard and the server don't share the same relay secret. Set MERIDIAN_RELAY_SECRET in Vercel to the VM's value and redeploy.";
+  "The dashboard cannot reach the trading server right now (its connection check was refused). Owner: see the runbook, \"Dashboard says forbidden\".";
 
 /** The detail to show for a control-plane answer to a sign-in or passkey call. */
 export function signInDetail(status: number, detail: unknown, fallback = "sign-in failed"): string {
