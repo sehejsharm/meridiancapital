@@ -19,7 +19,9 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
   const chartRef = useRef<{ remove: () => void; timeScale: () => { fitContent: () => void } } | null>(
     null,
   );
-  const fitted = useRef(false);
+  // Until the operator zooms or drags the chart, it keeps the whole session in view as
+  // new candles arrive; before, it fitted once and later candles ran off the right edge.
+  const userMoved = useRef(false);
   const seriesRef = useRef<{ setData: (d: unknown[]) => void } | null>(null);
   const [data, setData] = useState<NiftyChartPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +67,11 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
           attributionLogo: false,
         },
         grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-        rightPriceScale: { borderVisible: false },
+        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 } },
+        // The axis in whole points (26,080), not 26080.00; the crosshair keeps the exact level.
+        localization: {
+          priceFormatter: (p: number) => p.toLocaleString("en-IN", { maximumFractionDigits: 0 }),
+        },
         timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
         crosshair: { mode: lw.CrosshairMode.Normal },
       });
@@ -79,6 +85,19 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
       });
       chartRef.current = chart;
       seriesRef.current = series as unknown as { setData: (d: unknown[]) => void };
+      const moved = () => {
+        userMoved.current = true;
+      };
+      node.addEventListener("wheel", moved, { passive: true });
+      // A mouse drag moves the chart; a finger on a phone is usually scrolling the page.
+      node.addEventListener("pointerdown", (e: PointerEvent) => {
+        if (e.pointerType === "mouse") moved();
+      });
+      node.addEventListener("dblclick", () => {
+        // Double-click returns to the whole session and to following new candles.
+        userMoved.current = false;
+        chart.timeScale().fitContent();
+      });
       const resize = () => chart.applyOptions({ width: node.clientWidth, height: node.clientHeight });
       resize();
       observer = new ResizeObserver(resize);
@@ -100,11 +119,8 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
       seriesRef.current.setData(
         data.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
       );
-      // The whole session on first sight; after that, leave any zoom alone.
-      if (!fitted.current) {
-        chartRef.current?.timeScale().fitContent();
-        fitted.current = true;
-      }
+      // The whole session, newest candle included, unless the operator has zoomed or dragged.
+      if (!userMoved.current) chartRef.current?.timeScale().fitContent();
       return true;
     };
     if (push()) return;

@@ -269,7 +269,7 @@ export default function DeckPage() {
             title="NIFTY 50"
             subtitle={chartView === "native" ? "Today, one-minute candles" : "TradingView"}
             action={
-              <div className="flex rounded-md border border-hairline p-0.5 text-2xs" role="tablist">
+              <div className="flex shrink-0 rounded-full border border-hairline p-0.5 text-2xs [overflow-wrap:normal]" role="tablist">
                 {(["native", "tradingview"] as const).map((v) => (
                   <button
                     key={v}
@@ -277,8 +277,8 @@ export default function DeckPage() {
                     role="tab"
                     aria-selected={chartView === v}
                     onClick={() => setChartView(v)}
-                    className={`rounded px-2.5 py-1 uppercase tracking-[0.1em] transition-colors touch:min-h-[36px] ${
-                      chartView === v ? "bg-brand-dim text-brand" : "text-ink-muted hover:text-ink"
+                    className={`whitespace-nowrap rounded-full px-3 py-1 uppercase tracking-[0.1em] transition-colors touch:min-h-[36px] ${
+                      chartView === v ? "nav-active" : "text-ink-muted hover:text-ink"
                     }`}
                   >
                     {v === "native" ? "Chart" : "TradingView"}
