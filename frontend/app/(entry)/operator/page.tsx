@@ -69,7 +69,7 @@ export default function OperatorPage() {
           <p className="text-2xs font-semibold uppercase tracking-[0.24em] text-brand">
             {me ? `Signed in as ${me.display_name}` : "Operator"}
           </p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-[0.02em] text-ink">Choose an algorithm</h1>
+          <h1 className="mt-2 text-3xl font-light tracking-[0.04em] text-ink sm:text-4xl">Choose an algorithm</h1>
           <p className="mt-1.5 text-xs text-ink-secondary">The desk opens on the one you pick. You can switch back here at any time.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

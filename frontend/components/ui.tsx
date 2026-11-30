@@ -20,10 +20,10 @@ export function Card({
       className={`min-w-0 rounded-lg border border-hairline bg-surface [overflow-wrap:anywhere] ${className}`}
     >
       {(title || action) && (
-        <header className="flex items-start justify-between gap-4 border-b border-hairline px-4 py-3">
+        <header className="flex items-start justify-between gap-4 border-b border-hairline px-5 py-3.5">
           <div className="min-w-0">
             {title && (
-              <h2 className="text-2xs font-semibold uppercase tracking-[0.16em] text-brand">
+              <h2 className="text-gold text-2xs font-semibold uppercase tracking-[0.2em]">
                 {title}
               </h2>
             )}
@@ -32,7 +32,7 @@ export function Card({
           {action}
         </header>
       )}
-      <div className="p-4">{children}</div>
+      <div className="p-5">{children}</div>
     </section>
   );
 }
@@ -57,7 +57,7 @@ export function StatTile({
     <div className="min-w-0 rounded-lg border border-hairline bg-surface px-3 py-3 sm:px-4">
       <div className="truncate text-2xs uppercase tracking-[0.14em] text-ink-muted">{label}</div>
       <div
-        className={`mt-1.5 truncate text-xl font-semibold tabular-nums sm:text-2xl ${
+        className={`mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-[1.75rem] ${
           { brand: "text-brand", profit: "text-profit", loss: "text-loss", neutral: "text-ink" }[tone]
         }`}
       >
@@ -243,7 +243,7 @@ export function Button({
 }) {
   const styles = {
     default: "border-hairline bg-surface-raised text-ink hover:border-brand/50",
-    primary: "border-brand bg-brand text-[color:var(--plane)] hover:bg-brand-bright",
+    primary: "btn-gold border-brand/70 bg-brand text-[color:var(--plane)]",
     danger: "border-critical/60 bg-critical/10 text-critical hover:bg-critical/20",
     ghost: "border-transparent text-ink-secondary hover:text-ink",
   }[variant];
@@ -253,7 +253,7 @@ export function Button({
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold uppercase tracking-[0.1em] transition-colors touch:min-h-[44px] touch:px-4 disabled:cursor-not-allowed disabled:opacity-40 ${styles} ${full ? "w-full" : ""}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold uppercase tracking-[0.1em] transition-all touch:min-h-[44px] touch:px-4 disabled:cursor-not-allowed disabled:opacity-40 ${styles} ${full ? "w-full" : ""}`}
     >
       {children}
     </button>

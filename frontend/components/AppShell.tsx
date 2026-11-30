@@ -100,7 +100,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <CrashLoopBanner />
       <CommandPalette />
 
-      <header className="pt-safe relative z-10 border-b border-hairline bg-surface/80 backdrop-blur">
+      <header className="header-glass pt-safe sticky top-0 z-30 border-b border-hairline">
         <div className="mx-auto flex max-w-[2200px] items-center gap-3 px-4 py-3 sm:px-6 xl:px-8">
           <Link href="/desk" onClick={playSplash} className="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck">
             {/* Below 1536 px the full rail, the name and a "1 on real money" badge
@@ -116,10 +116,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive(pathname, item.href) ? "page" : undefined}
-                className={`whitespace-nowrap rounded-md px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em] ${
+                className={`whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em] ${
                   isActive(pathname, item.href)
-                    ? "bg-brand-dim text-brand"
-                    : "text-ink-muted hover:text-ink"
+                    ? "nav-active"
+                    : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"
                 }`}
               >
                 {item.label}

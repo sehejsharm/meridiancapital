@@ -9,9 +9,9 @@
   color-scheme: dark;
   --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
 
-  --plane: #0a0a0a;
-  --surface-1: #141412;
-  --surface-2: #1e1e1b;
+  --plane: #070706;
+  --surface-1: #121110;
+  --surface-2: #1c1b18;
   --text-primary: #f5f3ee;
   --text-secondary: #b5b2a6;
   --text-muted: #929087;
@@ -27,7 +27,7 @@
      colour still passes WCAG AA (4.5:1) on every surface with the mark's solid
      points over it; muted text, critical red and good green were lifted a few
      percent to make room. Body text keeps 13.6:1. */
-  --watermark-opacity: 0.09;
+  --watermark-opacity: 0.045;
 
   --series-1: #d4af37;
   --series-call: #b38d1f;
@@ -114,14 +114,17 @@ body {
   overflow-wrap: break-word;
 }
 
-/* Faint survey grid, echoing the plate the mark sits on. */
+/* The backdrop: a warm gold light from above, a cool one low on the right, and a
+   faint dot survey grid that fades out towards the edges. */
 .plane-grid {
-  background-image:
-    linear-gradient(var(--gridline) 1px, transparent 1px),
-    linear-gradient(90deg, var(--gridline) 1px, transparent 1px);
-  background-size: 56px 56px;
-  background-position: center;
-  opacity: 0.5;
+  background:
+    radial-gradient(1100px 520px at 50% -12%, color-mix(in srgb, var(--brand) 16%, transparent), transparent 62%),
+    radial-gradient(900px 600px at 110% 110%, color-mix(in srgb, var(--series-put) 9%, transparent), transparent 60%),
+    radial-gradient(700px 500px at -10% 60%, color-mix(in srgb, var(--brand) 6%, transparent), transparent 60%),
+    radial-gradient(circle, color-mix(in srgb, var(--text-primary) 9%, transparent) 1px, transparent 1.4px);
+  background-size: auto, auto, auto, 28px 28px;
+  -webkit-mask-image: radial-gradient(ellipse 120% 90% at 50% 20%, #000 55%, transparent 100%);
+  mask-image: radial-gradient(ellipse 120% 90% at 50% 20%, #000 55%, transparent 100%);
 }
 
 .tnum {
@@ -449,4 +452,123 @@ body {
 }
 @keyframes splash-fade {
   to { opacity: 1; }
+}
+
+
+/* ── Finish: panels, gold, header ─────────────────────────────────────────────
+   Every panel on the desk is "rounded + border-hairline + bg-surface". Styled here
+   once, they all get the same finish: softer corners, a lit top edge, depth. */
+[class~="bg-surface"][class~="border-hairline"][class*="rounded-"] {
+  border-radius: 16px;
+  border-color: color-mix(in srgb, var(--brand) 13%, transparent);
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--text-primary) 3.5%, transparent), transparent 42%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text-primary) 5%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    0 18px 40px -24px rgba(0, 0, 0, 0.7);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+[class~="bg-surface"][class~="border-hairline"][class*="rounded-"]:hover {
+  border-color: color-mix(in srgb, var(--brand) 24%, transparent);
+}
+/* Panels inside panels stay flat: one layer of depth reads, three do not. */
+[class~="bg-surface"][class~="border-hairline"][class*="rounded-"] [class~="bg-surface"][class~="border-hairline"][class*="rounded-"] {
+  box-shadow: none;
+  background-image: none;
+  border-radius: 12px;
+}
+
+.text-gold {
+  background: linear-gradient(100deg, var(--brand-bright) 0%, var(--brand) 45%, color-mix(in srgb, var(--brand) 70%, #6b4f12) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.logo-glow {
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--brand) 35%, transparent));
+}
+
+.btn-gold {
+  background-image: linear-gradient(180deg, var(--brand-bright), var(--brand) 60%, color-mix(in srgb, var(--brand) 82%, #000));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 8px 24px -10px color-mix(in srgb, var(--brand) 70%, transparent);
+}
+.btn-gold:hover:not(:disabled) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 10px 30px -8px color-mix(in srgb, var(--brand) 85%, transparent);
+}
+
+/* The header: frosted glass with a gold line that fades out at both ends. */
+.header-glass {
+  background: color-mix(in srgb, var(--plane) 72%, transparent);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  backdrop-filter: saturate(160%) blur(18px);
+  border-bottom-color: transparent !important;
+}
+.header-glass::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 55%, transparent) 30%,
+      color-mix(in srgb, var(--brand) 55%, transparent) 70%, transparent);
+}
+
+.nav-active {
+  color: var(--brand-bright);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--brand) 20%, transparent), color-mix(in srgb, var(--brand) 8%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+
+/* Welcome and sign-in: the medallion breathes, its halo turns. */
+.medallion-halo {
+  background: conic-gradient(from 0deg, transparent 0deg, color-mix(in srgb, var(--brand) 45%, transparent) 60deg,
+      transparent 140deg, transparent 220deg, color-mix(in srgb, var(--brand) 30%, transparent) 280deg, transparent 360deg);
+  -webkit-mask: radial-gradient(circle, transparent 62%, #000 63%, #000 66%, transparent 67%);
+  mask: radial-gradient(circle, transparent 62%, #000 63%, #000 66%, transparent 67%);
+  animation: halo-turn 14s linear infinite;
+}
+.medallion-glow {
+  background: radial-gradient(circle, color-mix(in srgb, var(--brand) 26%, transparent) 0%, transparent 65%);
+  animation: medallion-breathe 5s ease-in-out infinite;
+}
+@keyframes halo-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes medallion-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+.door-card {
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 260ms ease, box-shadow 260ms ease;
+}
+.door-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--brand) 45%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent),
+    0 24px 60px -28px color-mix(in srgb, var(--brand) 45%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .medallion-halo,
+  .medallion-glow {
+    animation: none;
+  }
+  .door-card:hover {
+    transform: none;
+  }
 }

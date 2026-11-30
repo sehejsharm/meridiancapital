@@ -17,8 +17,8 @@ export function EntranceFrame({ children }: { children: ReactNode }) {
         style={{ background: "radial-gradient(circle, var(--brand-dim) 0%, transparent 65%)" }}
         aria-hidden="true"
       />
-      <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-brand opacity-[0.07]" aria-hidden="true">
-        <Logo size={760} withFrame={false} />
+      <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-brand opacity-[0.035]" aria-hidden="true">
+        <Logo size={900} withFrame={false} />
       </div>
       <div className="relative z-10 flex w-full max-w-3xl flex-col items-center">{children}</div>
       <p className="relative z-10 mt-14 text-2xs uppercase tracking-[0.28em] text-ink-muted">
@@ -28,13 +28,20 @@ export function EntranceFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function BrandLockup({ size = 88 }: { size?: number }) {
+export function BrandLockup({ size = 112 }: { size?: number }) {
   return (
     <div className="flex flex-col items-center text-center">
-      <Logo size={size} className="text-brand drop-shadow-[0_0_24px_rgba(212,175,55,0.25)]" />
-      <h1 className="mt-6 text-2xl font-semibold tracking-[0.32em] text-ink sm:text-3xl">MERIDIAN</h1>
-      <p className="mt-1.5 text-xs tracking-[0.5em] text-brand">CAPITAL</p>
-      <div className="mt-6 h-px w-40 rule-gold" aria-hidden="true" />
+      {/* The round medallion with a breathing glow and a slowly turning gold halo. */}
+      <div className="relative flex items-center justify-center" style={{ width: size * 1.7, height: size * 1.7 }}>
+        <div className="medallion-glow pointer-events-none absolute inset-0 rounded-full" aria-hidden="true" />
+        <div className="medallion-halo pointer-events-none absolute inset-[6%] rounded-full" aria-hidden="true" />
+        <Logo size={size} className="logo-glow relative text-brand" />
+      </div>
+      <h1 className="mt-4 bg-gradient-to-b from-ink to-ink-secondary bg-clip-text text-3xl font-light tracking-[0.42em] text-transparent sm:text-5xl sm:tracking-[0.5em]">
+        MERIDIAN
+      </h1>
+      <p className="text-gold mt-3 text-xs font-medium tracking-[0.7em] sm:text-sm">CAPITAL</p>
+      <div className="mt-7 h-px w-48" style={{ background: "linear-gradient(90deg, transparent, var(--brand), transparent)" }} aria-hidden="true" />
     </div>
   );
 }
@@ -53,18 +60,23 @@ export function DoorCard({
   return (
     <Link
       href={href}
-      className="group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-xl border border-hairline bg-surface/80 p-6 backdrop-blur transition-all duration-300 hover:-translate-y-0.5 hover:border-brand/60 hover:bg-surface focus-visible:border-brand focus-visible:outline-none"
+      className="door-card group relative flex min-h-[180px] flex-col justify-between overflow-hidden rounded-2xl border border-hairline bg-surface/70 p-7 backdrop-blur-xl focus-visible:border-brand focus-visible:outline-none"
     >
       <span
         className="pointer-events-none absolute inset-x-0 top-0 h-px opacity-0 transition-opacity duration-300 rule-gold group-hover:opacity-100"
         aria-hidden="true"
       />
-      <span className="text-2xs font-semibold uppercase tracking-[0.24em] text-brand">{eyebrow}</span>
+      <span
+        className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-100"
+        style={{ background: "radial-gradient(circle, var(--brand-dim), transparent 70%)" }}
+        aria-hidden="true"
+      />
+      <span className="text-gold text-2xs font-semibold uppercase tracking-[0.28em]">{eyebrow}</span>
       <span className="mt-6 block">
         <span className="flex items-center justify-between gap-3">
-          <span className="text-xl font-semibold tracking-[0.06em] text-ink">{title}</span>
+          <span className="text-2xl font-light tracking-[0.08em] text-ink">{title}</span>
           <span
-            className="text-lg text-brand transition-transform duration-300 group-hover:translate-x-1"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-brand/40 text-brand transition-all duration-300 group-hover:translate-x-1 group-hover:border-brand group-hover:bg-brand group-hover:text-[color:var(--plane)]"
             aria-hidden="true"
           >
             →

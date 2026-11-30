@@ -28,12 +28,19 @@ export function Logo({
   className?: string;
   withFrame?: boolean;
 }) {
-  // Below ~48px the hairline rays and corner ticks collapse into mush, so the
-  // small mark keeps only the parts that still read: the rose and one ring.
+  // Below ~48px the hairline rays collapse into mush, so the small mark keeps only
+  // the parts that still read: the medallion ring and the rose.
   const detailed = size >= 48;
   const rays = detailed
     ? Array.from({ length: RAY_COUNT }, (_, i) => (360 / RAY_COUNT) * i).filter((a) => a % 45 !== 0)
     : [];
+  // Each point is drawn as two halves, one lit and one in shadow: the faceted look
+  // of an engraved compass rose.
+  const half = (angle: number, length: number, width: number, side: 1 | -1) => {
+    const [tipX, tipY] = polar(angle, length);
+    const [sx, sy] = polar(angle + 90 * side, width);
+    return `M 100 100 L ${tipX} ${tipY} L ${sx} ${sy} Z`;
+  };
 
   return (
     <svg
@@ -45,62 +52,47 @@ export function Logo({
       aria-label="Meridian Capital"
       fill="none"
     >
-      {withFrame && <rect width="200" height="200" rx="6" fill="var(--logo-plate)" />}
+      {withFrame && (
+        <>
+          {/* A round medallion: dark plate, a bright outer ring and a fine inner one. */}
+          <circle cx="100" cy="100" r="99" fill="var(--logo-plate)" />
+          <circle cx="100" cy="100" r="95" stroke="currentColor" strokeWidth={detailed ? 2.5 : 6} />
+          {detailed && <circle cx="100" cy="100" r="88" stroke="currentColor" strokeWidth="0.8" opacity="0.45" />}
+        </>
+      )}
 
-      <g
-        stroke="currentColor"
-        strokeWidth={detailed ? 1 : 4}
-        opacity={detailed ? 0.35 : 0.5}
-        fill="none"
-      >
-        <circle cx="100" cy="100" r="92" />
+      <g stroke="currentColor" strokeWidth={detailed ? 1 : 4} opacity={detailed ? 0.3 : 0.45} fill="none">
+        {!withFrame && <circle cx="100" cy="100" r="92" />}
         {detailed && <circle cx="100" cy="100" r="70" />}
         {detailed && <circle cx="100" cy="100" r="40" />}
       </g>
 
       {/* Fine rays between the points give the mark its sunburst texture. */}
-      <g stroke="currentColor" strokeWidth="0.9" opacity="0.55">
+      <g stroke="currentColor" strokeWidth="0.9" opacity="0.5">
         {rays.map((angle) => {
           const [x1, y1] = polar(angle, 42);
-          const [x2, y2] = polar(angle, 92);
+          const [x2, y2] = polar(angle, 84);
           return <line key={angle} x1={x1} y1={y1} x2={x2} y2={y2} />;
         })}
       </g>
 
       <g fill="currentColor">
         {DIAGONALS.map((angle) => (
-          <path key={`d${angle}`} d={spike(angle, 68, 7)} opacity="0.75" />
+          <g key={`d${angle}`}>
+            <path d={half(angle, 62, 7, -1)} opacity="0.85" />
+            <path d={half(angle, 62, 7, 1)} opacity="0.45" />
+          </g>
         ))}
         {CARDINALS.map((angle) => (
-          <path key={`c${angle}`} d={spike(angle, 94, 9)} />
+          <g key={`c${angle}`}>
+            <path d={half(angle, withFrame ? 84 : 94, 10, -1)} />
+            <path d={half(angle, withFrame ? 84 : 94, 10, 1)} opacity="0.6" />
+          </g>
         ))}
       </g>
 
-      <circle
-        cx="100"
-        cy="100"
-        r={detailed ? 11 : 15}
-        fill="var(--logo-plate)"
-        stroke="currentColor"
-        strokeWidth={detailed ? 2 : 5}
-      />
-      <circle cx="100" cy="100" r={detailed ? 3.5 : 5} fill="currentColor" />
-
-      {withFrame && detailed && (
-        <g stroke="currentColor" strokeWidth="1.2" opacity="0.5">
-          {[
-            [16, 16],
-            [184, 16],
-            [16, 184],
-            [184, 184],
-          ].map(([x, y]) => (
-            <g key={`${x}-${y}`}>
-              <line x1={x - 5} y1={y} x2={x + 5} y2={y} />
-              <line x1={x} y1={y - 5} x2={x} y2={y + 5} />
-            </g>
-          ))}
-        </g>
-      )}
+      <circle cx="100" cy="100" r={detailed ? 7 : 10} fill="var(--logo-plate)" stroke="currentColor" strokeWidth={detailed ? 1.5 : 3} />
+      <circle cx="100" cy="100" r={detailed ? 3 : 4.5} fill="currentColor" />
     </svg>
   );
 }
@@ -108,10 +100,10 @@ export function Logo({
 export function Wordmark({ size = 34, textClassName = "" }: { size?: number; textClassName?: string }) {
   return (
     <div className="flex items-center gap-3">
-      <Logo size={size} className="text-brand shrink-0" />
+      <Logo size={size} className="logo-glow shrink-0 text-brand" />
       <div className={`leading-none ${textClassName}`}>
-        <div className="text-[15px] font-semibold tracking-[0.18em] text-ink">MERIDIAN</div>
-        <div className="text-2xs tracking-[0.32em] text-brand">CAPITAL</div>
+        <div className="text-[15px] font-semibold tracking-[0.22em] text-ink">MERIDIAN</div>
+        <div className="text-gold mt-1 text-2xs font-medium tracking-[0.42em]">CAPITAL</div>
       </div>
     </div>
   );

@@ -419,7 +419,7 @@ function LoginForm() {
       <p className="mt-4 text-center text-2xs leading-relaxed text-ink-muted">
         This dashboard controls a live trading account.
         <br />
-        Sessions expire after 12 hours.
+        Sessions end after 30 minutes, or when the app is closed.
       </p>
     </div>
   );
