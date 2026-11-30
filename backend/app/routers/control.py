@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from app import exit_settings, program_config, program_control, special_sessions
 from app.config import settings
 from app.deps import ctx
-from app.security import Principal, client_ip, require_auth
+from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from shared.nse_holidays import YEARS_COVERED
 
 router = APIRouter(prefix="/api/control", tags=["control"], dependencies=[Depends(require_auth)])
@@ -142,9 +142,11 @@ async def engine_restart(request: Request, principal: Principal = Depends(requir
 
 @router.post("/mode")
 async def set_mode(
-    body: ModeRequest, request: Request, principal: Principal = Depends(require_auth)
+    body: ModeRequest, request: Request, principal: Principal = Depends(require_owner)
 ) -> dict:
     c = ctx()
+    if body.mode == "live":
+        step_up(principal)
     if body.mode == "live" and not body.confirm:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -623,7 +625,7 @@ async def get_exit_settings(algo_id: str) -> dict:
 
 @router.post("/exit-settings")
 async def set_exit_settings(body: ExitSettingsRequest, request: Request,
-                            principal: Principal = Depends(require_auth)) -> dict:
+                            principal: Principal = Depends(require_owner_step_up)) -> dict:
     """Write the settings file a v14 program reads at its next start. Refused while it runs."""
     c = ctx()
     algo, sup, built_in = _exit_target(c, body.algo_id)
@@ -651,7 +653,7 @@ async def set_exit_settings(body: ExitSettingsRequest, request: Request,
 
 @router.post("/exit-settings/reset")
 async def reset_exit_settings(body: ExitSettingsRequest, request: Request,
-                              principal: Principal = Depends(require_auth)) -> dict:
+                              principal: Principal = Depends(require_owner_step_up)) -> dict:
     """Remove the settings file: the program starts with its built-in, backtested values."""
     c = ctx()
     algo, sup, built_in = _exit_target(c, body.algo_id)

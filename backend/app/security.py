@@ -124,6 +124,8 @@ class Principal:
     role: str = "owner"
     # An operator's account session id: a reset password draws a new one.
     op_session: str | None = None
+    # This token's own id (for a WebSocket ticket, its session's).
+    jti: str | None = None
 
     @property
     def is_owner(self) -> bool:
@@ -159,6 +161,7 @@ async def require_auth(
                      auth_time=int(at) if at is not None else None,
                      device=str(payload["dev"]) if payload.get("dev") else None,
                      issued_ms=devices.issued_ms(payload), expires=int(payload.get("exp", 0)),
+                     jti=str(payload["jti"]) if payload.get("jti") else None,
                      **_role_fields(payload))
 
 
@@ -169,9 +172,7 @@ def _role_fields(payload: dict) -> dict:
 
 def _operator_problem(payload: dict) -> str | None:
     """An operator's account disabled, deleted or its password reset: one indexed
-    lookup. The owner's tokens (no role claim, or role owner) skip it."""
-    if (payload.get("role") or "owner") == "owner":
-        return None
+    lookup. The owner's tokens are checked against the last PIN change instead."""
     from app import operators
     from app.deps import ctx
 
@@ -222,13 +223,62 @@ def authenticate_ws_ticket(ticket: str) -> Principal:
 def ws_ticket_claims(principal: Principal) -> dict:
     """What a WebSocket ticket carries from the session it was minted from, so a
     socket can be closed when that session ends (revoked, signed out, expired)."""
-    return {"piat": principal.issued_ms, "pexp": principal.expires, **role_claims(principal)}
+    out = {"piat": principal.issued_ms, "pexp": principal.expires, **role_claims(principal)}
+    if principal.jti:
+        out["pjti"] = principal.jti
+    return out
 
 
 async def require_owner(principal: Principal = Depends(require_auth)) -> Principal:
-    """Owner-only routes: managing operator accounts."""
+    """Owner-only routes: managing operator accounts, the algorithms' code, real money."""
     if not principal.is_owner:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="owner only")
+    return principal
+
+
+# ── step-up: the password again, recently ────────────────────────────────────
+# Viewing code, replacing it, and the real-money and risk changes ask for the
+# password within this long: a session left open on a phone is not enough.
+STEP_UP_SEC = 300
+STEP_UP_DETAIL = "verify password"
+_verified: dict[str, float] = {}
+
+
+def _step_up_key(principal: Principal) -> str:
+    """One record per device (or, for a session without one, per session)."""
+    where = f"dev:{principal.device}" if principal.device else f"sess:{principal.jti or principal.issued_ms}"
+    return f"{principal.role}:{principal.subject}:{where}"
+
+
+def record_verification(principal: Principal, now: float | None = None) -> None:
+    """The password was just re-entered on this device (POST /api/auth/verify)."""
+    t = time.time() if now is None else now
+    for k in [k for k, v in _verified.items() if t - v > STEP_UP_SEC]:
+        _verified.pop(k, None)
+    _verified[_step_up_key(principal)] = t
+
+
+def forget_verifications() -> None:
+    _verified.clear()
+
+
+def recently_verified(principal: Principal, now: float | None = None) -> bool:
+    t = time.time() if now is None else now
+    if principal.auth_time is not None and 0 <= t - principal.auth_time <= STEP_UP_SEC:
+        return True
+    at = _verified.get(_step_up_key(principal))
+    return at is not None and 0 <= t - at <= STEP_UP_SEC
+
+
+def step_up(principal: Principal) -> None:
+    """403 (never 401: the relay would end the session) until the password is re-entered."""
+    if not recently_verified(principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=STEP_UP_DETAIL)
+
+
+async def require_owner_step_up(principal: Principal = Depends(require_owner)) -> Principal:
+    """The owner, who has entered the password within the last five minutes."""
+    step_up(principal)
     return principal
 
 
