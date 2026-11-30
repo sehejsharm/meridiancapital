@@ -133,6 +133,8 @@ def test_operator_cannot_use_owner_only_routes(client, raghav):
         ("post", "/api/operators/Raghav/disable", None),
         ("post", "/api/operators/Raghav/enable", None),
         ("delete", "/api/operators/Raghav", None),
+        ("post", "/api/auth/sessions/revoke-all", None),
+        ("delete", "/api/auth/devices/any-device", None),
     ]:
         kw = {"json": body} if body is not None else {}
         r = getattr(client, method)(path, headers=raghav, **kw)

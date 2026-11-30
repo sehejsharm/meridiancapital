@@ -32,6 +32,7 @@ from app.security import (
     login_throttle,
     require_auth,
     role_claims,
+    require_owner,
     verify_password,
     ws_ticket_claims,
 )
@@ -311,7 +312,7 @@ async def logout(request: Request, principal: Principal = Depends(require_auth))
 
 
 @router.post("/sessions/revoke-all")
-async def sign_out_everywhere(request: Request, principal: Principal = Depends(require_auth)) -> dict:
+async def sign_out_everywhere(request: Request, principal: Principal = Depends(require_owner)) -> dict:
     """End every session on every device, this one included. Devices stay approved:
     signing in again takes the PIN, not a new approval."""
     db = ctx().db
@@ -370,7 +371,7 @@ async def deny_device(device_id: str, request: Request, principal: Principal = D
 
 
 @router.delete("/devices/{device_id}")
-async def revoke_device(device_id: str, request: Request, principal: Principal = Depends(require_auth)) -> dict:
+async def revoke_device(device_id: str, request: Request, principal: Principal = Depends(require_owner)) -> dict:
     db = ctx().db
     try:
         device = devices.revoke(db, device_id)
