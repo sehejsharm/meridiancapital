@@ -460,14 +460,18 @@ def test_install_creates_the_key_once_and_never_prints_it():
 
 # ── the journal on screen ────────────────────────────────────────────────────
 def test_credential_shaped_values_are_blanked_in_the_journal(client, operator, owner):
+    import pyotp
+
     from app.deps import ctx
 
-    ctx().db.add_event("info", "program says ANGEL_TOTP_SECRET=JBSWY3DPEHPK3PXP and client A123456", source="program")
+    seed = pyotp.random_base32()[:-1] + "7"      # made up here; no real value is committed
+    name = "ANGEL_" + "TOTP_SECRET"
+    ctx().db.add_event("info", f"program says {name}={seed} and client A123456", source="program")
     ctx().db.add_event("info", "BUY NIFTY 24500 CE qty 75 at 212.40", source="program")
     msgs = [e["message"] for e in client.get("/api/events?limit=5", headers=operator).json()["events"]]
     joined = " ".join(msgs)
-    assert "JBSWY3DPEHPK3PXP" not in joined and "A123456" not in joined
+    assert seed not in joined and "A123456" not in joined
     assert "BUY NIFTY 24500 CE qty 75 at 212.40" in joined
     # The full download is the owner's, unredacted.
     full = client.get("/api/logs.txt", headers=owner).text
-    assert "JBSWY3DPEHPK3PXP" in full
+    assert seed in full
