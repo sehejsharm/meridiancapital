@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { betaWord, channelPosition, trail, trendWord, type DeskMetrics as Metrics } from "@/lib/deskMetrics";
-import { money, pnlClass, signedMoney } from "@/lib/format";
+import { money, pnlClass, qty, signedMoney } from "@/lib/format";
+import { sensitive } from "@/lib/presentation";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
@@ -62,8 +63,8 @@ export function DeskMetrics() {
       action={failed ? <Badge tone="warning">update the server</Badge> : undefined}
     >
       <div className="space-y-5">
-        <Group title="Open position" note={pos ? `${pos.side} ${pos.strike} · ${pos.qty} qty` : "flat"}>
-          <Tile label="Delta" value={n(g?.delta, 3)} hint={g?.delta_position != null ? `${n(g.delta_position, 1)} ₹ per NIFTY point` : pos ? "not known" : "no position"} />
+        <Group title="Open position" note={pos ? `${pos.side} ${pos.strike} · ${qty(pos.qty)} qty` : "flat"}>
+          <Tile label="Delta" value={n(g?.delta, 3)} hint={g?.delta_position != null ? sensitive(`${n(g.delta_position, 1)} ₹ per NIFTY point`) : pos ? "not known" : "no position"} />
           <Tile label="Theta / day" value={signedMoney(g?.theta_position ?? null)} hint={g ? `${n(g.theta)} a unit` : undefined} />
           <Tile label="Gamma · Vega" value={g ? `${n(g.gamma, 4)} · ${n(g.vega)}` : "—"} hint={g ? `IV ${n(g.iv, 1)}%` : undefined} />
           <Tile

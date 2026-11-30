@@ -27,7 +27,7 @@ export default function NotFound() {
 
         <div className="mt-8 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
           <Link
-            href="/"
+            href="/desk"
             className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-brand bg-brand px-5 text-xs font-semibold uppercase tracking-[0.1em] text-[color:var(--plane)] transition-colors hover:bg-brand-bright"
           >
             Back to the deck

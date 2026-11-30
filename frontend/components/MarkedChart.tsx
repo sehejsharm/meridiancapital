@@ -13,6 +13,7 @@ import {
 } from "lightweight-charts";
 
 import type { EquityPoint, Position, TradeRow } from "@/lib/types";
+import { MASK, presenting } from "@/lib/presentation";
 
 const COLORS = {
   line: "#4f8cff",
@@ -43,6 +44,8 @@ function toSeconds(iso: string | null | undefined): UTCTimestamp | null {
 }
 
 function rupees(n: number, paise = true): string {
+  // Presentation mode: a SELL chip keeps its colour (made or lost money), not its amount.
+  if (presenting()) return MASK;
   const v = Math.abs(n).toLocaleString("en-IN", {
     minimumFractionDigits: paise ? 2 : 0,
     maximumFractionDigits: paise ? 2 : 0,
@@ -216,9 +219,10 @@ export function MarkedChart({
         vertLines: { color: themeColor("--gridline", "rgba(255,255,255,0.05)") },
         horzLines: { color: themeColor("--gridline", "rgba(255,255,255,0.05)") },
       },
-      rightPriceScale: { borderVisible: false },
+      // Presenting: the curve's shape without a rupee scale or a crosshair figure.
+      rightPriceScale: { borderVisible: false, visible: !presenting() },
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
-      crosshair: { mode: 0 },
+      crosshair: { mode: 0, horzLine: { labelVisible: !presenting() } },
       handleScale: { axisPressedMouseMove: false },
     });
 

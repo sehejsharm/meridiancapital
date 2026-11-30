@@ -1,3 +1,4 @@
+import { MASK, presenting } from "./presentation.ts";
 import type { ProgramConfigReport, ProgramConfigRow, TuningKind } from "@/lib/types";
 
 /**
@@ -15,7 +16,7 @@ export function formatParam(kind: TuningKind, value: number | string | null | un
     const p = Math.round(n * 1000) / 10;
     return `${Number.isInteger(p) ? p.toFixed(0) : p.toFixed(1)}%`;
   }
-  if (kind === "money") return `₹${n.toLocaleString("en-IN")}`;
+  if (kind === "money") return presenting() ? MASK : `₹${n.toLocaleString("en-IN")}`;
   return String(n);
 }
 

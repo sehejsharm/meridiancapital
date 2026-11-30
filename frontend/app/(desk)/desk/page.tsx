@@ -27,6 +27,7 @@ import { apiGet, apiPost } from "@/lib/client-api";
 import { accountFigures, valueLabel, type AccountFigures } from "@/lib/account";
 import { fetchAlgos } from "@/lib/algos";
 import { dayLabel, money, signedMoney } from "@/lib/format";
+import { sensitive } from "@/lib/presentation";
 import { useLinkView } from "@/lib/link";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { recordedAt, useDeskSnapshot } from "@/lib/recorded";
@@ -190,7 +191,7 @@ export default function DeckPage() {
           }
           delta={
             account && figures.trading != null && figures.opening
-              ? { text: `${((100 * figures.trading) / figures.opening).toFixed(2)}% of the opening balance`, value: figures.trading }
+              ? { text: `${sensitive(`${((100 * figures.trading) / figures.opening).toFixed(2)}%`)} of the opening balance`, value: figures.trading }
               : undefined
           }
           hint={

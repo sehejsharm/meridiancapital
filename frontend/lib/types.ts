@@ -499,6 +499,10 @@ export interface Algo {
   paper_first?: PaperFirst | null;
   id: string;
   name: string;
+  /** The name people see ("Ganesh Kavach"); the file-style name when the server has none. */
+  display_name?: string | null;
+  /** Which Angel One account it trades, as the owner labelled it. Masked while presenting. */
+  angel_account_label?: string | null;
   kind: "builtin" | "uploaded";
   mode: "paper" | "live";
   active_version: number | null;

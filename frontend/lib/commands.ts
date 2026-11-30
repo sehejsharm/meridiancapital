@@ -9,7 +9,7 @@ export interface Command {
 
 export function baseCommands(todayIso: string): Command[] {
   return [
-    { id: "deck", label: "Deck", hint: "Go to", href: "/" },
+    { id: "deck", label: "Deck", hint: "Go to", href: "/desk" },
     { id: "today", label: "Today", hint: "The day on one phone screen", href: "/today", keywords: "phone pnl position stop" },
     { id: "metrics", label: "Desk metrics", hint: "Go to", href: "/metrics", keywords: "delta greeks alpha beta trail sharpe vix pcr" },
     { id: "algos", label: "Algorithms", hint: "Go to", href: "/algos" },

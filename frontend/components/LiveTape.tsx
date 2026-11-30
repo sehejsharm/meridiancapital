@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Card, Empty } from "@/components/ui";
 import { istTime } from "@/lib/format";
+import { maskMoneyText } from "@/lib/presentation";
 import type { EventRow } from "@/lib/types";
 
 const LEVEL_TONE: Record<string, string> = {
@@ -110,7 +111,7 @@ export function LiveTape({
                 />
                 <div className="min-w-0 flex-1">
                   <p className={`text-xs leading-snug ${LEVEL_TONE[e.level] ?? "text-ink"}`}>
-                    {e.message}
+                    {maskMoneyText(e.message)}
                   </p>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-2xs text-ink-muted">
                     <span className="tabular-nums">{istTime(e.ts)}</span>

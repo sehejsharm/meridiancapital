@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
@@ -7,6 +8,7 @@ import { Logo } from "@/components/Logo";
 import { PinPad } from "@/components/PinPad";
 import { Button } from "@/components/ui";
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
+import { RELAY_MISMATCH_MESSAGE, signInDetail } from "@/lib/relayError";
 import { safeNext } from "@/lib/request-guard";
 import { playSplash } from "@/lib/splash";
 import {
@@ -17,6 +19,9 @@ import {
 
 type Mode = "passphrase" | "keypad";
 const MODE_KEY = "meridian.login.mode";
+const OPERATOR_KEY = "meridian.login.operator";
+// Signed in, the operator chooses an algorithm before the desk opens.
+const AFTER_SIGN_IN = "/operator";
 // While a new device waits for an operator's approval it asks this often.
 const CLAIM_EVERY_MS = 3000;
 
@@ -28,6 +33,11 @@ function LoginForm() {
   const params = useSearchParams();
   const [mode, setMode] = useState<Mode>("passphrase");
   const [secret, setSecret] = useState("");
+  // Blank signs in as the owner.
+  const [operator, setOperator] = useState("");
+  // The control plane refused this deployment outright (relay secret mismatch):
+  // known before anyone types, from the Face ID availability check.
+  const [relayBroken, setRelayBroken] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [faceIdReady, setFaceIdReady] = useState(false);
@@ -42,6 +52,8 @@ function LoginForm() {
     try {
       const saved = localStorage.getItem(MODE_KEY);
       if (saved === "keypad" || saved === "passphrase") setMode(saved);
+      const name = localStorage.getItem(OPERATOR_KEY);
+      if (name) setOperator(name);
     } catch {
       /* the default is fine */
     }
@@ -61,7 +73,9 @@ function LoginForm() {
   const goOn = useCallback(() => {
     // Only ever a path on this site: "?next=//elsewhere.example" must not send a
     // freshly signed-in operator off to someone else's page.
-    const next = safeNext(params.get("next"));
+    const asked = params.get("next");
+    const safe = asked ? safeNext(asked) : AFTER_SIGN_IN;
+    const next = safe === "/" ? AFTER_SIGN_IN : safe;
     // The mark plays over the move, and the desk loads underneath it.
     playSplash();
     router.replace(next);
@@ -108,11 +122,30 @@ function LoginForm() {
       if (!(await platformAuthenticatorAvailable())) return;
       try {
         const res = await fetch("/api/session/passkey", { method: "GET", cache: "no-store" });
+        if (res.status === 403) {
+          const body = (await res.json().catch(() => ({}))) as { detail?: string };
+          if (body.detail === RELAY_MISMATCH_MESSAGE) setRelayBroken(true);
+        }
         if (!res.ok) return;
         const body = (await res.json()) as { available?: boolean };
         setFaceIdReady(Boolean(body.available));
       } catch {
         /* the password still works */
+      }
+    })();
+    // The relay check does not depend on Face ID: ask even where there is none.
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      if (await platformAuthenticatorAvailable()) return; // the effect above asks already
+      try {
+        const res = await fetch("/api/session/passkey", { method: "GET", cache: "no-store" });
+        if (res.status !== 403) return;
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        if (body.detail === RELAY_MISMATCH_MESSAGE) setRelayBroken(true);
+      } catch {
+        /* nothing to show */
       }
     })();
   }, []);
@@ -126,8 +159,14 @@ function LoginForm() {
         const res = await fetch("/api/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: value, [HONEYPOT_FIELD]: trap.current }),
+          body: JSON.stringify({ operator: operator.trim(), password: value, [HONEYPOT_FIELD]: trap.current }),
         });
+        try {
+          if (operator.trim()) localStorage.setItem(OPERATOR_KEY, operator.trim());
+          else localStorage.removeItem(OPERATOR_KEY);
+        } catch {
+          /* a convenience only */
+        }
         if (res.status === 403) {
           const body = (await res.json().catch(() => ({}))) as {
             detail?: string;
@@ -141,13 +180,15 @@ function LoginForm() {
             setWaiting({ code: body.code, until: Date.now() + (body.expires_in ?? 600) * 1000 });
             return;
           }
-          setError(body.detail ?? "sign-in refused");
+          const message = signInDetail(403, body.detail, "sign-in refused");
+          if (message === RELAY_MISMATCH_MESSAGE) setRelayBroken(true);
+          setError(message);
           if (mode === "keypad") setSecret("");
           return;
         }
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { detail?: string };
-          setError(body.detail ?? "sign-in failed");
+          setError(signInDetail(res.status, body.detail));
           // Clear the keypad so the next attempt starts clean, but keep a typed
           // password: retyping twelve characters because of a server-side
           // problem is a punishment for someone else's fault.
@@ -162,7 +203,7 @@ function LoginForm() {
         setBusy(false);
       }
     },
-    [goOn, mode],
+    [goOn, mode, operator],
   );
 
   const signInWithFaceId = useCallback(async () => {
@@ -172,7 +213,7 @@ function LoginForm() {
       const optionsRes = await fetch("/api/session/passkey", { method: "POST" });
       if (!optionsRes.ok) {
         const body = (await optionsRes.json().catch(() => ({}))) as { detail?: string };
-        throw new Error(body.detail ?? "could not start Face ID");
+        throw new Error(signInDetail(optionsRes.status, body.detail, "could not start Face ID"));
       }
       const { handle, options } = (await optionsRes.json()) as {
         handle: string;
@@ -187,7 +228,7 @@ function LoginForm() {
       });
       if (!verifyRes.ok) {
         const body = (await verifyRes.json().catch(() => ({}))) as { detail?: string };
-        throw new Error(body.detail ?? "Face ID was refused");
+        throw new Error(signInDetail(verifyRes.status, body.detail, "Face ID was refused"));
       }
       goOn();
     } catch (e) {
@@ -217,6 +258,36 @@ function LoginForm() {
         </button>
         <h1 className="mt-4 text-lg font-semibold tracking-[0.22em] text-ink">MERIDIAN</h1>
         <p className="text-2xs tracking-[0.34em] text-brand">CAPITAL</p>
+        <p className="mt-4 text-2xs font-semibold uppercase tracking-[0.24em] text-ink-secondary">Operator sign-in</p>
+      </div>
+
+      {relayBroken && (
+        <div role="alert" className="mt-6 rounded-lg border border-critical/50 bg-critical/10 px-3.5 py-3 text-xs leading-relaxed text-critical">
+          <strong className="block font-semibold">Sign-in is blocked by a setting, not your password.</strong>
+          {RELAY_MISMATCH_MESSAGE}
+        </div>
+      )}
+
+      <div className="mt-7">
+        <label htmlFor="operator-name" className="block text-2xs uppercase tracking-[0.14em] text-ink-muted">
+          Operator name
+        </label>
+        <input
+          id="operator-name"
+          type="text"
+          value={operator}
+          onChange={(e) => {
+            setOperator(e.target.value);
+            if (error) setError(null);
+          }}
+          placeholder="Owner if blank"
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={64}
+          className="mt-2 w-full rounded-md border border-hairline bg-surface px-3 py-2.5 text-sm text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-brand"
+        />
       </div>
 
       {/* Decoy for form-filling bots. Off-screen rather than display:none —
@@ -238,7 +309,7 @@ function LoginForm() {
 
       {mode === "passphrase" ? (
         <form
-          className="mt-8"
+          className="mt-5"
           onSubmit={(e) => {
             e.preventDefault();
             void submit(secret);
@@ -282,7 +353,7 @@ function LoginForm() {
         </form>
       ) : (
         <>
-          <p className="mt-7 text-center text-2xs uppercase tracking-[0.16em] text-ink-muted">
+          <p className="mt-6 text-center text-2xs uppercase tracking-[0.16em] text-ink-muted">
             Operator PIN
           </p>
           <div className="mt-5">
@@ -334,7 +405,16 @@ function LoginForm() {
         </button>
       </div>
 
-      <p className="mt-6 text-center text-2xs leading-relaxed text-ink-muted">
+      <div className="mt-2 text-center">
+        <Link
+          href="/"
+          className="inline-flex min-h-[44px] items-center px-3 text-2xs uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-brand"
+        >
+          ← Back to the welcome
+        </Link>
+      </div>
+
+      <p className="mt-4 text-center text-2xs leading-relaxed text-ink-muted">
         This dashboard controls a live trading account.
         <br />
         Sessions expire after 12 hours.

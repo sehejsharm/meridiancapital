@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import type { EventLevel, EventRow } from "@/lib/types";
 import { istTime } from "@/lib/format";
+import { maskMoneyText } from "@/lib/presentation";
 import { Card, Empty } from "@/components/ui";
 
 const LEVEL_STYLE: Record<EventLevel, { dot: string; text: string; label: string }> = {
@@ -92,7 +93,7 @@ export function EventFeed({
                 <span className="min-w-0 flex-1">
                   <span className="sr-only">{style.label}: </span>
                   <span className={`block break-words text-xs leading-relaxed ${style.text}`}>
-                    {event.message}
+                    {maskMoneyText(event.message)}
                   </span>
                   {(algoNames || event.source !== "engine") && (
                     <span className="flex flex-wrap gap-x-2 text-2xs uppercase tracking-[0.1em] text-ink-muted">

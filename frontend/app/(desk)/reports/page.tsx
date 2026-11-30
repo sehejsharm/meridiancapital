@@ -9,7 +9,8 @@ import { Badge, Button, Card, Empty, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { contextNote, contextRows } from "@/lib/reportContext";
 import { fetchAlgos } from "@/lib/algos";
-import { dayLabel, istDateTime, istTime, money, pnlClass, signedMoney } from "@/lib/format";
+import { dayLabel, istDateTime, istTime, money, pnlClass, qty, signedMoney } from "@/lib/format";
+import { sensitive } from "@/lib/presentation";
 import type { AlgoList, ReportPayload } from "@/lib/types";
 
 function isoDaysAgo(days: number): string {
@@ -228,7 +229,7 @@ export default function ReportsPage() {
                         <span>
                           {t.entry_prem?.toFixed(2) ?? "—"} → {t.exit_prem?.toFixed(2) ?? "open"}
                         </span>
-                        <span>charges {t.charges?.toFixed(2) ?? "—"}</span>
+                        <span>charges {t.charges != null ? sensitive(t.charges.toFixed(2)) : "—"}</span>
                         {t.reason && <span>{t.reason}</span>}
                       </div>
                     </li>
@@ -264,7 +265,7 @@ export default function ReportsPage() {
                             {t.net === null ? "—" : signedMoney(t.net)}
                           </td>
                           <td className="hidden py-2 pr-3 text-right tabular-nums text-ink-muted lg:table-cell">
-                            {t.charges?.toFixed(2) ?? "—"}
+                            {t.charges != null ? sensitive(t.charges.toFixed(2)) : "—"}
                           </td>
                           <td className="py-2 pr-3 text-right tabular-nums text-ink-secondary">
                             {t.entry_prem?.toFixed(2) ?? "—"}
@@ -272,7 +273,7 @@ export default function ReportsPage() {
                           <td className="py-2 pr-3 text-right tabular-nums text-ink-secondary">
                             {t.exit_prem?.toFixed(2) ?? "open"}
                           </td>
-                          <td className="hidden py-2 pr-3 text-right tabular-nums text-ink-secondary lg:table-cell">{t.lots ?? "—"}</td>
+                          <td className="hidden py-2 pr-3 text-right tabular-nums text-ink-secondary lg:table-cell">{qty(t.lots)}</td>
                           <td className="py-2 text-ink-secondary">{t.reason ?? "—"}</td>
                         </tr>
                       ))}

@@ -8,7 +8,7 @@ import { Badge, Card, Empty, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { matchLine, matchOf } from "@/lib/blotter";
 import { blotterScope } from "@/lib/reportContext";
-import { dayLabel, minutes, money, percent, signedMoney, signedPercent, tradeTime } from "@/lib/format";
+import { dayLabel, minutes, money, percent, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
 import type { DailyEquityPoint, TradeRow, TradeStats } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
@@ -199,7 +199,7 @@ export default function BlotterPage() {
                       label="Peak"
                       value={t.peak_pct != null ? signedPercent(t.peak_pct / 100, 0) : "—"}
                     />
-                    <MiniField label="Lots" value={String(t.lots ?? "—")} />
+                    <MiniField label="Lots" value={qty(t.lots)} />
                     <MiniField label="Held" value={minutes(t.hold_min)} />
                     <MiniField
                       label="Charges"
@@ -283,7 +283,7 @@ export default function BlotterPage() {
                           <span className="ml-1.5 text-2xs uppercase text-ink-muted">paper</span>
                         )}
                       </td>
-                      <td className="py-2 pr-3 text-right text-ink-secondary">{t.lots ?? "—"}</td>
+                      <td className="py-2 pr-3 text-right text-ink-secondary">{qty(t.lots)}</td>
                       <td className="py-2 pr-3 text-right text-ink-secondary">
                         {t.entry_prem?.toFixed(2) ?? "—"}
                       </td>

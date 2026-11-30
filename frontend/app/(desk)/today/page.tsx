@@ -4,7 +4,7 @@ import { ExitPlanCard } from "@/components/ExitPlan";
 import { NoTradeNotice } from "@/components/NoTradeNotice";
 import { TodayControls } from "@/components/TodayControls";
 import { Badge, Card, Empty } from "@/components/ui";
-import { minutes, money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
+import { minutes, money, pnlClass, qty, signedMoney, signedPercent } from "@/lib/format";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { recordedAt, useDeskSnapshot } from "@/lib/recorded";
 
@@ -36,7 +36,7 @@ export default function TodayPage() {
 
       {pos ? (
         <>
-          <Card title="Open trade" subtitle={`${pos.tsym} · ${pos.lots} lot · held ${minutes(pos.hold_min)}`}>
+          <Card title="Open trade" subtitle={`${pos.tsym} · ${qty(pos.lots)} lot · held ${minutes(pos.hold_min)}`}>
             <div className={`text-3xl font-semibold tabular-nums ${pnlClass(pos.unrealised)}`}>{signedMoney(pos.unrealised)}</div>
             <div className={`mt-1 text-sm tabular-nums ${pnlClass(pos.gain_pct)}`}>{signedPercent(pos.gain_pct != null ? pos.gain_pct / 100 : null)} on premium</div>
             <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
