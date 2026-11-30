@@ -26,7 +26,6 @@ def client(monkeypatch, tmp_path):
 
     monkeypatch.setattr(settings, "db_path", tmp_path / "devices.db")
     monkeypatch.setattr(settings, "password_hash", hash_password(PIN, rounds=1000))
-    monkeypatch.setattr(settings, "relay_secret", "")
     monkeypatch.setattr(deps, "Supervisor", FakeSupervisor)
     sent: list[tuple] = []
     from app import notify

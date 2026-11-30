@@ -20,8 +20,32 @@ os.environ["MERIDIAN_AUTOSTART"] = "0"
 # The built-in is retired in production; most tests still exercise its machinery.
 # tests/test_builtin_retired.py checks the retired default itself.
 os.environ["MERIDIAN_BUILTIN_RETIRED"] = "0"
+# The API refuses every request but /health without a relay secret (app/main.py).
+# Test clients present it the way the dashboard's relay does (below).
+os.environ.setdefault("MERIDIAN_RELAY_SECRET", "test-relay-" + "r" * 40)
 
 import pytest  # noqa: E402
+from starlette.testclient import TestClient  # noqa: E402
+
+# Tests that are about the relay lock itself turn this off (tests/test_relay_ip.py).
+AUTO_RELAY = {"on": True}
+_request = TestClient.request
+
+
+def _request_via_relay(self, method, url, *args, headers=None, **kwargs):
+    """Every TestClient call carries a current relay token, as every dashboard call does,
+    unless the test sends its own X-Meridian-Relay or switched this off."""
+    from app.config import settings
+    from app.security import relay_token
+
+    if AUTO_RELAY["on"] and settings.relay_secret:
+        given = {k.lower() for k in (headers or {})}
+        if "x-meridian-relay" not in given:
+            headers = {**(headers or {}), "X-Meridian-Relay": relay_token(settings.relay_secret)}
+    return _request(self, method, url, *args, headers=headers, **kwargs)
+
+
+TestClient.request = _request_via_relay
 
 
 @pytest.fixture
