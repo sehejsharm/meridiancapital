@@ -30,7 +30,12 @@ NUKE_DRAIN_SEC = 3.0
 
 
 def _audit(request: Request, principal: Principal, action: str, detail: str = "") -> None:
-    ctx().db.audit(principal.subject, action, detail, client_ip(request))
+    """Written under the signed-in account; an entry whose detail leads with an
+    algorithm's id is filed against that algorithm too."""
+    from app import audit as audit_log
+
+    db = ctx().db
+    db.audit(principal.subject, action, detail, client_ip(request), algo_id=audit_log.algo_from_detail(db, detail))
 
 
 class StopRequest(BaseModel):

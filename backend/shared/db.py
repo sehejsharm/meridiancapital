@@ -253,6 +253,8 @@ _ADDED_COLUMNS = (
     ("equity_samples", "spot", "REAL"),
     # Which uploaded version a run was: paper sessions are counted per version.
     ("engine_runs", "version_id", "INTEGER"),
+    # Which algorithm an audited action was about (app/audit.py); NULL for desk-wide ones.
+    ("audit_log", "algo_id", "TEXT"),
 )
 
 
@@ -934,11 +936,11 @@ class Database:
                     (status, json.dumps(gate_report, default=str), version_id),
                 )
 
-    def audit(self, actor: str, action: str, detail: str = "", ip: str = "") -> None:
+    def audit(self, actor: str, action: str, detail: str = "", ip: str = "", algo_id: str | None = None) -> None:
         with self.conn() as c:
             c.execute(
-                "INSERT INTO audit_log(ts, actor, action, detail, ip) VALUES(?,?,?,?,?)",
-                (now_ist().isoformat(timespec="seconds"), actor, action, detail[:500], ip),
+                "INSERT INTO audit_log(ts, actor, action, detail, ip, algo_id) VALUES(?,?,?,?,?,?)",
+                (now_ist().isoformat(timespec="seconds"), actor, action, detail[:500], ip, algo_id),
             )
 
     def audit_tail(self, limit: int = 100) -> list[dict]:

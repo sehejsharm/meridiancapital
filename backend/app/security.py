@@ -1,7 +1,8 @@
 """Authentication: PBKDF2 password verification, JWTs, and short-lived WS tickets.
 
-The dashboard is a single-operator surface, so there is no user table: one
-password hash in the environment, one signing key, and bearer tokens on top.
+The owner's PIN hash lives in the environment; operators the owner creates live
+in their own table (app/operators.py). One signing key, bearer tokens on top,
+each naming its account (``sub``) and role.
 WebSocket connections cannot carry an Authorization header from the browser, so
 they present a one-shot ticket minted over authenticated HTTP instead of putting
 a long-lived token in a URL that lands in proxy logs.
@@ -118,6 +119,15 @@ class Principal:
     # When this session's token was issued, epoch milliseconds, and when it expires.
     issued_ms: int | None = None
     expires: int | None = None
+    # "owner" (the PIN account; every token from before named operators) or
+    # "operator" (an account the owner created, app/operators.py).
+    role: str = "owner"
+    # An operator's account session id: a reset password draws a new one.
+    op_session: str | None = None
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role == "owner"
 
 
 def _unauthorised(detail: str) -> HTTPException:
@@ -139,7 +149,7 @@ async def require_auth(
         raise _unauthorised(str(e))
     if payload.get("scope") != "dashboard":
         raise _unauthorised("token is not valid for this endpoint")
-    problem = _session_problem(payload)
+    problem = _session_problem(payload) or _operator_problem(payload)
     if problem:
         raise _unauthorised(problem)
     at = payload.get("at", payload.get("iat"))
@@ -148,7 +158,36 @@ async def require_auth(
     return Principal(subject=str(payload.get("sub", "?")), scope=str(payload.get("scope")),
                      auth_time=int(at) if at is not None else None,
                      device=str(payload["dev"]) if payload.get("dev") else None,
-                     issued_ms=devices.issued_ms(payload), expires=int(payload.get("exp", 0)))
+                     issued_ms=devices.issued_ms(payload), expires=int(payload.get("exp", 0)),
+                     **_role_fields(payload))
+
+
+def _role_fields(payload: dict) -> dict:
+    role = str(payload.get("role") or "owner")
+    return {"role": role, "op_session": str(payload["osid"]) if payload.get("osid") else None}
+
+
+def _operator_problem(payload: dict) -> str | None:
+    """An operator's account disabled, deleted or its password reset: one indexed
+    lookup. The owner's tokens (no role claim, or role owner) skip it."""
+    if (payload.get("role") or "owner") == "owner":
+        return None
+    from app import operators
+    from app.deps import ctx
+
+    try:
+        db = ctx().db
+    except RuntimeError:
+        return "the control plane is starting — try again"
+    return operators.session_problem(db, payload)
+
+
+def role_claims(principal: Principal) -> dict:
+    """The claims a renewed token or a WebSocket ticket carries over from its session."""
+    out = {"role": principal.role}
+    if principal.op_session:
+        out["osid"] = principal.op_session
+    return out
 
 
 def _session_problem(payload: dict) -> str | None:
@@ -168,7 +207,7 @@ def authenticate_ws_ticket(ticket: str) -> Principal:
     payload = decode_token(ticket)
     if payload.get("scope") != "ws":
         raise ValueError("not a websocket ticket")
-    problem = _session_problem(payload)
+    problem = _session_problem(payload) or _operator_problem(payload)
     if problem:
         raise ValueError(problem)
     from app import devices
@@ -176,13 +215,21 @@ def authenticate_ws_ticket(ticket: str) -> Principal:
     return Principal(subject=str(payload.get("sub", "?")), scope="ws",
                      device=str(payload["dev"]) if payload.get("dev") else None,
                      issued_ms=devices.issued_ms(payload),
-                     expires=int(payload.get("pexp") or payload.get("exp", 0)))
+                     expires=int(payload.get("pexp") or payload.get("exp", 0)),
+                     **_role_fields(payload))
 
 
 def ws_ticket_claims(principal: Principal) -> dict:
     """What a WebSocket ticket carries from the session it was minted from, so a
     socket can be closed when that session ends (revoked, signed out, expired)."""
-    return {"piat": principal.issued_ms, "pexp": principal.expires}
+    return {"piat": principal.issued_ms, "pexp": principal.expires, **role_claims(principal)}
+
+
+async def require_owner(principal: Principal = Depends(require_auth)) -> Principal:
+    """Owner-only routes: managing operator accounts."""
+    if not principal.is_owner:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="owner only")
+    return principal
 
 
 # How long a relay token is good for, either side of now. The two clocks (Vercel's

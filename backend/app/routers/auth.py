@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app import devices, passkeys
+from app import devices, operators, passkeys
 from app.config import settings
 from app.deps import ctx
 from app.security import (
@@ -31,6 +31,7 @@ from app.security import (
     issue_token,
     login_throttle,
     require_auth,
+    role_claims,
     verify_password,
     ws_ticket_claims,
 )
@@ -43,6 +44,12 @@ LABEL_HEADER = "x-meridian-device-label"
 
 
 class LoginRequest(BaseModel):
+    # Omitted, or the owner's name: the owner's PIN, exactly as before named operators.
+    operator: str | None = Field(default=None, max_length=64)
+    password: str = Field(min_length=1, max_length=512)
+
+
+class VerifyRequest(BaseModel):
     password: str = Field(min_length=1, max_length=512)
 
 
@@ -61,11 +68,19 @@ def _device_label(request: Request) -> str:
     return devices.clean_label(unquote(request.headers.get(LABEL_HEADER, "")[:300]))
 
 
-def _session(device_id: str, auth_time: int | None = None, subject: str | None = None) -> TokenResponse:
+def _session(device_id: str, auth_time: int | None = None, subject: str | None = None,
+             claims: dict | None = None) -> TokenResponse:
+    """A dashboard session. ``claims`` carries the role (and an operator's account
+    session id); without it the session is the owner's."""
     ttl = settings.token_ttl_min * 60
     who = subject or settings.operator
-    return TokenResponse(token=issue_token(who, ttl, auth_time=auth_time, device=device_id),
+    extra = claims or {"role": operators.OWNER}
+    return TokenResponse(token=issue_token(who, ttl, auth_time=auth_time, device=device_id, extra=extra),
                          expires_in=ttl, operator=who)
+
+
+def _operator_session(device_id: str, row: dict) -> TokenResponse:
+    return _session(device_id, subject=row["name"], claims={"role": operators.OPERATOR, "osid": row["session_id"]})
 
 
 def _alert(title: str, text: str, level: str = "warn") -> None:
@@ -96,9 +111,10 @@ def _pending_response(device: dict, code: str) -> JSONResponse:
     }, headers={"Cache-Control": "no-store"})
 
 
-def _ask_for_approval(request: Request, secret: str, how: str) -> JSONResponse:
+def _ask_for_approval(request: Request, secret: str, how: str, who: str | None = None) -> JSONResponse:
     """The right PIN on a device nobody approved: a code for its screen, and a
-    message to the operators."""
+    message to the operators. ``who`` is the operator who signed in (None: the
+    owner); the session the device claims once approved is theirs."""
     db = ctx().db
     ip = client_ip(request)
     label = _device_label(request)
@@ -106,7 +122,11 @@ def _ask_for_approval(request: Request, secret: str, how: str) -> JSONResponse:
         device, code = devices.request_approval(db, secret, label, ip)
     except devices.DeviceError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
-    db.audit(settings.operator, "device.pending", f"{device['label']} ({how}) — waiting for approval", ip)
+    if who:
+        operators.remember_claim(db, device["id"], who)
+    else:
+        operators.take_claim(db, device["id"])  # the owner asked: forget any earlier operator's request
+    db.audit(who or settings.operator, "device.pending", f"{device['label']} ({how}) — waiting for approval", ip)
     db.add_event("warn", f"a new device asks to sign in: {device['label']} from {ip} — it entered the right {how}; "
                          f"approve it in Controls with the code shown on it", source="api")
     if devices.alert_gate.allow(device["id"]):
@@ -138,9 +158,28 @@ async def login(body: LoginRequest, request: Request):
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"sign-in from new devices is paused after too many wrong PINs; retry in {paused // 60 + 1} min",
             )
-    if not await asyncio.to_thread(verify_password, body.password, settings.password_hash):
+    named = (body.operator or "").strip()
+    row = None if not named or operators.is_owner_name(named) else operators.get(db, named)
+    as_operator = bool(named) and not operators.is_owner_name(named)
+    if as_operator:
+        # An unknown or disabled name is checked against a hash nobody can match:
+        # the same work and the same answer as a wrong password, so the sign-in
+        # page cannot be used to find out which names exist.
+        usable = row is not None and not row["disabled"]
+        stored = row["password_hash"] if usable else operators.dummy_hash()
+        ok = await asyncio.to_thread(verify_password, body.password, stored) and usable
+    else:
+        ok = await asyncio.to_thread(verify_password, body.password, settings.password_hash)
+    if not ok:
         login_throttle.fail(key)
-        db.audit(settings.operator, "login.failed", "bad PIN" + ("" if trusted else " from a device not approved"), ip)
+        where = "" if trusted else " from a device not approved"
+        if not as_operator:
+            db.audit(settings.operator, "login.failed", "bad PIN" + where, ip)
+        elif row is None:
+            # The typed name is not echoed: people type passwords into the name box.
+            db.audit("unknown", "login.failed", "unknown operator name" + where, ip)
+        else:
+            db.audit(row["name"], "login.failed", ("account disabled" if row["disabled"] else "bad password") + where, ip)
         if not trusted and devices.unknown_budget.fail():
             db.add_event("critical", "too many wrong PINs from devices that are not approved: PIN sign-in from new "
                                      "devices is paused for an hour (approved devices are not affected)", source="api")
@@ -149,8 +188,13 @@ async def login(body: LoginRequest, request: Request):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
     login_throttle.succeed(key)
     if not trusted:
-        return _ask_for_approval(request, secret, "PIN")
+        return _ask_for_approval(request, secret, "password" if as_operator else "PIN",
+                                 who=row["name"] if as_operator else None)
     devices.touch(db, device["id"], ip)
+    if as_operator:
+        operators.touch_login(db, row["name"])
+        db.audit(row["name"], "login.success", device["label"], ip)
+        return _operator_session(device["id"], row)
     db.audit(settings.operator, "login.success", device["label"], ip)
     return _session(device["id"])
 
@@ -175,6 +219,15 @@ async def claim_device_session(request: Request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="this device was not approved, or the request ran out — enter the PIN again")
     devices.touch(db, device["id"], ip)
+    who = operators.take_claim(db, device["id"])
+    if who:
+        row = operators.get(db, who)
+        if row is None or row["disabled"]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="this device was approved, but the account is not active — sign in again")
+        operators.touch_login(db, row["name"])
+        db.audit(row["name"], "login.success", f"{device['label']} (just approved)", ip)
+        return _operator_session(device["id"], row)
     db.audit(settings.operator, "login.success", f"{device['label']} (just approved)", ip)
     return _session(device["id"])
 
@@ -207,12 +260,33 @@ async def renew(request: Request, principal: Principal = Depends(require_auth)) 
                              f"was switched on", source="api")
     else:
         devices.touch(db, device_id, client_ip(request))
-    return _session(device_id, auth_time=at, subject=principal.subject)
+    return _session(device_id, auth_time=at, subject=principal.subject, claims=role_claims(principal))
 
 
 @router.get("/me")
 async def me(principal: Principal = Depends(require_auth)) -> dict:
-    return {"operator": principal.subject, "scope": principal.scope, "device": principal.device}
+    return {"operator": principal.subject, "display_name": operators.display_name(ctx().db, principal.subject),
+            "role": principal.role, "scope": principal.scope, "device": principal.device}
+
+
+@router.post("/verify")
+async def verify(body: VerifyRequest, request: Request, principal: Principal = Depends(require_auth)) -> dict:
+    """Re-check the signed-in account's own password (leaving presentation mode).
+    Wrong answers count against the same lockout as sign-in, per device."""
+    db = ctx().db
+    key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
+    login_throttle.check(key)
+    if principal.is_owner:
+        stored = settings.password_hash
+    else:
+        row = operators.get(db, principal.subject)
+        stored = row["password_hash"] if row else operators.dummy_hash()
+    if not await asyncio.to_thread(verify_password, body.password, stored):
+        login_throttle.fail(key)
+        db.audit(principal.subject, "verify.failed", "", client_ip(request))
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
+    login_throttle.succeed(key)
+    return {"ok": True}
 
 
 @router.post("/ws-ticket")
@@ -335,10 +409,17 @@ async def passkeys_available() -> dict:
     return {"configured": configured, "available": configured and enrolled}
 
 
+def _owner_passkeys(principal: Principal) -> None:
+    """A passkey signs in as the owner, so only the owner enrols or removes one."""
+    if not principal.is_owner:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="owner only")
+
+
 @router.post("/passkeys/register/options")
 async def passkey_register_options(principal: Principal = Depends(require_auth)) -> dict:
     """Enrolling a device is gated behind an existing session — a new passkey
     is a second key to the account, not a way in for a stranger."""
+    _owner_passkeys(principal)
     try:
         handle, options = passkeys.registration_options(settings, ctx().db)
     except passkeys.PasskeyError as exc:
@@ -350,6 +431,7 @@ async def passkey_register_options(principal: Principal = Depends(require_auth))
 async def passkey_register(
     body: RegisterRequest, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
+    _owner_passkeys(principal)
     try:
         result = passkeys.verify_registration(
             settings, ctx().db, body.credential, body.handle, body.label
@@ -413,6 +495,7 @@ async def list_passkeys(principal: Principal = Depends(require_auth)) -> dict:
 async def delete_passkey(
     credential_id: str, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
+    _owner_passkeys(principal)
     ctx().db.delete_passkey(credential_id)
     ctx().db.audit(principal.subject, "passkey.delete", credential_id[:16], client_ip(request))
     return {"ok": True, "passkeys": ctx().db.passkeys()}

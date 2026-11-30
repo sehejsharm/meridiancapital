@@ -18,7 +18,7 @@ from app.algo_store import MAX_SOURCE_BYTES, run_gate, sha256, slugify
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import code_redact, paper_first, program_control, shadow
+from app import algo_meta, code_redact, paper_first, program_control, shadow
 from app.config import settings
 from app.security import Principal, client_ip, require_auth
 from engine import versions
@@ -70,8 +70,18 @@ class ShadowRequest(BaseModel):
     enabled: bool = True
 
 
-def _audit(request: Request, principal: Principal, action: str, detail: str = "") -> None:
-    ctx().db.audit(principal.subject, action, detail, client_ip(request))
+class MetaRequest(BaseModel):
+    """What a deck shows: the algorithm's name there, and which Angel account it is on."""
+
+    display_name: str | None = Field(default=None, max_length=200)
+    angel_account_label: str | None = Field(default=None, max_length=200)
+
+
+def _audit(request: Request, principal: Principal, action: str, detail: str = "",
+           algo_id: str | None = None) -> None:
+    """Written under the signed-in account, with the algorithm the route is about."""
+    ctx().db.audit(principal.subject, action, detail, client_ip(request),
+                   algo_id=algo_id or request.path_params.get("algo_id"))
 
 
 def _refuse_real_money_on_staging() -> None:
@@ -132,10 +142,12 @@ def _algo_view(db, algo: dict) -> dict:
     sup = ctx().fleet.snapshot(algo["id"]) if hasattr(ctx(), "fleet") else {}
     # The card keeps showing the algorithm's last recorded figures once it stops.
     last = compact_snapshot(db.kv_get(snapshot_key(algo["id"]), None))
+    changes = algo_meta.changes_for(db, [v["id"] for v in history])
     return {
         **algo,
+        **algo_meta.view_fields(db, algo),
         "enabled": bool(algo.get("enabled")),
-        "versions": [_safe_version(v) for v in history],
+        "versions": [{**_safe_version(v), "changes": changes.get(v["id"])} for v in history],
         "active": {k: v for k, v in (active or {}).items() if k != "source"} or None,
         "gate": versions.summary(active),
         "runtime_kind": (
@@ -196,9 +208,20 @@ async def upload_algo(
             detail="the built-in build cannot be overwritten; upload under a different name",
         )
 
+    # The version this one follows, for the change summary.
+    before = db.versions(algo_id, limit=1) if existing else []
+    previous = db.version(before[0]["id"]) if before else None
+
     db.upsert_algo(algo_id, body.name.strip(), kind="uploaded", notes=body.notes)
     version_id = db.add_version(algo_id, body.source, sha256(body.source), principal.subject)
     version = db.version(version_id)
+    changes: list[str] = []
+    if previous:
+        try:
+            changes = await asyncio.to_thread(algo_meta.summarize, previous.get("source") or "", body.source)
+        except Exception:  # a summary must never fail an upload
+            changes = ["The change summary could not be worked out for this upload"]
+        algo_meta.store_changes(db, version_id, algo_id, changes)
 
     kind = runtime_of(body.source)
     if kind == "program":
@@ -227,7 +250,14 @@ async def upload_algo(
     _audit(
         request, principal, "algo.upload",
         f"{algo_id} v{version['version']} sha={version['sha256'][:12]} gate={'pass' if passed else 'fail'}",
+        algo_id=algo_id,
     )
+    if previous:
+        _audit(request, principal, "algo.updated",
+               f"{algo_id} v{previous['version']} → v{version['version']}: " + " • ".join(changes), algo_id=algo_id)
+    else:
+        _audit(request, principal, "algo.added", f"{algo_id} v{version['version']} '{body.name.strip()}'",
+               algo_id=algo_id)
     db.add_event(
         "warn" if not passed else "info",
         f"algorithm '{body.name}' v{version['version']} uploaded by {principal.subject} — "
@@ -250,6 +280,7 @@ async def upload_algo(
         "report": code_redact.scrub_strings(report),
         "mode": mode,
         "kind": kind,
+        "changes": changes,
         "next": (
             "standalone program — it runs exactly as written, as its own process"
             if kind == "program"
@@ -283,10 +314,32 @@ def _safe_version(v: dict) -> dict:
 
 @router.get("/{algo_id}/versions/{version_id}")
 async def get_version(algo_id: str, version_id: int) -> dict:
-    v = ctx().db.version(version_id)
+    db = ctx().db
+    v = db.version(version_id)
     if not v or v["algo_id"] != algo_id:
         raise HTTPException(status_code=404, detail="no such version")
-    return _safe_version(v)
+    return {**_safe_version(v), "changes": algo_meta.changes_for(db, [version_id]).get(version_id)}
+
+
+@router.patch("/{algo_id}")
+async def update_meta(
+    algo_id: str, body: MetaRequest, request: Request, principal: Principal = Depends(require_auth)
+) -> dict:
+    """The deck's name for this algorithm and its Angel account label. Display only:
+    nothing that starts, stops or sizes a program reads either."""
+    db = ctx().db
+    algo = db.algo(algo_id)
+    if not algo:
+        raise HTTPException(status_code=404, detail="no such algorithm")
+    if body.display_name is None and body.angel_account_label is None:
+        raise HTTPException(status_code=400, detail="nothing to change")
+    try:
+        _, changed = algo_meta.set_fields(db, algo_id, body.display_name, body.angel_account_label)
+    except algo_meta.MetaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if changed:
+        _audit(request, principal, "algo.meta", f"{algo_id} " + "; ".join(changed))
+    return _algo_view(db, db.algo(algo_id))
 
 
 @router.get("/{algo_id}/diff")
@@ -535,6 +588,8 @@ async def delete_algo(
         removed.append(target)
     # Drops the supervisors that no longer have a registration behind them.
     ctx().fleet.sync()
+    for target in removed:
+        algo_meta.forget(db, target)
 
     _audit(request, principal, "algo.delete", ", ".join(removed))
     db.add_event(

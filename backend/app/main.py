@@ -23,7 +23,7 @@ from app.deps import build_context, ctx
 from app.notify import Notifier
 from app.program_output import ProgramOutput
 from app.replay import Archiver
-from app.routers import algos, auth, control, data, desk, push, reliability, tuning, ws
+from app.routers import algos, auth, control, data, desk, operators, push, reliability, tuning, ws
 from app.security import relay_ok
 from app.supervisor import StagingOnly
 from app.upkeep import Upkeep
@@ -160,6 +160,7 @@ async def security_headers(request: Request, call_next):
 
 
 app.include_router(auth.router)
+app.include_router(operators.router)
 app.include_router(data.router)
 app.include_router(control.router)
 app.include_router(tuning.router)

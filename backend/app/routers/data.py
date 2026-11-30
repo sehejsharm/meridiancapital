@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel
 
+from app import audit as audit_log
 from app import ledger
 from app.deps import ctx, system_status
 from app.program_status import live_snapshot_key
-from app.security import Principal, require_auth
+from app.security import Principal, client_ip, require_auth
 from engine.clock import now_ist
 from shared.db import DEFAULT_ALGO, snapshot_key
 
@@ -129,11 +131,31 @@ async def commands(
 
 
 @router.get("/audit")
-async def audit(
+def audit(
     limit: int = Query(100, ge=1, le=500),
+    actor: str | None = Query(None, max_length=64),
+    action: str | None = Query(None, max_length=80),
+    algo_id: str | None = Query(None, max_length=80),
+    before_id: int | None = Query(None, ge=1),
     _p: Principal = Depends(require_auth),
 ) -> dict:
-    return {"entries": ctx().db.audit_tail(limit)}
+    """Newest first, filtered and paged (``before_id`` = the last page's ``next_before_id``).
+    ``entries`` is the same list under the name the dashboard read before."""
+    out = audit_log.query(ctx().db, limit, actor=actor, action=action, algo_id=algo_id, before_id=before_id)
+    return {**out, "entries": out["rows"]}
+
+
+class PresentationRequest(BaseModel):
+    on: bool
+
+
+@router.post("/audit/presentation")
+async def presentation(body: PresentationRequest, request: Request,
+                       principal: Principal = Depends(require_auth)) -> dict:
+    """The dashboard went into, or came out of, presentation mode."""
+    action = "presentation.on" if body.on else "presentation.off"
+    ctx().db.audit(principal.subject, action, "", client_ip(request))
+    return {"ok": True}
 
 
 @router.get("/replay")
