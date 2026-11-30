@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 
+from app.log_redact import redact_events
 from engine.clock import now_ist
 
 BARS_KEY = "market:bars:{day}"
@@ -74,7 +75,9 @@ def session(db, day: str | None, algo_id: str | None) -> dict:
         "sessions": sessions,
         "samples": db.session_samples(day, algo_id),
         "trades": trades,
-        "events": [{k: e.get(k) for k in ("id", "ts", "level", "source", "message")} for e in events],
+        # Shown to every account: credential-shaped values blanked (app/log_redact.py).
+        "events": redact_events([{k: e.get(k) for k in ("id", "ts", "level", "source", "message")}
+                                 for e in events]),
         "bars": bars,
         "bars_source": bars_source,
         "report": db.kv_get(f"report:eod:{day}:{algo_id}", None),

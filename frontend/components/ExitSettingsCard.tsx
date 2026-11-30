@@ -120,7 +120,7 @@ export function ExitSettingsCard({ algoId, name }: { algoId: string; name: strin
         </Button>
       </div>
       )}
-      {note &&<p className="mt-2 text-xs text-ink-secondary">{note}</p>}
+      {note && <p className="mt-2 text-xs text-ink-secondary">{note}</p>}
     </Card>
   );
 }

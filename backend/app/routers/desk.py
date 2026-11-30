@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from app import health, logs, market, reports, research, tax, tearsheet
 from app.deps import ctx
 from app.feeds import NewsFeed
+from app.log_redact import redact_events
 from app.security import Principal, client_ip, require_auth, require_owner
 from engine.clock import now_ist
 
@@ -187,9 +188,13 @@ async def _payload(algo_id: str | None, start: str, end: str, title: str,
         raise HTTPException(status_code=400, detail="start date must not be after end date")
     # Off the event loop: a long period reads every sample in it, and the live
     # feed and every other request would wait for it.
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         reports.build_payload, ctx().db, algo_id, start, end, title, max_points, with_equity
     )
+    # Every account can read a report: its log lines are blanked like the journal on
+    # screen (app/log_redact.py). The unredacted log is /api/logs.csv, the owner's.
+    payload["events"] = redact_events(payload.get("events") or [])
+    return payload
 
 
 @router.get("/reports")

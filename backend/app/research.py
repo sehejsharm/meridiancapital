@@ -29,6 +29,7 @@ import threading
 from pathlib import Path
 
 from app import exit_rules
+from app.log_redact import redact
 
 TICK_GAP_SEC = 15.0
 LAST_BAR = "15:09"
@@ -444,7 +445,9 @@ def trade_detail(db, trade_id: int) -> dict | None:
         for e in reversed(db.events(limit=4000, algo_id=trade.get("algo_id"), day=day)):
             ts = str(e.get("ts") or "")[:19]
             if lo.isoformat() <= ts <= hi.isoformat():
-                events.append({k: e.get(k) for k in ("id", "ts", "level", "source", "message")})
+                row = {k: e.get(k) for k in ("id", "ts", "level", "source", "message")}
+                row["message"] = redact(row.get("message"))   # shown to every account (app/log_redact.py)
+                events.append(row)
     except (ValueError, KeyError):
         pass
     fills = [f for f in (db.kv_get(f"angel:fills:{day}", None) or [])

@@ -475,3 +475,32 @@ def test_credential_shaped_values_are_blanked_in_the_journal(client, operator, o
     # The full download is the owner's, unredacted.
     full = client.get("/api/logs.txt", headers=owner).text
     assert seed in full
+
+
+def test_reports_replay_and_trade_research_blank_the_journal_too(client, operator):
+    import pyotp
+
+    from app.deps import ctx
+    from engine.clock import now_ist
+
+    seed = pyotp.random_base32()[:-1] + "7"      # made up here; no real value is committed
+    name = "ANGEL_" + "TOTP_SECRET"
+    ctx().db.add_event("info", f"program says {name}={seed}", source="program")
+    today = now_ist().date().isoformat()
+    for path in (f"/api/reports?start={today}&end={today}", f"/api/reports.csv?start={today}&end={today}"):
+        r = client.get(path, headers=operator)
+        assert r.status_code == 200, (path, r.text)
+        assert seed not in r.text, path
+    from app import replay
+
+    ctx().db.add_event("info", f"program says {name}={seed}", source="program", algo_id="gk50k")
+    out = replay.session(ctx().db, today, "gk50k")
+    assert out["events"] and seed not in " ".join(e["message"] for e in out["events"])
+
+
+def test_enrolling_a_passkey_asks_for_the_password_again(client, stale_owner, operator):
+    for url in ("/api/auth/passkeys/register/options", "/api/auth/passkeys/register"):
+        body = None if url.endswith("options") else {"credential": {}, "handle": "x", "label": "x"}
+        r = client.post(url, json=body, headers=stale_owner)
+        assert r.status_code == 403 and r.json()["detail"] == "verify password", (url, r.text)
+        assert client.post(url, json=body, headers=operator).status_code == 403

@@ -31,6 +31,7 @@ from app.security import (
     issue_token,
     login_throttle,
     record_verification,
+    step_up,
     require_auth,
     role_claims,
     require_owner,
@@ -417,17 +418,22 @@ async def passkeys_available() -> dict:
     return {"configured": configured, "available": configured and enrolled}
 
 
-def _owner_passkeys(principal: Principal) -> None:
-    """A passkey signs in as the owner, so only the owner enrols or removes one."""
+def _owner_passkeys(principal: Principal, enrol: bool = False) -> None:
+    """A passkey signs in as the owner, so only the owner enrols or removes one.
+    Enrolling also asks for the password within five minutes: a passkey signs in
+    afresh at any time, so one added from a session left open would be a standing
+    way past the step-up."""
     if not principal.is_owner:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="owner only")
+    if enrol:
+        step_up(principal)
 
 
 @router.post("/passkeys/register/options")
 async def passkey_register_options(principal: Principal = Depends(require_auth)) -> dict:
     """Enrolling a device is gated behind an existing session — a new passkey
     is a second key to the account, not a way in for a stranger."""
-    _owner_passkeys(principal)
+    _owner_passkeys(principal, enrol=True)
     try:
         handle, options = passkeys.registration_options(settings, ctx().db)
     except passkeys.PasskeyError as exc:
@@ -439,7 +445,7 @@ async def passkey_register_options(principal: Principal = Depends(require_auth))
 async def passkey_register(
     body: RegisterRequest, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
-    _owner_passkeys(principal)
+    _owner_passkeys(principal, enrol=True)
     try:
         result = passkeys.verify_registration(
             settings, ctx().db, body.credential, body.handle, body.label
