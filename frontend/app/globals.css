@@ -665,3 +665,16 @@ body {
   }
   .scanline { display: none; }
 }
+
+/* The welcome medallion: 72 px on phones, its full size from small tablets up. */
+.medallion-box { width: calc(72px * 1.7); height: calc(72px * 1.7); }
+.medallion-logo { width: 72px; height: 72px; }
+@media (min-width: 640px) {
+  .medallion-box { width: calc(var(--m) * 1.7); height: calc(var(--m) * 1.7); }
+  .medallion-logo { width: var(--m); height: var(--m); }
+}
+/* Short screens (a phone on its side): a smaller medallion so the doors stay in view. */
+@media (max-height: 500px) {
+  .medallion-box { width: 96px; height: 96px; }
+  .medallion-logo { width: 56px; height: 56px; }
+}

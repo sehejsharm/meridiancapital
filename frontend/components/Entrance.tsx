@@ -19,7 +19,7 @@ export { DoorCard } from "@/components/Door";
  */
 export function EntranceFrame({ children }: { children: ReactNode }) {
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 pb-10 pt-20">
+    <main className="relative flex min-h-[100svh] flex-col items-center justify-center overflow-hidden px-4 pb-8 pt-16 sm:pb-10 sm:pt-20 sm:portrait:pb-[24vh] lg:landscape:pb-10">
       <div className="pointer-events-none absolute inset-0 terminal-grid" aria-hidden="true" />
       <div className="scanline pointer-events-none absolute inset-x-0 top-0 h-40" aria-hidden="true" />
       <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
@@ -33,7 +33,7 @@ export function EntranceFrame({ children }: { children: ReactNode }) {
       <DepthLadder side="ask" />
       <div className="relative z-10 flex w-full max-w-3xl flex-col items-center">{children}</div>
       <p
-        className="entrance-fade relative z-10 mt-12 rounded-full border border-hairline bg-plane/70 px-4 py-1.5 text-2xs uppercase tracking-[0.28em] text-ink-muted backdrop-blur"
+        className="entrance-fade relative z-10 mt-8 rounded-full sm:mt-12 border border-hairline bg-plane/70 px-4 py-1.5 text-2xs uppercase tracking-[0.28em] text-ink-muted backdrop-blur"
         style={{ animationDelay: "1900ms" }}
       >
         Meridian Capital · Private
@@ -47,14 +47,14 @@ const NAME = "MERIDIAN";
 export function BrandLockup({ size = 104 }: { size?: number }) {
   return (
     <div className="flex flex-col items-center text-center">
-      <div className="relative flex items-center justify-center" style={{ width: size * 1.7, height: size * 1.7 }}>
+      <div className="medallion-box relative flex items-center justify-center" style={{ ["--m" as string]: `${size}px` }}>
         <div className="medallion-glow pointer-events-none absolute inset-0 rounded-full" aria-hidden="true" />
         <div className="medallion-halo pointer-events-none absolute inset-[6%] rounded-full" aria-hidden="true" />
         <div className="medallion-in relative">
-          <Logo size={size} className="logo-glow text-brand" />
+          <Logo size={size} className="medallion-logo logo-glow text-brand" />
         </div>
       </div>
-      <h1 aria-label={NAME} className="relative mt-3 text-3xl font-light tracking-[0.42em] text-ink sm:text-5xl sm:tracking-[0.5em]">
+      <h1 aria-label={NAME} className="relative mt-2 text-[1.7rem] font-light tracking-[0.38em] text-ink min-[400px]:text-3xl sm:mt-3 sm:text-5xl sm:tracking-[0.5em]">
         {NAME.split("").map((ch, i) => (
           <span key={i} aria-hidden="true" className="name-letter inline-block" style={{ animationDelay: `${400 + i * 60}ms` }}>
             {ch}
@@ -65,7 +65,7 @@ export function BrandLockup({ size = 104 }: { size?: number }) {
         CAPITAL
       </p>
       <div
-        className="rule-draw mt-6 h-px w-48"
+        className="rule-draw mt-5 h-px w-40 sm:mt-6 sm:w-48"
         style={{ background: "linear-gradient(90deg, transparent, var(--brand), transparent)", animationDelay: "1050ms" }}
         aria-hidden="true"
       />
@@ -130,7 +130,7 @@ function CandleField() {
     });
   const closeLine = CANDLES.map((c, i) => `${i ? "L" : "M"}${(i * step + step / 2).toFixed(1)} ${y(c.c, i).toFixed(1)}`).join(" ");
   return (
-    <div className="candle-mask pointer-events-none absolute inset-x-0 bottom-0 h-[42vh] min-h-[260px]" aria-hidden="true">
+    <div className="candle-mask pointer-events-none absolute inset-x-0 bottom-0 h-[30vh] min-h-[170px] max-h-[420px] sm:h-[38vh] sm:min-h-[240px] [@media(max-height:500px)]:hidden" aria-hidden="true">
       <div className="candle-strip absolute inset-y-0 left-0 w-[200%]">
         <svg className="h-full w-full" viewBox={`0 0 ${W * 2} ${H}`} preserveAspectRatio="none">
           <g className="candle-set">{set(0, true)}</g>
@@ -161,9 +161,9 @@ function TickerTape() {
     const d = pts.map((p, k) => `${k ? "L" : "M"}${k * 4} ${(14 - ((p.c - lo) / (hi - lo || 1)) * 12).toFixed(1)}`).join(" ");
     const up = pts[pts.length - 1].c >= pts[0].c;
     return (
-      <span key={`${name}-${i}`} className="flex shrink-0 items-center gap-2.5 px-6">
+      <span key={`${name}-${i}`} className="flex shrink-0 items-center gap-2 px-4 sm:gap-2.5 sm:px-6">
         <span className="text-2xs font-medium tracking-[0.16em] text-ink-secondary">{name}</span>
-        <svg width="52" height="16" viewBox="0 0 52 16" className={up ? "text-profit" : "text-loss"}>
+        <svg width="52" height="16" viewBox="0 0 52 16" className={`h-3.5 w-11 sm:h-4 sm:w-[52px] ${up ? "text-profit" : "text-loss"}`}>
           <path d={d} fill="none" stroke="currentColor" strokeWidth="1.2" />
         </svg>
         <span className={`text-[9px] ${up ? "text-profit" : "text-loss"}`}>{up ? "▲" : "▼"}</span>
@@ -171,7 +171,7 @@ function TickerTape() {
     );
   };
   return (
-    <div className="tape-in pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden border-b border-hairline bg-plane/60 py-2.5 backdrop-blur" aria-hidden="true">
+    <div className="tape-in pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden border-b border-hairline bg-plane/60 py-2 backdrop-blur sm:py-2.5" aria-hidden="true">
       <div className="ticker-track flex w-max">
         {[...TAPE, ...TAPE].map(item)}
       </div>
@@ -184,7 +184,7 @@ function DepthLadder({ side }: { side: "bid" | "ask" }) {
   const rows = 14;
   return (
     <div
-      className={`depth-in pointer-events-none absolute top-1/2 hidden -translate-y-1/2 flex-col gap-1.5 xl:flex ${side === "bid" ? "left-8 items-start" : "right-8 items-end"}`}
+      className={`depth-in pointer-events-none absolute top-1/2 hidden -translate-y-1/2 flex-col gap-1.5 lg:flex lg:max-xl:[--ds:0.55] ${side === "bid" ? "left-4 items-start xl:left-8" : "right-4 items-end xl:right-8"}`}
       aria-hidden="true"
     >
       {Array.from({ length: rows }, (_, i) => {
@@ -198,7 +198,7 @@ function DepthLadder({ side }: { side: "bid" | "ask" }) {
             <span
               className={`depth-bar block h-1.5 rounded-full ${side === "bid" ? "bg-profit/30" : "bg-loss/30"}`}
               style={{
-                width: `${base}px`,
+                width: `calc(${base}px * var(--ds, 1))`,
                 animationDuration: `${2.2 + ((i * 7) % 5) * 0.6}s`,
                 animationDelay: `-${(i * 0.37) % 2}s`,
                 transformOrigin: side === "bid" ? "left" : "right",

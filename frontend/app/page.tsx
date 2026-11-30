@@ -9,11 +9,11 @@ export default function WelcomePage() {
   return (
     <EntranceFrame>
       <BrandLockup />
-      <p className="entrance-fade mt-6 max-w-md text-center text-sm leading-relaxed text-ink-secondary" style={{ animationDelay: "1300ms" }}>
+      <p className="entrance-fade mt-4 max-w-md text-center text-sm leading-relaxed text-ink-secondary sm:mt-6" style={{ animationDelay: "1300ms" }}>
         A private, systematic trading desk.
       </p>
 
-      <nav aria-label="Choose how to enter" className="mt-12 grid w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
+      <nav aria-label="Choose how to enter" className="mt-7 grid w-full max-w-2xl grid-cols-1 gap-3 sm:mt-12 sm:grid-cols-2 sm:gap-4">
         <DoorCard
           href="/investor"
           eyebrow="For partners"
