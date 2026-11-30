@@ -147,3 +147,19 @@ meridian-api). Unsure which device it was: Sign out everywhere, then change the 
 **An approval request you did not make.** Someone entered the right PIN. Refuse the
 request, change the PIN now, and read the Journal's audit log for the address it came
 from. They cannot get in without you typing the code from their screen.
+
+## 13. Adding an operator (owner only)
+
+Sign in with the PIN. Admin → Operators → **Add operator**: a name (2–32 letters, digits,
+`-` or `_`, e.g. `raghav`), a display name if wanted, and a password of at least 8
+characters that you choose and tell them yourself. They sign in with that name and
+password; their first sign-in on a new phone or browser shows a code that you (or anyone
+signed in) approve as in section 12.
+
+- **Forgotten password:** Operators → Reset password. Their open sessions end at once.
+- **Someone leaves, or a device of theirs is lost:** Disable (reversible) or Delete. Their
+  sessions end on their next request. Remove their devices too (section 12).
+- **Your own name on the desk:** Admin → your display name (e.g. "Sehej").
+- **Who did what:** Journal → audit log, filterable by person, action and algorithm.
+
+No operator or password is ever put in the server's settings, a script or the repository.

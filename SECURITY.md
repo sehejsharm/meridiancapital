@@ -72,9 +72,37 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   addresses together: past the cap, PIN sign-in from new devices pauses for an hour.
 - **Requests from other sites** — every state-changing route refuses a request whose
   `Origin` / `Sec-Fetch-Site` says it did not come from the desk's own pages.
-- **Audit log** — every sign-in, failed attempt, device approval or removal and control
-  action is recorded with operator, action, detail and the visitor's address, readable
-  at `/api/audit` and on the Journal page.
+- **Audit log** — every sign-in, failed attempt, device approval or removal, control
+  action, operator-account change, algorithm upload (with its change summary), and
+  presentation mode on/off is recorded under the account that did it, with action,
+  detail, the visitor's address and, for algorithm actions, the algorithm's id. Readable
+  at `/api/audit` (filters: `actor`, `action`, `algo_id`, paging with `before_id`) and on
+  the Journal page. Passwords and credentials never go into it.
+
+## Operators and roles
+
+- **Owner** — the PIN account above (`MERIDIAN_OPERATOR`, `MERIDIAN_PASSWORD_HASH`).
+  Signing in with the PIN alone works exactly as before. The owner can set a display
+  name, and is the only one who can create, disable, enable or delete operators, set or
+  reset their passwords, and enrol or remove passkeys (a passkey signs in as the owner).
+  The owner's PIN is changed only with `scripts/bootstrap_secrets.py`, never in the app.
+- **Operator** — an account the owner creates in the app (`app/operators.py`). Nothing
+  is seeded: no operator or password comes from the environment, a script or a
+  migration. Passwords are at least 8 characters, stored as PBKDF2 hashes (same rounds
+  as the PIN), and never logged or returned. Operators use the desk like the owner,
+  except the owner-only actions above (they get 403 "owner only").
+- **Sign-in** — `{operator, password}`. An unknown or disabled name is checked against
+  a hash nobody can match and answers "invalid password", the same work and the same
+  reply as a wrong password, so names cannot be discovered. The same lockouts and the
+  same device approval apply to everyone; a device's approval is for the device, so
+  any signed-in account may approve one, and the session it then claims belongs to the
+  account that entered the password.
+- **Sessions** — every token names its account and role. An operator's token is checked
+  against the account on every call: disabling or deleting the account, or resetting
+  its password, ends its sessions (live feeds included) at once. Tokens issued before
+  named operators carry no role and are the owner's.
+- **Presentation mode** — leaving it re-checks the signed-in account's own password
+  (`/api/auth/verify`), under the same lockout as sign-in.
 
 ## Secrets the processes do not get
 
