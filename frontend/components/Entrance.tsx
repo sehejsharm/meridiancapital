@@ -31,7 +31,7 @@ export function EntranceFrame({ children }: { children: ReactNode }) {
       <CandleField />
       <DepthLadder side="bid" />
       <DepthLadder side="ask" />
-      <div className="relative z-10 flex w-full max-w-3xl flex-col items-center">{children}</div>
+      <div className="relative z-10 flex w-full max-w-4xl flex-col items-center">{children}</div>
       <p
         className="entrance-fade relative z-10 mt-8 rounded-full sm:mt-12 border border-hairline bg-plane/70 px-4 py-1.5 text-2xs uppercase tracking-[0.28em] text-ink-muted backdrop-blur"
         style={{ animationDelay: "1900ms" }}

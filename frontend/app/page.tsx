@@ -13,7 +13,7 @@ export default function WelcomePage() {
         A private, systematic trading desk.
       </p>
 
-      <nav aria-label="Choose how to enter" className="mt-7 grid w-full max-w-2xl grid-cols-1 gap-3 sm:mt-12 sm:grid-cols-2 sm:gap-4">
+      <nav aria-label="Choose how to enter" className="mt-6 grid w-full max-w-4xl grid-cols-1 gap-2.5 sm:mt-12 sm:grid-cols-3 sm:gap-4">
         <DoorCard
           href="/investor"
           eyebrow="For partners"
@@ -27,6 +27,13 @@ export default function WelcomePage() {
           title="Operator"
           body="Sign in to choose an algorithm and run the trading desk."
           order={1}
+        />
+        <DoorCard
+          href="/login?next=/management"
+          eyebrow="For the firm"
+          title="Management"
+          body="The firm-level view for the team. Operator sign-in."
+          order={2}
         />
       </nav>
     </EntranceFrame>

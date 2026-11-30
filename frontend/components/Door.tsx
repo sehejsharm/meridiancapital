@@ -34,23 +34,23 @@ export function DoorCard({
       ref={ref}
       href={href}
       onPointerMove={track}
-      className="door-card door-rise group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-hairline bg-surface/60 p-5 backdrop-blur-xl focus-visible:border-brand focus-visible:outline-none sm:min-h-[184px] sm:p-7"
+      className="door-card door-rise group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-hairline bg-surface/60 px-5 py-4 backdrop-blur-xl focus-visible:border-brand focus-visible:outline-none sm:min-h-[200px] sm:p-6 lg:p-7"
       style={{ animationDelay: `${1500 + order * 160}ms` }}
     >
       <span className="door-spotlight pointer-events-none absolute inset-0" aria-hidden="true" />
       <span className="door-sheen pointer-events-none absolute inset-0" aria-hidden="true" />
       <span className="text-gold relative text-2xs font-semibold uppercase tracking-[0.28em]">{eyebrow}</span>
-      <span className="relative mt-3 block sm:mt-6">
+      <span className="relative mt-2 block sm:mt-6">
         <span className="flex items-center justify-between gap-3">
           <span className="text-xl font-light tracking-[0.08em] text-ink sm:text-2xl">{title}</span>
           <span
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full sm:h-10 sm:w-10 border border-brand/40 text-brand transition-all duration-300 group-hover:translate-x-1 group-hover:border-brand group-hover:bg-brand group-hover:text-[color:var(--plane)] group-hover:shadow-[0_0_24px_rgba(212,175,55,0.45)]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-brand/40 text-brand transition-all duration-300 group-hover:translate-x-1 group-hover:border-brand group-hover:bg-brand group-hover:text-[color:var(--plane)] group-hover:shadow-[0_0_24px_rgba(212,175,55,0.45)]"
             aria-hidden="true"
           >
             →
           </span>
         </span>
-        <span className="mt-2 block text-xs leading-relaxed text-ink-secondary">{body}</span>
+        <span className="mt-1.5 block text-xs leading-relaxed text-ink-secondary sm:mt-2">{body}</span>
       </span>
     </Link>
   );

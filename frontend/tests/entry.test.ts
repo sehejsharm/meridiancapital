@@ -88,3 +88,10 @@ test("the welcome page's Operator door always asks for the password", async () =
   assert.match(page, /href="\/login\?next=\/operator"/);
   assert.doesNotMatch(page, /href="\/operator"/);
 });
+
+test("Management goes through the operator sign-in and is never public", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /href="\/login\?next=\/management"/);
+  assert.equal(isPublicPath("/management"), false);
+});
