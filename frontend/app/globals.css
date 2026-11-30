@@ -572,3 +572,137 @@ body {
     transform: none;
   }
 }
+
+
+/* ── Entrance motion (welcome and investor pages) ─────────────────────────── */
+.entrance-aurora {
+  background:
+    radial-gradient(circle at 35% 40%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 55%),
+    radial-gradient(circle at 70% 60%, color-mix(in srgb, var(--series-put) 10%, transparent), transparent 55%);
+  animation: aurora-drift 18s ease-in-out infinite alternate;
+}
+@keyframes aurora-drift {
+  from { transform: translate(-52%, -50%) scale(1) rotate(0deg); opacity: 0.7; }
+  to { transform: translate(-48%, -52%) scale(1.12) rotate(25deg); opacity: 1; }
+}
+
+.entrance-rose {
+  opacity: 0.04;
+  animation: rose-in 2.4s ease-out both, rose-turn 240s linear infinite;
+}
+@keyframes rose-in { from { opacity: 0; transform: scale(0.85) rotate(-20deg); } to { opacity: 0.04; } }
+@keyframes rose-turn { to { transform: rotate(360deg); } }
+
+.mote {
+  opacity: 0;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--brand) 80%, transparent);
+  animation-name: mote-rise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes mote-rise {
+  0% { transform: translate(0, 0); opacity: 0; }
+  12% { opacity: 0.7; }
+  70% { opacity: 0.35; }
+  100% { transform: translate(24px, -105vh); opacity: 0; }
+}
+
+.medallion-in {
+  animation: medallion-in 1.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes medallion-in {
+  from { opacity: 0; transform: scale(0.4) rotate(-140deg); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.medallion-ping {
+  animation: medallion-ping 3.2s cubic-bezier(0, 0, 0.2, 1) 1.2s infinite;
+  opacity: 0;
+}
+@keyframes medallion-ping {
+  0% { transform: scale(0.9); opacity: 0.6; }
+  80%, 100% { transform: scale(1.7); opacity: 0; }
+}
+
+.name-letter {
+  animation: letter-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes letter-in {
+  from { opacity: 0; transform: translateY(18px); filter: blur(8px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+/* After the letters arrive, a glint travels across them, one letter at a time. */
+.name-letter {
+  animation: letter-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both, letter-glint 7s ease-in-out infinite;
+  animation-delay: var(--in, 0ms), calc(2400ms + var(--i, 0) * 90ms);
+}
+@keyframes letter-glint {
+  0%, 9%, 100% { color: var(--text-primary); text-shadow: none; }
+  4% {
+    color: var(--brand-bright);
+    text-shadow: 0 0 18px color-mix(in srgb, var(--brand) 70%, transparent);
+  }
+}
+.entrance-fade {
+  animation: fade-up 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.rule-draw {
+  animation: rule-draw 1.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes rule-draw { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
+
+.door-rise {
+  animation: door-rise 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes door-rise {
+  from { opacity: 0; transform: translateY(26px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.door-spotlight {
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--brand) 18%, transparent), transparent 70%);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+.door-card:hover .door-spotlight { opacity: 1; }
+.door-sheen {
+  background: linear-gradient(115deg, transparent 30%, color-mix(in srgb, var(--text-primary) 7%, transparent) 50%, transparent 70%);
+  background-size: 250% 100%;
+  background-position: 130% 0;
+  transition: background-position 900ms ease;
+}
+.door-card:hover .door-sheen { background-position: -30% 0; }
+
+.market-area { animation: fade-in 2.5s ease 1.6s both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.market-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: market-draw 3.2s cubic-bezier(0.65, 0, 0.35, 1) 0.6s forwards;
+}
+@keyframes market-draw { to { stroke-dashoffset: 0; } }
+/* A short bright segment running along the line once it is drawn. */
+.market-run {
+  stroke-dasharray: 0.04 0.96;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  filter: drop-shadow(0 0 4px var(--brand));
+  animation: market-run 5s linear 3.8s infinite;
+}
+@keyframes market-run {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  8% { opacity: 1; }
+  92% { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entrance-aurora, .entrance-rose, .mote, .medallion-in, .medallion-ping, .name-letter,
+  .entrance-fade, .rule-draw, .door-rise, .market-area, .market-draw, .market-run {
+    animation: none !important;
+  }
+  .mote, .market-run, .medallion-ping { display: none; }
+  .market-draw { stroke-dashoffset: 0; }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { CARDINALS, DIAGONALS, RAY_COUNT, polar, spike } from "@/components/Logo";
@@ -29,8 +30,12 @@ const FADE_MS = 250;
 export function Splash() {
   // Every play remounts the overlay under a new key, which restarts its CSS.
   // It starts on (1) so the server's HTML already carries it for a reload.
+  // The welcome and investor pages have their own entrance, so the load-time
+  // splash would only cover it; a tap on the logo still plays it anywhere.
+  const pathname = usePathname();
+  const ownEntrance = pathname === "/" || pathname === "/investor";
   const [run, setRun] = useState(1);
-  const [shown, setShown] = useState(true);
+  const [shown, setShown] = useState(!ownEntrance);
 
   useEffect(() => {
     const play = () => {
