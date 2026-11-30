@@ -25,6 +25,8 @@ API_ONLY = frozenset({
     "MERIDIAN_BACKUP_PASSPHRASE",
     "MERIDIAN_BACKUP_URL",
     "MERIDIAN_BACKUP_REMOTE",
+    # Opens the encrypted code in the database (app/crypto_store.py): no program needs it.
+    "MERIDIAN_DATA_KEY",
 })
 
 # Anything named like a secret, whatever it is for.

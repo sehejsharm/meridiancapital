@@ -892,7 +892,8 @@ class Database:
             cur = c.execute(
                 """INSERT INTO algo_versions(algo_id, version, created_ts, uploaded_by, source, sha256)
                    VALUES(?,?,?,?,?,?)""",
-                (algo_id, nxt, now_ist().isoformat(timespec="seconds"), uploaded_by, source, sha256),
+                (algo_id, nxt, now_ist().isoformat(timespec="seconds"), uploaded_by,
+                 _seal_source(algo_id, int(nxt), source), sha256),
             )
             return int(cur.lastrowid)
 
@@ -910,9 +911,11 @@ class Database:
             ]
 
     def version(self, version_id: int) -> dict | None:
+        """One version with its source in plaintext: decrypted here when it is stored
+        sealed (app/crypto_store.py), so every reader gets the bytes that were uploaded."""
         with self.conn() as c:
             r = c.execute("SELECT * FROM algo_versions WHERE id=?", (version_id,)).fetchone()
-            return dict(r) if r else None
+        return _open_version(dict(r), self) if r else None
 
     def version_meta(self, version_id: int) -> dict | None:
         """One version without its source. A program's source is ~200 KB; the pages
@@ -947,6 +950,19 @@ class Database:
         with self.conn() as c:
             rows = c.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+
+def _seal_source(algo_id: str, version: int, source: str) -> str:
+    """Sealed with MERIDIAN_DATA_KEY when it is set; the plaintext unchanged otherwise."""
+    from app import crypto_store
+
+    return crypto_store.seal_source(algo_id, version, source)
+
+
+def _open_version(row: dict, db: "Database") -> dict:
+    from app import crypto_store
+
+    return crypto_store.open_version_row(row, db)
 
 
 def _event_row(r: sqlite3.Row) -> dict:

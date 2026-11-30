@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import webpush
+from app import crypto_store, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.notify import Notifier
@@ -41,6 +41,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("configuration errors: " + "; ".join(problems))
 
     c = build_context()
+    # Seal any algorithm code and push secrets still stored in plaintext (no-op without
+    # MERIDIAN_DATA_KEY). Reads accept both forms, so a failure here changes nothing.
+    try:
+        sealed = crypto_store.migrate(c.db)
+        if sealed["sources"] or sealed["kv"]:
+            c.db.add_event("info", f"encryption: sealed {sealed['sources']} stored version(s) and "
+                                   f"{sealed['kv']} secret setting(s) at rest", source="api")
+        if sealed["key"] != "ok":
+            log.warning("MERIDIAN_DATA_KEY is %s: algorithm code is stored unencrypted", sealed["key"])
+    except Exception:
+        log.exception("encryption migration failed; data left as it was")
     c.db.add_event(
         "info", f"API v{API_VERSION} started ({BUILD_VERSION})", source="api"
     )
