@@ -1,5 +1,6 @@
 "use client";
 
+import { markTabSignedIn } from "@/lib/awayGuard";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -76,6 +77,7 @@ function LoginForm() {
     const asked = params.get("next");
     const safe = asked ? safeNext(asked) : AFTER_SIGN_IN;
     const next = safe === "/" ? AFTER_SIGN_IN : safe;
+    markTabSignedIn();
     // The mark plays over the move, and the desk loads underneath it.
     playSplash();
     router.replace(next);

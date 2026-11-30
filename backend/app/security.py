@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import threading
 import time
 from dataclasses import dataclass
 
@@ -56,9 +57,37 @@ def _b64u_dec(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-# A session renews itself while the dashboard is open, but never past this long
-# after the password or passkey was last used: then it is sign-in again.
-MAX_SESSION_SEC = 7 * 24 * 3600
+# The owner's rule: every session ends 30 minutes after the password or passkey,
+# whatever the token or the server's settings say, and a session nobody has used
+# for 5 minutes (laptop asleep, phone locked, app closed or killed) is over too.
+MAX_SESSION_SEC = 30 * 60
+IDLE_SEC = 5 * 60
+_last_seen: dict[str, float] = {}
+_last_seen_lock = threading.Lock()
+
+
+def _away_problem(payload: dict, now: float | None = None) -> str | None:
+    """Why a dashboard session must end now (too old, or idle too long), or None."""
+    now = time.time() if now is None else now
+    at = payload.get("at", payload.get("iat"))
+    if at is not None and now - float(at) > MAX_SESSION_SEC:
+        return "signed out after 30 minutes — sign in again"
+    key = str(payload.get("jti") or f"{payload.get('dev')}:{at}:{payload.get('sub')}")
+    with _last_seen_lock:
+        last = _last_seen.get(key)
+        if last is not None and now - last > IDLE_SEC:
+            _last_seen.pop(key, None)
+            return "signed out after 5 minutes away — sign in again"
+        _last_seen[key] = now
+        if len(_last_seen) > 5000:
+            for k in [k for k, v in _last_seen.items() if now - v > IDLE_SEC]:
+                _last_seen.pop(k, None)
+    return None
+
+
+def reset_idle() -> None:
+    with _last_seen_lock:
+        _last_seen.clear()
 
 
 def issue_token(subject: str, ttl_seconds: int, scope: str = "dashboard", auth_time: int | None = None,
@@ -151,7 +180,7 @@ async def require_auth(
         raise _unauthorised(str(e))
     if payload.get("scope") != "dashboard":
         raise _unauthorised("token is not valid for this endpoint")
-    problem = _session_problem(payload) or _operator_problem(payload)
+    problem = _session_problem(payload) or _operator_problem(payload) or _away_problem(payload)
     if problem:
         raise _unauthorised(problem)
     at = payload.get("at", payload.get("iat"))

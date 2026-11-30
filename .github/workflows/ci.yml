@@ -171,3 +171,5 @@ jobs:
           cd frontend && node scripts/site-check.cjs "$(cat "$RUNNER_TEMP/site-check/trade_id")" || { tail -n 30 "$RUNNER_TEMP/api.log" "$RUNNER_TEMP/next.log"; exit 1; }
         env:
           MERIDIAN_API_URL: http://127.0.0.1:8090
+          # Test-only value shared by the throwaway API, the dashboard and the check script.
+          MERIDIAN_RELAY_SECRET: site-check-relay-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr

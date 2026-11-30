@@ -8,6 +8,15 @@
  *   node scripts/site-check.cjs <trade id>     (dashboard on :3100, API on :8090)
  */
 const { chromium } = require("playwright");
+const { createHmac } = require("node:crypto");
+
+// The same secret as the check API (site_check_server.py) and the dashboard under test.
+const RELAY_SECRET = process.env.MERIDIAN_RELAY_SECRET || "site-check-relay-" + "r".repeat(32);
+process.env.MERIDIAN_RELAY_SECRET = RELAY_SECRET;
+function relayToken() {
+  const ts = String(Math.floor(Date.now() / 1000));
+  return `v1.${ts}.${createHmac("sha256", RELAY_SECRET).update(`meridian-relay-v1:${ts}`).digest("base64url")}`;
+}
 
 const BASE = "http://127.0.0.1:3100";
 const API = "http://127.0.0.1:8090";
@@ -19,15 +28,20 @@ const WIDTHS = [[390, 844], [1366, 900]];
 (async () => {
   // From the device the check API approved up front (backend/scripts/site_check_server.py).
   const login = await fetch(`${API}/api/auth/login`, { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Meridian-Device": "site-check-device-" + "c".repeat(32) },
+    headers: { "Content-Type": "application/json", "X-Meridian-Device": "site-check-device-" + "c".repeat(32), "X-Meridian-Relay": relayToken() },
     body: JSON.stringify({ password: "site-check" }) });
   if (!login.ok) { console.error("sign-in to the check API failed:", login.status); process.exit(1); }
-  const { token } = await login.json();
+  const { token: raw } = await login.json();
+  // The dashboard only accepts its own sealed session cookie (lib/session-cookie.ts).
+  const { sealSession } = await import("../lib/session-cookie.ts");
+  const token = await sealSession(raw, 3600);
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
   let failures = 0;
   for (const [width, height] of WIDTHS) {
     const ctx = await browser.newContext({ viewport: { width, height }, locale: "en-IN", bypassCSP: true });
     await ctx.addCookies([{ name: "meridian_session", value: token, domain: "127.0.0.1", path: "/" }]);
+    // A tab that signed in itself (lib/awayGuard.ts): otherwise every desk page signs out at once.
+    await ctx.addInitScript(() => { try { sessionStorage.setItem("meridian_tab_signed_in", "1"); } catch {} });
     for (const path of PAGES) {
       const page = await ctx.newPage();
       const errors = [];
@@ -52,6 +66,8 @@ const WIDTHS = [[390, 844], [1366, 900]];
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "en-IN", bypassCSP: true });
     await ctx.addCookies([{ name: "meridian_session", value: token, domain: "127.0.0.1", path: "/" }]);
+    // A tab that signed in itself (lib/awayGuard.ts): otherwise every desk page signs out at once.
+    await ctx.addInitScript(() => { try { sessionStorage.setItem("meridian_tab_signed_in", "1"); } catch {} });
     const page = await ctx.newPage();
     const check = (ok, what) => { if (!ok) failures += 1; console.log(`${ok ? "ok  " : "FAIL"} phone: ${what}`); };
     await page.goto(`${BASE}/today`, { waitUntil: "domcontentloaded" });

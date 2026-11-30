@@ -31,6 +31,7 @@ import { signOut } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istTime } from "@/lib/format";
 import { useLinkView } from "@/lib/link";
+import { SessionGuard } from "@/components/SessionGuard";
 import { playSplash } from "@/lib/splash";
 
 const NAV = [
@@ -65,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { snapshot, status } = useLiveFeed();
 
   // Renew the sign-in every half hour while the dashboard is open and visible, so a
-  // session does not run out mid-session. The API stops renewing a week after sign-in.
+  // session does not run out mid-session. The API refuses 30 minutes after sign-in.
   useEffect(() => pollWhileVisible(() => { void fetch("/api/session", { method: "PUT" }).catch(() => undefined); }, 30 * 60_000), []);
 
   const fleet = status?.fleet;
@@ -75,6 +76,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen">
       <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
       <PhoneKeeper />
+      <SessionGuard />
 
       {/* Real money is the one state worth interrupting the layout for. */}
       <a

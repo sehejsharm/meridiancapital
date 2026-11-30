@@ -94,7 +94,7 @@ def stale_owner(client):
     from app.security import issue_token
 
     device_id = approve()
-    tok = issue_token(settings.operator, 3600, auth_time=int(time.time()) - 3600, device=device_id,
+    tok = issue_token(settings.operator, 3600, auth_time=int(time.time()) - 1200, device=device_id,
                       extra={"role": "owner"})
     return {"Authorization": f"Bearer {tok}"}
 
@@ -169,6 +169,7 @@ def test_after_verify_the_owner_gets_through_for_five_minutes(client, algo, stal
     # Five minutes later the record has lapsed.
     from app import security
 
+    monkeypatch.setattr(security, "IDLE_SEC", 3600)      # this test is about the step-up, not idling
     later = time.time() + security.STEP_UP_SEC + 5
     monkeypatch.setattr(security.time, "time", lambda: later)
     r = client.post("/api/tuning/reset", headers=stale_owner)
@@ -180,7 +181,7 @@ def test_a_verification_on_one_device_does_not_open_another(client, algo, stale_
     from app.security import issue_token
 
     other = approve("second-device-" + "x" * 40)
-    tok = issue_token(settings.operator, 3600, auth_time=int(time.time()) - 3600, device=other,
+    tok = issue_token(settings.operator, 3600, auth_time=int(time.time()) - 1200, device=other,
                       extra={"role": "owner"})
     assert client.post("/api/auth/verify", json={"password": OWNER_PIN}, headers=stale_owner).status_code == 200
     r = client.post("/api/tuning/reset", headers={"Authorization": f"Bearer {tok}"})

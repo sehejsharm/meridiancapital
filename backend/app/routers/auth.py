@@ -75,7 +75,7 @@ def _session(device_id: str, auth_time: int | None = None, subject: str | None =
              claims: dict | None = None) -> TokenResponse:
     """A dashboard session. ``claims`` carries the role (and an operator's account
     session id); without it the session is the owner's."""
-    ttl = settings.token_ttl_min * 60
+    ttl = min(settings.token_ttl_min * 60, MAX_SESSION_SEC)
     who = subject or settings.operator
     extra = claims or {"role": operators.OWNER}
     return TokenResponse(token=issue_token(who, ttl, auth_time=auth_time, device=device_id, extra=extra),
@@ -243,7 +243,7 @@ async def claim_device_session(request: Request):
 async def renew(request: Request, principal: Principal = Depends(require_auth)) -> TokenResponse:
     """A fresh token for a session that is still valid, so an open dashboard is not
     signed out mid-session. It keeps the original sign-in time, and stops renewing
-    a week after the PIN or passkey was last used.
+    30 minutes after the PIN or passkey was last used.
 
     A session from before device approval was required carries its device over:
     it was signed in with the PIN already, and renewing approves the device it is
@@ -251,7 +251,7 @@ async def renew(request: Request, principal: Principal = Depends(require_auth)) 
     at = principal.auth_time or int(time.time())
     if time.time() - at > MAX_SESSION_SEC:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail="this session is a week old — sign in again")
+                            detail="signed out after 30 minutes — sign in again")
     db = ctx().db
     device_id = principal.device
     if device_id is None:

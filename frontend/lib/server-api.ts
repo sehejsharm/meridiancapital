@@ -201,7 +201,10 @@ export function keepDevice(response: NextResponse, device: Device): void {
 
 // ── the session cookie ───────────────────────────────────────────────────────
 export async function setSessionCookie(response: NextResponse, token: string, expiresIn: number): Promise<void> {
-  response.cookies.set({ name: sessionCookieName(), value: await sealSession(token, expiresIn), ...sessionCookieOptions(expiresIn) });
+  // No maxAge: a browser-session cookie, forgotten when the browser closes (the owner's rule).
+  const { maxAge: _ignored, ...whileOpen } = sessionCookieOptions(expiresIn);
+  void _ignored;
+  response.cookies.set({ name: sessionCookieName(), value: await sealSession(token, expiresIn), ...whileOpen });
   for (const stale of staleSessionCookieNames()) clearCookie(response, stale);
 }
 

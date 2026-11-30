@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { SessionGuard } from "@/components/SessionGuard";
 
 import { Wordmark } from "@/components/Logo";
 import { IconSignOut } from "@/components/NavIcons";
@@ -16,6 +17,7 @@ import { signOut } from "@/lib/client-api";
 export function EntryShell({ children }: { children: ReactNode }) {
   return (
     <PresentationProvider>
+      <SessionGuard />
       <div className="min-h-screen">
         <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
         <header className="pt-safe relative z-10 border-b border-hairline bg-surface/80 backdrop-blur">

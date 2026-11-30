@@ -126,15 +126,30 @@ def test_a_valid_session_is_renewed_and_keeps_its_sign_in_time(monkeypatch):
     assert _t.time() > 0
 
 
-def test_renewal_stops_a_week_after_sign_in(client, auth, monkeypatch):  # noqa: F811
+def test_renewal_stops_30_minutes_after_sign_in(client, auth, monkeypatch):  # noqa: F811
     from app import security
     from app.config import settings
 
     r = client.post("/api/auth/renew", headers=auth)
-    assert r.status_code == 200 and r.json()["expires_in"] == settings.token_ttl_min * 60
+    assert r.status_code == 200 and r.json()["expires_in"] == min(settings.token_ttl_min * 60, security.MAX_SESSION_SEC)
     fresh = {"Authorization": f"Bearer {r.json()['token']}"}
     assert client.get("/api/auth/me", headers=fresh).status_code == 200
     assert client.post("/api/auth/renew").status_code == 401                       # no session, nothing to renew
     old = security.issue_token("sehej", 600, auth_time=int(__import__("time").time()) - security.MAX_SESSION_SEC - 60)
     late = client.post("/api/auth/renew", headers={"Authorization": f"Bearer {old}"})
     assert late.status_code == 401 and "sign in again" in late.json()["detail"]
+
+
+
+def test_a_session_ends_30_minutes_after_sign_in_and_after_5_idle_minutes(client, monkeypatch):  # noqa: F811
+    import time as _t
+
+    from app import security
+
+    assert security.MAX_SESSION_SEC == 30 * 60 and security.IDLE_SEC == 5 * 60
+    assert "30 minutes" in security._away_problem({"jti": "old", "at": int(_t.time()) - 31 * 60, "sub": "sehej"})
+    payload = {"jti": "idle-test", "at": int(_t.time()), "sub": "sehej"}
+    now = _t.time()
+    assert security._away_problem(payload, now) is None
+    assert security._away_problem(payload, now + 4 * 60) is None          # used again within 5 minutes
+    assert "5 minutes away" in security._away_problem(payload, now + 4 * 60 + 301)
