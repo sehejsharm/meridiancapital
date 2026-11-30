@@ -6,7 +6,7 @@ import time
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
 
-from app import devices
+from app import devices, operators
 from app.deps import ctx
 from app.security import authenticate_ws_ticket
 
@@ -19,10 +19,12 @@ RECHECK_SEC = 15.0
 
 async def _watch_session(ws: WebSocket, payload: dict, expires: int) -> None:
     """Close the socket when the session behind it ends: the device revoked or
-    signed out, every session ended, or the session's own expiry reached."""
+    signed out, every session ended, an operator's account disabled, deleted or
+    its password reset, or the session's own expiry reached."""
     while True:
         await asyncio.sleep(RECHECK_SEC)
-        problem = devices.session_problem(ctx().db, payload)
+        db = ctx().db
+        problem = devices.session_problem(db, payload) or operators.session_problem(db, payload)
         if problem is None and expires and time.time() >= expires:
             problem = "session expired"
         if problem:
@@ -50,7 +52,8 @@ async def live(ws: WebSocket, ticket: str = Query(..., max_length=4096)) -> None
         except Exception:
             pass
         return
-    claims = {"dev": principal.device, "piat": principal.issued_ms}
+    claims = {"dev": principal.device, "piat": principal.issued_ms, "sub": principal.subject,
+              "role": principal.role, "osid": principal.op_session}
     watcher = asyncio.create_task(_watch_session(ws, claims, principal.expires or 0))
     try:
         while True:

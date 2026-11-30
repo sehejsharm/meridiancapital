@@ -229,6 +229,22 @@ def test_ws_ticket_of_disabled_operator_refused(client, owner, raghav):
         authenticate_ws_ticket(ticket)
 
 
+def test_open_socket_of_disabled_operator_is_closed(client, owner, raghav, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.routers import ws as ws_router
+
+    monkeypatch.setattr(ws_router, "RECHECK_SEC", 0.05)
+    ticket = client.post("/api/auth/ws-ticket", headers=raghav).json()["ticket"]
+    with client.websocket_connect(f"/ws/live?ticket={ticket}") as sock:
+        sock.receive_json()  # the hello
+        assert client.post("/api/operators/Raghav/disable", headers=owner).status_code == 200
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(200):
+                sock.receive_json()
+        assert closed.value.code == 1008
+
+
 def test_unknown_device_still_needs_approval_and_claims_operator_session(client, owner):
     from app import devices
     from app.deps import ctx
