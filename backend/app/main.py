@@ -141,7 +141,7 @@ OPEN_PATHS = frozenset({"/health"})
 
 # When the relay secret is missing, how often the refusal is written to the service log.
 _RELAY_MISSING_LOG_SEC = 300.0
-_relay_missing_logged = [0.0]
+_relay_missing_logged = [float("-inf")]   # monotonic time can be under the interval just after boot
 
 
 def relay_secret_missing_note() -> str:

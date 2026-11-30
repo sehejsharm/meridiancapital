@@ -103,7 +103,7 @@ def test_with_no_secret_configured_the_api_fails_closed_but_keeps_running(client
     monkeypatch.setattr(settings, "relay_secret", "")
     from app import main
 
-    monkeypatch.setattr(main, "_relay_missing_logged", [0.0])
+    monkeypatch.setattr(main, "_relay_missing_logged", [float("-inf")])
     with caplog.at_level(logging.CRITICAL, logger="meridian.api"):
         for i in range(3):
             r = login(client, PASSWORD, via_relay(f"10.0.2.{i}", secret=""))
