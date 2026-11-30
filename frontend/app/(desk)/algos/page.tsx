@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ModeBadge } from "@/components/AlgoCard";
 import { GateReport } from "@/components/GateReport";
+import { useIsOwner } from "@/components/OwnerAccess";
 import { Badge, Breakable, Button, Card, Empty, Skeleton } from "@/components/ui";
 import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
 import { gateText, gateTone } from "@/lib/gate";
@@ -34,6 +35,8 @@ interface UploadResult {
 }
 
 export default function AlgosPage() {
+  // Uploading, updating and removing code are the owner's (the server refuses anyone else).
+  const owner = useIsOwner();
   const [data, setData] = useState<AlgoList | null>(null);
   const [catalogue, setCatalogue] = useState<GateCheck[] | null>(null);
   const [name, setName] = useState("");
@@ -193,12 +196,12 @@ export default function AlgosPage() {
                     </Badge>
                   )}
                   <span className="ml-auto flex gap-2">
-                    {a.kind !== "builtin" && removing !== a.id && (
+                    {owner && a.kind !== "builtin" && removing !== a.id && (
                       <Button disabled={busy} onClick={() => updateCode(a.id)}>
                         Update code
                       </Button>
                     )}
-                    {a.kind === "builtin" ? null : removing === a.id ? (
+                    {a.kind === "builtin" || !owner ? null : removing === a.id ? (
                       <>
                         <Button variant="danger" disabled={busy} onClick={() => void remove(a.id)}>
                           {a.runtime.running ? "Stop + remove" : "Remove"}
@@ -266,7 +269,7 @@ export default function AlgosPage() {
                       </Badge>
                     </td>
                     <td className="py-2.5 text-right">
-                      {a.kind === "builtin" ? null : removing === a.id ? (
+                      {a.kind === "builtin" || !owner ? null : removing === a.id ? (
                         <span className="inline-flex gap-1.5 whitespace-nowrap">
                           <Button variant="danger" disabled={busy} onClick={() => void remove(a.id)}>
                             {a.runtime.running ? "Stop and remove" : "Remove"}
@@ -297,6 +300,13 @@ export default function AlgosPage() {
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div ref={uploadCard} className="scroll-mt-20">
+        {!owner ? (
+          <Card title="Uploading code" subtitle="The owner's">
+            <p className="text-xs text-ink-secondary">
+              Only the owner uploads or replaces an algorithm&apos;s code. You can start and stop algorithms on paper.
+            </p>
+          </Card>
+        ) : (
         <Card
           title={updating ? `Update ${updating.name}` : "Upload an algorithm"}
           subtitle={
@@ -378,6 +388,7 @@ export default function AlgosPage() {
             </div>
           </div>
         </Card>
+        )}
         </div>
 
         <Card

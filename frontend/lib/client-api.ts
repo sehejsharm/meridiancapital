@@ -4,6 +4,7 @@
 
 import { EtagCache } from "./etagCache";
 import { storePresenting } from "./presentation";
+import { isStepUp, requestStepUp } from "./stepUp";
 
 export class ClientApiError extends Error {
   constructor(
@@ -17,7 +18,7 @@ export class ClientApiError extends Error {
 // Last answer per GET URL with its ETag: an unchanged poll costs a 304 and returns the same object.
 const answers = new EtagCache();
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, steppedUp = false): Promise<T> {
   const isGet = !init?.method || init.method === "GET";
   const etag = isGet ? answers.etag(path) : undefined;
   const res = await fetch(path, {
@@ -43,6 +44,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       /* non-JSON error body */
     }
     if (res.status === 401) window.location.href = "/login";
+    // Code, real money and risk settings want the owner's password within five minutes:
+    // ask for it, then make the same call once more (lib/stepUp.ts).
+    if (!steppedUp && isStepUp(res.status, detail) && (await requestStepUp())) {
+      return request<T>(path, init, true);
+    }
     throw new ClientApiError(res.status, detail);
   }
   const data = (await res.json()) as T;

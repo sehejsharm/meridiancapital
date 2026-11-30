@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useIsOwner } from "@/components/OwnerAccess";
 import { Button } from "@/components/ui";
 
 /**
@@ -27,6 +28,8 @@ export function RunModeDialog({
 }) {
   const [confirmingLive, setConfirmingLive] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  // Operators start and stop on paper; real money is the owner's (the server refuses it too).
+  const owner = useIsOwner();
 
   // Reopening must never inherit the previous answer's half-made decision.
   useEffect(() => {
@@ -85,6 +88,11 @@ export function RunModeDialog({
             </span>
           </button>
 
+          {!owner ? (
+            <p className="rounded-lg border border-hairline px-4 py-3 text-2xs text-ink-muted">
+              Real money is started by the owner.
+            </p>
+          ) : (
           <button
             type="button"
             disabled={busy}
@@ -102,6 +110,7 @@ export function RunModeDialog({
               Live orders on your Angel One account, with real capital at risk.
             </span>
           </button>
+          )}
         </div>
 
         <div className="mt-5 flex justify-end">

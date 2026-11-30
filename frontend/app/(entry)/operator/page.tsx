@@ -81,9 +81,12 @@ export default function OperatorPage() {
               {owner ? "Admin" : "Activity log"}
             </Link>
           )}
-          <Button variant="primary" onClick={() => setAdding((v) => !v)}>
-            {adding ? "Close" : "+ Add algorithm"}
-          </Button>
+          {/* Adding code is the owner's: the server refuses an operator's upload. */}
+          {owner && (
+            <Button variant="primary" onClick={() => setAdding((v) => !v)}>
+              {adding ? "Close" : "+ Add algorithm"}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -93,7 +96,7 @@ export default function OperatorPage() {
         </div>
       )}
 
-      {adding && (
+      {owner && adding && (
         <AddAlgorithm
           existing={algos ?? []}
           onAdded={() => void load()}

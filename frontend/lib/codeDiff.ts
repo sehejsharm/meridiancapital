@@ -29,6 +29,8 @@ export interface CodeDiff {
   identical: boolean;
   lines: { a: number; b: number };
   hidden: { a: number; b: number };
+  /** The server returns at most 800 lines and 50 lines of context: never a whole file. */
+  truncated?: boolean;
 }
 
 export const HIDDEN_MARKER = "credential line hidden";
