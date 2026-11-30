@@ -90,6 +90,7 @@ export default function AdminPage() {
       )}
 
       {me && (owner && tab === "operators" ? <Operators /> : <Activity owner={owner} />)}
+      {me && !me.legacy && <ChangeMyPassword owner={owner} />}
       {!me && !meError && <Skeleton rows={4} className="rounded-xl border border-hairline bg-surface p-5" />}
     </div>
   );
@@ -241,7 +242,7 @@ function OperatorItem({ row, busy, act }: { row: OperatorRow; busy: boolean; act
           )}
         </div>
       )}
-      {isOwner && <p className="mt-2 text-2xs text-ink-muted">The owner&apos;s password is changed on the server.</p>}
+      {isOwner && <p className="mt-2 text-2xs text-ink-muted">Change the owner&apos;s password under Change my password below.</p>}
 
       {resetting && (
         <form
@@ -355,6 +356,68 @@ function OwnerName({ current, busy, act }: { current: string; busy: boolean; act
         <Button type="submit" disabled={busy || !value.trim()}>
           Save
         </Button>
+      </form>
+    </Card>
+  );
+}
+
+function ChangeMyPassword({ owner }: { owner: boolean }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const mismatch = again.length > 0 && again !== next;
+  const tooShort = next.length > 0 && next.length < 8;
+  return (
+    <Card
+      title="Change my password"
+      subtitle={owner ? "Your PIN for signing in. You stay signed in on this device." : "You will sign in again with the new one."}
+    >
+      <form
+        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (mismatch || tooShort || !current || !next) return;
+          setBusy(true);
+          setMsg(null);
+          try {
+            const r = await apiPost<{ ok: boolean; signed_out?: boolean }>("/operators/me/password", { current, new: next });
+            setCurrent("");
+            setNext("");
+            setAgain("");
+            if (r.signed_out) {
+              window.location.href = "/login";
+              return;
+            }
+            setMsg({ ok: true, text: "Password changed. Use the new one next time you sign in." });
+          } catch (err) {
+            setMsg({ ok: false, text: adminError(err, "changing your password") });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label className="text-2xs uppercase tracking-[0.12em] text-ink-muted">
+          Current
+          <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={INPUT} />
+        </label>
+        <label className="text-2xs uppercase tracking-[0.12em] text-ink-muted">
+          New (8+ characters)
+          <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={INPUT} />
+        </label>
+        <label className="text-2xs uppercase tracking-[0.12em] text-ink-muted">
+          New again
+          <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} className={INPUT} />
+        </label>
+        <div className="flex flex-wrap items-center gap-3 sm:col-span-3">
+          <Button type="submit" variant="primary" disabled={busy || !current || !next || mismatch || tooShort}>
+            {busy ? "Saving…" : "Change password"}
+          </Button>
+          {tooShort && <span className="text-2xs text-warning">At least 8 characters.</span>}
+          {mismatch && <span className="text-2xs text-warning">The two new passwords differ.</span>}
+          {msg && <span className={msg.ok ? "text-2xs text-profit" : "text-2xs text-critical"}>{msg.text}</span>}
+        </div>
       </form>
     </Card>
   );

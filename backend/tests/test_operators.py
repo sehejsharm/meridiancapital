@@ -302,3 +302,26 @@ def test_no_password_anywhere_in_the_audit_log(client, owner, raghav):
     client.post("/api/operators/Raghav/password", json={"password": "second-pass-99"}, headers=owner)
     text = client.get("/api/audit?limit=500", headers=owner).text
     assert RAGHAV_PW not in text and "second-pass-99" not in text and OWNER_PIN not in text
+
+
+def test_owner_changes_own_pin_in_the_app(client, owner):
+    r = client.post("/api/operators/me/password", json={"current": "wrong-one-1", "new": "new-owner-pass-9"}, headers=owner)
+    assert r.status_code == 400 and r.json()["detail"] == "current password is not right"
+    r = client.post("/api/operators/me/password", json={"current": OWNER_PIN, "new": "short"}, headers=owner)
+    assert r.status_code == 400
+    r = client.post("/api/operators/me/password", json={"current": OWNER_PIN, "new": "new-owner-pass-9"}, headers=owner)
+    assert r.status_code == 200 and r.json() == {"ok": True, "signed_out": False}
+    assert client.get("/api/auth/me", headers=owner).status_code == 200          # still signed in
+    assert _login(client, {"password": OWNER_PIN}).status_code == 401            # the old PIN no longer works
+    assert _login(client, {"password": "new-owner-pass-9"}).status_code == 200
+    assert client.post("/api/auth/verify", json={"password": "new-owner-pass-9"}, headers=owner).json() == {"ok": True}
+    rows = client.get("/api/audit?action=password", headers=owner).json()["rows"]
+    assert any(x["action"] == "password.changed" for x in rows)
+    assert all("new-owner-pass-9" not in (x["detail"] or "") for x in rows)
+
+
+def test_operator_changes_own_password_and_signs_in_again(client, raghav):
+    r = client.post("/api/operators/me/password", json={"current": RAGHAV_PW, "new": "raghav-new-pass-2"}, headers=raghav)
+    assert r.status_code == 200 and r.json()["signed_out"] is True
+    assert client.get("/api/auth/me", headers=raghav).status_code == 401
+    assert _login(client, {"operator": "Raghav", "password": "raghav-new-pass-2"}).status_code == 200

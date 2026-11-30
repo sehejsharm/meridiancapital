@@ -160,6 +160,13 @@ signed in) approve as in section 12.
 - **Someone leaves, or a device of theirs is lost:** Disable (reversible) or Delete. Their
   sessions end on their next request. Remove their devices too (section 12).
 - **Your own name on the desk:** Admin → your display name (e.g. "Sehej").
+- **Changing your own password** (owner or operator): Admin → **Change my password**, typing
+  the current one first, at least 8 characters. The owner stays signed in; an operator signs
+  in again. The owner's new PIN is kept in the desk's database and replaces the one in
+  `/etc/meridian/meridian.env` from then on.
+- **Owner forgot the PIN set in the app:** on the VM, go back to the environment's PIN with
+  `sudo -u meridian sqlite3 /var/lib/meridian/meridian.db "DELETE FROM kv WHERE key='operators:owner_password_hash'"`
+  then `sudo systemctl restart meridian-api` (a new environment PIN: `scripts/bootstrap_secrets.py --write`).
 - **Who did what:** Journal → audit log, filterable by person, action and algorithm.
 
 No operator or password is ever put in the server's settings, a script or the repository.

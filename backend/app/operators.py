@@ -2,8 +2,9 @@
 
 The owner is the account that has always been here: the PIN in the environment
 (``settings.password_hash``) under ``settings.operator``. It is not stored in the
-table below and nothing here can change its PIN. What the owner can set is a
-display name.
+table below. Its PIN starts as the one in the environment; once the owner changes
+it in the app, the new hash lives in the database and takes precedence. The owner
+can also set a display name.
 
 Every other operator is created by the owner from inside the app, with a password
 the owner sets. Nothing is seeded: no operator and no password comes from the
@@ -39,6 +40,7 @@ MAX_DISPLAY = 40
 RESERVED = frozenset({"me", "owner", "unknown", "system", "admin", "root"})
 
 K_OWNER_DISPLAY = "operators:owner_display_name"
+K_OWNER_HASH = "operators:owner_password_hash"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS operators (
@@ -88,6 +90,20 @@ def owner_name() -> str:
 
 def is_owner_name(name: str | None) -> bool:
     return bool(name) and name.strip().lower() == settings.operator.strip().lower()
+
+
+def owner_hash(db) -> str:
+    """The owner's password hash: the one set in the app, else the environment's."""
+    try:
+        v = db.kv_get(K_OWNER_HASH, None)
+    except Exception:
+        v = None
+    return str(v) if v else settings.password_hash
+
+
+def set_owner_password(db, password: str) -> None:
+    check_password(password)
+    db.kv_set(K_OWNER_HASH, hash_password(password))
 
 
 def owner_display(db) -> str:

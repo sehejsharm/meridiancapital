@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app import operators
 from app.deps import ctx
-from app.security import Principal, client_ip, require_auth, require_owner
+from app.security import Principal, client_ip, login_throttle, require_auth, require_owner, verify_password
 
 router = APIRouter(prefix="/api/operators", tags=["operators"], dependencies=[Depends(require_auth)])
 
@@ -27,6 +27,11 @@ class CreateRequest(BaseModel):
 
 class PasswordRequest(BaseModel):
     password: str = Field(min_length=1, max_length=512)
+
+
+class ChangeOwnRequest(BaseModel):
+    current: str = Field(min_length=1, max_length=512)
+    new: str = Field(min_length=1, max_length=512)
 
 
 class DisplayRequest(BaseModel):
@@ -75,6 +80,36 @@ async def create_operator(body: CreateRequest, request: Request,
     db.add_event("warn", f"operator account created: {row['display_name']} ({row['name']}) by {owner.subject}",
                  source="api")
     return {"ok": True, "operator": row}
+
+
+@router.post("/me/password")
+async def change_my_password(body: ChangeOwnRequest, request: Request,
+                             principal: Principal = Depends(require_auth)) -> dict:
+    """Any account changes its own password, after proving the current one. The owner's
+    new PIN replaces the environment's from then on. An operator's change ends their
+    sessions (sign in again with the new one); the owner stays signed in."""
+    db = ctx().db
+    key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
+    login_throttle.check(key)
+    if principal.is_owner:
+        stored = operators.owner_hash(db)
+    else:
+        row = operators.get(db, principal.subject)
+        stored = row["password_hash"] if row else operators.dummy_hash()
+    if not await asyncio.to_thread(verify_password, body.current, stored):
+        login_throttle.fail(key)
+        _audit(request, principal, "password.change_failed", "current password wrong")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="current password is not right")
+    login_throttle.succeed(key)
+    try:
+        if principal.is_owner:
+            await asyncio.to_thread(operators.set_owner_password, db, body.new)
+        else:
+            await asyncio.to_thread(operators.set_password, db, principal.subject, body.new)
+    except (operators.OperatorError, LookupError) as exc:
+        raise _bad(exc)
+    _audit(request, principal, "password.changed", "own password")
+    return {"ok": True, "signed_out": not principal.is_owner}
 
 
 @router.post("/{name}/password")

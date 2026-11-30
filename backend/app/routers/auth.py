@@ -170,7 +170,7 @@ async def login(body: LoginRequest, request: Request):
         stored = row["password_hash"] if usable else operators.dummy_hash()
         ok = await asyncio.to_thread(verify_password, body.password, stored) and usable
     else:
-        ok = await asyncio.to_thread(verify_password, body.password, settings.password_hash)
+        ok = await asyncio.to_thread(verify_password, body.password, operators.owner_hash(db))
     if not ok:
         login_throttle.fail(key)
         where = "" if trusted else " from a device not approved"
@@ -278,7 +278,7 @@ async def verify(body: VerifyRequest, request: Request, principal: Principal = D
     key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
     login_throttle.check(key)
     if principal.is_owner:
-        stored = settings.password_hash
+        stored = operators.owner_hash(db)
     else:
         row = operators.get(db, principal.subject)
         stored = row["password_hash"] if row else operators.dummy_hash()
