@@ -143,9 +143,13 @@ function UnlockDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
         setUnsupported(true);
         setError("This server cannot check a password yet (the VM needs updating). Sign out to leave presentation mode.");
       } else if (res.status === 401) {
-        // The relay ends a session the control plane answers 401 for.
-        setError("That password is not right. For safety this session has ended: sign in again to continue.");
-        setUnsupported(true);
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        if (body.detail === "invalid password") {
+          setError("That password is not right. Presentation mode stays on.");
+        } else {
+          setError("This session has ended: sign in again to continue.");
+          setUnsupported(true);
+        }
       } else {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
         setError(body.detail ?? "could not check the password");

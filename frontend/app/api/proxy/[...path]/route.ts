@@ -120,7 +120,9 @@ async function relay(request: NextRequest, segments: string[]) {
 
     const response = new NextResponse(payload, { status: upstream.status, headers });
     // Revoked, signed out elsewhere, or expired: the cookie is worthless now.
-    if (upstream.status === 401) clearSessionCookie(response);
+    // A wrong password when leaving presentation mode is a 401 too, but the session is fine.
+    const isPasswordCheck = segments.join("/") === "auth/verify";
+    if (upstream.status === 401 && !isPasswordCheck) clearSessionCookie(response);
     return response;
   } catch (error) {
     if (error instanceof ConfigError) {
