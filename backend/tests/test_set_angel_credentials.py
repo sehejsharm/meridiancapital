@@ -45,6 +45,27 @@ def test_from_the_database_takes_the_newest_version_that_has_them(tmp_path):
     assert sac.from_database(db) == (FAKE, "gk version 13")
 
 
+def test_from_the_database_opens_code_encrypted_at_rest_with_the_settings_files_key(tmp_path, monkeypatch):
+    import base64
+
+    from app import crypto_store
+
+    key = base64.b64encode(b"K" * 32).decode()
+    monkeypatch.setenv("MERIDIAN_DATA_KEY", key)
+    sealed = crypto_store.seal_source("gk", 13, PROGRAM)
+    monkeypatch.delenv("MERIDIAN_DATA_KEY")
+    db = tmp_path / "m.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE algo_versions (id INTEGER PRIMARY KEY, algo_id TEXT, version INT, source TEXT)")
+    con.execute("INSERT INTO algo_versions(algo_id, version, source) VALUES ('gk', 13, ?)", (sealed,))
+    con.commit()
+    con.close()
+    env = tmp_path / "meridian.env"
+    env.write_text(f"MERIDIAN_DATA_KEY={key}\n")
+    assert sac.from_database(db) == ({}, "")                      # no key: nothing found, nothing crashes
+    assert sac.from_database(db, env) == (FAKE, "gk version 13")
+
+
 def test_the_file_keeps_every_other_line_its_mode_and_nothing_is_printed(tmp_path, capsys):
     env = tmp_path / "meridian.env"
     env.write_text("# settings\nMERIDIAN_PASSWORD_HASH=abc\nANGEL_API_KEY=\nANGEL_PUBLIC_IP=1.2.3.4\n# ANGEL_PASSWORD=old comment\n")

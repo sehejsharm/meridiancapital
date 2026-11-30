@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useIsOwner } from "@/components/OwnerAccess";
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 
@@ -43,6 +44,7 @@ export function LogDownload({
   day?: string;
   onDay?: (day: string) => void;
 }) {
+  const owner = useIsOwner();
   const [ownDay, setOwnDay] = useState(istToday);
   const day = controlledDay ?? ownDay;
   const setDay = onDay ?? setOwnDay;
@@ -97,12 +99,19 @@ export function LogDownload({
           />
         </label>
 
-        <a className={linkClass} href={`/api/proxy/logs.csv?${query}`}>
-          Download CSV
-        </a>
-        <a className={linkClass} href={`/api/proxy/logs.txt?${query}`}>
-          Download text
-        </a>
+        {/* The full, unredacted log is the owner's (the server refuses anyone else). */}
+        {owner ? (
+          <>
+            <a className={linkClass} href={`/api/proxy/logs.csv?${query}`}>
+              Download CSV
+            </a>
+            <a className={linkClass} href={`/api/proxy/logs.txt?${query}`}>
+              Download text
+            </a>
+          </>
+        ) : (
+          <span className="text-2xs text-ink-muted">The full log download is the owner&apos;s.</span>
+        )}
       </div>
 
       {error ? (

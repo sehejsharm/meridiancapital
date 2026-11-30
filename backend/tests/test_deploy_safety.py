@@ -187,6 +187,71 @@ def test_the_copy_that_leaves_is_encrypted_and_only_the_passphrase_opens_it(box,
     assert wrong.returncode != 0 or (tmp_path / "x").read_bytes() != newest.read_bytes()
 
 
+# ── encrypted local copies, and root never trusting the folder it writes in ──
+
+def test_scp_without_a_passphrase_is_refused_too(box):
+    box["env_file"].write_text("MERIDIAN_BACKUP_REMOTE=nobody@backup.invalid:/srv/\n")
+    r = run("backup.sh", box)
+    assert r.returncode == 1 and "never uploaded or copied off" in r.stderr
+    last = json.loads((box["data"] / "backups" / "last-backup.json").read_text())
+    assert last["off_machine"] == "failed" and last["encrypted"] is False and "backup.invalid" not in str(last)
+
+
+def test_with_a_passphrase_the_copy_kept_on_the_vm_is_encrypted_and_restores(box):
+    box["env_file"].write_text("MERIDIAN_BACKUP_PASSPHRASE=correct horse battery\n")
+    (box["data"] / "gk50k_state.json").write_text('{"open": null}')
+    r = run("backup.sh", box)
+    assert r.returncode == 0, r.stderr
+    folder = box["data"] / "backups"
+    assert not list(folder.glob("meridian-*.db.gz"))                       # no plaintext copy left behind
+    enc = sorted(folder.glob("meridian-*.db.gz.enc"))
+    assert len(enc) == 1 and enc[0].read_bytes()[:8] == b"Salted__"
+    assert oct(enc[0].stat().st_mode & 0o777) == "0o600"
+    assert sorted(folder.glob("meridian-state-*.tar.gz.enc"))              # the state archive too
+    last = json.loads((folder / "last-backup.json").read_text())
+    assert last["encrypted"] is True and last["file"].endswith(".db.gz.enc")
+    r = run("restore-test.sh", box)
+    assert r.returncode == 0, r.stderr
+    out = json.loads((folder / "last-restore-test.json").read_text())
+    assert out["ok"] is True and out["source"] == "local copy" and out["rows"]["trades"] == 3
+    # The wrong passphrase cannot open it, and says so.
+    box["env_file"].write_text("MERIDIAN_BACKUP_PASSPHRASE=wrong\n")
+    r = run("restore-test.sh", box)
+    assert r.returncode == 1 and "could not be decrypted" in r.stderr
+
+
+def test_links_planted_in_the_backup_folder_are_never_written_through(box, tmp_path):
+    folder = box["data"] / "backups"
+    folder.mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("untouched")
+    (folder / "last-backup.json").symlink_to(victim)
+    (box["data"] / "gk50k_state_evil.json").symlink_to(victim)             # a linked state file is skipped
+    r = run("backup.sh", box)
+    assert r.returncode == 0, r.stderr
+    assert victim.read_text() == "untouched"
+    assert not (folder / "last-backup.json").is_symlink()
+    assert json.loads((folder / "last-backup.json").read_text())["verified"] is True
+
+
+def test_a_backup_folder_that_is_a_link_is_refused(box, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (box["data"] / "backups").symlink_to(elsewhere)
+    r = run("backup.sh", box)
+    assert r.returncode == 1 and "symbolic link" in r.stderr
+    assert not list(elsewhere.iterdir())
+    assert run("restore-test.sh", box).returncode == 1
+
+
+def test_the_backup_scripts_never_parse_ls_or_pass_unguarded_file_arguments():
+    for script in ("backup.sh", "restore-test.sh"):
+        text = (DEPLOY / script).read_text()
+        assert "$(ls" not in text and "ls -1t" not in text
+        assert "umask 077" in text and "mktemp -d" in text
+        assert subprocess.run(["bash", "-n", str(DEPLOY / script)], check=False).returncode == 0
+
+
 def test_a_missed_night_and_an_old_restore_test_are_reported(tmp_db):
     folder = backups.folder(tmp_db)
     folder.mkdir(parents=True)

@@ -103,12 +103,13 @@ async def change_my_password(body: ChangeOwnRequest, request: Request,
     login_throttle.succeed(key)
     try:
         if principal.is_owner:
-            await asyncio.to_thread(operators.set_owner_password, db, body.new)
+            await asyncio.to_thread(operators.set_owner_password, db, body.new, principal.jti)
         else:
             await asyncio.to_thread(operators.set_password, db, principal.subject, body.new)
     except (operators.OperatorError, LookupError) as exc:
         raise _bad(exc)
-    _audit(request, principal, "password.changed", "own password")
+    _audit(request, principal, "password.changed",
+           "own password" + (" — every other owner session ended" if principal.is_owner else ""))
     return {"ok": True, "signed_out": not principal.is_owner}
 
 

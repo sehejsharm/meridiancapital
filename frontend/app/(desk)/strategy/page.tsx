@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { KellyReference } from "@/components/KellyReference";
+import { useIsOwner } from "@/components/OwnerAccess";
 import { ProgramConfigCard, useProgramConfigs } from "@/components/ProgramConfig";
 import { Badge, Button, Card } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
@@ -71,6 +72,8 @@ export default function StrategyPage() {
 }
 
 function BuiltinStrategy({ refresh, configs }: { refresh: () => void; configs: ReturnType<typeof useProgramConfigs> }) {
+  // Changing parameters is the owner's, with the password step-up (the server enforces both).
+  const owner = useIsOwner();
   const [data, setData] = useState<TuningPayload | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [confirm, setConfirm] = useState("");
@@ -222,7 +225,7 @@ function BuiltinStrategy({ refresh, configs }: { refresh: () => void; configs: R
             ? `Built-in engine: ${data.changed.length} overridden`
             : "Built-in engine: backtested configuration"}
         </Badge>
-        {data.changed.length > 0 && (
+        {owner && data.changed.length > 0 && (
           <Button variant="ghost" onClick={reset} disabled={busy}>
             Reset all to backtested
           </Button>
@@ -317,9 +320,9 @@ function BuiltinStrategy({ refresh, configs }: { refresh: () => void; configs: R
           <Button
             variant="primary"
             onClick={save}
-            disabled={busy || dirty.length === 0 || !phraseOk}
+            disabled={busy || dirty.length === 0 || !phraseOk || !owner}
           >
-            {busy ? "Saving…" : "Save parameters"}
+            {!owner ? "The owner saves parameters" : busy ? "Saving…" : "Save parameters"}
           </Button>
         </div>
       </Card>

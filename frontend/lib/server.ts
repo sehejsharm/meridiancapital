@@ -20,6 +20,15 @@ export function serverLines(h: HostReport): { key: string; label: string; text: 
     text: m.memory ? `${m.memory.used_pct.toFixed(0)}% used of ${(m.memory.total_mb / 1024).toFixed(1)} GB` : "unavailable" });
   out.push({ key: "disk", label: "Disk", tone: m.disk ? tone("disk") : "neutral",
     text: m.disk && m.disk.free_pct != null ? `${m.disk.free_pct.toFixed(0)}% free (${m.disk.free_gb} of ${m.disk.total_gb} GB); warns below 20%` : "unavailable" });
+  const enc = h.encryption;
+  if (enc) {
+    const problem = enc.problems[0];
+    out.push({ key: "encryption", label: "Code at rest",
+      tone: problem ? (problem.level === "critical" ? "critical" : "warning") : "good",
+      text: problem ? problem.text
+        : enc.plaintext ? `encrypting: ${enc.sealed} of ${enc.sealed + enc.plaintext} versions done`
+        : `encrypted (${enc.sealed} version${enc.sealed === 1 ? "" : "s"})` });
+  }
   const u = h.upkeep;
   if (!u) return out;
   const hb = u.heartbeat;

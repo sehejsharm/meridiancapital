@@ -26,6 +26,10 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "password_hash", hash_password(PASSWORD, rounds=1000))
     monkeypatch.setattr(settings, "relay_secret", SECRET)
     monkeypatch.setattr(deps, "Supervisor", FakeSupervisor)
+    # These tests are about the lock: no automatic relay token (tests/conftest.py).
+    from tests.conftest import AUTO_RELAY
+
+    monkeypatch.setitem(AUTO_RELAY, "on", False)
 
     from app.main import app
 
@@ -88,15 +92,26 @@ def test_the_health_check_stays_open_but_says_almost_nothing(client):
     assert full["ok"] is True and "engine_running" in full
 
 
-def test_with_no_secret_configured_the_forwarded_address_is_never_trusted(client, monkeypatch):
-    """The feature is opt-in: a deployment that never set the secret keeps the
-    old behaviour exactly, rather than trusting any header it is sent."""
+def test_with_no_secret_configured_the_api_fails_closed_but_keeps_running(client, monkeypatch, caplog):
+    """A deployment without the secret used to answer everyone (fail open). Now it
+    refuses every request but /health, says why in the service log, and stays up:
+    the process runs the scheduler that starts and stops the trading program."""
+    import logging
+
     from app.config import settings
 
     monkeypatch.setattr(settings, "relay_secret", "")
-    for i in range(5):
-        login(client, "guess", via_relay(f"10.0.2.{i}", secret=""))
-    assert login(client, "guess", via_relay("10.0.2.99", secret="")).status_code == 429
+    from app import main
+
+    monkeypatch.setattr(main, "_relay_missing_logged", [float("-inf")])
+    with caplog.at_level(logging.CRITICAL, logger="meridian.api"):
+        for i in range(3):
+            r = login(client, PASSWORD, via_relay(f"10.0.2.{i}", secret=""))
+            assert r.status_code == 403 and r.json() == {"detail": "forbidden"}
+        assert client.get("/api/status").status_code == 403
+        assert client.get("/api/algos", headers={"X-Meridian-Relay": "v1.0.x"}).status_code == 403
+    assert any("MERIDIAN_RELAY_SECRET is not set" in r.message for r in caplog.records)
+    assert client.get("/health").status_code == 200
 
 
 def test_the_audit_log_records_the_real_visitor(client):

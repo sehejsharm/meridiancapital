@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from app import program_config
 from app.deps import ctx
-from app.security import Principal, client_ip, require_auth
+from app.security import Principal, client_ip, require_auth, require_owner_step_up
 from engine import config as C
 from engine import tuning
 from shared.db import K_TUNING
@@ -85,7 +85,7 @@ async def program_configs() -> dict:
 
 @router.post("")
 async def save_tuning(
-    body: SaveRequest, request: Request, principal: Principal = Depends(require_auth)
+    body: SaveRequest, request: Request, principal: Principal = Depends(require_owner_step_up)
 ) -> dict:
     c = ctx()
     defaults = tuning.defaults()
@@ -127,7 +127,7 @@ async def save_tuning(
 
 
 @router.post("/reset")
-async def reset_tuning(request: Request, principal: Principal = Depends(require_auth)) -> dict:
+async def reset_tuning(request: Request, principal: Principal = Depends(require_owner_step_up)) -> dict:
     """Drop every override and go back to the backtested configuration."""
     c = ctx()
     had = _stored()

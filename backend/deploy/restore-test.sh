@@ -16,13 +16,14 @@
 # To restore for real, see docs/RUNBOOK.md ("Restoring the database").
 
 set -euo pipefail
+umask 077
 
 ENV_FILE="${MERIDIAN_ENV_FILE:-/etc/meridian/meridian.env}"
 
 env_value() {
     local key="$1" line
     [[ -r "$ENV_FILE" ]] || return 0
-    line="$(grep -m1 -E "^${key}=" "$ENV_FILE" || true)"
+    line="$(grep -m1 -E "^${key}=" -- "$ENV_FILE" || true)"
     line="${line#*=}"
     line="${line%\"}"; line="${line#\"}"
     line="${line%\'}"; line="${line#\'}"
@@ -47,8 +48,19 @@ LOCAL_ONLY=0
 PY_BIN="${MERIDIAN_PYTHON:-/opt/meridian/backend/.venv/bin/python3}"
 [[ -x "$PY_BIN" ]] || PY_BIN="$(command -v python3)"
 
+if [[ -L "$BACKUP_DIR" ]]; then
+    echo "refusing: $BACKUP_DIR is a symbolic link" >&2
+    exit 1
+fi
+mkdir -p -- "$BACKUP_DIR"
+# Root-only scratch space; the report is written here and renamed into place, so a
+# link planted in the backup folder is replaced, never written through.
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+chmod 700 -- "$work"
+
 report() {  # ok(true|false) backup source detail [rows-json]
-    "$PY_BIN" - "$BACKUP_DIR/last-restore-test.json" "$@" <<'PYEOF'
+    "$PY_BIN" - "$work/last-restore-test.json" "$@" <<'PYEOF'
 import json
 import os
 import sys
@@ -56,25 +68,30 @@ import time
 
 path, ok, backup, source, detail = sys.argv[1:6]
 rows = json.loads(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as fh:
+with open(path, "w", encoding="utf-8") as fh:
     json.dump({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ok": ok == "true",
                "backup": backup or None, "source": source or None, "detail": detail, "rows": rows}, fh)
-os.replace(tmp, path)
 os.chmod(path, 0o644)
 PYEOF
+    mv -fT -- "$work/last-restore-test.json" "$BACKUP_DIR/last-restore-test.json"
 }
 
-mkdir -p "$BACKUP_DIR"
-newest="$(ls -1t "$BACKUP_DIR"/meridian-*.db.gz 2>/dev/null | head -1 || true)"
+# The newest backup, plain (.db.gz) or encrypted on the VM (.db.gz.enc). Globbed,
+# never parsed from `ls`; links are skipped.
+newest=""
+shopt -s nullglob
+for f in "$BACKUP_DIR"/meridian-*.db.gz "$BACKUP_DIR"/meridian-*.db.gz.enc; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    if [[ -z "$newest" || "$f" -nt "$newest" ]]; then newest="$f"; fi
+done
+shopt -u nullglob
 if [[ -z "$newest" ]]; then
     report false "" "" "no backup found in $BACKUP_DIR — the nightly backup has not run"
     echo "no backup found in $BACKUP_DIR" >&2
     exit 1
 fi
-name="$(basename "$newest")"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+name="$(basename -- "$newest")"
+name="${name%.enc}"          # meridian-<stamp>.db.gz, the name the off-machine copy is derived from
 
 source_kind="local copy"
 candidate="$work/restore.db.gz"
@@ -84,7 +101,7 @@ if [[ $LOCAL_ONLY -eq 0 && ( -n "$URL" || -n "$REMOTE" ) ]]; then
     [[ -n "$PASSPHRASE" ]] && remote_name="$name.enc"
     if [[ -n "$URL" ]] && curl -fsS --max-time 600 -o "$work/fetched" "${URL}${remote_name}" 2>/dev/null; then
         fetched=1
-    elif [[ -n "$REMOTE" ]] && scp -q -o BatchMode=yes -o ConnectTimeout=20 "${REMOTE%/}/${remote_name}" "$work/fetched" 2>/dev/null; then
+    elif [[ -n "$REMOTE" ]] && scp -q -o BatchMode=yes -o ConnectTimeout=20 -- "${REMOTE%/}/${remote_name}" "$work/fetched" 2>/dev/null; then
         fetched=1
     fi
     if [[ $fetched -eq 1 ]]; then
@@ -105,10 +122,19 @@ if [[ $LOCAL_ONLY -eq 0 && ( -n "$URL" || -n "$REMOTE" ) ]]; then
     fi
 fi
 if [[ "$source_kind" == "local copy" ]]; then
-    cp "$newest" "$candidate"
+    if [[ "$newest" == *.enc ]]; then
+        if [[ -z "$PASSPHRASE" ]] || ! MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE" openssl enc -d -aes-256-cbc -pbkdf2 \
+                -iter 200000 -in "$newest" -out "$candidate" -pass env:MERIDIAN_BACKUP_PASSPHRASE 2>/dev/null; then
+            report false "$name" "local copy" "the local backup is encrypted and MERIDIAN_BACKUP_PASSPHRASE does not open it"
+            echo "RESTORE TEST FAILED: the local backup could not be decrypted" >&2
+            exit 1
+        fi
+    else
+        cp -- "$newest" "$candidate"
+    fi
 fi
 
-if ! gunzip -f "$candidate" 2>/dev/null; then
+if ! gunzip -f -- "$candidate" 2>/dev/null; then
     report false "$name" "$source_kind" "the backup file is not a readable gzip archive"
     echo "RESTORE TEST FAILED: $name is not a readable gzip archive" >&2
     exit 1

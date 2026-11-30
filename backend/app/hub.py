@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from app.log_redact import redact_events
 from shared.db import K_SNAPSHOT, Database
 
 POLL_SECONDS = 1.0
@@ -88,7 +89,7 @@ class Hub:
         snapshot = await asyncio.to_thread(self.db.kv_get, key, None)
         status = await asyncio.to_thread(self.status_provider)
         events = await asyncio.to_thread(self.db.events, 60)
-        return {"snapshot": snapshot, "status": status, "events": list(reversed(events))}
+        return {"snapshot": snapshot, "status": status, "events": redact_events(list(reversed(events)))}
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         async with self._lock:
@@ -128,7 +129,7 @@ class Hub:
                     )
                     if new_events:
                         self._last_event_id = max(e["id"] for e in new_events)
-                        await self.broadcast({"type": "events", "data": list(reversed(new_events))})
+                        await self.broadcast({"type": "events", "data": redact_events(list(reversed(new_events)))})
                         sent = True
 
                     status = await asyncio.to_thread(self.status_provider)

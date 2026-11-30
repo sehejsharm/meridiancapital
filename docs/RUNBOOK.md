@@ -49,7 +49,7 @@ overrides that; use it only when the alternative is worse.
 
 1. Stop the API: `sudo systemctl stop meridian-api` (nothing must be running).
 2. Pick a backup in `/var/lib/meridian/backups/` (or fetch the off-machine copy and
-   decrypt it: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`).
+   decrypt it — with a passphrase set, the local copies are `.gz.enc` too: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`). The code inside opens only with the same `MERIDIAN_DATA_KEY`.
 3. `gunzip -k FILE.gz`, then copy it over `/var/lib/meridian/meridian.db`, owned by
    `meridian:meridian`.
 4. `sudo systemctl start meridian-api` and check the blotter's last trade.

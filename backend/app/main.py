@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import webpush
+from app import crypto_store, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.notify import Notifier
@@ -41,9 +41,23 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("configuration errors: " + "; ".join(problems))
 
     c = build_context()
+    # Seal any algorithm code and push secrets still stored in plaintext (no-op without
+    # MERIDIAN_DATA_KEY). Reads accept both forms, so a failure here changes nothing.
+    try:
+        sealed = crypto_store.migrate(c.db)
+        if sealed["sources"] or sealed["kv"]:
+            c.db.add_event("info", f"encryption: sealed {sealed['sources']} stored version(s) and "
+                                   f"{sealed['kv']} secret setting(s) at rest", source="api")
+        if sealed["key"] != "ok":
+            log.warning("MERIDIAN_DATA_KEY is %s: algorithm code is stored unencrypted", sealed["key"])
+    except Exception:
+        log.exception("encryption migration failed; data left as it was")
     c.db.add_event(
         "info", f"API v{API_VERSION} started ({BUILD_VERSION})", source="api"
     )
+    if not settings.relay_secret:
+        log.critical(relay_secret_missing_note())
+        c.db.add_event("critical", "security: " + relay_secret_missing_note(), source="api")
     await c.hub.start()
     await c.sched.start()
     programs_out = ProgramOutput(c.db, c.fleet)
@@ -125,18 +139,40 @@ async def _not_modified(request: Request, response):
 OPEN_PATHS = frozenset({"/health"})
 
 
+# When the relay secret is missing, how often the refusal is written to the service log.
+_RELAY_MISSING_LOG_SEC = 300.0
+_relay_missing_logged = [float("-inf")]   # monotonic time can be under the interval just after boot
+
+
+def relay_secret_missing_note() -> str:
+    return ("MERIDIAN_RELAY_SECRET is not set: the API refuses every request but /health until it is "
+            "(trading and the scheduler are unaffected). Set the same value here and in Vercel, then restart.")
+
+
 @app.middleware("http")
 async def relay_lock(request: Request, call_next):
-    """With MERIDIAN_RELAY_SECRET set, the API answers only the dashboard's relay.
+    """The API answers only the dashboard's relay.
 
     Every REST call the dashboard makes goes through its server-side relay on
     Vercel, which presents the secret. Anything else on the internet — a script, a
     scanner, someone holding a stolen session token — is refused before any route
     runs, so the sign-in route cannot even be reached to guess at.
+
+    Without MERIDIAN_RELAY_SECRET the lock fails closed, per request: the process
+    still starts (it runs the scheduler that starts and stops the trading program),
+    but nothing except /health is answered, and the service log says why.
     """
     # scope["path"] is what the router dispatches on; request.url is rebuilt from
     # the Host header and must never decide what is let through.
-    if settings.relay_secret and request.scope.get("path") not in OPEN_PATHS and not relay_ok(request):
+    if request.scope.get("path") in OPEN_PATHS:
+        return await call_next(request)
+    if not settings.relay_secret:
+        now = time.monotonic()
+        if now - _relay_missing_logged[0] >= _RELAY_MISSING_LOG_SEC:
+            _relay_missing_logged[0] = now
+            log.critical(relay_secret_missing_note())
+        return JSONResponse(status_code=403, content={"detail": "forbidden"})
+    if not relay_ok(request):
         return JSONResponse(status_code=403, content={"detail": "forbidden"})
     return await call_next(request)
 

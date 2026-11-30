@@ -18,9 +18,9 @@ from app.algo_store import MAX_SOURCE_BYTES, run_gate, sha256, slugify
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, paper_first, program_control, shadow
+from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow
 from app.config import settings
-from app.security import Principal, client_ip, require_auth
+from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
 from engine.clock import now_ist
 from engine.gate import check_catalogue
@@ -123,7 +123,7 @@ def _recent(db, algo_id: str, sup: dict) -> list[dict]:
     rows = [r for r in db.events(limit=RECENT_SCAN, algo_id=algo_id) if str(r.get("ts") or "") >= since]
     return [
         {"ts": r["ts"], "level": r.get("level") or "info", "source": r.get("source") or "",
-         "message": str(r.get("message") or "")[:300]}
+         "message": log_redact.redact(str(r.get("message") or ""))[:300]}
         for r in reversed(rows[:RECENT_LINES])
     ]
 
@@ -165,10 +165,31 @@ def _algo_view(db, algo: dict) -> dict:
     }
 
 
+def _for(principal: Principal, view: dict) -> dict:
+    """What an account may see of an algorithm. The owner sees everything; an operator
+    sees names, status, version numbers, change summaries and the gate's verdict, but
+    not the gate's per-check detail (it is drawn from the code)."""
+    if principal.is_owner:
+        return view
+    out = dict(view)
+    out["versions"] = [{k: v for k, v in ver.items() if k != "gate_report"} for ver in view.get("versions") or []]
+    if isinstance(out.get("active"), dict):
+        out["active"] = {k: v for k, v in out["active"].items() if k != "gate_report"}
+    return out
+
+
+def _require_owner_for_live(principal: Principal, step: bool) -> None:
+    """Real money is the owner's call; ``step`` asks for the password within five minutes too."""
+    if not principal.is_owner:
+        raise HTTPException(status_code=403, detail="owner only")
+    if step:
+        step_up(principal)
+
+
 @router.get("")
-async def list_algos() -> dict:
+async def list_algos(principal: Principal = Depends(require_auth)) -> dict:
     db = ctx().db
-    return {"algos": [_algo_view(db, a) for a in db.algos()]}
+    return {"algos": [_for(principal, _algo_view(db, a)) for a in db.algos()]}
 
 
 @router.get("/gate-catalogue")
@@ -179,7 +200,7 @@ async def gate_catalogue() -> dict:
 
 @router.post("")
 async def upload_algo(
-    body: UploadRequest, request: Request, principal: Principal = Depends(require_auth)
+    body: UploadRequest, request: Request, principal: Principal = Depends(require_owner_step_up)
 ) -> dict:
     """Accept source, run the acceptance gate, and record what it found.
 
@@ -292,18 +313,18 @@ async def upload_algo(
 
 
 @router.get("/{algo_id}")
-async def get_algo(algo_id: str) -> dict:
+async def get_algo(algo_id: str, principal: Principal = Depends(require_auth)) -> dict:
     db = ctx().db
     algo = db.algo(algo_id)
     if not algo:
         raise HTTPException(status_code=404, detail="no such algorithm")
-    return _algo_view(db, algo)
+    return _for(principal, _algo_view(db, algo))
 
 
 def _safe_version(v: dict) -> dict:
     """A version row fit for the browser: never its source (it carries the operator's Angel
     credentials), and its gate report with anything shaped like a secret blanked."""
-    out = {k: val for k, val in v.items() if k != "source"}
+    out = {k: val for k, val in v.items() if k not in ("source", "source_unreadable")}
     if out.get("gate_report"):
         try:
             out["gate_report"] = json.dumps(code_redact.scrub_strings(json.loads(out["gate_report"])))
@@ -313,9 +334,10 @@ def _safe_version(v: dict) -> dict:
 
 
 @router.get("/{algo_id}/versions/{version_id}")
-async def get_version(algo_id: str, version_id: int) -> dict:
+async def get_version(algo_id: str, version_id: int, _owner: Principal = Depends(require_owner)) -> dict:
+    """One version's record and full gate report: the owner's. Never its code."""
     db = ctx().db
-    v = db.version(version_id)
+    v = db.version_meta(version_id)
     if not v or v["algo_id"] != algo_id:
         raise HTTPException(status_code=404, detail="no such version")
     return {**_safe_version(v), "changes": algo_meta.changes_for(db, [version_id]).get(version_id)}
@@ -339,18 +361,46 @@ async def update_meta(
         raise HTTPException(status_code=400, detail=str(exc))
     if changed:
         _audit(request, principal, "algo.meta", f"{algo_id} " + "; ".join(changed))
-    return _algo_view(db, db.algo(algo_id))
+    return _for(principal, _algo_view(db, db.algo(algo_id)))
+
+
+# A diff shows what changed, never a whole file: at most this much unchanged context
+# around a change, and at most this many lines in all.
+MAX_DIFF_CONTEXT = 50
+MAX_DIFF_LINES = 800
 
 
 @router.get("/{algo_id}/diff")
-async def diff_versions(algo_id: str, a: int, b: int, context: int = Query(3, ge=0, le=100_000)) -> dict:
+async def diff_versions(algo_id: str, request: Request, a: int, b: int,
+                        context: int = Query(3, ge=0, le=100_000),
+                        principal: Principal = Depends(require_owner_step_up)) -> dict:
     """What changed between two uploaded versions, with every credential line blanked on
-    the server before the diff is taken: no line of either file leaves unredacted."""
+    the server before the diff is taken: no line of either file leaves unredacted.
+    The owner's only, with the password entered in the last five minutes."""
     db = ctx().db
     va, vb = db.version(a), db.version(b)
     if not va or not vb or va["algo_id"] != algo_id or vb["algo_id"] != algo_id:
         raise HTTPException(status_code=404, detail="no such version")
-    out = await asyncio.to_thread(code_redact.diff, va.get("source") or "", vb.get("source") or "", context)
+    bad = [v["version"] for v in (va, vb) if v.get("source_unreadable")]
+    if bad:
+        raise HTTPException(status_code=409, detail=(
+            f"the stored code of v{', v'.join(str(x) for x in bad)} cannot be decrypted on this server — "
+            f"MERIDIAN_DATA_KEY does not match the key it was encrypted with"))
+    out = await asyncio.to_thread(code_redact.diff, va.get("source") or "", vb.get("source") or "",
+                                  min(context, MAX_DIFF_CONTEXT))
+    out["truncated"] = False
+    kept, budget = [], MAX_DIFF_LINES
+    for h in out["hunks"]:
+        if budget <= 0:
+            out["truncated"] = True
+            break
+        if len(h["lines"]) > budget:
+            h = {**h, "lines": h["lines"][:budget]}
+            out["truncated"] = True
+        budget -= len(h["lines"])
+        kept.append(h)
+    out["hunks"] = kept
+    _audit(request, principal, "algo.diff", f"{algo_id} v{va['version']} -> v{vb['version']}")
     meta = ("id", "version", "created_ts", "uploaded_by", "sha256", "status")
     return {"algo_id": algo_id, "a": {k: va.get(k) for k in meta}, "b": {k: vb.get(k) for k in meta}, **out}
 
@@ -358,10 +408,10 @@ async def diff_versions(algo_id: str, a: int, b: int, context: int = Query(3, ge
 @router.post("/{algo_id}/activate")
 async def activate_version(
     algo_id: str, body: ActivateRequest, request: Request,
-    principal: Principal = Depends(require_auth),
+    principal: Principal = Depends(require_owner_step_up),
 ) -> dict:
     db = ctx().db
-    v = db.version(body.version_id)
+    v = db.version_meta(body.version_id)
     if not v or v["algo_id"] != algo_id:
         raise HTTPException(status_code=404, detail="no such version")
 
@@ -378,10 +428,12 @@ async def activate_version(
 @router.post("/{algo_id}/mode")
 async def set_mode(
     algo_id: str, body: ModeRequest, request: Request,
-    principal: Principal = Depends(require_auth),
+    principal: Principal = Depends(require_owner),
 ) -> dict:
     if body.mode not in ("paper", "live"):
         raise HTTPException(status_code=400, detail="mode must be 'paper' or 'live'")
+    if body.mode == "live":
+        step_up(principal)
     db = ctx().db
     algo = db.algo(algo_id)
     if not algo:
@@ -433,6 +485,10 @@ async def start_algo(
     mode = (body.mode if body else None) or algo.get("mode") or "paper"
     if mode not in ("paper", "live"):
         raise HTTPException(status_code=400, detail="mode must be 'paper' or 'live'")
+    if mode == "live":
+        # Operators start and stop on paper; real money is the owner's, and moving an
+        # algorithm onto it asks for the password again.
+        _require_owner_for_live(principal, step=algo.get("mode") != "live")
     if mode == "live" and algo.get("shadow_of"):
         raise HTTPException(
             status_code=409, detail="a shadow is a paper twin and cannot place real orders"
@@ -478,7 +534,7 @@ def _live_now(algo_id: str) -> list[tuple[str, str]]:
 @router.post("/{algo_id}/switch")
 async def switch_live(
     algo_id: str, request: Request, body: SwitchRequest | None = None,
-    principal: Principal = Depends(require_auth),
+    principal: Principal = Depends(require_owner_step_up),
 ) -> dict:
     """Move real-money trading to this algorithm in one step.
 
@@ -566,7 +622,7 @@ async def stop_algo(
 
 @router.delete("/{algo_id}")
 async def delete_algo(
-    algo_id: str, request: Request, principal: Principal = Depends(require_auth)
+    algo_id: str, request: Request, principal: Principal = Depends(require_owner_step_up)
 ) -> dict:
     db = ctx().db
     algo = db.algo(algo_id)
@@ -605,7 +661,7 @@ async def delete_algo(
 @router.post("/{algo_id}/shadow")
 async def set_shadow(
     algo_id: str, body: ShadowRequest, request: Request,
-    principal: Principal = Depends(require_auth),
+    principal: Principal = Depends(require_owner),
 ) -> dict:
     """Create or remove a paper twin of this algorithm.
 

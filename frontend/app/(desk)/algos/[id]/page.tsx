@@ -5,6 +5,7 @@ import { use, useCallback, useEffect, useState } from "react";
 
 import { ModeBadge } from "@/components/AlgoCard";
 import { CodeDiff } from "@/components/CodeDiff";
+import { useIsOwner } from "@/components/OwnerAccess";
 import { GateReport } from "@/components/GateReport";
 import { RunModeDialog } from "@/components/RunModeDialog";
 import { ShadowPanel } from "@/components/ShadowPanel";
@@ -24,6 +25,8 @@ type Notice = { tone: "good" | "critical"; text: string } | null;
 export default function AlgoDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { status } = useLiveFeed();
+  // Code, versions, real money and removal are the owner's; an operator runs it on paper.
+  const owner = useIsOwner();
   const [algo, setAlgo] = useState<Algo | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
@@ -175,7 +178,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
           {(() => {
             // Real money is trading on another algorithm: move it here in one step.
             const plan = switchPlan(status?.fleet?.algos, id, algo.name);
-            if (!plan) return null;
+            if (!plan || !owner) return null;
             return switching ? (
               <div role="alertdialog" aria-label="Confirm the switch" className="mt-4 rounded-md border border-critical/50 bg-critical/10 p-3">
                 <p className="text-xs text-ink">{plan.confirm}</p>
@@ -217,7 +220,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                 Start
               </Button>
             )}
-            {algo.kind !== "builtin" && (
+            {owner && algo.kind !== "builtin" && (
               <Link
                 href={`/algos?update=${encodeURIComponent(id)}`}
                 className="inline-flex items-center rounded-md border border-hairline px-3 py-2 text-2xs font-semibold uppercase tracking-[0.12em] text-ink hover:border-brand hover:text-brand"
@@ -225,7 +228,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                 Upload a new version
               </Link>
             )}
-            {algo.kind !== "builtin" &&
+            {owner && algo.kind !== "builtin" &&
               (confirmingDelete ? (
                 <>
                   <Button
@@ -275,6 +278,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                 </strong>
                 .
               </p>
+              {owner && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {autoLive ? (
                   <Button
@@ -312,6 +316,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                   </>
                 )}
               </div>
+              )}
             </>
           ) : (
             <p className="text-xs text-ink-secondary">
@@ -322,7 +327,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
         </Card>
       </div>
 
-      {!algo.shadow_of && <ShadowPanel algoId={id} />}
+      {owner && !algo.shadow_of && <ShadowPanel algoId={id} />}
 
       <Card title="Versions" subtitle="Every upload, with the verdict it received">
         {!algo.versions.length ? (
@@ -357,7 +362,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                         {openReport === v.id ? "Hide report" : "Report"}
                       </Button>
                     )}
-                    {algo.active_version !== v.id && (
+                    {owner && algo.active_version !== v.id && (
                       <Button
                         disabled={busy || running}
                         onClick={() =>
@@ -383,7 +388,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
         )}
       </Card>
 
-      {algo.versions.length >= 2 && <CodeDiff key={algo.versions[0]?.id} algoId={id} versions={algo.versions} />}
+      {owner && algo.versions.length >= 2 && <CodeDiff key={algo.versions[0]?.id} algoId={id} versions={algo.versions} />}
     </div>
   );
 }

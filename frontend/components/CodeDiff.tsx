@@ -33,7 +33,7 @@ export function CodeDiff({ algoId, versions }: { algoId: string; versions: AlgoV
     let live = true;
     setDiff(null);
     setError(null);
-    apiGet<Diff>(`/algos/${encodeURIComponent(algoId)}/diff?a=${a}&b=${b}&context=${whole ? 100000 : 3}`)
+    apiGet<Diff>(`/algos/${encodeURIComponent(algoId)}/diff?a=${a}&b=${b}&context=${whole ? 50 : 3}`)
       .then((d) => live && setDiff(d))
       .catch((e) => live && setError(e instanceof Error ? e.message : "could not compare the versions"));
     return () => {
@@ -82,7 +82,7 @@ export function CodeDiff({ algoId, versions }: { algoId: string; versions: AlgoV
           {select(b, setB, "To")}
           <label className="mb-2 inline-flex items-center gap-2 text-xs text-ink-secondary">
             <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} className="accent-[color:var(--brand)]" />
-            Whole file
+            More context
           </label>
         </div>
 
@@ -98,6 +98,7 @@ export function CodeDiff({ algoId, versions }: { algoId: string; versions: AlgoV
               <span>
                 v{diff.a.version} → v{diff.b.version} · {diff.lines.b} lines · {diff.hidden.b} credential line
                 {diff.hidden.b === 1 ? "" : "s"} hidden
+                {diff.truncated ? " · cut short: a comparison never shows a whole file" : ""}
               </span>
             </div>
             {diff.identical ? (
@@ -116,7 +117,7 @@ export function CodeDiff({ algoId, versions }: { algoId: string; versions: AlgoV
                   </colgroup>
                   <tbody>
                     {diff.hunks.map((h, hi) => (
-                      <HunkRows key={hi} hunk={h} showHeader={!whole} />
+                      <HunkRows key={hi} hunk={h} showHeader />
                     ))}
                   </tbody>
                 </table>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { useIsOwner } from "@/components/OwnerAccess";
 import { Badge, Button, Card, Empty, Skeleton } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
 import { changes, problemWith, shown, type ExitSettingsView } from "@/lib/exitSettings";
@@ -10,6 +11,8 @@ const input = "w-full rounded-md border border-hairline bg-surface-raised px-3 p
 
 /** The exit figures a v14 program starts with. Changing one is deliberate: a typed phrase, the program stopped, the program's own ranges. */
 export function ExitSettingsCard({ algoId, name }: { algoId: string; name: string }) {
+  // A risk change: the owner's, with the password step-up (the server enforces both).
+  const owner = useIsOwner();
   const [view, setView] = useState<ExitSettingsView | null>(null);
   const [failed, setFailed] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -99,6 +102,9 @@ export function ExitSettingsCard({ algoId, name }: { algoId: string; name: strin
           );
         })}
       </div>
+      {!owner ? (
+        <p className="mt-4 text-xs text-ink-muted">Exit settings are changed by the owner.</p>
+      ) : (
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="block text-xs">
           <span className="text-ink-muted">Type {view.phrase} to change</span>
@@ -113,7 +119,8 @@ export function ExitSettingsCard({ algoId, name }: { algoId: string; name: strin
           Back to built-in
         </Button>
       </div>
-      {note && <p className="mt-2 text-xs text-ink-secondary">{note}</p>}
+      )}
+      {note &&<p className="mt-2 text-xs text-ink-secondary">{note}</p>}
     </Card>
   );
 }

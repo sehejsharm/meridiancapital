@@ -22,16 +22,25 @@
 #   MERIDIAN_BACKUP_URL=https://.../o/          HTTPS upload address ending in "/"
 #                                               (an Oracle Object Storage
 #                                               pre-authenticated request works)
-#   MERIDIAN_BACKUP_PASSPHRASE=...              encrypts the copy that leaves
+#   MERIDIAN_BACKUP_PASSPHRASE=...              encrypts every copy, local and off-machine
 #
-# The database holds every uploaded program's source. A copy sent to an HTTPS
-# address is therefore always encrypted: without a passphrase it is not sent.
+# The database holds every uploaded program's source. With a passphrase every copy
+# is encrypted (AES-256, openssl), the one kept on the VM included. Without one the
+# local copy stays a plain .gz and NOTHING leaves the machine: an unencrypted
+# database is never uploaded or copied off, by HTTPS or by scp.
+#
+# This runs as root inside a directory the service account can write, so it never
+# trusts a name or a link found there: snapshots are made in a root-only scratch
+# folder, files are moved into place with rename (which does not follow links),
+# the backup folder itself must not be a symlink, and every file argument is
+# quoted and passed after `--`.
 #
 # The outcome is written to <backup dir>/last-backup.json; the dashboard's
 # Reliability page reads it, and the API alerts when a night is missed or the
 # off-machine copy failed. The address and the passphrase are never written there.
 
 set -euo pipefail
+umask 077
 
 ENV_FILE="${MERIDIAN_ENV_FILE:-/etc/meridian/meridian.env}"
 
@@ -39,7 +48,7 @@ ENV_FILE="${MERIDIAN_ENV_FILE:-/etc/meridian/meridian.env}"
 env_value() {
     local key="$1" line
     [[ -r "$ENV_FILE" ]] || return 0
-    line="$(grep -m1 -E "^${key}=" "$ENV_FILE" || true)"
+    line="$(grep -m1 -E "^${key}=" -- "$ENV_FILE" || true)"
     line="${line#*=}"
     line="${line%\"}"; line="${line#\"}"
     line="${line%\'}"; line="${line#\'}"
@@ -67,22 +76,34 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+[[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || { echo "MERIDIAN_BACKUP_KEEP_DAYS must be a number" >&2; exit 2; }
+
 stamp="$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$BACKUP_DIR"
+if [[ -L "$BACKUP_DIR" ]]; then
+    echo "refusing: $BACKUP_DIR is a symbolic link" >&2
+    exit 1
+fi
+mkdir -p -- "$BACKUP_DIR"
 
 if [[ ! -f "$DB" ]]; then
     echo "no database at $DB — nothing to back up" >&2
     exit 1
 fi
 
-out="$BACKUP_DIR/meridian-$stamp.db"
+# Root-only scratch space: the plaintext snapshot never sits in the backup folder.
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+chmod 700 -- "$work"
+
+name="meridian-$stamp.db"
+snap="$work/$name"
 
 # A consistent snapshot of a live, actively-written database, then verified
 # before anything old is pruned — an unverified backup is not a backup.
 PY_BIN="${MERIDIAN_PYTHON:-/opt/meridian/backend/.venv/bin/python3}"
 [[ -x "$PY_BIN" ]] || PY_BIN="$(command -v python3)"
 
-"$PY_BIN" - "$DB" "$out" <<'PYEOF'
+"$PY_BIN" - "$DB" "$snap" <<'PYEOF'
 import sqlite3
 import sys
 
@@ -98,42 +119,64 @@ dst.close()
 if check != "ok":
     sys.exit(f"integrity check failed: {check}")
 PYEOF
+gzip -f -- "$snap"
 
-# The engine's crash-recovery files are small and matter on a restore.
-tar -czf "$BACKUP_DIR/meridian-state-$stamp.tar.gz" -C "$DATA_DIR" \
-    $(cd "$DATA_DIR" && ls gk50k_state*.json engine*.pid 2>/dev/null || true) 2>/dev/null || true
+# The engine's crash-recovery files are small and matter on a restore. Globbed,
+# never parsed from `ls`; links and names that could read as options are skipped.
+state_files=()
+shopt -s nullglob
+for f in "$DATA_DIR"/gk50k_state*.json "$DATA_DIR"/engine*.pid; do
+    base="$(basename -- "$f")"
+    [[ -f "$f" && ! -L "$f" && "$base" != -* ]] || continue
+    state_files+=("$base")
+done
+shopt -u nullglob
+state="$work/meridian-state-$stamp.tar.gz"
+if [[ ${#state_files[@]} -gt 0 ]]; then
+    tar -czf "$state" -C "$DATA_DIR" -- "${state_files[@]}" 2>/dev/null || rm -f -- "$state"
+fi
 
-gzip -f "$out"
-echo "backup written: $out.gz ($(du -h "$out.gz" | cut -f1))"
+encrypt() {  # in out
+    MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE" openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+        -in "$1" -out "$2" -pass env:MERIDIAN_BACKUP_PASSPHRASE
+}
 
-find "$BACKUP_DIR" -name 'meridian-*.gz' -mtime "+$KEEP_DAYS" -delete
-find "$BACKUP_DIR" -name 'meridian-*.gz.enc' -mtime "+$KEEP_DAYS" -delete
-echo "pruned backups older than $KEEP_DAYS days"
-
-# ── off the machine ──────────────────────────────────────────────────────────
 off="not set up"      # ok | failed | not set up
 target=""
 encrypted=false
-send="$out.gz"
+keep="$work/$name.gz"           # what is kept on the VM, and what is sent
 
-if [[ -n "$REMOTE" || -n "$URL" ]]; then
-    if [[ -n "$PASSPHRASE" ]]; then
-        export MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE"
-        if openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
-                -in "$out.gz" -out "$out.gz.enc" -pass env:MERIDIAN_BACKUP_PASSPHRASE; then
-            send="$out.gz.enc"
-            encrypted=true
-        else
-            echo "ENCRYPTION FAILED — the copy was not sent off the machine" >&2
-            off="failed"
+if [[ -n "$PASSPHRASE" ]]; then
+    if encrypt "$work/$name.gz" "$work/$name.gz.enc"; then
+        keep="$work/$name.gz.enc"
+        encrypted=true
+        rm -f -- "$work/$name.gz"
+        if [[ -f "$state" ]] && encrypt "$state" "$state.enc"; then
+            rm -f -- "$state"; state="$state.enc"
         fi
-    elif [[ -n "$URL" ]]; then
-        echo "MERIDIAN_BACKUP_URL is set without MERIDIAN_BACKUP_PASSPHRASE — an unencrypted" >&2
-        echo "database is never uploaded. Set the passphrase; this backup stays on this VM only." >&2
-        off="failed"
     else
-        echo "note: no MERIDIAN_BACKUP_PASSPHRASE — the copy goes over scp unencrypted" >&2
+        echo "ENCRYPTION FAILED — the backup is kept on this VM unencrypted and not sent off the machine" >&2
+        [[ -n "$REMOTE" || -n "$URL" ]] && off="failed"
     fi
+fi
+
+final="$BACKUP_DIR/$(basename -- "$keep")"
+# rename(2) into place: a link planted at the destination is replaced, never followed.
+mv -fT -- "$keep" "$final"
+if [[ -f "$state" ]]; then
+    mv -fT -- "$state" "$BACKUP_DIR/$(basename -- "$state")"
+fi
+echo "backup written: $final ($(du -h -- "$final" | cut -f1))$([[ "$encrypted" == true ]] && echo ", encrypted")"
+
+find "$BACKUP_DIR" -maxdepth 1 -type f -name 'meridian-*.gz' -mtime "+$KEEP_DAYS" -delete
+find "$BACKUP_DIR" -maxdepth 1 -type f -name 'meridian-*.gz.enc' -mtime "+$KEEP_DAYS" -delete
+echo "pruned backups older than $KEEP_DAYS days"
+
+# ── off the machine ──────────────────────────────────────────────────────────
+if [[ "$off" != "failed" && ( -n "$REMOTE" || -n "$URL" ) && "$encrypted" != true ]]; then
+    echo "an off-machine copy is set up without MERIDIAN_BACKUP_PASSPHRASE — an unencrypted" >&2
+    echo "database is never uploaded or copied off. Set the passphrase; this backup stays on this VM only." >&2
+    off="failed"
 fi
 
 if [[ "$off" != "failed" && -n "$URL" ]]; then
@@ -143,7 +186,7 @@ if [[ "$off" != "failed" && -n "$URL" ]]; then
         *) echo "MERIDIAN_BACKUP_URL must start with https://" >&2; off="failed" ;;
     esac
     if [[ "$off" != "failed" ]]; then
-        if curl -fsS --max-time 600 -T "$send" "${URL}$(basename "$send")" >/dev/null; then
+        if curl -fsS --max-time 600 -T "$final" "${URL}$(basename -- "$final")" >/dev/null; then
             off="ok"
             echo "uploaded off-box (encrypted)"
         else
@@ -155,9 +198,9 @@ fi
 
 if [[ "$off" != "failed" && -n "$REMOTE" ]]; then
     target="${target:+$target+}scp"
-    if scp -q -o BatchMode=yes -o ConnectTimeout=20 "$send" "$REMOTE"; then
+    if scp -q -o BatchMode=yes -o ConnectTimeout=20 -- "$final" "$REMOTE"; then
         off="ok"
-        echo "copied off-box by scp"
+        echo "copied off-box by scp (encrypted)"
     else
         # A failed off-box copy must be loud: the local copy alone does not
         # survive losing the VM, which is the case this exists for.
@@ -166,19 +209,16 @@ if [[ "$off" != "failed" && -n "$REMOTE" ]]; then
     fi
 fi
 
-# The encrypted file is only for sending; the local copy stays as the .gz.
-[[ "$encrypted" == true ]] && rm -f "$out.gz.enc"
-
 # What happened, for the dashboard and the API's alert. No address, no passphrase.
-"$PY_BIN" - "$BACKUP_DIR/last-backup.json" "$(basename "$out.gz")" "$out.gz" "$off" "$target" "$encrypted" <<'PYEOF'
+# Written in the scratch folder and renamed into place: never through a planted link.
+"$PY_BIN" - "$work/last-backup.json" "$(basename -- "$final")" "$final" "$off" "$target" "$encrypted" <<'PYEOF'
 import json
 import os
 import sys
 import time
 
 path, name, file, off, target, encrypted = sys.argv[1:7]
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as fh:
+with open(path, "w", encoding="utf-8") as fh:
     json.dump({
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "file": name,
@@ -188,9 +228,9 @@ with open(tmp, "w", encoding="utf-8") as fh:
         "target": target or None,
         "encrypted": encrypted == "true",
     }, fh)
-os.replace(tmp, path)
 os.chmod(path, 0o644)
 PYEOF
+mv -fT -- "$work/last-backup.json" "$BACKUP_DIR/last-backup.json"
 
 if [[ "$off" == "failed" ]]; then
     exit 1
@@ -198,4 +238,7 @@ fi
 if [[ "$off" == "not set up" ]]; then
     echo "note: no off-machine target is set (MERIDIAN_BACKUP_REMOTE or MERIDIAN_BACKUP_URL in $ENV_FILE)."
     echo "      This backup exists only on this VM."
+fi
+if [[ "$encrypted" != true ]]; then
+    echo "note: no MERIDIAN_BACKUP_PASSPHRASE — the copy kept on this VM is not encrypted."
 fi

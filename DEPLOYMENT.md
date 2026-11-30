@@ -260,6 +260,40 @@ sudo systemctl restart meridian-api
 Until it is set in Vercel, every desk page shows a warning saying so. If the dashboard
 shows "forbidden" after step 2, the two values differ.
 
+**Without it on the VM the API fails closed:** it still starts (it runs the scheduler that
+starts and stops programs at the open and close, so trading is not affected), but it
+answers nothing except `/health`, and logs `MERIDIAN_RELAY_SECRET is not set` (see
+`journalctl -u meridian-api`). Set it before updating to a version with this rule.
+
+### The data key: code encrypted at rest
+
+`MERIDIAN_DATA_KEY` (32 random bytes, base64) encrypts every uploaded program's code, and
+the phone-alert keys, inside the database (AES-256-GCM). `install.sh` creates it in
+`/etc/meridian/meridian.env` the first time it runs without one, never prints it, and never
+replaces one that is set. On the next start the API encrypts the rows still in plaintext;
+nothing about how a program runs changes (the file it runs from holds the same bytes).
+
+- **Keep a copy off the VM** (`sudo grep ^MERIDIAN_DATA_KEY= /etc/meridian/meridian.env`,
+  into a password manager). A backup restored on another machine without it keeps its
+  trades but cannot show its code.
+- **Never change it.** Code sealed with the old key can then only be read back from the
+  program files already on disk; the Server card and an alert say so.
+- No key: code is stored as plaintext, as before, and the Server card warns.
+- `migrate.sh` carries it to a new VM with the rest of `meridian.env`.
+
+Backups: with `MERIDIAN_BACKUP_PASSPHRASE` set, the copy kept on the VM is encrypted too
+(`meridian-*.db.gz.enc`), and no copy leaves the VM unencrypted (HTTPS or scp). To open one:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`.
+
+### Who may do what
+
+The owner (the PIN account) alone uploads, activates and removes algorithms, views a diff of
+their code, moves anything onto real money (switch, mode, start on real money), and changes
+exit settings or tuning; each of these also asks for the password again when it was last
+entered more than five minutes ago. Operators start and stop on paper, use Stop, Flatten and
+the emergency stop, and read the desk. The full log download is the owner's; the journal on
+screen blanks anything shaped like a credential.
+
 > Vercel gives each preview deployment its own URL. If you want previews to work, add
 > them to `MERIDIAN_CORS_ORIGINS` as a comma-separated list — or just use production.
 

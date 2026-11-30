@@ -101,9 +101,41 @@ def owner_hash(db) -> str:
     return str(v) if v else settings.password_hash
 
 
-def set_owner_password(db, password: str) -> None:
+# When the owner's PIN last changed, and the one session that changed it (its jti):
+# every other owner session issued before then is ended.
+K_OWNER_SESSIONS = "operators:owner_sessions_after"
+
+# What a pending device's claim records when the owner asked for it. Never a valid
+# operator name (NAME_RE allows no "@"), so no operator account can stand in for it.
+OWNER_CLAIM = "@owner"
+
+
+def set_owner_password(db, password: str, keep_session: str | None = None) -> None:
+    """The owner's new PIN. Every other owner session ends; ``keep_session`` (the jti
+    of the session that made the change) stays signed in."""
     check_password(password)
     db.kv_set(K_OWNER_HASH, hash_password(password))
+    db.kv_set(K_OWNER_SESSIONS, {"after_ms": int(time.time() * 1000), "keep": keep_session or ""})
+
+
+def owner_session_problem(db, payload: dict) -> str | None:
+    """An owner token issued before the PIN last changed is dead, except the one session
+    that changed it (and the WebSocket tickets minted from it)."""
+    try:
+        rec = db.kv_get(K_OWNER_SESSIONS, None)
+    except Exception:
+        return None
+    if not isinstance(rec, dict):
+        return None
+    from app import devices
+
+    if devices.issued_ms(payload) > int(rec.get("after_ms") or 0):
+        return None
+    keep = str(rec.get("keep") or "")
+    mine = str(payload.get("pjti") or payload.get("jti") or "")
+    if keep and secrets.compare_digest(keep, mine):
+        return None
+    return "the owner's PIN was changed — sign in again"
 
 
 def owner_display(db) -> str:
@@ -173,7 +205,7 @@ def session_problem(db, payload: dict) -> str | None:
     tokens (no role claim, or role owner) are never looked at."""
     role = payload.get("role") or OWNER
     if role == OWNER:
-        return None
+        return owner_session_problem(db, payload)
     if role != OPERATOR:
         return "sign in again"
     row = get(db, str(payload.get("sub") or ""))
@@ -314,7 +346,8 @@ def remember_claim(db, device_id: str, operator: str) -> None:
 
 
 def take_claim(db, device_id: str) -> str | None:
-    """Who asked for this device's approval (None: the owner, or nobody recorded)."""
+    """Who asked for this device's approval: an operator's name, ``OWNER_CLAIM``, or
+    None when nothing is recorded (the claim must then be refused)."""
     ensure(db)
     with db.conn() as c:
         r = c.execute("SELECT operator FROM operator_device_claims WHERE device_id=?", (device_id,)).fetchone()

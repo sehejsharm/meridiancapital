@@ -70,15 +70,48 @@ def from_source(source: str) -> dict[str, str]:
     return out if len(out) == len(KEYS) else {}
 
 
-def from_database(db_path: Path) -> tuple[dict[str, str], str]:
+def data_key(env_path: Path | None = None) -> str:
+    """MERIDIAN_DATA_KEY from the environment, else from the settings file (never printed)."""
+    key = os.environ.get("MERIDIAN_DATA_KEY", "").strip()
+    if key or env_path is None:
+        return key
+    try:
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("MERIDIAN_DATA_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def open_source(algo_id: str, version: int, stored: str, key_b64: str) -> str:
+    """A stored version's code: plaintext as it is, or opened when sealed (app/crypto_store.py)."""
+    if not stored.startswith("enc:v1:"):
+        return stored
+    if not key_b64:
+        return ""
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    try:
+        blob = base64.b64decode(stored[7:], validate=True)
+        aad = f"algo_versions:{algo_id}:{int(version)}".encode()
+        return AESGCM(base64.b64decode(key_b64)).decrypt(blob[:12], blob[12:], aad).decode("utf-8")
+    except Exception:
+        return ""
+
+
+def from_database(db_path: Path, env_path: Path | None = None) -> tuple[dict[str, str], str]:
     """(values, where they came from) from the newest uploaded version that has them."""
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         rows = con.execute("SELECT algo_id, version, source FROM algo_versions ORDER BY id DESC").fetchall()
     finally:
         con.close()
+    key = data_key(env_path)
     for algo_id, version, source in rows:
-        found = from_source(source or "")
+        found = from_source(open_source(algo_id, version, source or "", key))
         if found:
             return found, f"{algo_id} version {version}"
     return {}, ""
@@ -139,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.from_program:
         try:
-            values, where = from_database(Path(args.db))
+            values, where = from_database(Path(args.db), env)
         except sqlite3.Error as e:
             print(f"Could not read the desk's database at {args.db} ({e}). Run with sudo.", file=sys.stderr)
             return 1

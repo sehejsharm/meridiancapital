@@ -35,6 +35,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from app import crypto_store
+
 K_VAPID = "push:vapid"
 K_SUBS = "push:subscriptions"
 MAX_SUBSCRIPTIONS = 8
@@ -83,7 +85,9 @@ def _raw_public(key: ec.EllipticCurvePrivateKey) -> bytes:
 
 def keypair(db) -> tuple[ec.EllipticCurvePrivateKey, str]:
     """The VAPID key pair, made on first use. Returns (private key, public key as base64url)."""
-    stored = db.kv_get(K_VAPID, None)
+    # Sealed at rest (app/crypto_store.py). A sealed pair this key cannot open raises
+    # rather than being replaced: a new pair would orphan every phone's subscription.
+    stored = crypto_store.kv_get_secret(db, K_VAPID, None)
     if stored and stored.get("private"):
         key = serialization.load_pem_private_key(stored["private"].encode(), password=None)
         return key, stored["public"]
@@ -91,7 +95,7 @@ def keypair(db) -> tuple[ec.EllipticCurvePrivateKey, str]:
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                             serialization.NoEncryption()).decode()
     public = b64u(_raw_public(key))
-    db.kv_set(K_VAPID, {"private": pem, "public": public})
+    crypto_store.kv_set_secret(db, K_VAPID, {"private": pem, "public": public})
     return key, public
 
 
@@ -125,7 +129,11 @@ def encrypt(payload: bytes, p256dh: str, auth: str, *, salt: bytes | None = None
 
 # ── subscriptions ────────────────────────────────────────────────────────────
 def subscriptions(db) -> list[dict]:
-    return list(db.kv_get(K_SUBS, None) or [])
+    """The phones that asked for alerts. Sealed at rest; unreadable (wrong data key) reads as none."""
+    try:
+        return list(crypto_store.kv_get_secret(db, K_SUBS, None) or [])
+    except crypto_store.Unreadable:
+        return []
 
 
 def subscribe(db, endpoint: str, p256dh: str, auth: str, label: str = "") -> int:
@@ -135,13 +143,13 @@ def subscribe(db, endpoint: str, p256dh: str, auth: str, label: str = "") -> int
     subs = [s for s in subscriptions(db) if s["endpoint"] != endpoint]
     subs.append({"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "label": label[:60],
                  "added": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-    db.kv_set(K_SUBS, subs[-MAX_SUBSCRIPTIONS:])
+    crypto_store.kv_set_secret(db, K_SUBS, subs[-MAX_SUBSCRIPTIONS:])
     return len(subs[-MAX_SUBSCRIPTIONS:])
 
 
 def unsubscribe(db, endpoint: str) -> int:
     subs = [s for s in subscriptions(db) if s["endpoint"] != endpoint]
-    db.kv_set(K_SUBS, subs)
+    crypto_store.kv_set_secret(db, K_SUBS, subs)
     return len(subs)
 
 
@@ -195,7 +203,7 @@ def send_all(title: str, text: str, kind: str = "info", level: str = "info", db=
             except Exception:
                 out["failed"] += 1
         if gone:
-            db.kv_set(K_SUBS, [s for s in subscriptions(db) if s["endpoint"] not in gone])
+            crypto_store.kv_set_secret(db, K_SUBS, [s for s in subscriptions(db) if s["endpoint"] not in gone])
             out["removed"] = len(gone)
     except Exception:
         out["failed"] += 1

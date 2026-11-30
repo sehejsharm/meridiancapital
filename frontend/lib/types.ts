@@ -975,6 +975,14 @@ export interface HostReport {
       recorded: boolean;
     };
   } | null;
+  /** Whether algorithm code is encrypted at rest (MERIDIAN_DATA_KEY); absent on an older server. */
+  encryption?: {
+    key: "ok" | "missing" | "invalid";
+    sealed: number;
+    plaintext: number;
+    unreadable: number;
+    problems: ServerProblem[];
+  };
 }
 export interface CloseCheck {
   day: string;

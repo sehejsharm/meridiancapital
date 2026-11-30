@@ -30,6 +30,7 @@ from app.security import (
     client_ip,
     issue_token,
     login_throttle,
+    record_verification,
     require_auth,
     role_claims,
     require_owner,
@@ -123,10 +124,8 @@ def _ask_for_approval(request: Request, secret: str, how: str, who: str | None =
         device, code = devices.request_approval(db, secret, label, ip)
     except devices.DeviceError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
-    if who:
-        operators.remember_claim(db, device["id"], who)
-    else:
-        operators.take_claim(db, device["id"])  # the owner asked: forget any earlier operator's request
+    # Recorded either way: a device whose claim names nobody gets no session at all.
+    operators.remember_claim(db, device["id"], who or operators.OWNER_CLAIM)
     db.audit(who or settings.operator, "device.pending", f"{device['label']} ({how}) — waiting for approval", ip)
     db.add_event("warn", f"a new device asks to sign in: {device['label']} from {ip} — it entered the right {how}; "
                          f"approve it in Controls with the code shown on it", source="api")
@@ -221,7 +220,13 @@ async def claim_device_session(request: Request):
                             detail="this device was not approved, or the request ran out — enter the PIN again")
     devices.touch(db, device["id"], ip)
     who = operators.take_claim(db, device["id"])
-    if who:
+    if who is None:
+        # Nobody's sign-in is on record for this device (the operator who asked was
+        # deleted, or the request predates the record): never default to the owner.
+        db.audit("unknown", "device.claim_refused", f"{device['label']} — no sign-in on record", ip)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="this device was approved, but no sign-in is on record for it — enter the PIN again")
+    if who != operators.OWNER_CLAIM:
         row = operators.get(db, who)
         if row is None or row["disabled"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
@@ -287,6 +292,8 @@ async def verify(body: VerifyRequest, request: Request, principal: Principal = D
         db.audit(principal.subject, "verify.failed", "", client_ip(request))
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
     login_throttle.succeed(key)
+    # Opens the step-up routes (code, real money, risk settings) for five minutes on this device.
+    record_verification(principal)
     return {"ok": True}
 
 
