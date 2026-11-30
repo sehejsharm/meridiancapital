@@ -574,135 +574,94 @@ body {
 }
 
 
-/* ── Entrance motion (welcome and investor pages) ─────────────────────────── */
-.entrance-aurora {
+/* ── Entrance motion (welcome and investor pages): a trading floor at night ── */
+.terminal-grid {
   background:
-    radial-gradient(circle at 35% 40%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 55%),
-    radial-gradient(circle at 70% 60%, color-mix(in srgb, var(--series-put) 10%, transparent), transparent 55%);
-  animation: aurora-drift 18s ease-in-out infinite alternate;
+    radial-gradient(1000px 520px at 50% 30%, color-mix(in srgb, var(--brand) 9%, transparent), transparent 65%),
+    linear-gradient(color-mix(in srgb, var(--text-primary) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--text-primary) 4%, transparent) 1px, transparent 1px);
+  background-size: auto, 64px 64px, 64px 64px;
+  background-position: center;
+  -webkit-mask-image: radial-gradient(ellipse 110% 85% at 50% 45%, #000 50%, transparent 100%);
+  mask-image: radial-gradient(ellipse 110% 85% at 50% 45%, #000 50%, transparent 100%);
 }
-@keyframes aurora-drift {
-  from { transform: translate(-52%, -50%) scale(1) rotate(0deg); opacity: 0.7; }
-  to { transform: translate(-48%, -52%) scale(1.12) rotate(25deg); opacity: 1; }
+.scanline {
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--brand) 6%, transparent) 50%, transparent);
+  animation: scan 9s linear infinite;
 }
+@keyframes scan { from { transform: translateY(-160px); } to { transform: translateY(110vh); } }
 
-.entrance-rose {
-  opacity: 0.04;
-  animation: rose-in 2.4s ease-out both, rose-turn 240s linear infinite;
-}
-@keyframes rose-in { from { opacity: 0; transform: scale(0.85) rotate(-20deg); } to { opacity: 0.04; } }
+.entrance-rose { opacity: 0.03; animation: rose-in 2.4s ease-out both, rose-turn 300s linear infinite; }
+@keyframes rose-in { from { opacity: 0; } to { opacity: 0.03; } }
 @keyframes rose-turn { to { transform: rotate(360deg); } }
 
-.mote {
-  opacity: 0;
-  box-shadow: 0 0 6px color-mix(in srgb, var(--brand) 80%, transparent);
-  animation-name: mote-rise;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-}
-@keyframes mote-rise {
-  0% { transform: translate(0, 0); opacity: 0; }
-  12% { opacity: 0.7; }
-  70% { opacity: 0.35; }
-  100% { transform: translate(24px, -105vh); opacity: 0; }
-}
+/* The tape */
+.tape-in { animation: fade-in 1s ease 0.2s both; }
+.ticker-track { animation: ticker 48s linear infinite; }
+@keyframes ticker { to { transform: translateX(-50%); } }
 
-.medallion-in {
-  animation: medallion-in 1.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+/* The chart */
+.candle-mask {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 35%, #000 70%, transparent 100%),
+    linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(180deg, transparent 0%, #000 35%, #000 70%, transparent 100%),
+    linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-composite: intersect;
+  opacity: 0.55;
 }
+.candle-up { stroke: var(--profit); fill: color-mix(in srgb, var(--profit) 70%, transparent); }
+.candle-down { stroke: var(--loss); fill: color-mix(in srgb, var(--loss) 70%, transparent); }
+.candle-in { animation: candle-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; transform-box: fill-box; transform-origin: center; }
+@keyframes candle-in { from { opacity: 0; transform: scaleY(0.1); } to { opacity: 1; transform: none; } }
+.close-line { stroke: var(--brand); stroke-width: 1.2; opacity: 0.55; }
+/* After the first set has built (~2.4 s), the whole chart scrolls like a live feed. */
+.candle-strip { animation: candle-scroll 70s linear 2.6s infinite; }
+@keyframes candle-scroll { to { transform: translateX(-50%); } }
+.last-price { top: 45%; animation: last-price 7s ease-in-out 2.6s infinite alternate, fade-in 0.8s ease 2.4s both; }
+@keyframes last-price { 0% { top: 52%; } 30% { top: 40%; } 55% { top: 47%; } 80% { top: 34%; } 100% { top: 42%; } }
+
+/* The depth ladders */
+.depth-in { animation: fade-in 1.2s ease 1.2s both; }
+.depth-bar { animation-name: depth; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-direction: alternate; }
+@keyframes depth { from { transform: scaleX(0.55); opacity: 0.6; } to { transform: scaleX(1.15); opacity: 1; } }
+
+.medallion-in { animation: medallion-in 1.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
 @keyframes medallion-in {
-  from { opacity: 0; transform: scale(0.4) rotate(-140deg); filter: blur(6px); }
+  from { opacity: 0; transform: scale(0.5) rotate(-120deg); filter: blur(6px); }
   to { opacity: 1; transform: none; filter: none; }
 }
-.medallion-ping {
-  animation: medallion-ping 3.2s cubic-bezier(0, 0, 0.2, 1) 1.2s infinite;
-  opacity: 0;
-}
-@keyframes medallion-ping {
-  0% { transform: scale(0.9); opacity: 0.6; }
-  80%, 100% { transform: scale(1.7); opacity: 0; }
-}
-
-.name-letter {
-  animation: letter-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
+.name-letter { animation: letter-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both; }
 @keyframes letter-in {
-  from { opacity: 0; transform: translateY(18px); filter: blur(8px); }
+  from { opacity: 0; transform: translateY(16px); filter: blur(8px); }
   to { opacity: 1; transform: none; filter: none; }
 }
-/* After the letters arrive, a glint travels across them, one letter at a time. */
-.name-letter {
-  animation: letter-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both, letter-glint 7s ease-in-out infinite;
-  animation-delay: var(--in, 0ms), calc(2400ms + var(--i, 0) * 90ms);
-}
-@keyframes letter-glint {
-  0%, 9%, 100% { color: var(--text-primary); text-shadow: none; }
-  4% {
-    color: var(--brand-bright);
-    text-shadow: 0 0 18px color-mix(in srgb, var(--brand) 70%, transparent);
-  }
-}
-.entrance-fade {
-  animation: fade-up 1s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-@keyframes fade-up {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: none; }
-}
-.rule-draw {
-  animation: rule-draw 1.2s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
+.entrance-fade { animation: fade-up 1s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes fade-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.rule-draw { animation: rule-draw 1.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
 @keyframes rule-draw { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
 
-.door-rise {
-  animation: door-rise 1s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-@keyframes door-rise {
-  from { opacity: 0; transform: translateY(26px) scale(0.98); }
-  to { opacity: 1; transform: none; }
-}
+.door-rise { animation: door-rise 1s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes door-rise { from { opacity: 0; transform: translateY(26px) scale(0.98); } to { opacity: 1; transform: none; } }
 .door-spotlight {
-  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--brand) 18%, transparent), transparent 70%);
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--brand) 16%, transparent), transparent 70%);
   opacity: 0;
   transition: opacity 300ms ease;
 }
 .door-card:hover .door-spotlight { opacity: 1; }
 .door-sheen {
-  background: linear-gradient(115deg, transparent 30%, color-mix(in srgb, var(--text-primary) 7%, transparent) 50%, transparent 70%);
+  background: linear-gradient(115deg, transparent 30%, color-mix(in srgb, var(--text-primary) 6%, transparent) 50%, transparent 70%);
   background-size: 250% 100%;
   background-position: 130% 0;
   transition: background-position 900ms ease;
 }
 .door-card:hover .door-sheen { background-position: -30% 0; }
 
-.market-area { animation: fade-in 2.5s ease 1.6s both; }
-@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-.market-draw {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: market-draw 3.2s cubic-bezier(0.65, 0, 0.35, 1) 0.6s forwards;
-}
-@keyframes market-draw { to { stroke-dashoffset: 0; } }
-/* A short bright segment running along the line once it is drawn. */
-.market-run {
-  stroke-dasharray: 0.04 0.96;
-  stroke-dashoffset: 1;
-  opacity: 0;
-  filter: drop-shadow(0 0 4px var(--brand));
-  animation: market-run 5s linear 3.8s infinite;
-}
-@keyframes market-run {
-  0% { stroke-dashoffset: 1; opacity: 0; }
-  8% { opacity: 1; }
-  92% { opacity: 1; }
-  100% { stroke-dashoffset: 0; opacity: 0; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .entrance-aurora, .entrance-rose, .mote, .medallion-in, .medallion-ping, .name-letter,
-  .entrance-fade, .rule-draw, .door-rise, .market-area, .market-draw, .market-run {
+  .scanline, .entrance-rose, .tape-in, .ticker-track, .candle-in, .candle-strip, .last-price, .depth-in, .depth-bar,
+  .medallion-in, .name-letter, .entrance-fade, .rule-draw, .door-rise {
     animation: none !important;
   }
-  .mote, .market-run, .medallion-ping { display: none; }
-  .market-draw { stroke-dashoffset: 0; }
+  .scanline { display: none; }
 }
