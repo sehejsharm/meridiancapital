@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from app import close_check, health, notify, reliability
+from app import close_check, crypto_store, health, notify, reliability
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth
 
@@ -58,7 +58,9 @@ async def host() -> dict:
     c = ctx()
     machine = await asyncio.to_thread(health.host, c.db)
     upkeep = c.upkeep.status() if c.upkeep is not None else None
-    return {"machine": machine, "upkeep": upkeep}
+    # Whether the algorithms' code is encrypted at rest (MERIDIAN_DATA_KEY), for the Server card.
+    encryption = await asyncio.to_thread(crypto_store.status, c.db)
+    return {"machine": machine, "upkeep": upkeep, "encryption": encryption}
 
 
 @router.get("/close-check")

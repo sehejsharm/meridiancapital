@@ -4,8 +4,8 @@
 #
 #   sudo bash deploy/install.sh api.your-host.example
 #
-# Idempotent: safe to re-run after a code update. It never touches
-# /etc/meridian/meridian.env once that file exists, so your credentials survive.
+# Idempotent: safe to re-run after a code update. It never changes a value in
+# /etc/meridian/meridian.env once it exists (it only adds MERIDIAN_DATA_KEY when that is missing).
 #
 # Options:
 #   --force     update even while the market is open or an algorithm is running.
@@ -133,6 +133,25 @@ fi
 if [[ $STAGING -eq 1 ]] && ! grep -qE '^MERIDIAN_STAGING=' "$ENV_FILE"; then
     printf '\n# This machine is a staging copy: the desk refuses real money here.\nMERIDIAN_STAGING=1\n' >> "$ENV_FILE"
     warn "Staging copy: MERIDIAN_STAGING=1 written to $ENV_FILE — paper only."
+fi
+# The data key that encrypts algorithm code and push secrets in the database
+# (app/crypto_store.py). Made once, here, and never printed. Without it the desk
+# keeps working with plaintext; with a different one, the stored code cannot be read.
+if ! grep -qE '^MERIDIAN_DATA_KEY=.+' "$ENV_FILE"; then  # never replaces a key that is set
+    data_key="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+    if grep -qE '^MERIDIAN_DATA_KEY=' "$ENV_FILE"; then
+        sed -i "s|^MERIDIAN_DATA_KEY=.*|MERIDIAN_DATA_KEY=${data_key}|" "$ENV_FILE"
+    else
+        printf '\n# Encrypts algorithm code at rest. Keep a copy OFF this VM (a password manager):\n# without it, a restored backup'"'"'s code cannot be read.\nMERIDIAN_DATA_KEY=%s\n' \
+            "$data_key" >> "$ENV_FILE"
+    fi
+    unset data_key
+    warn "Created MERIDIAN_DATA_KEY in $ENV_FILE (not shown). Copy it somewhere off this VM:"
+    warn "  sudo grep ^MERIDIAN_DATA_KEY= $ENV_FILE"
+fi
+if ! grep -qE '^MERIDIAN_RELAY_SECRET=.+' "$ENV_FILE"; then
+    warn "MERIDIAN_RELAY_SECRET is empty: the API will refuse every request but /health."
+    warn "Set the same value here and in Vercel (openssl rand -hex 32), then restart meridian-api."
 fi
 chown root:"$APP_USER" "$ENV_FILE"
 chmod 640 "$ENV_FILE"

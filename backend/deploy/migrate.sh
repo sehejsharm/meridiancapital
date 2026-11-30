@@ -119,6 +119,8 @@ do_export() {
     du -sh "$work/data" | awk '{print "    " $1 " in total"}'
 
     log "Copying credentials and settings"
+    # The whole env file, MERIDIAN_DATA_KEY included: without that key the new VM
+    # could not read the algorithm code the database holds encrypted.
     cp "$ENV_FILE" "$work/meridian.env"
     "$VENV_PY" -m pip freeze --exclude-editable 2>/dev/null > "$work/pip-freeze.txt" || : > "$work/pip-freeze.txt"
 
