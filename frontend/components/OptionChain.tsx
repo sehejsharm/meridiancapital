@@ -347,7 +347,7 @@ function ProgramPanel({ program }: { program: ProgramContract }) {
               {h.tsym} · expires {calendarDay(h.expiry)}{h.dte != null ? ` (${h.dte}d)` : ""} · {qty(h.lots)} lot ({qty(h.qty)})
             </span>
           </div>
-          <Badge tone={up ? "good" : "critical"}>{h.gain_pct != null ? `${up ? "+" : ""}${h.gain_pct.toFixed(1)}%` : "—"}</Badge>
+          <Badge tone={up ? "good" : "critical"}>{h.gain_pct != null ? (presenting() ? MASK : `${up ? "+" : ""}${h.gain_pct.toFixed(1)}%`) : "—"}</Badge>
         </div>
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
           <Stat label="Bought at" value={fmt(h.entry)} />
