@@ -27,6 +27,8 @@ import {
   compactMoney,
   corrBucket,
   rangeStart,
+  rollingFromDaily,
+  withFallbacks,
   drawdownSeries,
   equityIndex,
   feeRate,
@@ -276,6 +278,23 @@ test("series align on one date axis, carrying each close forward", () => {
   assert.deepEqual(a.dates, ["2026-11-02", "2026-11-03", "2026-11-04"]);
   assert.deepEqual(a.values, [[10, 10, 12], [null, 5, 5]]);
   assert.deepEqual(a.total, [10, 15, 17]);
+});
+
+test("rolling windows and metric fallbacks come from the server's own daily returns", () => {
+  const daily = [0.01, -0.02, 0.03, 0.0].map((ret, i) => ({ date: `2026-11-0${i + 1}`, ret, value: null, pnl: null }));
+  const roll = rollingFromDaily(daily, 3);
+  assert.equal(roll.length, 2);
+  assert.equal(roll[0].date, "2026-11-03");
+  assert.ok(Math.abs((roll[0].ret ?? 0) - (1.01 * 0.98 * 1.03 - 1)) < 1e-12);
+  const empty = readAnalytics({}).metrics;
+  const m = withFallbacks(empty, daily);
+  assert.equal(m.bestDay, 0.03);
+  assert.equal(m.worstDay, -0.02);
+  assert.ok(Math.abs((m.maxDd ?? 0) - -0.02) < 1e-12);
+  assert.equal(m.maxDdDays, 1);
+  assert.equal(m.sharpe, null);
+  // A figure the server sent is never replaced.
+  assert.equal(withFallbacks({ ...empty, bestDay: 0.5 }, daily).bestDay, 0.5);
 });
 
 test("range buttons start where they say", () => {

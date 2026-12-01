@@ -385,6 +385,44 @@ export function alignSeries(list: { date: string; value: number | null }[][]): {
   return { dates, values, total };
 }
 
+/**
+ * Trailing-window return (compounded) and annualised volatility (sample standard deviation
+ * × √252) over the last `window` daily returns, from the first day a full window exists.
+ */
+export function rollingFromDaily(daily: DailyPoint[], window = 30): RollingPoint[] {
+  const out: RollingPoint[] = [];
+  const rets = daily.map((d) => d.ret ?? 0);
+  for (let i = window - 1; i < daily.length; i++) {
+    const w = rets.slice(i - window + 1, i + 1);
+    const growth = w.reduce((acc, r) => acc * (1 + r), 1) - 1;
+    const mean = w.reduce((a, b) => a + b, 0) / window;
+    const variance = w.reduce((a, r) => a + (r - mean) ** 2, 0) / (window - 1);
+    out.push({ date: daily[i].date, ret: growth, vol: Math.sqrt(variance) * Math.sqrt(252) });
+  }
+  return out;
+}
+
+/**
+ * Figures the server left out that its own daily returns settle exactly: total return, the
+ * deepest drawdown and how long it lasted, the best and worst day. Never a ratio that depends
+ * on a convention (risk-free rate, trade-level win rate): those come from the server or not at all.
+ */
+export function withFallbacks(m: Metrics, daily: DailyPoint[]): Metrics {
+  const rets = daily.map((d) => d.ret).filter((r): r is number => r !== null);
+  if (!rets.length) return m;
+  const idx = equityIndex(daily.map((d) => d.ret));
+  const dd = drawdownSeries([100, ...idx]);
+  return {
+    ...m,
+    totalReturn: m.totalReturn ?? idx[idx.length - 1] / 100 - 1,
+    maxDd: m.maxDd ?? Math.min(0, ...dd),
+    maxDdDays: m.maxDdDays ?? longestUnderwater(dd),
+    bestDay: m.bestDay ?? Math.max(...rets),
+    worstDay: m.worstDay ?? Math.min(...rets),
+    days: m.days ?? rets.length,
+  };
+}
+
 /** The start date for a range button, from today (IST date). */
 export function rangeStart(range: "1M" | "3M" | "6M" | "YTD" | "1Y" | "ALL", today: string): string | undefined {
   if (range === "ALL") return undefined;
