@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { isEmbeddable, tradingViewUrl } from "@/components/tvSymbols";
+import { useNearViewport } from "@/lib/useNearViewport";
 
 /**
  * TradingView's Advanced Chart, embedded for live NIFTY price action.
@@ -51,27 +52,7 @@ function EmbeddedChart({ symbol, interval, height }: { symbol: string; interval:
   // The embed is several hundred KB of third-party script plus an iframe. On a
   // phone it sits three screens below the fold, so it waits until it is about
   // to be seen instead of competing with the numbers you opened the deck for.
-  const [near, setNear] = useState(false);
-
-  useEffect(() => {
-    const node = holder.current;
-    if (!node || near) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setNear(true);
-      return;
-    }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setNear(true);
-          io.disconnect();
-        }
-      },
-      { rootMargin: "400px 0px" },
-    );
-    io.observe(node);
-    return () => io.disconnect();
-  }, [near]);
+  const near = useNearViewport(holder);
 
   useEffect(() => {
     const node = holder.current;

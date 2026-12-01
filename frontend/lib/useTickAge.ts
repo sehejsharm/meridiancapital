@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** Beyond this the feed is treated as stale and the desk says so loudly. The
  *  server sends at least one message every second (a heartbeat when nothing
@@ -43,10 +43,37 @@ export function useTickAge(lastUpdate: number | null, staleMs: number = STALE_MS
     return () => clearInterval(t);
   }, []);
 
+  return tickAge(lastUpdate, staleMs, now);
+}
+
+/** The age and freshness of the last update at `now`. */
+export function tickAge(lastUpdate: number | null, staleMs: number, now: number): {
+  ageMs: number | null;
+  state: Freshness;
+} {
   if (lastUpdate === null) return { ageMs: null, state: "dead" };
 
   const ageMs = Math.max(0, now - lastUpdate);
   const state: Freshness =
     ageMs > DEAD_MS ? "dead" : ageMs > staleMs ? "stale" : "fresh";
   return { ageMs, state };
+}
+
+/**
+ * Re-renders as time passes, but only when `keyAt(now)` changes: for a view that
+ * depends on the clock without showing the clock ticking (a label, a banner that
+ * is hidden while the feed is fresh). Each of these used to redraw twice a second
+ * whatever it showed; now it redraws when what it shows changes. Same 500 ms
+ * resolution as useTickAge.
+ */
+export function useRetick(keyAt: (now: number) => string): void {
+  const latest = useRef(keyAt);
+  useEffect(() => {
+    latest.current = keyAt;
+  });
+  const [, setKey] = useState("");
+  useEffect(() => {
+    const t = setInterval(() => setKey(latest.current(Date.now())), TICK_MS);
+    return () => clearInterval(t);
+  }, []);
 }

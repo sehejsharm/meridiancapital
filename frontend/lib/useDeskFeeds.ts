@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { apiGet } from "@/lib/client-api";
 import type { HealthDetail, NewsPayload, TickerPayload } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { singleFlight } from "@/lib/singleFlight";
 
 /**
  * Polls one endpoint on an interval and keeps the last good value.
@@ -17,21 +18,20 @@ function usePoll<T>(path: string, intervalMs: number, enabled = true) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const inFlight = useRef(false);
-
-  const tick = useCallback(async () => {
-    if (inFlight.current) return; // never stack requests on a slow endpoint
-    inFlight.current = true;
-    try {
-      setData(await apiGet<T>(path));
-      setUpdatedAt(Date.now());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "request failed");
-    } finally {
-      inFlight.current = false;
-    }
-  }, [path]);
+  // Never stack requests on a slow endpoint (lib/singleFlight.ts).
+  const tick = useMemo(
+    () =>
+      singleFlight(async () => {
+        try {
+          setData(await apiGet<T>(path));
+          setUpdatedAt(Date.now());
+          setError(null);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "request failed");
+        }
+      }),
+    [path],
+  );
 
   useEffect(() => {
     if (!enabled) return;

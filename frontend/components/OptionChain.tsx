@@ -1,16 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { Badge, Card, Empty } from "@/components/ui";
 import { useLiveFeed } from "@/lib/LiveContext";
-import { apiGet } from "@/lib/client-api";
 import { oiPct, signedCompact, skewChart } from "@/lib/chain";
 import { istTime, qty } from "@/lib/format";
 import { MASK, presenting } from "@/lib/presentation";
 import { calendarDay } from "@/lib/holidays";
 import type { ChainAnalytics, ChainPayload, ChainRow, ChainSide, ProgramContract } from "@/lib/types";
-import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
 const fmt = (v: number | null | undefined, digits = 2) =>
   v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(digits);
@@ -31,32 +29,9 @@ const compact = (v: number | null | undefined) => {
  * a standalone program opened — and its full detail sits above the table.
  * Greeks are derived from each live premium by Black–Scholes.
  */
-export function OptionChain({ feed }: { feed?: { chain: ChainPayload | null; error: string | null } } = {}) {
-  const [own, setChain] = useState<ChainPayload | null>(null);
-  const [ownError, setError] = useState<string | null>(null);
-  const chain = feed ? feed.chain : own;
-  const error = feed ? feed.error : ownError;
-
-  useEffect(() => {
-    if (feed) return;   // the Deck's ChainSection fetches once for the chain, the flow and liquidity
-    let alive = true;
-    const load = async () => {
-      try {
-        const c = await apiGet<ChainPayload>("/market/chain");
-        if (alive) {
-          setChain(c);
-          setError(null);
-        }
-      } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : "chain unavailable");
-      }
-    };
-    const stop = pollWhileVisible(() => void load(), 15_000);
-    return () => {
-      alive = false;
-      stop();
-    };
-  }, [feed]);
+export function OptionChain({ feed }: { feed: { chain: ChainPayload | null; error: string | null } }) {
+  // The Deck's ChainSection fetches once for the chain, the flow and liquidity.
+  const { chain, error } = feed;
 
   const hl = chain?.highlight ?? null;
   const focus = useMemo(() => {

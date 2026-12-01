@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 
-import { clamp01, pnlClass } from "@/lib/format";
+import { pnlClass } from "@/lib/format";
 
 export function Card({
   title,
@@ -70,67 +70,6 @@ export function StatTile({
         </div>
       )}
       {hint && <div className="mt-1 text-2xs text-ink-muted">{hint}</div>}
-    </div>
-  );
-}
-
-type MeterTone = "neutral" | "good" | "warning" | "critical";
-
-const METER_FILL: Record<MeterTone, string> = {
-  neutral: "bg-series",
-  good: "bg-good",
-  warning: "bg-warning",
-  critical: "bg-critical",
-};
-
-/**
- * A risk meter reads "how close to the limit", so it is scaled by used/limit and
- * escalates tone as it fills. The numbers are always shown beside it; the bar is
- * never the only carrier of the value.
- */
-export function Meter({
-  label,
-  used,
-  limit,
-  display,
-  invert = false,
-}: {
-  label: string;
-  used: number;
-  limit: number;
-  display: string;
-  invert?: boolean;
-}) {
-  const fraction = limit === 0 ? 0 : clamp01(Math.abs(used) / Math.abs(limit));
-  const tone: MeterTone = invert
-    ? fraction >= 1
-      ? "good"
-      : "neutral"
-    : fraction >= 0.85
-      ? "critical"
-      : fraction >= 0.6
-        ? "warning"
-        : "good";
-
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-xs text-ink-secondary">{label}</span>
-        <span className="text-xs font-medium tabular-nums text-ink">{display}</span>
-      </div>
-      <div
-        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-raised"
-        role="meter"
-        aria-label={label}
-        aria-valuenow={Math.round(fraction * 100)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div
-          className={`h-full rounded-full transition-[width] duration-500 ${METER_FILL[tone]}`}
-          style={{ width: `${fraction * 100}%` }}
-        />
-      </div>
     </div>
   );
 }

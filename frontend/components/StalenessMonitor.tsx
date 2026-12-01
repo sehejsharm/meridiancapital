@@ -1,7 +1,18 @@
 "use client";
 
-import { staleLimit, useTickAge } from "@/lib/useTickAge";
+import type { ConnectionState } from "@/lib/useLive";
+import { staleLimit, tickAge, useRetick, useTickAge } from "@/lib/useTickAge";
 import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
+
+/** The bar's state and its age label at `now`, or null while there is nothing to say. */
+function alarm(connection: ConnectionState, lastUpdate: number | null, settlingUntil: number, now: number) {
+  const { ageMs, state } = tickAge(lastUpdate, staleLimit(connection), now);
+  if (state === "fresh") return null;
+  // Opening the app, or coming back to it, takes a moment to reconnect; the
+  // alarm is for a feed that has stopped, not one that is starting.
+  if (now < settlingUntil && connection !== "live") return null;
+  return { state, seconds: ageMs === null ? null : (ageMs / 1000).toFixed(1) };
+}
 
 /**
  * Says out loud when the feed stops arriving.
@@ -9,19 +20,16 @@ import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
  * Silence is the failure this catches. Everything on the deck still renders a
  * plausible number after the socket dies, so the danger is acting on a price
  * that stopped being true — the bar appears the moment the gap passes 3.5s.
+ * While the feed is fresh it draws nothing and no longer redraws on the tick.
  */
 export function StalenessMonitor() {
   const { connection } = useLiveFeed();
   const { lastUpdate, settlingUntil } = useLiveClock();
+  useRetick((now) => JSON.stringify(alarm(connection, lastUpdate, settlingUntil, now)));
+  const shown = alarm(connection, lastUpdate, settlingUntil, Date.now());
+  if (!shown) return null;
+  const { state, seconds } = shown;
   const limit = staleLimit(connection);
-  const { ageMs, state } = useTickAge(lastUpdate, limit);
-
-  if (state === "fresh") return null;
-  // Opening the app, or coming back to it, takes a moment to reconnect; the
-  // alarm is for a feed that has stopped, not one that is starting.
-  if (Date.now() < settlingUntil && connection !== "live") return null;
-
-  const seconds = ageMs === null ? null : (ageMs / 1000).toFixed(1);
 
   return (
     <div

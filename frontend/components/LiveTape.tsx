@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { Card, Empty } from "@/components/ui";
 import { istTime } from "@/lib/format";
@@ -31,7 +31,7 @@ const LEVEL_DOT: Record<string, string> = {
  * yanking the view back while someone is reading an error is worse than being
  * a few rows behind.
  */
-export function LiveTape({
+function LiveTapePanel({
   events,
   height = 340,
   title = "Live updates",
@@ -133,3 +133,6 @@ export function LiveTape({
     </Card>
   );
 }
+
+/** Memoised: it redraws when the lines change, not with every engine tick (the Deck passes a memoised list). */
+export const LiveTape = memo(LiveTapePanel);

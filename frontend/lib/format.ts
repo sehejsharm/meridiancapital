@@ -118,8 +118,3 @@ export function pnlClass(value: number | null | undefined): string {
   if (value === null || value === undefined || value === 0) return "text-ink-secondary";
   return value > 0 ? "text-profit" : "text-loss";
 }
-
-export function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
-}

@@ -78,10 +78,6 @@ export function newDeviceSecret(): string {
 }
 
 // ── sealing ──────────────────────────────────────────────────────────────────
-export function sealingConfigured(): boolean {
-  return sealingSecret() !== null;
-}
-
 function sealingSecret(): string | null {
   const secret = (process.env.MERIDIAN_SESSION_SECRET || process.env.MERIDIAN_RELAY_SECRET || "").trim();
   return secret ? secret : null;

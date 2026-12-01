@@ -1,6 +1,6 @@
 import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
 import type { ConnectionState } from "@/lib/useLive";
-import { DEAD_MS, staleLimit, useTickAge } from "@/lib/useTickAge";
+import { DEAD_MS, staleLimit, useRetick } from "@/lib/useTickAge";
 
 export type LinkView = {
   /** Short label for the header and the deck, or null to show nothing. */
@@ -42,13 +42,18 @@ export function linkView(
 /**
  * The link view, kept current as the link ages. Without the tick a view only
  * changes when the connection state does, so a desk whose server went quiet
- * kept reading "Connected" for as long as the outage lasted.
+ * kept reading "Connected" for as long as the outage lasted. The tick redraws
+ * only when the view would read differently.
  */
 export function useLinkView(): LinkView {
   const { connection } = useLiveFeed();
   const { lastUpdate, settlingUntil } = useLiveClock();
-  useTickAge(lastUpdate);
+  useRetick((now) => viewKey(linkView(connection, lastUpdate, settlingUntil, now)));
   return linkView(connection, lastUpdate, settlingUntil);
+}
+
+function viewKey(v: LinkView): string {
+  return `${v.label}|${v.tone}|${v.settling}`;
 }
 
 /** Milliseconds since a naive IST timestamp, as the engines write them. */
