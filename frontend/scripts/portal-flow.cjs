@@ -19,8 +19,8 @@ const { createHmac } = require("node:crypto");
 
 const RELAY_SECRET = process.env.MERIDIAN_RELAY_SECRET || "site-check-relay-" + "r".repeat(32);
 process.env.MERIDIAN_RELAY_SECRET = RELAY_SECRET;
-const BASE = "http://127.0.0.1:3100";
-const API = "http://127.0.0.1:8090";
+const BASE = process.env.PORTAL_FLOW_BASE || "http://127.0.0.1:3100";
+const API = process.env.PORTAL_FLOW_API || "http://127.0.0.1:8090";
 const DEVICE = "site-check-device-" + "c".repeat(32);
 
 function relayToken() {
@@ -85,7 +85,8 @@ async function deskContext(browser, cookie, width = 1366) {
   check(fund.status === 200, "create a fund", fund.status);
   const fid = fund.data?.fund?.id;
   const algos = await call("GET", "/algos");
-  const free = (algos.data?.algos || algos.data || []).map((a) => a.id || a.algo_id).find((id) => id && id !== "check");
+  const algoList = Array.isArray(algos.data) ? algos.data : Array.isArray(algos.data?.algos) ? algos.data.algos : [];
+  const free = algoList.map((a) => a.id || a.algo_id).find((id) => id && id !== "check");
   if (free) check((await call("POST", `/fund/funds/${fid}/algos`, { algo_id: free })).status === 200, "link an algorithm to the fund");
   else console.log("note no free algorithm on the check API: linking is covered by the backend tests");
   const inv = await call("POST", "/fund/investors", { name: "Flow Partner", type: "individual" });
@@ -108,7 +109,7 @@ async function deskContext(browser, cookie, width = 1366) {
     return { status: r.status, data: await r.json() };
   }, [code]);
   const secret = new URL(act.data.otpauth_uri || "otpauth://totp/x?secret=").searchParams.get("secret");
-  check(act.status === 200 && !!secret, "activation gives the authenticator link");
+  check(act.status === 200 && !!secret, "activation gives the authenticator link", act.status === 200 ? "" : JSON.stringify(act.data));
   const step = Math.floor(Date.now() / 30000);
   const confirm = await ppage.evaluate(async ([c, t]) => {
     const r = await fetch("/api/investor/session/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c, totp: t }) });
@@ -171,7 +172,11 @@ async function deskContext(browser, cookie, width = 1366) {
   check((await call("POST", `/fund/funds/${fid}/crystallize`, { period_end: daysAgo(1) })).status === 200, "crystallise the performance fee");
   const fees = await call("GET", `/fund/fees?fund_id=${fid}`);
   const bal = fees.data?.funds?.[0]?.manager_balance || 0;
-  if (bal >= 0.01) check((await call("POST", "/fund/transactions", { fund_id: fid, type: "fee_payment", amount: Math.floor(bal * 100) / 100, date: today })).status === 200, "a fee payment to the manager");
+  // Paid against the balance at the previous close: one paisa is always within it once fees exist.
+  if (bal >= 0.02) {
+    const fee = await call("POST", "/fund/transactions", { fund_id: fid, type: "fee_payment", amount: 0.01, date: today });
+    check(fee.status === 200, "a fee payment to the manager", fee.data?.detail);
+  }
   else console.log("note the manager balance is still zero: fee payments are covered by the backend tests");
   const red = await call("POST", "/fund/transactions", { ...flow, type: "redemption", amount: 1000, date: today });
   check(red.status === 200, "a redemption");

@@ -180,4 +180,4 @@ chain_flow.record(db, _chain(_now, 1.0))
 
 import uvicorn  # noqa: E402
 
-uvicorn.run("app.main:app", host="127.0.0.1", port=8090, log_level="warning")
+uvicorn.run("app.main:app", host="127.0.0.1", port=int(os.environ.get("SITE_CHECK_PORT", "8090")), log_level="warning")
