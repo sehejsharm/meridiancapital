@@ -165,7 +165,95 @@ CREATE TABLE IF NOT EXISTS fund_logins (
     created_ms    INTEGER NOT NULL,
     last_login_ms INTEGER
 );
+-- Management roles for the control center (app/fund/governance.py). The PIN owner is always
+-- "owner" and is not stored; an operator with no row reads (read_only). Investors never appear.
+CREATE TABLE IF NOT EXISTS fund_roles (
+    subject     TEXT PRIMARY KEY COLLATE NOCASE,
+    role        TEXT NOT NULL,
+    granted_by  TEXT NOT NULL,
+    granted_ts  TEXT NOT NULL
+);
+-- A KYC override: lets an investor go active / make a first contribution before every
+-- checklist item is complete. Requested with a reason, approved by a different account.
+CREATE TABLE IF NOT EXISTS fund_kyc_overrides (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    investor_id   INTEGER NOT NULL,
+    reason        TEXT NOT NULL,
+    requested_by  TEXT NOT NULL,
+    requested_ts  TEXT NOT NULL,
+    approved_by   TEXT,
+    approved_ts   TEXT,
+    revoked_by    TEXT,
+    revoked_ts    TEXT
+);
+-- Partner sign-ins (and failed attempts on a known username), for the partner's own history.
+CREATE TABLE IF NOT EXISTS fund_login_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    investor_id INTEGER NOT NULL,
+    ts_ms       INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    ok          INTEGER NOT NULL,
+    ip          TEXT NOT NULL DEFAULT '',
+    agent       TEXT NOT NULL DEFAULT '',
+    new_device  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_fund_login_events ON fund_login_events(investor_id, id);
+-- One-time recovery codes: only their SHA-256 is kept; each is used once.
+CREATE TABLE IF NOT EXISTS fund_recovery_codes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    investor_id INTEGER NOT NULL,
+    code_hash   TEXT NOT NULL UNIQUE,
+    created_ms  INTEGER NOT NULL,
+    used_ms     INTEGER
+);
+-- A partner's request to reset the authenticator, approved (or declined) by the owner.
+CREATE TABLE IF NOT EXISTS fund_security_requests (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    investor_id  INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    created_ms   INTEGER NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    decided_by   TEXT,
+    decided_ms   INTEGER
+);
 """
+
+# Columns added after the first release: (table, column, declaration). Added on first use.
+_COLUMNS = (
+    ("fund_funds", "is_test", "INTEGER NOT NULL DEFAULT 0"),
+    ("fund_funds", "deleted_at", "TEXT"),
+    ("fund_funds", "deleted_by", "TEXT"),
+    ("fund_funds", "delete_reason", "TEXT"),
+    ("fund_investors", "is_test", "INTEGER NOT NULL DEFAULT 0"),
+    ("fund_investors", "deleted_at", "TEXT"),
+    ("fund_investors", "deleted_by", "TEXT"),
+    ("fund_investors", "delete_reason", "TEXT"),
+    ("fund_funds", "close_reason", "TEXT"),
+    ("fund_transactions", "void_reason", "TEXT"),
+    ("fund_transactions", "deleted_at", "TEXT"),
+    ("fund_transactions", "deleted_by", "TEXT"),
+    ("fund_transactions", "delete_reason", "TEXT"),
+    ("fund_commitments", "voided_at", "TEXT"),
+    ("fund_commitments", "voided_by", "TEXT"),
+    ("fund_commitments", "void_reason", "TEXT"),
+    ("fund_commitments", "updated_at", "TEXT"),
+    ("fund_commitments", "updated_by", "TEXT"),
+    ("fund_updates", "deleted_at", "TEXT"),
+    ("fund_updates", "deleted_by", "TEXT"),
+    ("fund_updates", "delete_reason", "TEXT"),
+    ("fund_updates", "investor_id", "INTEGER"),
+    # Letters written before the approval step were published when written.
+    ("fund_updates", "status", "TEXT NOT NULL DEFAULT 'published'"),
+    ("fund_updates", "updated_ts", "TEXT"),
+    ("fund_updates", "updated_by", "TEXT"),
+    ("fund_updates", "submitted_by", "TEXT"),
+    ("fund_updates", "submitted_ts", "TEXT"),
+    ("fund_updates", "approved_by", "TEXT"),
+    ("fund_updates", "approved_ts", "TEXT"),
+    ("fund_updates", "unpublished_by", "TEXT"),
+    ("fund_updates", "unpublished_ts", "TEXT"),
+    ("fund_logins", "password_changed_ms", "INTEGER"),
+)
 
 _ready: set[str] = set()
 _ready_lock = threading.Lock()
@@ -184,6 +272,13 @@ def ensure(db) -> None:
             return
         with db.conn() as c:
             c.executescript(_SCHEMA)
+            have: dict[str, set[str]] = {}
+            for table, col, decl in _COLUMNS:
+                if table not in have:
+                    have[table] = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+                if col not in have[table]:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                    have[table].add(col)
         _ready.add(key)
 
 
@@ -307,6 +402,7 @@ def get_fund(db, fund_id: int) -> dict | None:
     if row is None:
         return None
     hist = terms_history(db, fund_id)
+    row["is_test"] = bool(row.get("is_test"))
     row["terms"] = terms_on(hist, today())
     row["terms_history"] = hist
     row["algos"] = fund_algo_rows(db, fund_id)
@@ -320,15 +416,85 @@ def require_fund(db, fund_id: int) -> dict:
     return f
 
 
-def list_funds(db) -> list[dict]:
+def list_funds(db, include_deleted: bool = False, include_test: bool = True) -> list[dict]:
+    """Funds by id. A deleted fund is left out unless asked for; ``include_test=False``
+    leaves out test funds too (firm totals, reports)."""
     ensure(db)
+    where = []
+    if not include_deleted:
+        where.append("deleted_at IS NULL")
+    if not include_test:
+        where.append("is_test = 0")
+    sql = "SELECT id FROM fund_funds" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id"
     with db.conn() as c:
-        ids = [r["id"] for r in c.execute("SELECT id FROM fund_funds ORDER BY id")]
+        ids = [r["id"] for r in c.execute(sql)]
     return [get_fund(db, i) for i in ids]
 
 
+def _live_flows(c, column: str, value: int) -> int:
+    """Commitments and live (not voided) transactions that name this fund or investor."""
+    n = c.execute(f"SELECT COUNT(*) n FROM fund_transactions WHERE {column} = ? AND voided_ts IS NULL",
+                  (value,)).fetchone()["n"]
+    return n + c.execute(f"SELECT COUNT(*) n FROM fund_commitments WHERE {column} = ?", (value,)).fetchone()["n"]
+
+
+def set_test(db, kind: str, ident: int, is_test: bool) -> None:
+    """Marks a fund or investor as test data (kept out of AUM, NAV totals and reports).
+    Refused once real books name it: test and real money never share a fund."""
+    table, column = ("fund_funds", "fund_id") if kind == "fund" else ("fund_investors", "investor_id")
+    ensure(db)
+    with db.conn() as c:
+        row = c.execute(f"SELECT is_test FROM {table} WHERE id = ?", (ident,)).fetchone()
+        if row is None:
+            raise LookupError(f"no such {kind}")
+        if bool(row["is_test"]) == bool(is_test):
+            return
+        if _live_flows(c, column, ident):
+            raise FundError(f"this {kind} has commitments or capital flows booked: void them before changing "
+                            "whether it is test data")
+        c.execute(f"UPDATE {table} SET is_test = ? WHERE id = ?", (int(bool(is_test)), ident))
+
+
+def soft_delete(db, kind: str, ident: int, by: str, reason: str) -> dict:
+    """Hides a fund or investor (the row stays, with who, when and why). Refused while live
+    capital flows or commitments name it, unless it is test data: void them first."""
+    table, column = ("fund_funds", "fund_id") if kind == "fund" else ("fund_investors", "investor_id")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise FundError("give a reason for the deletion (kept in the audit trail)")
+    ensure(db)
+    with db.conn() as c:
+        row = c.execute(f"SELECT * FROM {table} WHERE id = ?", (ident,)).fetchone()
+        if row is None:
+            raise LookupError(f"no such {kind}")
+        if row["deleted_at"]:
+            raise FundError(f"this {kind} is already deleted")
+        if not row["is_test"] and c.execute(f"SELECT COUNT(*) n FROM fund_transactions WHERE {column} = ? "
+                                            "AND voided_ts IS NULL", (ident,)).fetchone()["n"]:
+            raise FundError(f"this {kind} has live capital flows: void them (with a reason) before deleting it")
+        c.execute(f"UPDATE {table} SET deleted_at = ?, deleted_by = ?, delete_reason = ? WHERE id = ?",
+                  (_now(), by, reason[:500], ident))
+        if kind == "fund":
+            # Its algorithms are free to join another fund.
+            c.execute("DELETE FROM fund_algos WHERE fund_id = ?", (ident,))
+    return dict(row)
+
+
+def restore(db, kind: str, ident: int) -> None:
+    table = "fund_funds" if kind == "fund" else "fund_investors"
+    ensure(db)
+    with db.conn() as c:
+        row = c.execute(f"SELECT deleted_at FROM {table} WHERE id = ?", (ident,)).fetchone()
+        if row is None:
+            raise LookupError(f"no such {kind}")
+        if not row["deleted_at"]:
+            raise FundError(f"this {kind} is not deleted")
+        c.execute(f"UPDATE {table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ?",
+                  (ident,))
+
+
 def create_fund(db, name: str, inception: str, terms: dict | None, by: str, notes: str = "",
-                status: str = "active") -> dict:
+                status: str = "active", is_test: bool = False) -> dict:
     ensure(db)
     name = (name or "").strip()
     if not name or len(name) > 80:
@@ -338,8 +504,8 @@ def create_fund(db, name: str, inception: str, terms: dict | None, by: str, note
     inception = parse_date(inception)
     t = clean_terms(terms)
     with db.conn() as c:
-        cur = c.execute("INSERT INTO fund_funds(name, status, inception, notes, created_ts, created_by) "
-                        "VALUES(?,?,?,?,?,?)", (name, status, inception, notes or "", _now(), by))
+        cur = c.execute("INSERT INTO fund_funds(name, status, inception, notes, created_ts, created_by, is_test) "
+                        "VALUES(?,?,?,?,?,?,?)", (name, status, inception, notes or "", _now(), by, int(bool(is_test))))
         fid = int(cur.lastrowid)
         c.execute("INSERT INTO fund_terms(fund_id, effective, terms, created_ts, created_by) VALUES(?,?,?,?,?)",
                   (fid, inception, json.dumps(t), _now(), by))
@@ -508,9 +674,14 @@ def onboarding_view(stored: dict) -> list[dict]:
 def _investor_view(row: dict, with_contact: bool) -> dict:
     out = {k: row[k] for k in ("id", "name", "type", "status", "notes", "created_ts", "updated_ts")}
     out["fee_exempt"] = bool(row["fee_exempt"])
+    out["is_test"] = bool(row.get("is_test"))
+    out["deleted"] = {"at": row["deleted_at"], "by": row.get("deleted_by"), "reason": row.get("delete_reason")} \
+        if row.get("deleted_at") else None
     onboarding = json.loads(row["onboarding"] or "{}")
     out["onboarding"] = onboarding_view(onboarding)
     out["onboarding_done"] = sum(1 for i in out["onboarding"] if i["status"] in ("done", "na"))
+    out["onboarding_total"] = len(out["onboarding"])
+    out["onboarding_complete"] = out["onboarding_done"] == out["onboarding_total"]
     out["contact"] = _open_contact(row["id"], row["contact"]) if with_contact else None
     return out
 
@@ -527,16 +698,23 @@ def get_investor(db, investor_id: int, with_contact: bool = False) -> dict | Non
     return _investor_view(row, with_contact) if row else None
 
 
-def list_investors(db, with_contact: bool = False) -> list[dict]:
+def list_investors(db, with_contact: bool = False, include_deleted: bool = False,
+                   include_test: bool = True) -> list[dict]:
     ensure(db)
+    where = []
+    if not include_deleted:
+        where.append("deleted_at IS NULL")
+    if not include_test:
+        where.append("is_test = 0")
+    sql = "SELECT * FROM fund_investors" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id"
     with db.conn() as c:
-        rows = [dict(r) for r in c.execute("SELECT * FROM fund_investors ORDER BY id")]
+        rows = [dict(r) for r in c.execute(sql)]
     return [_investor_view(r, with_contact) for r in rows]
 
 
 def create_investor(db, by: str, name: str, type: str = "individual", contact: dict | None = None,
                     status: str = "prospect", fee_exempt: bool = False, onboarding: dict | None = None,
-                    notes: str = "") -> dict:
+                    notes: str = "", is_test: bool = False) -> dict:
     ensure(db)
     name = (name or "").strip()
     if not name or len(name) > 120:
@@ -549,8 +727,9 @@ def create_investor(db, by: str, name: str, type: str = "individual", contact: d
     ct = clean_contact(contact)
     with db.conn() as c:
         cur = c.execute("INSERT INTO fund_investors(name, type, status, fee_exempt, onboarding, notes, created_ts, "
-                        "created_by) VALUES(?,?,?,?,?,?,?,?)",
-                        (name, type, status, int(bool(fee_exempt)), json.dumps(ob), (notes or "")[:4000], _now(), by))
+                        "created_by, is_test) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (name, type, status, int(bool(fee_exempt)), json.dumps(ob), (notes or "")[:4000], _now(), by,
+                         int(bool(is_test))))
         iid = int(cur.lastrowid)
         if ct:
             c.execute("UPDATE fund_investors SET contact = ? WHERE id = ?", (_seal_contact(iid, ct), iid))
@@ -614,10 +793,30 @@ def require_investor(db, investor_id: int) -> dict:
 
 
 # ── commitments and transactions ─────────────────────────────────────────────
+def check_pairing(inv_row: dict, fund: dict) -> None:
+    """Test data and real books never mix, and nothing new is booked against a deleted record."""
+    if inv_row.get("deleted_at"):
+        raise FundError("this investor is deleted: restore it first")
+    if fund.get("deleted_at"):
+        raise FundError("this fund is deleted: restore it first")
+    if bool(inv_row.get("is_test")) != bool(fund.get("is_test")):
+        raise FundError("a test investor can only be booked in a test fund, and a real investor "
+                        "only in a real fund")
+
+
+ZERO_COMMITMENT = "A commitment must be more than zero; to reduce one, amend or void it"
+
+
+def commitment_amount(amount) -> Decimal:
+    amt = parse_amount(amount, allow_zero=True)
+    if amt <= 0:
+        raise FundError(ZERO_COMMITMENT)
+    return amt
+
+
 def add_commitment(db, investor_id: int, fund_id: int, amount, day: str | None, by: str) -> dict:
-    require_investor(db, investor_id)
-    require_fund(db, fund_id)
-    amt = parse_amount(amount)
+    check_pairing(require_investor(db, investor_id), require_fund(db, fund_id))
+    amt = commitment_amount(amount)
     d = parse_date(day, today())
     with db.conn() as c:
         cur = c.execute("INSERT INTO fund_commitments(investor_id, fund_id, amount, date, created_ts, created_by) "
@@ -626,9 +825,56 @@ def add_commitment(db, investor_id: int, fund_id: int, amount, day: str | None, 
     return {"id": cid, "investor_id": investor_id, "fund_id": fund_id, "amount": float(amt), "date": d}
 
 
-def commitments(db, fund_id: int | None = None, investor_id: int | None = None) -> list[dict]:
+def commitment_row(db, commitment_id: int) -> dict:
+    ensure(db)
+    with db.conn() as c:
+        r = c.execute("SELECT * FROM fund_commitments WHERE id = ?", (commitment_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such commitment")
+    out = dict(r)
+    out["amount"] = Decimal(out["amount"])
+    return out
+
+
+def amend_commitment(db, commitment_id: int, amount, day: str | None, by: str) -> tuple[dict, dict]:
+    """A new amount (and optionally date) for a live commitment; returns (before, after)."""
+    before = commitment_row(db, commitment_id)
+    if before["voided_at"]:
+        raise FundError("this commitment is voided")
+    amt = commitment_amount(amount)
+    d = parse_date(day, before["date"])
+    with db.conn() as c:
+        c.execute("UPDATE fund_commitments SET amount = ?, date = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+                  (str(amt), d, _now(), by, commitment_id))
+    return before, commitment_row(db, commitment_id)
+
+
+def void_commitment(db, commitment_id: int, by: str, reason: str) -> dict:
+    row = commitment_row(db, commitment_id)
+    if row["voided_at"]:
+        raise FundError("this commitment is already voided")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise FundError("give a reason for voiding the commitment")
+    with db.conn() as c:
+        c.execute("UPDATE fund_commitments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?",
+                  (_now(), by, reason[:500], commitment_id))
+    return row
+
+
+def commitment_view(c: dict) -> dict:
+    return {"id": c["id"], "investor_id": c["investor_id"], "fund_id": c["fund_id"], "amount": float(c["amount"]),
+            "date": c["date"], "voided": bool(c.get("voided_at")), "voided_at": c.get("voided_at"),
+            "voided_by": c.get("voided_by"), "void_reason": c.get("void_reason"), "updated_at": c.get("updated_at"),
+            "updated_by": c.get("updated_by"), "created_by": c.get("created_by")}
+
+
+def commitments(db, fund_id: int | None = None, investor_id: int | None = None,
+                include_voided: bool = False) -> list[dict]:
     ensure(db)
     where, args = [], []
+    if not include_voided:
+        where.append("voided_at IS NULL")
     if fund_id is not None:
         where.append("fund_id = ?")
         args.append(fund_id)
@@ -644,7 +890,7 @@ def commitments(db, fund_id: int | None = None, investor_id: int | None = None) 
 
 
 def transactions(db, fund_id: int | None = None, investor_id: int | None = None,
-                 include_voided: bool = False) -> list[dict]:
+                 include_voided: bool = False, include_deleted: bool = False) -> list[dict]:
     ensure(db)
     where, args = [], []
     if fund_id is not None:
@@ -655,6 +901,8 @@ def transactions(db, fund_id: int | None = None, investor_id: int | None = None,
         args.append(investor_id)
     if not include_voided:
         where.append("voided_ts IS NULL")
+    if not include_deleted:
+        where.append("deleted_at IS NULL")
     sql = "SELECT * FROM fund_transactions" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY date, id"
     with db.conn() as c:
         rows = [dict(r) for r in c.execute(sql, args)]
@@ -672,22 +920,43 @@ def insert_transaction(db, fund_id: int, investor_id: int | None, type_: str, am
         return int(cur.lastrowid)
 
 
-def void_transaction(db, tx_id: int, by: str) -> dict:
+def void_transaction(db, tx_id: int, by: str, reason: str = "") -> dict:
     ensure(db)
     with db.conn() as c:
         r = c.execute("SELECT * FROM fund_transactions WHERE id = ?", (tx_id,)).fetchone()
-        if r is None:
+        if r is None or r["deleted_at"]:
             raise LookupError("no such transaction")
         if r["voided_ts"]:
             raise FundError("this transaction is already voided")
-        c.execute("UPDATE fund_transactions SET voided_ts = ?, voided_by = ? WHERE id = ?", (_now(), by, tx_id))
+        c.execute("UPDATE fund_transactions SET voided_ts = ?, voided_by = ?, void_reason = ? WHERE id = ?",
+                  (_now(), by, (reason or "").strip()[:500] or None, tx_id))
+    return dict(r)
+
+
+def delete_transaction(db, tx_id: int, by: str, reason: str) -> dict:
+    """Hides a transaction from every list. Only a voided one (its money already out of the
+    books), or one in a test fund, can be deleted; the row stays for the audit trail."""
+    ensure(db)
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise FundError("give a reason for the deletion (kept in the audit trail)")
+    with db.conn() as c:
+        r = c.execute("SELECT t.*, f.is_test FROM fund_transactions t JOIN fund_funds f ON f.id = t.fund_id "
+                      "WHERE t.id = ?", (tx_id,)).fetchone()
+        if r is None or r["deleted_at"]:
+            raise LookupError("no such transaction")
+        if not r["voided_ts"] and not r["is_test"]:
+            raise FundError("void the transaction (with a reason) before deleting it")
+        c.execute("UPDATE fund_transactions SET deleted_at = ?, deleted_by = ?, delete_reason = ? WHERE id = ?",
+                  (_now(), by, reason[:500], tx_id))
     return dict(r)
 
 
 def tx_view(r: dict) -> dict:
     return {"id": r["id"], "investor_id": r["investor_id"], "fund_id": r["fund_id"], "type": r["type"],
             "amount": float(r["amount"]), "date": r["date"], "note": r["note"], "algo_id": r["algo_id"],
-            "created_ts": r["created_ts"], "created_by": r["created_by"], "voided": bool(r.get("voided_ts"))}
+            "created_ts": r["created_ts"], "created_by": r["created_by"], "voided": bool(r.get("voided_ts")),
+            "voided_ts": r.get("voided_ts"), "voided_by": r.get("voided_by"), "void_reason": r.get("void_reason")}
 
 
 def crystallization_dates(db, fund_id: int) -> set[str]:
@@ -704,29 +973,182 @@ def add_crystallization(db, fund_id: int, period_end: str, by: str) -> None:
 
 
 # ── letters to investors ─────────────────────────────────────────────────────
-def add_update(db, title: str, body: str, fund_id: int | None, day: str | None, by: str) -> dict:
-    ensure(db)
+# A letter is written as a draft, sent for compliance approval, and published only when an
+# account other than its author (and its last editor) approves it. A published letter can be
+# withdrawn (unpublished) and edited again, which takes it back through approval.
+LETTER_STATUSES = ("draft", "pending_approval", "published", "unpublished")
+
+
+def _letter_target(db, fund_id: int | None, investor_id: int | None) -> None:
+    if fund_id is not None and investor_id is not None:
+        raise FundError("a letter goes to one fund, one investor, or everyone: not both")
+    if fund_id is not None:
+        require_fund(db, fund_id)
+    if investor_id is not None:
+        require_investor(db, investor_id)
+
+
+def _clean_letter(title: str, body: str) -> tuple[str, str]:
     title = (title or "").strip()
     if not title or len(title) > 200:
         raise FundError("title is required (200 characters at most)")
     if not (body or "").strip() or len(body) > 20000:
         raise FundError("body is required (20,000 characters at most)")
-    if fund_id is not None:
-        require_fund(db, fund_id)
-    d = parse_date(day, today())
-    with db.conn() as c:
-        cur = c.execute("INSERT INTO fund_updates(title, body, fund_id, date, created_ts, created_by) "
-                        "VALUES(?,?,?,?,?,?)", (title, body, fund_id, d, _now(), by))
-        uid = int(cur.lastrowid)
-    return {"id": uid, "title": title, "body": body, "fund_id": fund_id, "date": d}
+    return title, body
 
 
-def updates(db, fund_ids: set[int] | None = None) -> list[dict]:
-    """Newest first; with ``fund_ids``, only letters to those funds and to everyone (no fund)."""
+def letter(db, letter_id: int) -> dict:
     ensure(db)
     with db.conn() as c:
-        rows = [dict(r) for r in c.execute("SELECT id, title, body, fund_id, date, created_ts, created_by "
-                                           "FROM fund_updates ORDER BY date DESC, id DESC")]
+        r = c.execute("SELECT * FROM fund_updates WHERE id = ?", (letter_id,)).fetchone()
+    if r is None or r["deleted_at"]:
+        raise LookupError("no such letter")
+    return dict(r)
+
+
+def add_update(db, title: str, body: str, fund_id: int | None, day: str | None, by: str,
+               investor_id: int | None = None, status: str = "draft") -> dict:
+    """A new letter: a draft unless ``status='published'`` (used only by seeding scripts)."""
+    ensure(db)
+    title, body = _clean_letter(title, body)
+    _letter_target(db, fund_id, investor_id)
+    if status not in LETTER_STATUSES:
+        raise FundError("unknown letter status")
+    d = parse_date(day, today())
+    with db.conn() as c:
+        cur = c.execute("INSERT INTO fund_updates(title, body, fund_id, investor_id, date, status, created_ts, created_by) "
+                        "VALUES(?,?,?,?,?,?,?,?)", (title, body, fund_id, investor_id, d, status, _now(), by))
+        uid = int(cur.lastrowid)
+    return letter(db, uid)
+
+
+def edit_update(db, letter_id: int, by: str, fields: dict) -> tuple[dict, list[str]]:
+    """Edits a draft, a letter waiting for approval or a withdrawn one; it goes back to draft.
+    A published letter must be unpublished first."""
+    cur = letter(db, letter_id)
+    if cur["status"] == "published":
+        raise FundError("unpublish the letter before editing it")
+    title, body = _clean_letter(fields.get("title", cur["title"]), fields.get("body", cur["body"]))
+    fund_id = fields["fund_id"] if "fund_id" in fields else cur["fund_id"]
+    investor_id = fields["investor_id"] if "investor_id" in fields else cur["investor_id"]
+    _letter_target(db, fund_id, investor_id)
+    d = parse_date(fields.get("date") or cur["date"])
+    changed = [k for k, v in (("title", title), ("body", body), ("fund_id", fund_id), ("investor_id", investor_id),
+                              ("date", d)) if v != cur[k]]
+    with db.conn() as c:
+        c.execute("UPDATE fund_updates SET title = ?, body = ?, fund_id = ?, investor_id = ?, date = ?, status = 'draft', "
+                  "updated_ts = ?, updated_by = ?, submitted_by = NULL, submitted_ts = NULL, approved_by = NULL, "
+                  "approved_ts = NULL WHERE id = ?", (title, body, fund_id, investor_id, d, _now(), by, letter_id))
+    return letter(db, letter_id), changed
+
+
+def submit_update(db, letter_id: int, by: str) -> dict:
+    cur = letter(db, letter_id)
+    if cur["status"] not in ("draft", "unpublished"):
+        raise FundError(f"a {cur['status'].replace('_', ' ')} letter cannot be sent for approval")
+    with db.conn() as c:
+        c.execute("UPDATE fund_updates SET status = 'pending_approval', submitted_by = ?, submitted_ts = ? WHERE id = ?",
+                  (by, _now(), letter_id))
+    return letter(db, letter_id)
+
+
+def approve_update(db, letter_id: int, by: str) -> dict:
+    """Compliance approval publishes the letter. The approver is never its author or last editor."""
+    cur = letter(db, letter_id)
+    if cur["status"] != "pending_approval":
+        raise FundError("only a letter sent for approval can be approved")
+    authors = {(cur["created_by"] or "").lower(), (cur["updated_by"] or "").lower()} - {""}
+    if by.lower() in authors:
+        raise FundError("a letter is approved by someone other than the person who wrote or last edited it")
+    with db.conn() as c:
+        c.execute("UPDATE fund_updates SET status = 'published', approved_by = ?, approved_ts = ? WHERE id = ?",
+                  (by, _now(), letter_id))
+    return letter(db, letter_id)
+
+
+def unpublish_update(db, letter_id: int, by: str) -> dict:
+    cur = letter(db, letter_id)
+    if cur["status"] not in ("published", "pending_approval"):
+        raise FundError("only a published letter (or one waiting for approval) can be withdrawn")
+    with db.conn() as c:
+        c.execute("UPDATE fund_updates SET status = 'unpublished', unpublished_by = ?, unpublished_ts = ? WHERE id = ?",
+                  (by, _now(), letter_id))
+    return letter(db, letter_id)
+
+
+def delete_update(db, letter_id: int, by: str, reason: str) -> dict:
+    """Hides a letter (soft delete). A published one is withdrawn from the portal first."""
+    cur = letter(db, letter_id)
+    if cur["status"] in ("published", "pending_approval"):
+        raise FundError("withdraw (unpublish) the letter before deleting it")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise FundError("give a reason for the deletion (kept in the audit trail)")
+    with db.conn() as c:
+        c.execute("UPDATE fund_updates SET deleted_at = ?, deleted_by = ?, delete_reason = ? WHERE id = ?",
+                  (_now(), by, reason[:500], letter_id))
+    return cur
+
+
+_LETTER_FIELDS = ("id", "title", "body", "fund_id", "investor_id", "date", "status", "created_ts", "created_by",
+                  "updated_ts", "updated_by", "submitted_by", "submitted_ts", "approved_by", "approved_ts",
+                  "unpublished_by", "unpublished_ts")
+
+
+def updates(db, fund_ids: set[int] | None = None, investor_id: int | None = None,
+            published_only: bool = False) -> list[dict]:
+    """Newest first. For an investor (``fund_ids`` given): only published letters to those funds,
+    to that investor, or to everyone."""
+    ensure(db)
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute(f"SELECT {', '.join(_LETTER_FIELDS)} FROM fund_updates "
+                                           "WHERE deleted_at IS NULL ORDER BY date DESC, id DESC")]
+    if published_only or fund_ids is not None:
+        rows = [r for r in rows if r["status"] == "published"]
     if fund_ids is not None:
-        rows = [r for r in rows if r["fund_id"] is None or r["fund_id"] in fund_ids]
+        rows = [r for r in rows if (r["investor_id"] is None and (r["fund_id"] is None or r["fund_id"] in fund_ids))
+                or (r["investor_id"] is not None and r["investor_id"] == investor_id)]
     return rows
+
+
+# ── hard purge (owner only) ──────────────────────────────────────────────────
+# Every table that names a fund or an investor. backend/scripts/purge_test_records.py must
+# stay consistent with these lists.
+PURGE_TABLES_FUND = ("fund_terms", "fund_algos", "fund_commitments", "fund_transactions", "fund_crystallizations",
+                     "fund_updates")
+PURGE_TABLES_INVESTOR = ("fund_commitments", "fund_transactions", "fund_invites", "fund_logins",
+                         "fund_kyc_overrides", "fund_login_events", "fund_recovery_codes", "fund_security_requests",
+                         "fund_updates")
+MONEY_TYPES = ("contribution", "redemption", "distribution", "fee_payment")
+
+
+def money_moved(c, column: str, ident: int) -> int:
+    q = ",".join("?" for _ in MONEY_TYPES)
+    return c.execute(f"SELECT COUNT(*) n FROM fund_transactions WHERE {column} = ? AND voided_ts IS NULL "
+                     f"AND type IN ({q})", (ident, *MONEY_TYPES)).fetchone()["n"]
+
+
+def purge(db, kind: str, ident: int) -> dict:
+    """Removes a fund or an investor and every row that names it, for good. Only for test
+    records, or ones no money ever moved through (no live contribution, redemption,
+    distribution or fee payment). Returns the rows removed per table."""
+    ensure(db)
+    table, column, others = (("fund_funds", "fund_id", PURGE_TABLES_FUND) if kind == "fund"
+                             else ("fund_investors", "investor_id", PURGE_TABLES_INVESTOR))
+    with db.conn() as c:
+        row = c.execute(f"SELECT * FROM {table} WHERE id = ?", (ident,)).fetchone()
+        if row is None:
+            raise LookupError(f"no such {kind}")
+        if not row["is_test"] and money_moved(c, column, ident):
+            raise FundError(f"money has moved through this {kind}: it can be deleted (soft) but not purged")
+        if kind == "fund":
+            others_inv = c.execute("SELECT COUNT(*) n FROM fund_transactions WHERE fund_id = ? AND voided_ts IS NULL "
+                                   "AND investor_id IN (SELECT id FROM fund_investors WHERE is_test = 0)",
+                                   (ident,)).fetchone()["n"] if row["is_test"] else 0
+            if others_inv:
+                raise FundError("real investors have live flows in this fund: it cannot be purged")
+        removed = {}
+        for t in others:
+            removed[t] = c.execute(f"DELETE FROM {t} WHERE {column} = ?", (ident,)).rowcount
+        removed[table] = c.execute(f"DELETE FROM {table} WHERE id = ?", (ident,)).rowcount
+    return {"row": dict(row), "removed": {k: v for k, v in removed.items() if v}}

@@ -78,6 +78,37 @@ def statement(db, investor_id: int, period: str) -> dict:
     return {"investor_id": investor_id, "investor_name": inv["name"], "period": period, "funds": secs}
 
 
+def roster(db, period: str) -> dict:
+    """Who gets a statement for ``period``: every investor with a capital account in a real
+    (not test) fund by the end of the month, whatever their status (prospect, onboarding,
+    active or redeemed). Everyone else is listed with the reason, so nobody silently drops out."""
+    _first, last = _bounds(period)
+    real = {f["id"]: f for f in models.list_funds(db, include_test=False)}
+    included, excluded = [], []
+    for inv in models.list_investors(db, include_deleted=True):
+        base = {"investor_id": inv["id"], "name": inv["name"], "status": inv["status"], "is_test": inv["is_test"]}
+        if inv["deleted"]:
+            excluded.append(base | {"reason": f"deleted on {inv['deleted']['at'][:10]}"})
+            continue
+        if inv["is_test"]:
+            excluded.append(base | {"reason": "test record"})
+            continue
+        fids = [fid for fid in views.investor_fund_ids(db, inv["id"]) if fid in real]
+        txs = [t for t in models.transactions(db, investor_id=inv["id"]) if t["fund_id"] in real]
+        coms = [c for c in models.commitments(db, investor_id=inv["id"]) if c["fund_id"] in real]
+        if not fids:
+            excluded.append(base | {"reason": "no commitment or capital flow in any fund"})
+            continue
+        if not any(t["date"] <= last for t in txs) and not any(c["date"] <= last for c in coms):
+            first = min([t["date"] for t in txs] + [c["date"] for c in coms])
+            excluded.append(base | {"reason": f"no capital account yet in this month (starts {first})"})
+            continue
+        note = None if any(t["type"] == "contribution" and t["date"] <= last for t in txs) \
+            else "committed; nothing contributed yet"
+        included.append(base | {"funds": [real[f]["name"] for f in fids], "note": note})
+    return {"period": period, "included": included, "excluded": excluded}
+
+
 def to_pdf(st: dict) -> bytes:
     c = pdf.Canvas()
     left, right = 40, 555
