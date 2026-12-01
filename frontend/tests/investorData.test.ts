@@ -235,3 +235,41 @@ test("an enrolment link picks the smallest version and draws as one path", () =>
   assert.equal((d.match(/h1v1h-1z/g) ?? []).length, qr.modules.flat().filter(Boolean).length);
   assert.throws(() => encodeQr("x".repeat(3000), "H"));
 });
+
+// ── the shapes the backend returns (docs/FUND_ACCOUNTING.md, "As built") ─────
+test("an as-built account: fees_paid, share_of_fund_pct, distributed including redemptions, no terms", () => {
+  const a = readAccount({
+    fund_id: 3, fund_name: "Demo Fund I", as_of: "2026-11-30", committed: 2500000, called: 2000000, uncalled: 500000, contributed: 2000000,
+    distributed: 300000, redeemed: 200000, capital: 1912345.5, current_value: 1900000.25, pnl: 200000.25, pnl_pct: 9.87,
+    fees_paid: { management: 6543.21, performance: 1200 }, perf_fee_accrued: 12345.25, hwm: 1850000, share_of_fund_pct: 41.2,
+  });
+  assert.equal(a.fundId, "3");
+  assert.equal(a.value, 1900000.25, "current value is after the accrued performance fee");
+  assert.equal(a.mgmtFees, 6543.21);
+  assert.equal(a.perfFees, 1200);
+  assert.ok(Math.abs((a.share ?? 0) - 0.412) < 1e-12);
+  assert.equal(a.pnlPct, 9.87);
+  assert.equal(a.terms.known, false, "no terms in the answer: the defaults are shown as the standard terms");
+  assert.equal(readAccount({ fund_id: 1, contributed: 100, distributed: 30, redeemed: 20, current_value: 90 }).pnl, 20, "redemptions are not counted twice");
+});
+
+test("an as-built investor NAV row: flows from contributions and redemptions, the day's return_pct", () => {
+  const nav = readNav({ fund_id: 3, rows: [
+    { date: "2026-11-01", value: 1000000, capital: 1000000, contributions: 1000000, redemptions: 0, return_pct: 0, itd_return_pct: 0 },
+    { date: "2026-11-02", value: 1010000, capital: 1010000, contributions: 0, redemptions: 0, return_pct: 1, itd_return_pct: 1 },
+    { date: "2026-11-03", value: 960000, capital: 960000, contributions: 0, redemptions: 50000, return_pct: 0, itd_return_pct: 1 },
+  ] });
+  assert.deepEqual(nav.map((p) => p.flow), [1000000, 0, -50000]);
+  assert.equal(nav[1].ret, 0.01);
+  assert.ok(Math.abs((periodReturns(nav).itd ?? 0) - 1) < 1e-9);
+});
+
+test("the as-built /me (no checklist) and statements ({period, url})", () => {
+  const me = readMe({ investor_id: 7, name: "Demo Investor A", username: "demo.investor", type: "individual", status: "active", funds: [{ id: 3, name: "Demo Fund I" }] });
+  assert.equal(me.name, "Demo Investor A");
+  assert.equal(me.username, "demo.investor");
+  assert.equal(me.status, "active");
+  assert.deepEqual(me.checklist, []);
+  const s = readStatements({ statements: [{ period: "2026-11", url: "/api/investor/statements/2026-11.pdf" }, { period: "2026-10", url: "x" }] });
+  assert.deepEqual(s.map((x) => x.href), ["/api/investor-proxy/statements/2026-11.pdf", "/api/investor-proxy/statements/2026-10.pdf"]);
+});

@@ -107,7 +107,7 @@ export function Portal() {
   const asOf = account.asOf ?? points[points.length - 1]?.date ?? null;
   const derived = periodReturns(points, asOf);
   const returns = {
-    itd: account.returns.itd ?? derived.itd ?? account.pnlPct,
+    itd: account.returns.itd ?? account.pnlPct ?? derived.itd,
     ytd: account.returns.ytd ?? derived.ytd,
     mtd: account.returns.mtd ?? derived.mtd,
   };
@@ -205,7 +205,7 @@ function Hero({ account, returns, points, unit }: { account: Account; returns: {
     <section id="overview" aria-label="Current value" className="inv-panel inv-hero inv-rise relative scroll-mt-28 overflow-hidden rounded-3xl border border-hairline px-5 py-7 sm:px-10 sm:py-10" style={{ animationDelay: "200ms" }}>
       <div className="inv-aurora pointer-events-none absolute -inset-1/4" aria-hidden="true" />
       {curve && (
-        <svg viewBox="0 0 600 150" preserveAspectRatio="none" className="inv-wipe pointer-events-none absolute inset-x-0 bottom-0 h-1/2 w-full opacity-40" aria-hidden="true">
+        <svg viewBox="0 0 600 150" preserveAspectRatio="none" className="inv-wipe pointer-events-none absolute inset-x-0 bottom-0 h-[42%] w-full opacity-30 [mask-image:linear-gradient(90deg,transparent,#000_55%)]" aria-hidden="true">
           <defs>
             <linearGradient id="inv-hero-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.25" />
@@ -269,9 +269,8 @@ function CapitalCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
     ["Called", account.called, calledPct !== null ? `${pct(calledPct, 1)} of your commitment requested so far.` : undefined],
     ["Contributed", account.contributed, "Received by the fund."],
     ["Uncalled", account.uncalled, "Still to be requested."],
-    ["Distributed", account.distributed, "Returned to you."],
+    ["Distributed", account.distributed, account.redeemed ? `Returned to you, of which ${inr(account.redeemed, unit)} redeemed at your request.` : "Returned to you."],
   ];
-  if (account.redeemed) rows.push(["Redeemed", account.redeemed, "Withdrawn at your request."]);
   return (
     <Panel eyebrow="Capital account" title="Commitment and contributions">
       {calledPct !== null && (
@@ -365,7 +364,7 @@ function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
   const ratio = threshold && account.value !== null ? Math.max(0, Math.min(1.25, account.value / threshold)) : null;
   return (
     <Reveal as="section" id="fees" className="inv-panel scroll-mt-28 rounded-2xl border border-hairline p-5 sm:p-8">
-      <Heading eyebrow="Fees" title={`${trimPct(t.mgmtPct)} and ${trimPct(t.perfPct)}, with a high-water mark`} />
+      <Heading eyebrow="Fees" title={t.known ? `${trimPct(t.mgmtPct)} and ${trimPct(t.perfPct)}, with a high-water mark` : "Management and performance fees, with a high-water mark"} />
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:gap-8">
         <dl className="space-y-4 lg:col-span-1">
           <FeeRow label="Management fees paid" value={inr(account.mgmtFees, unit)} />
@@ -402,6 +401,12 @@ function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
             </span>
           </summary>
           <div className="mt-3 space-y-3 text-xs leading-relaxed text-ink-secondary">
+            {!t.known && (
+              <p>
+                Meridian&apos;s standard terms are <span className="text-ink">&ldquo;2 and 20&rdquo;</span>, shown here; your own terms are those in your fee
+                schedule, which is the record.
+              </p>
+            )}
             <p>
               <span className="text-ink">Management fee — {trimPct(t.mgmtPct)} a year</span> of your {t.basis === "committed" ? "commitment" : "capital"}, accrued a little each day (
               {trimPct(t.mgmtPct)} ÷ 365) and deducted from your account.
@@ -412,7 +417,8 @@ function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
               contribution and falls in proportion to any withdrawal.
             </p>
             <p>
-              After a fee is charged — {t.crystallization === "quarterly" ? "each quarter" : "once a year"}, and on a redemption — the mark resets
+              After a fee is charged — {t.crystallization === "quarterly" ? "each quarter" : `once a year, at the end of ${MONTH_NAMES[t.yearEndMonth - 1]}`}, and on a
+              redemption — the mark resets
               to your account&apos;s value after fees. <span className="text-ink">You never pay a performance fee twice on the same gain</span>, and
               after a loss nothing is charged until it has been made back.
             </p>
@@ -422,6 +428,8 @@ function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
     </Reveal>
   );
 }
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 function trimPct(v: number): string {
   return `${Number(v.toFixed(2))}%`;
@@ -438,6 +446,7 @@ function FeeRow({ label, value, strong, muted }: { label: string; value: string;
 
 // ── statements and letters ──────────────────────────────────────────────────
 function StatementsCard({ load: state, filter }: { load: Load<Statement[]>; filter: <T extends { fundId: string | null }>(rows: T[]) => T[] }) {
+  const [all, setAll] = useState(false);
   return (
     <Panel id="statements" eyebrow="Statements" title="Your statements">
       <Loaded state={state} what="Statements">
@@ -446,7 +455,7 @@ function StatementsCard({ load: state, filter }: { load: Load<Statement[]>; filt
           if (!shown.length) return <p className="text-xs text-ink-muted">Your first statement is issued after your first month in the fund.</p>;
           return (
             <ul className="divide-y divide-hairline">
-              {shown.slice(0, 24).map((s) => (
+              {shown.slice(0, all ? 120 : 6).map((s) => (
                 <li key={`${s.period}-${s.fundId ?? ""}`} className="flex items-center justify-between gap-3 py-3">
                   <span className="min-w-0">
                     <span className="block text-sm text-ink">{periodLabel(s.period)}</span>
@@ -464,6 +473,13 @@ function StatementsCard({ load: state, filter }: { load: Load<Statement[]>; filt
                   </a>
                 </li>
               ))}
+              {shown.length > 6 && (
+                <li className="pt-4">
+                  <button type="button" onClick={() => setAll((x) => !x)} className="text-2xs uppercase tracking-[0.16em] text-brand hover:text-brand-bright">
+                    {all ? "Show fewer" : `Show all ${shown.length}`}
+                  </button>
+                </li>
+              )}
             </ul>
           );
         }}
@@ -550,7 +566,21 @@ function DocumentsCard({ me }: { me: Load<Me> }) {
       <Loaded state={me} what="Your documents">
         {(m) => {
           const items = m.checklist;
-          if (!items.length) return <p className="text-xs text-ink-muted">Your onboarding checklist will appear here.</p>;
+          if (!items.length) {
+            const done = (m.status ?? "").toLowerCase() === "active";
+            return (
+              <div className="flex items-start gap-4">
+                <span className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-sm ${done ? "border-profit/40 bg-profit/10 text-profit" : "border-brand/40 bg-brand-dim text-brand"}`} aria-hidden="true">
+                  {done ? "✓" : "…"}
+                </span>
+                <p className="text-sm leading-relaxed text-ink-secondary">
+                  {done
+                    ? "Your onboarding is complete. Meridian holds your signed documents; ask your relationship manager whenever you would like copies."
+                    : "Your onboarding is in progress. Your relationship manager will guide you through any documents still needed."}
+                </p>
+              </div>
+            );
+          }
           const needed = items.filter((c) => c.status !== "not_applicable");
           const done = needed.filter((c) => c.status === "complete").length;
           const share = needed.length ? done / needed.length : 1;

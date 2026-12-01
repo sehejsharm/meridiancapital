@@ -288,3 +288,13 @@ test("refusals are told in plain words, never which field was wrong", () => {
   assert.match(partnerDetail("login", 429, ""), /wait/);
   assert.doesNotMatch(partnerDetail("login", 403, "forbidden"), /relay|secret|MERIDIAN/i);
 });
+
+test("the backend's activation refusals are passed on in plain words", () => {
+  assert.match(partnerDetail("activate", 400, "this invite code is not valid — ask for a new one"), /invite code is not valid/);
+  assert.equal(partnerDetail("activate", 400, "this username is taken — choose another"), "That username is taken. Please choose another.");
+  assert.equal(partnerDetail("activate", 400, "the password must be at least 12 characters"), "The password must be at least 12 characters.");
+  assert.equal(partnerDetail("activate", 400, "the username is 3-32 letters, digits, '.', '_' or '-'"), "The username is 3-32 letters, digits, '.', '_' or '-'.");
+  assert.match(partnerDetail("confirm", 400, "that authenticator code is not right — check the time on your phone and try again"), /did not match/);
+  assert.match(partnerDetail("confirm", 400, "this invite code is not valid — ask for a new one"), /invite code is not valid/);
+  assert.match(partnerDetail("login", 401, "invalid username, password or authenticator code"), /username, password and the current code/);
+});

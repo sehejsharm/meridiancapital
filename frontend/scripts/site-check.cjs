@@ -21,7 +21,7 @@ function relayToken() {
 const BASE = "http://127.0.0.1:3100";
 const API = "http://127.0.0.1:8090";
 const tradeId = process.argv[2] || "1";
-const PAGES = ["/", "/investor", "/operator", "/management", "/admin", "/desk", "/metrics", "/today", "/algos", "/algos/check", "/trades", `/trades/${tradeId}`, "/reports", "/analytics", "/journal",
+const PAGES = ["/", "/investor", "/investor/login", "/investor/activate", "/operator", "/management", "/admin", "/desk", "/metrics", "/today", "/algos", "/algos/check", "/trades", `/trades/${tradeId}`, "/reports", "/analytics", "/journal",
   "/replay", "/reliability", "/strategy", "/controls", "/offline"];
 const WIDTHS = [[390, 844], [1366, 900]];
 
@@ -61,6 +61,43 @@ const WIDTHS = [[390, 844], [1366, 900]];
       await page.close();
     }
     await ctx.close();
+  }
+  // ── the partners' portal, with an investor cookie and no desk cookie ───────
+  // Until the check API has partner endpoints the relay answers 404 and the portal
+  // shows "being prepared"; the page must still render cleanly at both widths.
+  {
+    const { sealInvestorSession } = await import("../lib/session-cookie.ts");
+    const partner = await sealInvestorSession("site-check-partner-token", 1800);
+    for (const [width, height] of WIDTHS) {
+      const ctx = await browser.newContext({ viewport: { width, height }, locale: "en-IN", bypassCSP: true });
+      await ctx.addCookies([{ name: "meridian_investor", value: partner, domain: "127.0.0.1", path: "/", sameSite: "Strict" }]);
+      // A tab that signed in itself (lib/investor/guard.ts).
+      await ctx.addInitScript(() => { try { sessionStorage.setItem("meridian_investor_tab", "1"); sessionStorage.setItem("meridian_investor_signed_at", String(Date.now())); } catch {} });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const res = await page.goto(`${BASE}/investor/portal`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(2500);
+      const path = new URL(page.url()).pathname;
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      const words = (await page.evaluate(() => document.body.innerText)).trim().length;
+      if (path !== "/investor/portal") {
+        // The check API has partner endpoints and refused the made-up token: it needs a seeded partner.
+        const probe = await fetch(`${API}/api/investor/me`, { headers: { "X-Meridian-Relay": relayToken() } }).catch(() => null);
+        const seeded = probe && probe.status !== 404;
+        if (!seeded) failures += 1;
+        console.log(`${seeded ? "skip" : "FAIL"} ${width}px /investor/portal  sent to ${path}${seeded ? " (seed a partner in site_check_server.py to check it)" : ""}`);
+      } else {
+        const bad = errors.length > 0 || sideways > 1 || !res || res.status() >= 400 || words < 40;
+        if (bad) failures += 1;
+        console.log(`${bad ? "FAIL" : "ok  "} ${width}px /investor/portal  status ${res ? res.status() : "none"}  page errors ${errors.length}  sideways ${sideways}px${errors[0] ? "  " + errors[0] : ""}`);
+      }
+      // The desk's relay never opens with the partner cookie alone.
+      const desk = await page.evaluate(async () => (await fetch("/api/proxy/status")).status);
+      if (desk !== 401) failures += 1;
+      console.log(`${desk === 401 ? "ok  " : "FAIL"} ${width}px the desk's relay refuses the partner cookie (${desk})`);
+      await ctx.close();
+    }
   }
   // ── the phone: service worker, a pushed alert, no network ──────────────────
   {

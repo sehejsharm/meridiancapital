@@ -54,7 +54,8 @@ function isoDate(v: unknown): string | null {
 }
 
 // ── accounts ────────────────────────────────────────────────────────────────
-export type Terms = { mgmtPct: number; perfPct: number; hurdlePct: number; crystallization: string; hwm: boolean; basis: string };
+/** `known` is false when the answer carried no terms and the documented defaults stand in. */
+export type Terms = { mgmtPct: number; perfPct: number; hurdlePct: number; crystallization: string; hwm: boolean; basis: string; yearEndMonth: number; known: boolean };
 export type Returns = { mtd: number | null; ytd: number | null; itd: number | null };
 
 export type Account = {
@@ -80,10 +81,11 @@ export type Account = {
   returns: Returns;
 };
 
-export const DEFAULT_TERMS: Terms = { mgmtPct: 2, perfPct: 20, hurdlePct: 0, crystallization: "annual", hwm: true, basis: "nav" };
+export const DEFAULT_TERMS: Terms = { mgmtPct: 2, perfPct: 20, hurdlePct: 0, crystallization: "annual", hwm: true, basis: "nav", yearEndMonth: 3, known: false };
 
 function readTerms(r: Raw): Terms {
-  const t = obj(first(r, "terms", "fee_terms")) ?? r;
+  const given = obj(first(r, "terms", "fee_terms"));
+  const t = given ?? r;
   const crystal = str(first(t, "crystallization", "crystallisation", "perf_fee_period"));
   const basis = str(first(t, "mgmt_fee_basis", "basis"));
   const hwm = first(t, "hwm_enabled", "high_water_mark");
@@ -94,6 +96,8 @@ function readTerms(r: Raw): Terms {
     crystallization: crystal === "quarterly" ? "quarterly" : DEFAULT_TERMS.crystallization,
     hwm: typeof hwm === "boolean" ? hwm : true,
     basis: basis === "committed" ? "committed" : "nav",
+    yearEndMonth: Math.min(12, Math.max(1, Math.round(num(first(t, "year_end_month")) ?? DEFAULT_TERMS.yearEndMonth))),
+    known: given !== null || num(first(r, "mgmt_fee_pct", "perf_fee_pct")) !== null,
   };
 }
 
@@ -105,7 +109,8 @@ export function readAccount(r: Raw, index = 0): Account {
   const contributed = num(first(r, "contributed", "contributions"));
   const distributed = num(first(r, "distributed", "distributions"));
   const redeemed = num(first(r, "redeemed", "redemptions"));
-  const returned = (distributed ?? 0) + (redeemed ?? 0);
+  // `distributed` already includes redemptions paid (docs/FUND_ACCOUNTING.md, "As built").
+  const returned = distributed ?? redeemed ?? 0;
   const pnlGiven = num(first(r, "pnl", "pnl_abs", "net_pnl", "profit"));
   const pnl = pnlGiven ?? (value !== null && contributed !== null ? value + returned - contributed : null);
   const pctGiven = num(first(r, "pnl_pct", "net_pnl_pct", "return_pct"));
@@ -156,7 +161,7 @@ export function readNav(v: unknown): NavPoint[] {
       date: isoDate(first(r, "date", "day", "d")),
       value: num(first(r, "value", "capital", "investor_value", "current_value", "nav")),
       pct: num(first(r, "net_return_pct", "return_pct")),
-      flow: num(first(r, "flows", "flow", "net_flows")) ?? 0,
+      flow: num(first(r, "flows", "flow", "net_flows")) ?? (num(r.contributions) ?? 0) - (num(r.redemptions) ?? 0),
     }))
     .filter((r): r is { date: string; value: number | null; pct: number | null; flow: number } => r.date !== null)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));

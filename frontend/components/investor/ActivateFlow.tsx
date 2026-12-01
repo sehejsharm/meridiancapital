@@ -120,7 +120,10 @@ export function ActivateFlow() {
       return;
     }
     setTotp("");
-    setError(typeof res.data.detail === "string" ? res.data.detail : "That code did not match. Please try the next one.");
+    const detail = typeof res.data.detail === "string" ? res.data.detail : "That code did not match. Please try the next one.";
+    setError(detail);
+    if (/invite code/i.test(detail)) setStep("code");
+    else if (/username is taken/i.test(detail)) setStep("account");
   };
 
   return (
