@@ -3,12 +3,17 @@
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
 
+import { LazyTradePathChart } from "@/components/LazyTradePathChart";
 import { TradeGreeksCard } from "@/components/TradeGreeksCard";
 import { Badge, Card, Empty, Field, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { dayLabel, minutes, money, pnlClass, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
 import { minuteOfDay, polyline, range, type PathPoint } from "@/lib/tradePath";
+import type { TradePath } from "@/lib/tradePathSeries";
 import type { TradeDetail } from "@/lib/types";
+
+/** The detail as a server from Dec 2026 sends it: with the path stored when the trade closed. */
+type Detail = TradeDetail & { path?: TradePath | null };
 
 const W = 800;
 const H = 260;
@@ -16,11 +21,11 @@ const H = 260;
 /** One trade on one page: its price path, the fills, what each exit rule set would have done, and the journal around it. */
 export default function TradePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const [d, setD] = useState<TradeDetail | null>(null);
+  const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiGet<TradeDetail>(`/trades/${id}/detail`)
+    apiGet<Detail>(`/trades/${id}/detail`)
       .then(setD)
       .catch((e) => setError(e instanceof Error ? e.message : "could not load this trade"));
   }, [id]);
@@ -80,6 +85,16 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
       >
         <PathChart d={d} />
       </Card>
+
+      {t.exit_ts && (
+        <Card title="Stored path" subtitle="The option's price from entry to exit and NIFTY over the same window, kept when the trade closed">
+          {d.path === undefined ? (
+            <Empty>The server does not store trade paths yet. Update the server to switch it on.</Empty>
+          ) : (
+            <LazyTradePathChart path={d.path} entryPrice={t.entry_prem} exitPrice={t.exit_prem} />
+          )}
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         <Card title="What each exit rule set would have done" subtitle="The same entry, replayed minute by minute over this trade's own prices">

@@ -9,6 +9,7 @@ import {
   byDaysToExpiry, byEntryHour, byWeekday, calendarWeeks, closedTrades, dailyPnl, kelly, monteCarlo,
   rollingSortino, rollingWinRate, underwater, type Bucket,
 } from "@/lib/analytics";
+import { BacktestCard } from "@/components/BacktestCard";
 import { ExpectationCard } from "@/components/ExpectationCard";
 import { ResearchCard } from "@/components/ResearchCard";
 import { apiGet } from "@/lib/client-api";
@@ -159,6 +160,8 @@ export default function AnalyticsPage() {
       </div>
 
       <ExpectationCard />
+
+      <BacktestCard />
 
       <ResearchCard />
     </div>
