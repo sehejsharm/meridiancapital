@@ -85,11 +85,11 @@ export function DeskMetrics() {
         <Group title="Performance" note={p?.trades ? `${p.trades} real-money trades` : "no real-money trade yet"}>
           <Tile label="Win rate" value={p?.trades ? pct(p.win_rate, 1, false) : "—"} hint={p?.avg_win != null ? `win ${money(p.avg_win)} · loss ${money(p.avg_loss ?? 0)}` : undefined} />
           <Tile label="Profit factor" value={n(p?.profit_factor ?? null, 2)} hint={p?.trades ? `expectancy ${signedMoney(p.expectancy ?? null)} a trade` : undefined} />
-          <Tile label="Sharpe · Sortino" value={p?.trades ? `${n(p.sharpe_per_trade ?? null, 2)} · ${n(p.sortino_per_trade ?? null, 2)}` : "—"} hint="per trade" />
+          <Tile label="Sharpe · Sortino" value={p?.trades ? `${n(p.sharpe_per_trade ?? null, 2)} · ${n(p.sortino_per_trade ?? null, 2)}` : "—"} hint={p?.annualised?.sharpe != null ? `per trade · a year ${n(p.annualised.sharpe, 2)} · ${n(p.annualised.sortino ?? null, 2)}${p.annualised.few_days ? ` (${p.annualised.days} sessions)` : ""}` : "per trade"} />
           <Tile
             label="Drawdown"
             value={p?.trades ? signedMoney(p.from_best ?? 0) : "—"}
-            hint={p?.trades ? `deepest ${signedMoney(p.max_drawdown ?? 0)} · ${p.streak?.count ?? 0} ${p.streak?.kind === "win" ? "win" : "loss"}${(p.streak?.count ?? 0) === 1 ? "" : (p.streak?.kind === "win" ? "s" : "es")} in a row` : undefined}
+            hint={p?.trades ? `deepest ${signedMoney(p.max_drawdown ?? 0)}${p.max_drawdown_pct != null ? ` (${p.max_drawdown_pct.toFixed(1)}%)` : ""} · ${p.streak?.count ?? 0} ${p.streak?.kind === "win" ? "win" : "loss"}${(p.streak?.count ?? 0) === 1 ? "" : (p.streak?.kind === "win" ? "s" : "es")} in a row` : undefined}
             tone={p?.from_best ? "text-loss" : undefined}
           />
         </Group>

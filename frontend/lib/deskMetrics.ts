@@ -13,6 +13,11 @@ export interface Performance {
   max_drawdown?: number;
   from_best?: number;
   streak?: { kind: "win" | "loss" | null; count: number };
+  payoff?: number | null;
+  /** Drawdown as a share of the peak equity (opening capital + trading P&L), in %. */
+  max_drawdown_pct?: number | null;
+  /** Annualised on daily returns (backend app/metrics_core.py). */
+  annualised?: { days: number; few_days: boolean; sharpe: number | null; sortino: number | null };
 }
 
 export interface VsNifty {

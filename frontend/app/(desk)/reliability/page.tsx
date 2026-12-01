@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { AlertChannels } from "@/components/AlertChannels";
+import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { ServerCard } from "@/components/ServerCard";
 import { Sparkline } from "@/components/Sparkline";
 import { Badge, Button, Card, Empty, StatTile } from "@/components/ui";
@@ -120,6 +121,8 @@ export default function ReliabilityPage() {
               tone={data.runs.loops.length ? "critical" : data.runs.abnormal_exits ? "warning" : "good"}
             />
           </div>
+
+          <ReconciliationStatus rec={data.reconciliation} />
 
           <Card title="Angel API errors per day" subtitle="Angel's API failing to answer the engine, by kind. The program retries each one; none of them is a trade going wrong">
             <ApiBars report={data} />
