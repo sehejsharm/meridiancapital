@@ -79,6 +79,7 @@ test("fee terms: percent on the wire, fractions inside, '2 / 20' on screen", () 
     hwm: false,
     crystallization: "quarterly",
     mgmt_fee_basis: "nav",
+    year_end_month: 3,
   });
   // Missing terms: HWM on and annual, as the contract's defaults.
   const d = readTerms({});
@@ -135,14 +136,15 @@ test("the onboarding checklist always lists every contract item, in order", () =
   assert.equal(items.length, CHECKLIST.length + 1);
   assert.equal(items[0].key, "eligibility");
   assert.equal(items[0].status, "pending");
-  assert.equal(items[1].status, "verified");
+  assert.equal(items[1].status, "done");
   assert.equal(items[1].by, "owner");
-  assert.equal(items.find((i) => i.key === "photograph")?.status, "received");
-  assert.equal(items.find((i) => i.key === "side_letter")?.status, "not_applicable");
+  // Matched by label when the key differs; "received" is not done yet.
+  assert.equal(items.find((i) => i.key === "photo")?.status, "pending");
+  assert.equal(items.find((i) => i.key === "side_letter")?.status, "na");
   assert.equal(items[items.length - 1].label, "Board resolution");
   assert.deepEqual(checklistProgress(items), { done: 2, total: 15, ratio: 2 / 15 });
   // An object keyed by item works too.
-  assert.equal(readChecklist({ pan: "done" })[1].status, "verified");
+  assert.equal(readChecklist({ pan: "done" })[1].status, "done");
 });
 
 test("an investor without top-level totals adds up its capital accounts", () => {
@@ -165,9 +167,9 @@ test("an investor without top-level totals adds up its capital accounts", () => 
 
 test("the capital timeline runs oldest first with net invested", () => {
   const txns: Txn[] = [
-    { id: "2", investorId: "i", investorName: null, fundId: "f", type: "contribution", amount: 600, date: "2026-02-01", note: "" },
-    { id: "3", investorId: "i", investorName: null, fundId: "f", type: "redemption", amount: 100, date: "2026-06-01", note: "" },
-    { id: "1", investorId: "i", investorName: null, fundId: "f", type: "call", amount: 600, date: "2026-02-01", note: "" },
+    { id: "2", investorId: "i", investorName: null, fundId: "f", type: "contribution", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false },
+    { id: "3", investorId: "i", investorName: null, fundId: "f", type: "redemption", amount: 100, date: "2026-06-01", note: "", algoId: null, voided: false },
+    { id: "1", investorId: "i", investorName: null, fundId: "f", type: "call", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false },
   ];
   const tl = capitalTimeline(txns, [{ fundId: "f", amount: 1000, date: "2026-01-15" }]);
   assert.deepEqual(tl.map((e) => e.type), ["commitment", "call", "contribution", "redemption"]);
@@ -301,6 +303,71 @@ test("range buttons start where they say", () => {
   assert.equal(rangeStart("YTD", "2026-12-01"), "2026-01-01");
   assert.equal(rangeStart("1M", "2026-12-01"), "2026-11-01");
   assert.equal(rangeStart("ALL", "2026-12-01"), undefined);
+});
+
+test("as built: analytics fractions under plain names, best day as an object", () => {
+  const a = readAnalytics({
+    metrics: { cagr: 0.214, volatility: 0.148, max_drawdown: -0.079, max_drawdown_duration_days: 23, win_rate: 0.56, best_day: { date: "2026-11-02", return: 0.031, pnl: 5 } },
+    daily: [{ date: "2026-11-02", return: 0.01, pnl: 5, value: 100 }],
+    monthly: [{ month: "2026-11", return: 0.02, pnl: 9 }],
+    rolling_30d: [{ date: "2026-11-02", return: 0.05, volatility: 0.12 }],
+    correlation: { algos: ["a", "b"], matrix: [[1, 0.3], [0.3, 1]] },
+    attribution: [{ algo_id: "a", name: "A", pnl: 9, share: 0.75 }],
+  });
+  assert.equal(a.metrics.cagr, 0.214);
+  assert.equal(a.metrics.vol, 0.148);
+  assert.equal(a.metrics.maxDd, -0.079);
+  assert.equal(a.metrics.maxDdDays, 23);
+  assert.equal(a.metrics.bestDay, 0.031);
+  assert.equal(a.daily[0].ret, 0.01);
+  assert.equal(a.daily[0].value, 100);
+  assert.equal(a.monthly[0].ret, 0.02);
+  assert.equal(a.rolling[0].vol, 0.12);
+  assert.deepEqual(a.correlation?.ids, ["a", "b"]);
+  assert.equal(a.attribution[0].share, 0.75);
+});
+
+test("as built: overview fees, net returns, investor detail beside the investor, fee books", async () => {
+  const { readOverview: ro, readInvestorDetail, readFeeBooks, checklistPatch, readChecklist: rc } = await import("../lib/fund.ts");
+  const ov = ro({
+    firm: {
+      aum: 100,
+      returns: { day: { return_pct: 1.5, pnl: 3 } },
+      net_returns: { day: { return_pct: 1.2, pnl: 2 } },
+      fees: { management: { collected_itd: 7, collected_ytd: 4 }, performance: { accrued: 2, collected_itd: 1 }, manager_balance: 5, paid_out: 3 },
+    },
+    alerts: [{ level: "warn", kind: "books", message: "x" }],
+  });
+  assert.equal(ov.firm.periods.day.ret, 0.015);
+  assert.equal(ov.firm.net?.day.ret, 0.012);
+  assert.equal(ov.firm.fees.mgmtCollected, 7);
+  assert.equal(ov.firm.fees.mgmtAccrued, null);
+  assert.equal(ov.firm.fees.perfAccrued, 2);
+  assert.equal(ov.firm.fees.managerBalance, 5);
+  assert.equal(ov.alerts[0].severity, "warning");
+  const d = readInvestorDetail({
+    investor: { id: 3, name: "R", contact: null, onboarding: [{ key: "pan", label: "PAN", status: "done", date: "2026-11-01", by: "owner", expires: "2027-01-01" }] },
+    accounts: [{ fund_id: 1, current_value: 110, capital: 112, contributed: 100, pnl: 10, pnl_pct: 9.5, share_of_fund_pct: 25 }],
+    transactions: [{ id: 9, type: "fee_payment", amount: 5, date: "2026-11-02", voided: true, algo_id: "x" }],
+    statements: ["2026-11", "2026-10"],
+    portal: { active: true, username: "r", last_login_ms: 1, invite_pending_until_ms: null },
+  });
+  assert.equal(d.investor.value, 110);
+  assert.equal(d.investor.pnlPct, 0.095);
+  assert.equal(d.investor.accounts[0].share, 0.25);
+  assert.equal(d.investor.contact, null);
+  assert.equal(d.investor.portal?.active, true);
+  assert.deepEqual(d.statements, ["2026-11", "2026-10"]);
+  assert.equal(d.transactions[0].voided, true);
+  const pan = d.investor.checklist.find((i) => i.key === "pan");
+  assert.equal(pan?.status, "done");
+  assert.equal(pan?.expires, "2027-01-01");
+  assert.equal(rc([{ key: "photo", label: "Photograph", status: "na" }]).find((i) => i.key === "photo")?.status, "na");
+  assert.deepEqual(checklistPatch("pan", "done", "2027-01-01"), { onboarding: { pan: { status: "done", expires: "2027-01-01" } } });
+  const books = readFeeBooks({ funds: [{ fund_id: 1, name: "F", management: { collected_itd: 7 }, performance: { accrued: 2 }, investors: [{ investor_id: 3, name: "R", mgmt_fee_itd: 7 }], crystallizations: [{ date: "2026-03-31", investor_id: 3, amount: 4, reason: "period_end" }] }] });
+  assert.equal(books[0].fundId, "1");
+  assert.equal(books[0].investors[0].mgmtItd, 7);
+  assert.equal(books[0].crystallizations[0].reason, "period_end");
 });
 
 test("niceTicks lands on round values", () => {

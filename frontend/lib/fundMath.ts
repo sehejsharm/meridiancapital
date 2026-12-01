@@ -112,23 +112,35 @@ export interface Analytics {
   attribution: Attribution[];
 }
 
+/**
+ * A return-like figure: as built, the analytics answer fractions under plain names (`cagr`,
+ * `volatility`: 0.012 = 1.2 %); a `*_pct` name is a percentage. A best or worst day arrives as
+ * `{date, return, pnl}`.
+ */
+function fr(o: unknown, plain: string[], pctNames: string[]): number | null {
+  const v = pick(o, ...plain);
+  if (isObj(v)) return num(pick(v, "return", "return_pct"));
+  if (v !== undefined) return num(v);
+  return pct(pick(o, ...pctNames));
+}
+
 function readMetrics(raw: unknown): Metrics {
   const m = pick(raw, "metrics", "stats") ?? raw;
-  const dd = pct(pick(m, "max_drawdown_pct", "max_dd_pct"));
+  const dd = fr(m, ["max_drawdown"], ["max_drawdown_pct", "max_dd_pct"]);
   return {
-    cagr: pct(pick(m, "cagr_pct", "cagr")),
-    vol: pct(pick(m, "volatility_pct", "vol_pct", "volatility")),
+    cagr: fr(m, ["cagr"], ["cagr_pct"]),
+    vol: fr(m, ["volatility", "vol"], ["volatility_pct", "vol_pct"]),
     sharpe: num(pick(m, "sharpe")),
     sortino: num(pick(m, "sortino")),
     calmar: num(pick(m, "calmar")),
     maxDd: dd === null ? null : -Math.abs(dd),
-    maxDdDays: num(pick(m, "max_drawdown_days", "max_drawdown_duration_days", "max_dd_days", "max_drawdown_duration")),
-    winRate: pct(pick(m, "win_rate_pct", "win_rate")),
+    maxDdDays: num(pick(m, "max_drawdown_duration_days", "max_drawdown_days", "max_dd_days", "max_drawdown_duration")),
+    winRate: fr(m, ["win_rate"], ["win_rate_pct"]),
     profitFactor: num(pick(m, "profit_factor")),
     expectancy: num(pick(m, "expectancy", "expectancy_inr")),
-    bestDay: pct(pick(m, "best_day_pct", "best_day")),
-    worstDay: pct(pick(m, "worst_day_pct", "worst_day")),
-    totalReturn: pct(pick(m, "total_return_pct", "return_pct")),
+    bestDay: fr(m, ["best_day"], ["best_day_pct"]),
+    worstDay: fr(m, ["worst_day"], ["worst_day_pct"]),
+    totalReturn: fr(m, ["total_return"], ["total_return_pct", "return_pct"]),
     days: num(pick(m, "days", "n_days")),
   };
 }
@@ -171,21 +183,21 @@ export function readAnalytics(raw: unknown, scope = ""): Analytics {
   const daily = listOf(pick(raw, "daily", "daily_returns", "days"))
     .map((o) => ({
       date: str(pick(o, "date", "day")) ?? "",
-      ret: pct(pick(o, "return_pct", "ret_pct", "net_return_pct")),
-      value: num(pick(o, "nav", "equity", "value")),
+      ret: fr(o, ["return"], ["return_pct", "ret_pct", "net_return_pct"]),
+      value: num(pick(o, "value", "nav", "equity")),
       pnl: num(pick(o, "pnl", "gross_pnl")),
     }))
     .filter((d) => d.date)
     .sort((a, b) => a.date.localeCompare(b.date));
   const monthlyRaw = listOf(pick(raw, "monthly", "monthly_returns", "months")).map((o) => ({
     month: (str(pick(o, "month", "period", "date")) ?? "").slice(0, 7),
-    ret: pct(pick(o, "return_pct", "ret_pct")),
+    ret: fr(o, ["return"], ["return_pct", "ret_pct"]),
   }));
   const rolling = listOf(pick(raw, "rolling", "rolling_30d", "rolling30"))
     .map((o) => ({
       date: str(pick(o, "date")) ?? "",
-      ret: pct(pick(o, "return_pct", "ret_pct", "return_30d_pct")),
-      vol: pct(pick(o, "vol_pct", "volatility_pct", "vol_30d_pct")),
+      ret: fr(o, ["return"], ["return_pct", "ret_pct", "return_30d_pct"]),
+      vol: fr(o, ["volatility"], ["vol_pct", "volatility_pct", "vol_30d_pct"]),
     }))
     .filter((r) => r.date)
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -194,7 +206,7 @@ export function readAnalytics(raw: unknown, scope = ""): Analytics {
       id: str(pick(o, "algo_id", "id")) ?? "",
       name: str(pick(o, "name", "display_name")) ?? str(pick(o, "algo_id", "id")) ?? "",
       pnl: num(pick(o, "pnl", "amount")),
-      share: pct(pick(o, "share_pct", "pct")),
+      share: fr(o, ["share"], ["share_pct", "pct"]),
     }))
     .sort((a, b) => (b.pnl ?? 0) - (a.pnl ?? 0));
   return {

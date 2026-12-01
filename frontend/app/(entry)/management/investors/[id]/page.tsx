@@ -11,15 +11,15 @@ import { Ring } from "@/components/management/charts";
 import { CommitmentForm, InvestorForm, InviteSheet, TxnForm } from "@/components/management/forms";
 import { Blank, BooksMissing, Chip, ErrorLine, Loading, Panel, PnlPair, Private, Readout, ReadOnlyNote } from "@/components/management/kit";
 import { fetchMe } from "@/lib/admin";
-import { apiPatch } from "@/lib/client-api";
-import { dayLabel, money, signedMoney } from "@/lib/format";
+import { apiDelete, apiPatch } from "@/lib/client-api";
+import { dateTimeLabel, dayLabel, money, signedMoney } from "@/lib/format";
 import {
   CHECKLIST_STATUSES,
   CHECKLIST_STATUS_LABEL,
   STATUS_TONE,
   TXN_LABEL,
   capitalTimeline,
-  checklistPayload,
+  checklistPatch,
   checklistProgress,
   fundPaths,
   periodLabel,
@@ -48,6 +48,7 @@ export default function InvestorDetailPage() {
   const funds = useFundData(fundPaths.funds, readFunds);
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [txnType, setTxnType] = useState<TxnType>("contribution");
+  const voiding = useAction();
 
   const inv = detail.data?.investor ?? null;
   const txns = useMemo(() => {
@@ -93,7 +94,7 @@ export default function InvestorDetailPage() {
             <Chip>{inv.type}</Chip>
             {inv.feeExempt && <Chip tone="brand">fee exempt</Chip>}
             <span className="text-2xs text-ink-muted">
-              <Private text={inv.contact} />
+              {owner ? <Private text={inv.contact} /> : "contact: owner only"}
             </span>
           </span>
         }
@@ -171,30 +172,58 @@ export default function InvestorDetailPage() {
                 <th className="hidden px-3 py-2.5 font-medium md:table-cell">Fund</th>
                 <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Note</th>
                 <th className="px-4 py-2.5 text-right font-medium sm:px-5">Amount</th>
+                {owner && <th className="w-16 px-2 py-2.5 sm:w-20"><span className="sr-only">Void</span></th>}
               </tr>
             </thead>
             <tbody>
               {txns.map((t) => {
                 const d = txnDirection(t.type);
                 return (
-                  <tr key={t.id} className="border-b border-hairline/50 last:border-0">
+                  <tr key={t.id} className={`border-b border-hairline/50 last:border-0 ${t.voided ? "line-through opacity-50" : ""}`}>
                     <td className="px-4 py-2.5 tabular-nums text-ink-secondary sm:px-5">{dayLabel(t.date)}</td>
-                    <td className="truncate px-3 py-2.5 text-ink">{TXN_LABEL[t.type] ?? t.type}</td>
+                    <td className="truncate px-3 py-2.5 text-ink">
+                      {TXN_LABEL[t.type] ?? t.type}
+                      {t.voided && <span className="ml-1 text-[0.625rem] uppercase text-ink-muted no-underline">void</span>}
+                      {t.algoId && <span className="block truncate text-[0.625rem] text-ink-muted">{t.algoId}</span>}
+                    </td>
                     <td className="hidden truncate px-3 py-2.5 text-ink-secondary md:table-cell">{fundName(t.fundId)}</td>
                     <td className="hidden truncate px-3 py-2.5 text-ink-muted lg:table-cell">{t.note || "—"}</td>
                     <td className={`truncate px-4 py-2.5 text-right tabular-nums sm:px-5 ${d > 0 ? "text-profit" : d < 0 ? "text-loss" : "text-ink-secondary"}`}>
                       {d === 0 ? money(t.amount) : signedMoney(d * Math.abs(t.amount ?? 0))}
                     </td>
+                    {owner && (
+                      <td className="px-2 py-2.5 text-right">
+                        {!t.voided && (
+                          <button
+                            type="button"
+                            disabled={voiding.busy}
+                            onClick={() => {
+                              if (!window.confirm(`Void this ${TXN_LABEL[t.type]?.toLowerCase() ?? t.type} of ${dayLabel(t.date)}? The row stays on the record; the books are rebuilt without it.`)) return;
+                              void voiding.run("the void", () => apiDelete(fundPaths.txn(t.id))).then((r) => r !== null && reload());
+                            }}
+                            className="min-h-[32px] rounded px-1.5 text-[0.625rem] uppercase tracking-[0.1em] text-ink-muted hover:text-critical"
+                          >
+                            Void
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
             </tbody>
           </table>
         )}
+        {voiding.error && (
+          <div className="px-4 pb-3 sm:px-5">
+            <ErrorLine>{voiding.error}</ErrorLine>
+          </div>
+        )}
       </Panel>
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
-        <Statements investor={inv} first={first} />
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-3">
+        <Statements investor={inv} first={first} periods={detail.data?.statements ?? null} />
+        <PortalCard investor={inv} owner={owner} onInvite={() => setSheet("invite")} onChanged={() => void detail.reload()} />
         <Notes investor={inv} owner={owner} onSaved={() => void detail.reload()} />
       </div>
 
@@ -312,10 +341,11 @@ function Checklist({ investor, owner, onSaved }: { investor: Investor; owner: bo
   }, [owner]);
   const prog = checklistProgress(items);
 
-  const change = (key: string, status: ChecklistStatus) => {
-    const next = items.map((i) => (i.key === key ? { ...i, status, date: istToday(), by: me ?? i.by } : i));
+  const change = (key: string, status: ChecklistStatus, expires?: string | null) => {
+    const next = items.map((i) => (i.key === key ? { ...i, status, date: status === "pending" ? null : istToday(), by: me ?? i.by, expires: expires ?? i.expires } : i));
     setItems(next);
-    void act.run("the checklist", () => apiPatch(fundPaths.investor(investor.id), { checklist: checklistPayload(next) })).then((r) => {
+    // The server sets the date and "by" (the owner) itself; only the change goes up.
+    void act.run("the checklist", () => apiPatch(fundPaths.investor(investor.id), checklistPatch(key, status, expires))).then((r) => {
       if (r === null) setItems(investor.checklist);
       else onSaved();
     });
@@ -339,11 +369,24 @@ function Checklist({ investor, owner, onSaved }: { investor: Investor; owner: bo
           <li key={it.key} className="flex items-center justify-between gap-3 py-2">
             <div className="min-w-0">
               <p className="text-xs text-ink">{it.label}</p>
-              {(it.date || it.by) && (
+              {(it.date || it.by || it.expires) && (
                 <p className="text-[0.625rem] text-ink-muted">
                   {it.date ? dayLabel(it.date) : ""}
                   {it.by ? ` · ${it.by}` : ""}
+                  {it.expires && <span className={it.expires < istToday() ? "text-critical" : ""}>{` · expires ${dayLabel(it.expires)}`}</span>}
                 </p>
+              )}
+              {owner && it.status === "done" && (
+                <label className="mt-1 flex items-center gap-1.5 text-[0.625rem] text-ink-muted">
+                  Expires
+                  <input
+                    type="date"
+                    defaultValue={it.expires ?? ""}
+                    disabled={act.busy}
+                    onBlur={(e) => e.target.value && e.target.value !== it.expires && change(it.key, it.status, e.target.value)}
+                    className="rounded border border-hairline bg-surface-raised px-1.5 py-0.5 text-[0.625rem] text-ink outline-none focus:border-brand"
+                  />
+                </label>
               )}
             </div>
             {owner ? (
@@ -353,7 +396,7 @@ function Checklist({ investor, owner, onSaved }: { investor: Investor; owner: bo
                 disabled={act.busy}
                 aria-label={`${it.label} status`}
                 className={`min-h-[32px] shrink-0 rounded-md border bg-surface-raised px-2 text-[0.625rem] font-semibold uppercase tracking-[0.08em] outline-none focus:border-brand ${
-                  it.status === "verified" ? "border-good/50 text-good" : it.status === "received" ? "border-warning/50 text-warning" : "border-hairline text-ink-muted"
+                  it.status === "done" ? "border-good/50 text-good" : it.status === "na" ? "border-hairline text-ink-secondary" : "border-warning/40 text-warning"
                 }`}
               >
                 {CHECKLIST_STATUSES.map((s) => (
@@ -363,7 +406,7 @@ function Checklist({ investor, owner, onSaved }: { investor: Investor; owner: bo
                 ))}
               </select>
             ) : (
-              <Chip tone={it.status === "verified" ? "good" : it.status === "received" ? "warning" : "neutral"}>{CHECKLIST_STATUS_LABEL[it.status]}</Chip>
+              <Chip tone={it.status === "done" ? "good" : it.status === "na" ? "neutral" : "warning"}>{CHECKLIST_STATUS_LABEL[it.status]}</Chip>
             )}
           </li>
         ))}
@@ -375,15 +418,16 @@ function Checklist({ investor, owner, onSaved }: { investor: Investor; owner: bo
   );
 }
 
-function Statements({ investor, first }: { investor: Investor; first: string | null }) {
-  const periods = statementPeriods(first, istToday(), 24);
+function Statements({ investor, first, periods: given }: { investor: Investor; first: string | null; periods: string[] | null }) {
+  // The server lists the months itself (first activity to now); older servers do not.
+  const periods = given ?? statementPeriods(first, istToday(), 24);
   return (
     <Panel title="Statements" kicker="Monthly PDF, prepared by the server from the books" index={7}>
-      {!first ? (
+      {!periods.length ? (
         <Blank>Statements start with the first booked transaction.</Blank>
       ) : (
-        <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          {periods.map((p) => (
+        <ul className="grid max-h-[22rem] grid-cols-1 gap-1.5 overflow-y-auto">
+          {periods.slice(0, 36).map((p) => (
             <li key={p}>
               <a
                 href={fundPaths.statementHref(investor.id, p)}
@@ -435,3 +479,54 @@ function Notes({ investor, owner, onSaved }: { investor: Investor; owner: boolea
   );
 }
 
+
+/** Investor portal access: who can sign in, the last sign-in, an invite still open. */
+function PortalCard({ investor, owner, onInvite, onChanged }: { investor: Investor; owner: boolean; onInvite: () => void; onChanged: () => void }) {
+  const p = investor.portal;
+  const act = useAction();
+  const at = (ms: number | null) => (ms ? dateTimeLabel(new Date(ms + 5.5 * 3600_000).toISOString().slice(0, 16)) : "—");
+  return (
+    <Panel title="Portal" kicker="Username, password and an authenticator app" index={8}>
+      <dl className="space-y-2 text-xs">
+        <div className="flex justify-between gap-3">
+          <dt className="text-ink-secondary">Access</dt>
+          <dd className={p?.active ? "text-good" : "text-ink-muted"}>{p?.active ? "Active" : "No access"}</dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-ink-secondary">Username</dt>
+          <dd className="truncate text-ink">{p?.username ? <Private text={p.username} /> : "—"}</dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-ink-secondary">Last sign-in</dt>
+          <dd className="tabular-nums text-ink">{at(p?.lastLoginMs ?? null)} IST</dd>
+        </div>
+        {p?.invitePendingUntilMs ? (
+          <div className="flex justify-between gap-3">
+            <dt className="text-ink-secondary">Invite open until</dt>
+            <dd className="tabular-nums text-warning">{at(p.invitePendingUntilMs)} IST</dd>
+          </div>
+        ) : null}
+      </dl>
+      {owner && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button onClick={onInvite}>{p?.active ? "New invite code" : "Issue invite code"}</Button>
+          {(p?.active || p?.invitePendingUntilMs) && (
+            <Button
+              variant="danger"
+              disabled={act.busy}
+              onClick={() => {
+                if (!window.confirm(`Remove ${investor.name}'s portal access and any open invite?`)) return;
+                void act.run("removing access", () => apiDelete(fundPaths.login(investor.id))).then((r) => r !== null && onChanged());
+              }}
+            >
+              Remove access
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="mt-2">
+        <ErrorLine>{act.error}</ErrorLine>
+      </div>
+    </Panel>
+  );
+}

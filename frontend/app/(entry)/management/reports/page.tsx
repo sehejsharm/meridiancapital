@@ -8,7 +8,7 @@ import { PageHead } from "@/components/management/Frame";
 import { Blank, BooksMissing, ErrorLine, Loading, Panel, PnlPair, Readout, SelectInput, TextInput } from "@/components/management/kit";
 import { fetchAlgos } from "@/lib/algos";
 import { money, signedMoney, signedPercent, pnlClass } from "@/lib/format";
-import { fundPaths, periodLabel, readFeeRows, readFunds, readInvestors, readNavRows } from "@/lib/fund";
+import { fundPaths, periodLabel, readFeeBooks, readFunds, readInvestors, readNavRows } from "@/lib/fund";
 import { daysBefore } from "@/lib/fundMath";
 import { csvLine, downloadText, istToday, useFundData } from "@/lib/management";
 import type { Algo } from "@/lib/types";
@@ -82,8 +82,9 @@ function FundReports({ today }: { today: string }) {
   }, [funds.data, fundId]);
   // A day before the start, so the period's first day has an opening NAV.
   const nav = useFundData(fundId ? fundPaths.nav(fundId, daysBefore(start, 7), end) : null, readNavRows);
-  const fees = useFundData(fundId ? fundPaths.fees(fundId) : null, readFeeRows);
+  const fees = useFundData(fundId ? fundPaths.fees(fundId) : null, readFeeBooks);
   const fund = funds.data?.find((f) => f.id === fundId) ?? null;
+  const book = fees.data?.find((b) => b.fundId === fundId) ?? fees.data?.[0] ?? null;
 
   const summary = useMemo(() => {
     const rows = nav.data ?? [];
@@ -119,7 +120,13 @@ function FundReports({ today }: { today: string }) {
   const feeCsv = () =>
     downloadText(
       `${slug}_fees.csv`,
-      [csvLine(["date", "investor_id", "investor", "type", "state", "amount", "period"]), ...(fees.data ?? []).map((r) => csvLine([r.date, r.investorId, r.investorName, r.type, r.state, r.amount, r.period]))].join("\n"),
+      [
+        csvLine(["investor_id", "investor", "fee_exempt", "mgmt_fee_itd", "perf_fee_crystallized_itd", "perf_fee_accrued", "hwm"]),
+        ...(book?.investors ?? []).map((r) => csvLine([r.investorId, r.name, r.feeExempt ? "yes" : "no", r.mgmtItd, r.perfCrystallizedItd, r.perfAccrued, r.hwm])),
+        "",
+        csvLine(["crystallized_on", "investor_id", "investor", "amount", "reason"]),
+        ...(book?.crystallizations ?? []).map((c) => csvLine([c.date, c.investorId, c.name, c.amount, c.reason])),
+      ].join("\n"),
     );
 
   return (
@@ -157,7 +164,7 @@ function FundReports({ today }: { today: string }) {
             <Button onClick={navCsv} disabled={!summary}>
               Daily NAV CSV ↓
             </Button>
-            <Button onClick={feeCsv} disabled={!fees.data?.length}>
+            <Button onClick={feeCsv} disabled={!book}>
               Fees ledger CSV ↓
             </Button>
           </div>

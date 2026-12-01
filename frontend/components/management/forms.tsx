@@ -11,6 +11,7 @@ import {
   INVESTOR_STATUSES,
   INVESTOR_TYPES,
   TXN_LABEL,
+  CASH_TYPES,
   TXN_TYPES,
   fundPaths,
   termsPayload,
@@ -42,6 +43,11 @@ function parsePct(text: string): number | null {
   return Number.isFinite(n) && n >= 0 && n <= 100 ? n / 100 : null;
 }
 
+/** Ids travel as strings here; the books number them, so a numeric id goes back as a number. */
+export function idOut(id: string): string | number {
+  return /^\d+$/.test(id) ? Number(id) : id;
+}
+
 const pctText = (v: number | null) => (v === null ? "" : String(Math.round(v * 10000) / 100));
 
 function Actions({ busy, onCancel, label, disabled }: { busy: boolean; onCancel: () => void; label: string; disabled?: boolean }) {
@@ -70,6 +76,8 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
   const [basis, setBasis] = useState<string>(t.mgmtFeeBasis);
   const [cryst, setCryst] = useState<string>(t.crystallization);
   const [hwm, setHwm] = useState(t.hwm);
+  const [yearEnd, setYearEnd] = useState(String(t.yearEndMonth));
+  const [effective, setEffective] = useState(istToday());
   const act = useAction();
 
   const terms: FundTerms = {
@@ -79,11 +87,15 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
     hwm,
     crystallization: cryst === "quarterly" ? "quarterly" : "annual",
     mgmtFeeBasis: basis === "committed" ? "committed" : "nav",
+    yearEndMonth: Number(yearEnd) || 3,
   };
   const valid = name.trim() && terms.mgmtFee !== null && terms.perfFee !== null;
 
   const save = async () => {
-    const body = { name: name.trim(), status, inception, terms: termsPayload(terms), ...termsPayload(terms) };
+    // Terms are dated on the server: an edit applies from `terms_effective`; earlier books keep the old terms.
+    const body = fund
+      ? { name: name.trim(), status, terms: termsPayload(terms), terms_effective: effective }
+      : { name: name.trim(), status, inception, terms: termsPayload(terms) };
     const ok = await act.run("the fund", () => (fund ? apiPatch(fundPaths.fund(fund.id), body) : apiPost(fundPaths.funds, body)));
     if (ok !== null) onSaved();
   };
@@ -99,12 +111,16 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextInput label="Name" value={name} onChange={setName} required maxLength={80} />
-          <TextInput label="Inception" type="date" value={inception} onChange={setInception} />
+          {fund ? (
+            <TextInput label="New terms apply from" type="date" value={effective} onChange={setEffective} hint="the books before this day keep the old terms" />
+          ) : (
+            <TextInput label="Inception" type="date" value={inception} onChange={setInception} />
+          )}
           <SelectInput
             label="Status"
             value={status}
             onChange={setStatus}
-            options={["raising", "active", "closed"].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))}
+            options={["active", "closed"].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))}
           />
         </div>
         <fieldset className="rounded-lg border border-hairline p-3">
@@ -131,16 +147,21 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
                 { value: "quarterly", label: "Quarterly" },
               ]}
             />
-            <div className="flex items-end">
-              <Toggle label="High-water mark" checked={hwm} onChange={setHwm} hint="per investor" />
+            <SelectInput
+              label="Year ends with"
+              value={yearEnd}
+              onChange={setYearEnd}
+              options={["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map((m, i) => ({
+                value: String(i + 1),
+                label: i === 2 ? "March (Indian FY)" : m,
+              }))}
+            />
+            <div className="flex items-end sm:col-span-2">
+              <Toggle label="High-water mark" checked={hwm} onChange={setHwm} hint="per investor; off resets it to capital at each period end" />
             </div>
           </div>
         </fieldset>
-        {fund && (
-          <p className="text-2xs text-ink-muted">
-            Changing terms applies from the server&apos;s next accrual; fees already accrued or crystallized stay as booked.
-          </p>
-        )}
+
         <ErrorLine>{act.error}</ErrorLine>
         <Actions busy={act.busy} onCancel={onClose} label={fund ? "Save terms" : "Create fund"} disabled={!valid} />
       </form>
@@ -177,6 +198,7 @@ export function CrystallizeForm({ fund, onClose, onSaved }: { fund: FundSummary;
 export function LinkAlgoForm({ fund, algos, taken, onClose, onSaved }: { fund: FundSummary; algos: Algo[]; taken: Set<string>; onClose: () => void; onSaved: () => void }) {
   const free = algos.filter((a) => !fund.algoIds.includes(a.id) && !taken.has(a.id));
   const [algoId, setAlgoId] = useState(free[0]?.id ?? "");
+  const [since, setSince] = useState(fund.inception?.slice(0, 10) ?? istToday());
   const act = useAction();
   return (
     <Sheet title={`Link an algorithm · ${fund.name}`} onClose={onClose}>
@@ -184,7 +206,7 @@ export function LinkAlgoForm({ fund, algos, taken, onClose, onSaved }: { fund: F
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          void act.run("the link", () => apiPost(fundPaths.fundAlgos(fund.id), { algo_id: algoId })).then((r) => r !== null && onSaved());
+          void act.run("the link", () => apiPost(fundPaths.fundAlgos(fund.id), { algo_id: algoId, since })).then((r) => r !== null && onSaved());
         }}
       >
         {free.length ? (
@@ -197,9 +219,10 @@ export function LinkAlgoForm({ fund, algos, taken, onClose, onSaved }: { fund: F
         ) : (
           <p className="text-xs text-ink-muted">Every algorithm already belongs to a fund (an algorithm belongs to at most one).</p>
         )}
+        <TextInput label="Counts in the fund from" type="date" value={since} onChange={setSince} hint="default: the fund's inception" />
         <p className="text-2xs text-ink-muted">
-          From its next daily close the algorithm&apos;s Angel account counts in this fund&apos;s NAV. A deposit into that account must be booked as a
-          contribution, or it reads as profit.
+          From that day the algorithm&apos;s Angel account counts in this fund&apos;s NAV. A deposit into that account must be booked as a
+          contribution, or it reads as profit. Once cash is booked to it, it cannot leave the fund.
         </p>
         <ErrorLine>{act.error}</ErrorLine>
         <Actions busy={act.busy} onCancel={onClose} label="Link" disabled={!algoId} />
@@ -218,18 +241,26 @@ export function InvestorForm({ investor, onClose, onSaved }: { investor?: Invest
   const [name, setName] = useState(investor?.name ?? "");
   const [type, setType] = useState(investor?.type ?? "individual");
   const [status, setStatus] = useState(investor?.status ?? "prospect");
-  const [contact, setContact] = useState(investor?.contact ?? "");
+  // Contact is sealed at rest and returned to the owner only: short named fields.
+  const [email, setEmail] = useState(investor?.contactFields?.email ?? "");
+  const [phone, setPhone] = useState(investor?.contactFields?.phone ?? "");
+  const [address, setAddress] = useState(investor?.contactFields?.address ?? "");
   const [feeExempt, setFeeExempt] = useState(investor?.feeExempt ?? false);
   const [notes, setNotes] = useState(investor?.notes ?? "");
   const act = useAction();
   const save = async () => {
     const body: Record<string, unknown> = { name: name.trim(), type, status, fee_exempt: feeExempt, notes };
     // Contact is private: sent only when typed or changed, and never shown while presenting.
-    if (!investor || contact !== (investor.contact ?? "")) body.contact = contact.trim();
+    const contact = { ...(investor?.contactFields ?? {}), email: email.trim(), phone: phone.trim(), address: address.trim() };
+    const before = investor?.contactFields ?? {};
+    if (!investor || ["email", "phone", "address"].some((k) => (contact as Record<string, string>)[k] !== (before[k] ?? ""))) body.contact = contact;
     const out = await act.run("the investor", () =>
-      investor ? apiPatch<{ id?: string | number }>(fundPaths.investor(investor.id), body) : apiPost<{ id?: string | number }>(fundPaths.investors, body),
+      investor
+        ? apiPatch<{ investor?: { id?: string | number } }>(fundPaths.investor(investor.id), body)
+        : apiPost<{ investor?: { id?: string | number } }>(fundPaths.investors, body),
     );
-    if (out !== null) onSaved(out && out.id !== undefined ? String(out.id) : undefined);
+    const newId = out?.investor?.id;
+    if (out !== null) onSaved(newId !== undefined ? String(newId) : undefined);
   };
   return (
     <Sheet title={investor ? `Edit ${investor.name}` : "Add investor"} onClose={onClose} wide>
@@ -244,8 +275,18 @@ export function InvestorForm({ investor, onClose, onSaved }: { investor?: Invest
           <TextInput label="Name" value={name} onChange={setName} required maxLength={120} />
           <SelectInput label="Type" value={type} onChange={setType} options={INVESTOR_TYPES.map((t) => ({ value: t, label: t === "HUF" || t === "LLP" ? t : t[0].toUpperCase() + t.slice(1) }))} />
           <SelectInput label="Status" value={status} onChange={setStatus} options={INVESTOR_STATUSES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))} />
-          <TextInput label="Contact" value={contact} onChange={setContact} placeholder="email · phone" hint="Private: never logged, masked while presenting" maxLength={200} />
         </div>
+        <fieldset className="rounded-lg border border-hairline p-3">
+          <legend className="px-1 text-[0.625rem] font-semibold uppercase tracking-[0.18em] text-brand">Contact · private</legend>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <TextInput label="Email" type="email" value={email} onChange={setEmail} maxLength={200} />
+            <TextInput label="Phone" value={phone} onChange={setPhone} maxLength={40} />
+            <div className="sm:col-span-2">
+              <TextInput label="Address" value={address} onChange={setAddress} maxLength={300} />
+            </div>
+          </div>
+          <p className="mt-2 text-2xs text-ink-muted">Sealed on the server, never logged, shown to the owner only and masked while presenting.</p>
+        </fieldset>
         <Toggle label="Fee exempt" checked={feeExempt} onChange={setFeeExempt} hint="The house (Meridian's own money) pays no fees" />
         <TextArea label="Notes" value={notes} onChange={setNotes} rows={3} />
         <ErrorLine>{act.error}</ErrorLine>
@@ -268,7 +309,7 @@ export function CommitmentForm({ investor, funds, onClose, onSaved }: { investor
         onSubmit={(e) => {
           e.preventDefault();
           if (value === null) return;
-          void act.run("the commitment", () => apiPost(fundPaths.commitments(investor.id), { fund_id: fundId, amount: value, date })).then((r) => r !== null && onSaved());
+          void act.run("the commitment", () => apiPost(fundPaths.commitments(investor.id), { fund_id: idOut(fundId), amount: value, date })).then((r) => r !== null && onSaved());
         }}
       >
         <SelectInput label="Fund" value={fundId} onChange={setFundId} options={funds.map((f) => ({ value: f.id, label: f.name }))} />
@@ -285,7 +326,8 @@ const TXN_HINT: Record<TxnType, string> = {
   call: "A request for part of the commitment. No money moves yet.",
   contribution: "Money received. If it went into an algorithm's Angel account, booking it here stops it reading as profit.",
   redemption: "Capital returned at the investor's request; crystallizes their performance fee pro rata.",
-  distribution: "Money paid out to the investor.",
+  distribution: "Money paid out to the investor; treated like a redemption for the performance fee.",
+  fee_payment: "The manager's balance (fees collected) paid out of the fund. Names no investor.",
 };
 
 export function TxnForm({
@@ -306,6 +348,12 @@ export function TxnForm({
   const [inv, setInv] = useState(investorId ?? investors[0]?.id ?? "");
   const [fundId, setFundId] = useState(funds[0]?.id ?? "");
   const [type, setType] = useState<TxnType>(initialType);
+  const [algoId, setAlgoId] = useState("");
+  const fund = funds.find((f) => f.id === fundId);
+  const accounts = fund?.algoIds ?? [];
+  // A cash flow names the algorithm account it moved in; with one account it is implied.
+  const needsAccount = CASH_TYPES.includes(type) && accounts.length > 1;
+  const types: TxnType[] = investorId ? [...TXN_TYPES] : [...TXN_TYPES, "fee_payment"];
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(istToday());
   const [note, setNote] = useState("");
@@ -319,12 +367,20 @@ export function TxnForm({
           e.preventDefault();
           if (value === null) return;
           void act
-            .run("the transaction", () => apiPost(fundPaths.transactions(), { investor_id: inv, fund_id: fundId, type, amount: value, date, note: note.trim() }))
+            .run("the transaction", () => apiPost(fundPaths.transactions(), {
+                investor_id: type === "fee_payment" ? null : idOut(inv),
+                fund_id: idOut(fundId),
+                type,
+                amount: value,
+                date,
+                note: note.trim(),
+                ...(CASH_TYPES.includes(type) && accounts.length > 1 ? { algo_id: algoId } : {}),
+              }))
             .then((r) => r !== null && onSaved());
         }}
       >
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-hairline bg-surface-raised p-1 sm:grid-cols-4" role="radiogroup" aria-label="Type">
-          {TXN_TYPES.map((t) => (
+        <div className="grid grid-cols-2 gap-1 rounded-lg border border-hairline bg-surface-raised p-1 sm:grid-cols-3" role="radiogroup" aria-label="Type">
+          {types.map((t) => (
             <button
               key={t}
               type="button"
@@ -333,20 +389,30 @@ export function TxnForm({
               onClick={() => setType(t)}
               className={`min-h-[36px] rounded-md px-2 text-[0.625rem] font-semibold uppercase tracking-[0.1em] ${type === t ? "nav-active" : "text-ink-muted hover:text-ink"}`}
             >
-              {TXN_LABEL[t].replace("Capital ", "")}
+              {t === "fee_payment" ? "Fee payment" : TXN_LABEL[t].replace("Capital ", "")}
             </button>
           ))}
         </div>
         <p className="text-2xs text-ink-muted">{TXN_HINT[type]}</p>
-        {!investorId && <SelectInput label="Investor" value={inv} onChange={setInv} options={investors.map((i) => ({ value: i.id, label: i.name }))} />}
-        <SelectInput label="Fund" value={fundId} onChange={setFundId} options={funds.map((f) => ({ value: f.id, label: f.name }))} />
+        {!investorId && type !== "fee_payment" && (
+          <SelectInput label="Investor" value={inv} onChange={setInv} options={investors.map((i) => ({ value: i.id, label: i.name }))} />
+        )}
+        <SelectInput label="Fund" value={fundId} onChange={(v) => { setFundId(v); setAlgoId(""); }} options={funds.map((f) => ({ value: f.id, label: f.name }))} />
+        {needsAccount && (
+          <SelectInput
+            label="Algorithm account the money moved in"
+            value={algoId}
+            onChange={setAlgoId}
+            options={[{ value: "", label: "Choose the account…" }, ...accounts.map((a) => ({ value: a, label: a }))]}
+          />
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextInput label="Amount (₹)" type="number" step="0.01" min="0" value={amount} onChange={setAmount} hint={value !== null ? money(value) : undefined} />
           <TextInput label="Date" type="date" value={date} onChange={setDate} hint="effective at the start of the day" />
         </div>
         <TextInput label="Note" value={note} onChange={setNote} maxLength={300} />
         <ErrorLine>{act.error}</ErrorLine>
-        <Actions busy={act.busy} onCancel={onClose} label={`Record ${TXN_LABEL[type].toLowerCase()}`} disabled={!inv || !fundId || value === null} />
+        <Actions busy={act.busy} onCancel={onClose} label={`Record ${TXN_LABEL[type].toLowerCase()}`} disabled={(type !== "fee_payment" && !inv) || !fundId || value === null || (needsAccount && !algoId)} />
       </form>
     </Sheet>
   );
@@ -418,7 +484,7 @@ export function LetterForm({ funds, onSaved }: { funds: FundSummary[]; onSaved: 
       onSubmit={(e) => {
         e.preventDefault();
         void act
-          .run("the letter", () => apiPost(fundPaths.updates, { title: title.trim(), body, fund_id: fundId || null, date }))
+          .run("the letter", () => apiPost(fundPaths.updates, { title: title.trim(), body, fund_id: fundId ? idOut(fundId) : null, date }))
           .then((r) => {
             if (r === null) return;
             setTitle("");

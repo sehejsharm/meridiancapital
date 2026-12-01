@@ -8,11 +8,11 @@ import { useIsOwner } from "@/components/OwnerAccess";
 import { Button } from "@/components/ui";
 import { PageHead } from "@/components/management/Frame";
 import { CapitalMeter, FeeBar, SERIES, TimeChart } from "@/components/management/charts";
-import { CrystallizeForm, FundForm, LinkAlgoForm, unlinkAlgo } from "@/components/management/forms";
+import { CrystallizeForm, FundForm, LinkAlgoForm, TxnForm, unlinkAlgo } from "@/components/management/forms";
 import { Blank, BooksMissing, Chip, ErrorLine, Light, Loading, Panel, Readout, ReadOnlyNote, Segmented } from "@/components/management/kit";
 import { useAlgoFleet } from "@/components/management/overview";
 import { dayLabel, money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
-import { feeTermsLabel, fundPaths, readFeeRows, readFunds, readNavRows, type FeeRow, type NavRow } from "@/lib/fund";
+import { CRYSTALLIZATION_REASON, feeTermsLabel, fundPaths, readFeeBooks, readFunds, readNavRows, type FeeBook, type NavRow } from "@/lib/fund";
 import { compactMoney, feeRate, rangeStart } from "@/lib/fundMath";
 import { csvLine, downloadText, istToday, useAction, useFundData } from "@/lib/management";
 import { sensitive } from "@/lib/presentation";
@@ -27,9 +27,9 @@ export default function FundDetailPage() {
   const [range, setRange] = useState<Range>("1Y");
   const navPath = useMemo(() => fundPaths.nav(id, rangeStart(range, istToday())), [id, range]);
   const nav = useFundData(navPath, readNavRows);
-  const fees = useFundData(fundPaths.fees(id), readFeeRows);
+  const fees = useFundData(fundPaths.fees(id), readFeeBooks);
   const { algos, fleet } = useAlgoFleet();
-  const [sheet, setSheet] = useState<"edit" | "crystallize" | "link" | null>(null);
+  const [sheet, setSheet] = useState<"edit" | "crystallize" | "link" | "fee" | null>(null);
   const unlink = useAction();
 
   const fund = funds.data?.find((f) => f.id === id) ?? null;
@@ -179,10 +179,11 @@ export default function FundDetailPage() {
       </Panel>
 
       <NavTable rows={nav.data} fundName={fund.name} />
-      <FeeLedger rows={fees.data} error={fees.error} />
+      <FeeLedger book={fees.data?.find((b) => b.fundId === id) ?? fees.data?.[0] ?? null} loaded={Boolean(fees.data)} error={fees.error} onPay={owner ? () => setSheet("fee") : undefined} />
 
       {sheet === "edit" && <FundForm fund={fund} onClose={() => setSheet(null)} onSaved={reloadAll} />}
       {sheet === "crystallize" && <CrystallizeForm fund={fund} onClose={() => setSheet(null)} onSaved={reloadAll} />}
+      {sheet === "fee" && <TxnForm investors={[]} funds={[fund]} initialType="fee_payment" onClose={() => setSheet(null)} onSaved={reloadAll} />}
       {sheet === "link" && algos && <LinkAlgoForm fund={fund} algos={algos} taken={taken} onClose={() => setSheet(null)} onSaved={reloadAll} />}
     </div>
   );
@@ -255,44 +256,81 @@ function NavTable({ rows, fundName }: { rows: NavRow[] | null; fundName: string 
   );
 }
 
-function FeeLedger({ rows, error }: { rows: FeeRow[] | null; error: string | null }) {
-  const totals = useMemo(() => {
-    const t = { mgmt: 0, perf: 0 };
-    for (const r of rows ?? []) if (r.type === "mgmt" || r.type === "perf") t[r.type] += r.amount ?? 0;
-    return t;
-  }, [rows]);
+function FeeLedger({ book, loaded, error, onPay }: { book: FeeBook | null; loaded: boolean; error: string | null; onPay?: () => void }) {
   return (
-    <Panel title="Fees ledger" kicker="Management fees accrued daily; performance fees accrued, then crystallized" index={7} bodyClass="p-0">
+    <Panel
+      title="Fees ledger"
+      kicker="Management fee is taken daily; performance fee accrues against each investor's high-water mark until crystallized"
+      index={7}
+      bodyClass="p-0"
+      action={onPay ? <Button onClick={onPay}>Record fee payment</Button> : null}
+    >
       {error ? (
         <div className="p-5">
           <Blank>{error}</Blank>
         </div>
-      ) : !rows ? (
+      ) : !loaded ? (
         <div className="p-5">
           <Loading rows={3} />
         </div>
-      ) : !rows.length ? (
+      ) : !book ? (
         <div className="p-5">
           <Blank>No fees booked yet.</Blank>
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 border-b border-hairline px-4 py-3 sm:px-5">
-            <Readout label="Management, all rows" value={money(totals.mgmt)} size="sm" />
-            <Readout label="Performance, all rows" value={money(totals.perf)} size="sm" />
+          <div className="grid grid-cols-2 gap-4 border-b border-hairline px-4 py-3 sm:grid-cols-4 sm:px-5">
+            <Readout label="Management, ITD" value={money(book.fees.mgmtCollected)} size="sm" sub={`YTD ${money(book.fees.mgmtYtd)}`} />
+            <Readout label="Performance crystallized" value={money(book.fees.perfCollected)} size="sm" sub={`accrued ${money(book.fees.perfAccrued)}`} />
+            <Readout label="Manager balance" value={money(book.fees.managerBalance)} size="sm" sub="held in the fund" />
+            <Readout label="Paid out" value={money(book.fees.paidOut)} size="sm" />
           </div>
-          <ul className="max-h-[26rem] divide-y divide-hairline/60 overflow-y-auto">
-            {rows.slice(0, 300).map((r) => (
-              <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2 text-xs sm:grid-cols-[7rem_minmax(0,1fr)_7rem_auto] sm:px-5">
-                <span className="tabular-nums text-ink-secondary">{dayLabel(r.date)}</span>
-                <span className="truncate text-ink max-sm:order-3">{r.investorName ?? (r.investorId ? `Investor ${r.investorId}` : "Fund")}</span>
-                <span className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted max-sm:order-4">
-                  {r.type === "mgmt" ? "Management" : r.type === "perf" ? "Performance" : r.type} · {r.state}
-                </span>
-                <span className="text-right tabular-nums text-ink max-sm:order-2">{money(r.amount)}</span>
-              </li>
-            ))}
-          </ul>
+          {book.investors.length ? (
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">
+                <tr className="border-b border-hairline">
+                  <th className="px-4 py-2.5 font-medium sm:px-5">Investor</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Mgmt ITD</th>
+                  <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Perf crystallized</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Perf accrued</th>
+                  <th className="hidden px-4 py-2.5 text-right font-medium sm:px-5 md:table-cell">HWM</th>
+                </tr>
+              </thead>
+              <tbody>
+                {book.investors.map((r) => (
+                  <tr key={r.investorId} className="border-b border-hairline/50 tabular-nums last:border-0">
+                    <td className="px-4 py-2.5 sm:px-5">
+                      <Link href={`/management/investors/${encodeURIComponent(r.investorId)}`} className="block truncate text-ink hover:text-brand">
+                        {r.name}
+                      </Link>
+                      {r.feeExempt && <span className="text-[0.625rem] text-brand">fee exempt</span>}
+                    </td>
+                    <td className="truncate px-3 py-2.5 text-right text-ink-secondary">{money(r.mgmtItd)}</td>
+                    <td className="hidden truncate px-3 py-2.5 text-right text-ink-secondary sm:table-cell">{money(r.perfCrystallizedItd)}</td>
+                    <td className="truncate px-3 py-2.5 text-right text-ink">{money(r.perfAccrued)}</td>
+                    <td className="hidden truncate px-4 py-2.5 text-right text-ink-secondary sm:px-5 md:table-cell">{money(r.hwm)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+          <div className="border-t border-hairline px-4 py-3 sm:px-5">
+            <p className="mb-2 text-[0.625rem] uppercase tracking-[0.16em] text-ink-muted">Crystallizations</p>
+            {!book.crystallizations.length ? (
+              <p className="text-2xs text-ink-muted">None yet.</p>
+            ) : (
+              <ul className="max-h-[18rem] divide-y divide-hairline/60 overflow-y-auto">
+                {book.crystallizations.map((c, i) => (
+                  <li key={`${c.date}-${c.investorId}-${i}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 text-xs sm:grid-cols-[7rem_minmax(0,1fr)_8rem_auto]">
+                    <span className="tabular-nums text-ink-secondary">{dayLabel(c.date)}</span>
+                    <span className="truncate text-ink max-sm:order-3">{c.name ?? c.investorId}</span>
+                    <span className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted max-sm:order-4">{CRYSTALLIZATION_REASON[c.reason] ?? c.reason}</span>
+                    <span className="text-right tabular-nums text-ink max-sm:order-2">{money(c.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </>
       )}
     </Panel>
