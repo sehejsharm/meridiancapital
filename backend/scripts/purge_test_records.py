@@ -41,6 +41,9 @@ DEFAULT_USERNAME = "test"
 DEFAULT_LETTER = "TEST LETTER - please ignore"
 
 
+INVESTOR_TABLES = ("fund_login_events", "fund_recovery_codes", "fund_security_requests", "fund_kyc_overrides")
+
+
 class Refused(Exception):
     """The run must stop; nothing has been changed."""
 
@@ -97,6 +100,12 @@ def plan(con, fund_id: int, investor_id: int, fund_name: str, investor_name: str
     take("fund_crystallizations", "id", con.execute("SELECT id FROM fund_crystallizations WHERE fund_id=?", (fund_id,)))
     take("fund_invites", "id", con.execute("SELECT id FROM fund_invites WHERE investor_id=?", (investor_id,)))
     take("fund_logins", "investor_id", con.execute("SELECT investor_id FROM fund_logins WHERE investor_id=?", (investor_id,)))
+    # The partner's own security trail, on servers that have it: sign-in events, recovery codes,
+    # reset requests and KYC overrides. All of it belongs to the test investor alone.
+    present = set(_tables(con))
+    for t in INVESTOR_TABLES:
+        if t in present:
+            take(t, "id", con.execute(f"SELECT id FROM {t} WHERE investor_id=?", (investor_id,)))
 
     # Letters: every letter addressed to the test fund, and the named test letter (which must not be
     # addressed to another fund).
@@ -113,7 +122,7 @@ def plan(con, fund_id: int, investor_id: int, fund_name: str, investor_name: str
     # Any other table (one added later) that points at the test fund or investor: stop, do not guess.
     known = set(out) | {"fund_commitments", "fund_transactions", "fund_terms", "fund_algos",
                         "fund_crystallizations", "fund_invites", "fund_logins", "fund_updates",
-                        "fund_funds", "fund_investors", "audit_log"}
+                        "fund_funds", "fund_investors", "audit_log", *INVESTOR_TABLES}
     for t in _tables(con):
         if t in known:
             continue

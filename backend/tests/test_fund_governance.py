@@ -5,6 +5,7 @@ test records / purge, commitments, partner self-service security and the session
 All names, amounts and codes are made up for the test.
 """
 
+# ruff: noqa: F811 - pytest fixtures imported from test_fund_api are redefined as test parameters
 from __future__ import annotations
 
 import re

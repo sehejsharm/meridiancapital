@@ -166,3 +166,19 @@ def test_refuses_a_test_letter_addressed_to_a_real_fund(tmp_path, capsys):
     models.add_update(db, "TEST LETTER - please ignore", "x", 2, "2026-11-04", "owner")
     assert purge.main(["--db", str(p), "--confirm", "--backup-dir", str(tmp_path / "bk")]) == 1
     assert "addressed to fund 2" in capsys.readouterr().err
+
+
+def test_takes_the_partner_security_trail_too(tmp_path, capsys):
+    p = tmp_path / "m.db"
+    db = build_replica(p)
+    now = int(time.time() * 1000)
+    with db.conn() as c:
+        for iid in (1, 2):
+            c.execute("INSERT INTO fund_login_events(investor_id, ts_ms, kind, ok) VALUES(?,?,'login',1)", (iid, now))
+            c.execute("INSERT INTO fund_recovery_codes(investor_id, code_hash, created_ms) VALUES(?,?,?)",
+                      (iid, f"rc{iid}", now))
+    assert purge.main(["--db", str(p), "--confirm", "--backup-dir", str(tmp_path / "bk")]) == 0
+    con = sqlite3.connect(p)
+    assert con.execute("SELECT investor_id FROM fund_login_events").fetchall() == [(2,)]
+    assert con.execute("SELECT investor_id FROM fund_recovery_codes").fetchall() == [(2,)]
+    con.close()
