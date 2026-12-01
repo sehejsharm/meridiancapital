@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
 import { CommandPalette } from "@/components/CommandPalette";
@@ -109,23 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Wordmark textClassName="lg:max-2xl:hidden" />
           </Link>
 
-          {/* Full rail from lg up; below that the bottom bar carries navigation. */}
-          <nav aria-label="Sections" className="hidden shrink-0 gap-0 lg:flex xl:gap-0.5 2xl:gap-1">
-            {NAV.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={isActive(pathname, item.href) ? "page" : undefined}
-                className={`whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em] ${
-                  isActive(pathname, item.href)
-                    ? "nav-active"
-                    : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"
-                }`}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
+          <NavRail pathname={pathname} />
 
           <div className="ml-auto flex min-w-0 items-center gap-2">
             {/* Back to the algorithm picker — only worth a place when there is a choice. */}
@@ -243,7 +227,33 @@ function DataLink({ ts }: { ts?: string }) {
   );
 }
 
-function TabBar({ pathname, switchable }: { pathname: string; switchable: boolean }) {
+/**
+ * The navigation is memoised (here and the tab bar below): the shell redraws with
+ * every engine tick for its badges, and the links only change with the page.
+ */
+const NavRail = memo(function NavRail({ pathname }: { pathname: string }) {
+  // Full rail from lg up; below that the bottom bar carries navigation.
+  return (
+    <nav aria-label="Sections" className="hidden shrink-0 gap-0 lg:flex xl:gap-0.5 2xl:gap-1">
+      {NAV.map((item) => (
+        <Link
+          key={item.href}
+          href={item.href}
+          aria-current={isActive(pathname, item.href) ? "page" : undefined}
+          className={`whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em] ${
+            isActive(pathname, item.href)
+              ? "nav-active"
+              : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"
+          }`}
+        >
+          {item.label}
+        </Link>
+      ))}
+    </nav>
+  );
+});
+
+const TabBar = memo(function TabBar({ pathname, switchable }: { pathname: string; switchable: boolean }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreActive = MORE.some((n) => isActive(pathname, n.href));
 
@@ -357,4 +367,4 @@ function TabBar({ pathname, switchable }: { pathname: string; switchable: boolea
       </nav>
     </>
   );
-}
+});
