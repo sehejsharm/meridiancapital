@@ -13,7 +13,7 @@ const PERIOD = /^\d{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]|H[12]))?$/;
 
 /** The read endpoints, as path segments after /api/investor/. */
 const READS: ((segments: string[]) => boolean)[] = [
-  (s) => s.length === 1 && ["me", "accounts", "nav", "transactions", "statements", "updates"].includes(s[0]),
+  (s) => s.length === 1 && ["me", "accounts", "nav", "transactions", "statements", "updates", "security"].includes(s[0]),
   (s) => s.length === 2 && s[0] === "statements" && /\.pdf$/.test(s[1]) && PERIOD.test(s[1].slice(0, -4)),
 ];
 

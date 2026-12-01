@@ -28,15 +28,29 @@ function paisa(v: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
-/** "₹12,34,567.89", "₹12.35 L", "₹1.23 Cr"; "—" for a missing figure. */
+/**
+ * "₹12,34,567.89", "₹12.35 L", "₹1.23 Cr"; "—" for a missing figure.
+ *
+ * In lakhs or crores the unit never makes a figure vanish: a figure smaller than the chosen
+ * unit steps down to the next one that shows it with at least three significant digits
+ * (₹999.95 stays "₹999.95", never "₹0.00 Cr"; ₹50 lakh in crore mode reads "₹50.00 L").
+ */
 export function inr(value: number | null | undefined, unit: MoneyUnit = "full"): string {
   if (!finite(value)) return "—";
   const v = paisa(value);
   const sign = v < 0 ? MINUS : "";
   const a = Math.abs(v);
-  if (unit === "lakh") return `${sign}₹${TWO.format(a / 1e5)} L`;
-  if (unit === "crore") return `${sign}₹${TWO.format(a / 1e7)} Cr`;
+  const use = adaptiveUnit(a, unit);
+  if (use === "lakh") return `${sign}₹${TWO.format(a / 1e5)} L`;
+  if (use === "crore") return `${sign}₹${TWO.format(a / 1e7)} Cr`;
   return `${sign}₹${FULL.format(a)}`;
+}
+
+/** The unit a figure is shown in: the chosen one, or a smaller one when the figure is below it. */
+export function adaptiveUnit(abs: number, chosen: MoneyUnit): MoneyUnit {
+  if (chosen === "crore" && abs >= 1e7) return "crore";
+  if ((chosen === "crore" || chosen === "lakh") && abs >= 1e5) return "lakh";
+  return "full";
 }
 
 /** "+₹1,250.00" / "−₹1,250.00" / "₹0.00". */

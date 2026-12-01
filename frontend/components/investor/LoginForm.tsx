@@ -8,7 +8,7 @@ import { AuthCard, CodeField, GoldButton, Notice, PasswordField, TextField } fro
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
 import { sessionPost } from "@/lib/investor/client";
 import { markInvestorSignedIn } from "@/lib/investor/guard";
-import { normalizeUsername, validTotp, validUsername } from "@/lib/investor/validate";
+import { normalizeRecoveryCode, normalizeUsername, validTotp, validUsername } from "@/lib/investor/validate";
 
 const ARRIVALS: Record<string, string> = {
   expired: "For your security your session has ended. Please sign in again.",
@@ -24,6 +24,8 @@ export function LoginForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
+  const [recovery, setRecovery] = useState<string | null>(null);
+  const [resetNote, setResetNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const trap = useRef("");
@@ -36,13 +38,18 @@ export function LoginForm() {
       setError("Enter your username and password.");
       return;
     }
-    if (!validTotp(totp)) {
+    const second = recovery !== null ? normalizeRecoveryCode(recovery) : totp;
+    if (recovery !== null && !second) {
+      setError("Enter one of your recovery codes (eight letters and digits, like ABCD-EFGH).");
+      return;
+    }
+    if (recovery === null && !validTotp(totp)) {
       setError("Enter the six-digit code from your authenticator app.");
       return;
     }
     setBusy(true);
     setError(null);
-    const res = await sessionPost("", { username: name, password, totp, [HONEYPOT_FIELD]: trap.current });
+    const res = await sessionPost("", { username: name, password, totp: second, [HONEYPOT_FIELD]: trap.current });
     if (res.ok) {
       markInvestorSignedIn();
       setPassword("");
@@ -52,6 +59,24 @@ export function LoginForm() {
     setBusy(false);
     setTotp("");
     setError(typeof res.data.detail === "string" ? res.data.detail : "Sign-in failed. Please try again.");
+  };
+
+  // Lost the authenticator: ask Meridian for a reset with username and password. The answer is
+  // the same either way (nothing to probe); the owner approves it and hands over a new code.
+  const askReset = async () => {
+    const name = normalizeUsername(username);
+    if (!validUsername(name) || !password) {
+      setError("Enter your username and password first, then ask for a reset.");
+      return;
+    }
+    setError(null);
+    try {
+      await fetch("/api/investor/session/security", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ action: "reset-request", username: name, password }) });
+    } catch {
+      /* the same message either way */
+    }
+    setResetNote("If those details are right, Meridian has your request. Your relationship manager will confirm who you are and give you a one-time code to set up a new authenticator.");
   };
 
   return (
@@ -88,7 +113,21 @@ export function LoginForm() {
           autoFocus
         />
         <PasswordField label="Password" name="password" value={password} onChange={setPassword} autoComplete="current-password" />
-        <CodeField value={totp} onChange={setTotp} />
+        {recovery === null ? (
+          <CodeField value={totp} onChange={setTotp} />
+        ) : (
+          <TextField label="Recovery code" name="recovery" value={recovery} onChange={(e) => setRecovery(e.target.value.toUpperCase().slice(0, 9))}
+            autoComplete="one-time-code" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={9} placeholder="ABCD-EFGH" />
+        )}
+        <div className="flex flex-wrap justify-between gap-2 text-2xs">
+          <button type="button" className="text-brand hover:text-brand-bright" onClick={() => { setRecovery(recovery === null ? "" : null); setError(null); }}>
+            {recovery === null ? "Use a recovery code instead" : "Use my authenticator app"}
+          </button>
+          <button type="button" className="text-ink-muted hover:text-ink" onClick={() => void askReset()}>
+            Lost your authenticator?
+          </button>
+        </div>
+        {resetNote && <Notice tone="info">{resetNote}</Notice>}
         {/* For bots only: people never see it, password managers do not fill it. */}
         <input
           type="text"

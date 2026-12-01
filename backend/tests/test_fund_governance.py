@@ -35,7 +35,7 @@ def _staff(client, owner, name: str, role: str | None) -> dict:
     r = client.post("/api/operators", json={"name": name, "password": f"{name}-password-1"}, headers=owner)
     assert r.status_code == 200, r.text
     if role:
-        r = client.put(f"/api/fund/roles/{name}", json={"role": role}, headers=owner)
+        r = client.post(f"/api/fund/roles/{name}", json={"role": role}, headers=owner)
         assert r.status_code == 200, r.text
     return _bearer(_login(client, {"operator": name, "password": f"{name}-password-1"},
                           device=f"dev-{name}-" + "x" * 40))
@@ -215,7 +215,7 @@ def test_every_role_is_enforced_server_side(client, books, owner):
         ("post", "/api/fund/updates", {"title": "t", "body": "b"}, {"owner", "fund_admin", "compliance"}),
         ("get", "/api/fund/audit", None, {"owner", "compliance", "auditor"}),
         ("get", "/api/fund/roles", None, {"owner"}),
-        ("put", "/api/fund/roles/rread_", {"role": "auditor"}, {"owner"}),
+        ("post", "/api/fund/roles/rread_", {"role": "auditor"}, {"owner"}),
     ]
     for method, url, body, allowed in cases:
         for role, h in hdr.items():
@@ -224,7 +224,7 @@ def test_every_role_is_enforced_server_side(client, books, owner):
             if role not in allowed:
                 assert r.status_code == 403
     # An investor never holds a role.
-    r = client.put("/api/fund/roles/inv.a", json={"role": "owner"}, headers=owner)
+    r = client.post("/api/fund/roles/inv.a", json={"role": "owner"}, headers=owner)
     assert r.status_code == 404
 
 

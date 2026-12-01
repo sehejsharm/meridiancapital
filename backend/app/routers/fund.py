@@ -821,7 +821,7 @@ async def list_roles(_p: Principal = Depends(ROLES_READ)) -> dict:
             "available": [{"role": r, "label": governance.ROLE_LABEL[r]} for r in governance.ROLES]}
 
 
-@router.put("/roles/{subject}")
+@router.post("/roles/{subject}")
 async def set_role(subject: str, body: RoleBody, request: Request, principal: Principal = Depends(ROLES_WRITE)) -> dict:
     db = _db()
     try:

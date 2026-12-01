@@ -660,6 +660,52 @@ export interface Investor {
   accounts: InvestorAccount[];
   portal: Portal | null;
   createdAt: string | null;
+  /** Test data: shown with a TEST badge, never in any total. */
+  isTest: boolean;
+  kyc: KycState | null;
+}
+
+/** The KYC gate (app/fund/governance.py): Active and the first contribution need `clear`. */
+export interface KycState {
+  complete: boolean;
+  clear: boolean;
+  pendingItems: string[];
+  override: KycOverride | null;
+  overrideRequested: KycOverride | null;
+}
+
+export interface KycOverride {
+  id: string;
+  reason: string;
+  requestedBy: string;
+  requestedAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  revokedAt: string | null;
+}
+
+export function readOverride(o: unknown): KycOverride | null {
+  if (!isObj(o)) return null;
+  return {
+    id: str(pick(o, "id")) ?? "",
+    reason: str(pick(o, "reason")) ?? "",
+    requestedBy: str(pick(o, "requested_by")) ?? "",
+    requestedAt: str(pick(o, "requested_ts")) ?? "",
+    approvedBy: str(pick(o, "approved_by")),
+    approvedAt: str(pick(o, "approved_ts")),
+    revokedAt: str(pick(o, "revoked_ts")),
+  };
+}
+
+function readKyc(o: unknown): KycState | null {
+  if (!isObj(o)) return null;
+  return {
+    complete: Boolean(pick(o, "complete")),
+    clear: Boolean(pick(o, "clear")),
+    pendingItems: listOf(pick(o, "pending_items")).map((x) => str(x) ?? "").filter(Boolean),
+    override: readOverride(pick(o, "override")),
+    overrideRequested: readOverride(pick(o, "override_requested")),
+  };
 }
 
 function sumOf(xs: (number | null)[]): number | null {
@@ -710,6 +756,8 @@ export function readInvestor(o: unknown): Investor {
     accounts,
     portal: readPortal(pick(o, "portal")),
     createdAt: str(pick(o, "created", "created_at", "created_ts")),
+    isTest: Boolean(pick(o, "is_test")),
+    kyc: readKyc(pick(o, "kyc")),
   };
 }
 
@@ -750,6 +798,8 @@ export interface Txn {
   algoId: string | null;
   /** Voided rows stay on the record, struck through, and count for nothing. */
   voided: boolean;
+  voidReason: string | null;
+  voidedBy: string | null;
 }
 
 export function readTxns(raw: unknown): Txn[] {
@@ -765,21 +815,34 @@ export function readTxns(raw: unknown): Txn[] {
       note: str(pick(o, "note", "notes")) ?? "",
       algoId: str(pick(o, "algo_id")),
       voided: Boolean(pick(o, "voided")),
+      voidReason: str(pick(o, "void_reason")),
+      voidedBy: str(pick(o, "voided_by")),
     }))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+/** Sums over the live rows only: a voided transaction counts for nothing. */
+export function liveTotal(txns: Txn[], type: string): number {
+  return txns.filter((t) => !t.voided && t.type === type).reduce((a, t) => a + Math.abs(t.amount ?? 0), 0);
+}
+
 export interface Commitment {
+  id: string | null;
   fundId: string | null;
   amount: number | null;
   date: string;
+  voided: boolean;
+  voidReason: string | null;
 }
 
 export function readCommitments(raw: unknown): Commitment[] {
   return listOf(raw, "commitments").map((o) => ({
+    id: str(pick(o, "id")),
     fundId: str(pick(o, "fund_id")),
     amount: num(pick(o, "amount")),
     date: str(pick(o, "date")) ?? "",
+    voided: Boolean(pick(o, "voided")),
+    voidReason: str(pick(o, "void_reason")),
   }));
 }
 
@@ -799,7 +862,7 @@ export interface TimelineEntry {
  */
 export function capitalTimeline(txns: Txn[], commitments: Commitment[]): TimelineEntry[] {
   const all = [
-    ...commitments.map((c) => ({ date: c.date, type: "commitment", amount: c.amount, fundId: c.fundId, note: "" })),
+    ...commitments.filter((c) => !c.voided).map((c) => ({ date: c.date, type: "commitment", amount: c.amount, fundId: c.fundId, note: "" })),
     ...txns.filter((t) => !t.voided).map((t) => ({ date: t.date, type: t.type, amount: t.amount, fundId: t.fundId, note: t.note })),
   ].sort((a, b) => a.date.localeCompare(b.date) || order(a.type) - order(b.type));
   let net = 0;
@@ -875,25 +938,45 @@ export const CRYSTALLIZATION_REASON: Record<string, string> = {
   manual: "Booked by the owner",
 };
 
+export type LetterStatus = "draft" | "pending_approval" | "published" | "unpublished";
+export const LETTER_STATUS_LABEL: Record<LetterStatus, string> = {
+  draft: "Draft",
+  pending_approval: "Awaiting compliance",
+  published: "Published",
+  unpublished: "Withdrawn",
+};
+
 export interface Letter {
   id: string;
   title: string;
   body: string;
   fundId: string | null;
+  investorId: string | null;
   date: string;
   author: string | null;
+  /** Letters from before the approval step were published when written. */
+  status: LetterStatus;
+  editor: string | null;
+  approvedBy: string | null;
 }
 
 export function readLetters(raw: unknown): Letter[] {
   return listOf(raw, "updates", "letters")
-    .map((o, i) => ({
-      id: str(pick(o, "id")) ?? `u${i}`,
-      title: str(pick(o, "title")) ?? "Untitled",
-      body: str(pick(o, "body", "text")) ?? "",
-      fundId: str(pick(o, "fund_id", "fund")),
-      date: str(pick(o, "date", "created", "ts")) ?? "",
-      author: str(pick(o, "author", "by")),
-    }))
+    .map((o, i) => {
+      const st = str(pick(o, "status"));
+      return {
+        id: str(pick(o, "id")) ?? `u${i}`,
+        title: str(pick(o, "title")) ?? "Untitled",
+        body: str(pick(o, "body", "text")) ?? "",
+        fundId: str(pick(o, "fund_id", "fund")),
+        investorId: str(pick(o, "investor_id")),
+        date: str(pick(o, "date", "created", "ts")) ?? "",
+        author: str(pick(o, "author", "by", "created_by")),
+        status: (st && st in LETTER_STATUS_LABEL ? st : "published") as LetterStatus,
+        editor: str(pick(o, "updated_by")),
+        approvedBy: str(pick(o, "approved_by")),
+      };
+    })
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -913,6 +996,8 @@ export function readInvestorDetail(raw: unknown): {
   commitments: Commitment[];
   transactions: Txn[];
   statements: string[] | null;
+  overrides: KycOverride[];
+  securityRequests: { id: string; status: string; createdMs: number | null; decidedBy: string | null }[];
 } {
   const inv = pick(raw, "investor") ?? raw;
   // As built, accounts and portal sit beside the investor, not inside it.
@@ -927,6 +1012,13 @@ export function readInvestorDetail(raw: unknown): {
     statements: Array.isArray(st)
       ? st.map((x) => (isObj(x) ? str(pick(x, "period")) : str(x))).filter((x): x is string => Boolean(x && /^\d{4}-\d{2}$/.test(x)))
       : null,
+    overrides: listOf(pick(raw, "kyc_overrides")).map(readOverride).filter((x): x is KycOverride => x !== null),
+    securityRequests: listOf(pick(raw, "security_requests")).map((r) => ({
+      id: str(pick(r, "id")) ?? "",
+      status: str(pick(r, "status")) ?? "pending",
+      createdMs: num(pick(r, "created_ms")),
+      decidedBy: str(pick(r, "decided_by")),
+    })),
   };
 }
 
@@ -968,6 +1060,21 @@ export const fundPaths = {
   funds: "/fund/funds",
   fund: (id: string) => `/fund/funds/${enc(id)}`,
   txn: (id: string) => `/fund/transactions/${enc(id)}`,
+  txnRecord: (id: string) => `/fund/transactions/${enc(id)}/record`,
+  commitment: (id: string) => `/fund/commitments/${enc(id)}`,
+  me: "/fund/me",
+  roles: "/fund/roles",
+  role: (subject: string) => `/fund/roles/${enc(subject)}`,
+  audit: "/fund/audit",
+  securityRequests: "/fund/security-requests",
+  securityRequest: (id: string) => `/fund/security-requests/${enc(id)}`,
+  statementsRoster: (period: string) => `/fund/statements?period=${enc(period)}`,
+  kycOverride: (investorId: string) => `/fund/investors/${enc(investorId)}/kyc-override`,
+  kycApprove: (investorId: string, overrideId: string) => `/fund/investors/${enc(investorId)}/kyc-override/${enc(overrideId)}/approve`,
+  purgeInvestor: (id: string) => `/fund/investors/${enc(id)}/purge`,
+  purgeFund: (id: string) => `/fund/funds/${enc(id)}/purge`,
+  letter: (id: string) => `/fund/updates/${enc(id)}`,
+  letterAction: (id: string, action: "submit" | "approve" | "unpublish") => `/fund/updates/${enc(id)}/${action}`,
   login: (investorId: string) => `/fund/investors/${enc(investorId)}/login`,
   fundAlgos: (id: string) => `/fund/funds/${enc(id)}/algos`,
   fundAlgo: (id: string, algoId: string) => `/fund/funds/${enc(id)}/algos/${enc(algoId)}`,

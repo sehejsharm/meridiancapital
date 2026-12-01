@@ -27,7 +27,9 @@ export function compactMoney(value: number | null | undefined, signed = false): 
   if (a >= 1e7) return fmt(a / 1e7, " Cr");
   if (a >= 1e5) return fmt(a / 1e5, " L");
   if (a >= 1e3) return fmt(a / 1e3, " K");
-  return `${sign}₹${a.toFixed(0)}`;
+  // Below a thousand, the paisa matter: ₹999.95 must not read "₹1000".
+  const r = Math.round(a * 100) / 100;
+  return `${sign}₹${Number.isInteger(r) ? r.toFixed(0) : r.toFixed(2)}`;
 }
 
 /** A ratio such as Sharpe or profit factor: two decimals, never masked (it carries no size). */

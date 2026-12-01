@@ -89,8 +89,10 @@ export function apiPatch<T>(path: string, body?: unknown): Promise<T> {
   });
 }
 
-export function apiDelete<T>(path: string): Promise<T> {
-  return request<T>(relayUrl(path), { method: "DELETE" });
+/** A body is optional: the control center's deletions and voids carry their reason in it. */
+export function apiDelete<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(relayUrl(path), body === undefined ? { method: "DELETE" }
+    : { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 export async function signOut(): Promise<void> {
