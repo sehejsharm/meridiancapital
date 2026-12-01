@@ -63,7 +63,9 @@ def trades(
 
     for t in rows:                       # delta and IV at entry, delta at exit, for the blotter's columns
         t["greeks"] = trade_greeks.brief(c.db, t)
-    return {"trades": rows, "stats": ledger.stats(every)}
+    # What the headline's figures were matched against (Angel's ledger per day, the
+    # program's money log per trade, the after-close trade-book check) and when.
+    return {"trades": rows, "stats": ledger.stats(every), "reconciliation": ledger.reconciliation_summary(c.db, every)}
 
 
 @router.get("/events")

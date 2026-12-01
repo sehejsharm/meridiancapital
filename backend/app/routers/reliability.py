@@ -21,7 +21,16 @@ async def get_reliability(
     days: int = Query(30, ge=1, le=120),
     algo: str | None = Query(None, max_length=80),
 ) -> dict:
-    return reliability.report(ctx().db, days=days, algo_id=algo)
+    db = ctx().db
+    out = reliability.report(db, days=days, algo_id=algo)
+    # What the real-money figures were matched against, and when: the same summary
+    # the Blotter and Reports show (app/ledger.reconciliation_summary).
+    from app import ledger
+
+    aid = out.get("algo_id")
+    rows = ledger.reconcile(db, db.trades(limit=5000, algo_id=aid)) if aid else []
+    out["reconciliation"] = ledger.reconciliation_summary(db, rows, aid)
+    return out
 
 
 @router.post("/ack")
