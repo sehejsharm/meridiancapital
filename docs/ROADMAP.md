@@ -7,8 +7,7 @@ touches trading logic, risk parameters, the uploaded program or a live account c
 without it (CLAUDE.md ground rules 2–4). No figures or security to-dos with exploit detail
 go in this file: the repository is public.
 
-Statuses reflect the repository as of the Phase 0 baseline; other work streams update their
-own lines as they land.
+Statuses as of the `platform` branch on 1 Dec 2026 (Phase 0, Phase 1 and Phase 6 merged).
 
 ## Owner decisions waiting
 
@@ -60,12 +59,12 @@ errors and no failed page loads were found at any width.
 - [x] **done** Canonical metrics module: `backend/app/metrics_core.py`, used by desk metrics, the Blotter headline, Reports (+ CSV/PDF), tear sheet, weekly, quarterly and fund analytics (`tests/test_metrics_core.py`).
 - [x] **done** Reports from inception by default, the selected period and since inception side by side; the "usual balance" denominator no longer appears in the code. Owner to confirm the return definition (D1).
 - [ ] **in progress** Reconciliation clarity: Blotter, Reports and Reliability carry the ledger's reconciliation summary (`ledger.py`, `components/ReconciliationStatus.tsx`) — **todo** every unexplained difference itemised with its journal lines.
-- [ ] **todo** Journal: structured severity, collapse repeats, filters and paging; reports link to the journal lines behind a figure.
-- [ ] **todo** Redaction at the writer and at the API (today it is display-side: `log_redact.py`, `code_redact.py`); raw logs owner/admin only.
-- [ ] **todo** Strategy parameters never shown as "not logged"; drift between what the program runs and what the desk shows is flagged.
+- [x] **done** Journal: a type per line (`shared/event_types.py`) and severity from the type, repeats collapsed, filters and paging (`/api/events`, `components/JournalList.tsx`); Reports link to the Journal for the period.
+- [x] **done** Redaction at the writer (`Database.add_event`), in archives and at the API (`shared/redact.py`); raw logs owner only (`can_read_raw_logs`).
+- [x] **done** Strategy parameters never shown as "not logged" (value from the uploaded code, labelled so); drift flagged while the program runs. **OWNER**: logging every parameter at program startup needs a program change.
 - [x] **done** Trade price paths stored on close and backfilled (`trade_paths.py`, `GET /api/trades/{id}/path`), shown on Replay and the trade page; chain minutes keep symbol and NIFTY with a retention setting; backtest import (owner, step-up, dry run) feeding live vs backtest by day on Analytics (`backtests.py`). Real market data only (ground rule 4).
 - [ ] **in progress** `MarketDataProvider`: one provider chain in `app/marketdata/` (program feed = Angel data as the program publishes it → recorded bars → vendor slot → Yahoo only if enabled) — **needs-owner-decision** which vendor fills the slot (D2).
-- [ ] **todo** Loading, empty and error states on every page (the e2e suite can assert them once defined).
+- [x] **done** Loading, empty and error states: `lib/resource.ts`, `lib/useResource.ts`, `components/Async.tsx` on desk, metrics, trades, reports, analytics, journal, strategy, reliability and controls.
 
 ## Phase 2 — UI/UX
 
@@ -106,17 +105,17 @@ errors and no failed page loads were found at any width.
 
 ## Phase 6 — Portals
 
-- [ ] **todo** E2E of fund → investor → commitment → invite → activate → partner sign-in → contribution → letter → statement.
-- [ ] **todo** P0: documents card from real KYC records.
-- [ ] **needs-owner-decision** P0: block "Active" and the first contribution until KYC is complete, or a logged override with a second approver (D9).
-- [ ] **todo** Statements list every investor with a capital account and explains exclusions.
+- [x] **done** E2E of fund → investor → commitment → invite → activate → partner sign-in → contribution → letter → statement (`frontend/scripts/portal-flow.cjs`, `tests/test_fund_governance.py`).
+- [x] **done** P0: documents card from real KYC records.
+- [x] **done** P0: "Active" and the first contribution blocked until KYC is complete, or a logged override with a second approver. **OWNER** to confirm who may approve (D9).
+- [x] **done** Statements list every investor with a capital account and explain exclusions.
 - [ ] **todo** Per-portal cookies (exist: `meridian_session` vs `meridian_investor`) — **todo** 2-minute warning and no lost form input.
-- [ ] **needs-owner-decision** Letters: targeting, drafts, edit, unpublish, compliance approval (D10).
-- [ ] **todo** Soft-delete/void everywhere (transactions can be voided today) and a sandbox flag excluded from AUM/NAV/reports; firm AUM vs proprietary capital. Until then, test records are removed by hand with the one-off `backend/scripts/purge_test_records.py` (dry run by default, backup and rehearsal first, audit entry).
+- [x] **done** Letters: drafts, edit, approval, unpublish and soft delete. **OWNER** to confirm whether approval is mandatory (D10).
+- [x] **done** Soft delete (who, when, why) for funds, investors, transactions and letters; `is_test` excluded from Mission control, Analytics, Reports and totals with a TEST badge; owner-only purge for test records or records with no money movement; commitments amend/void; VOIDED rows struck through and never summed; closing a fund needs no open commitments or an override with a reason; firm AUM vs proprietary capital. The UAT records of Nov 2026 go with the one-off `backend/scripts/purge_test_records.py` (dry run by default, backup and rehearsal first, audit entry).
 - [ ] **todo** Lifecycle automation (onboarding → active → redemption → closed).
 - [ ] **todo** Cr/L amounts with adaptive decimals.
-- [ ] **todo** Invite alphabet without 0/O/1/I.
-- [ ] **todo** Partner self-service security: password change, authenticator reset with approval, recovery codes, passkeys, device/login history, alerts.
+- [x] **done** Invite alphabet without 0/O/1/I.
+- [x] **done** Partner self-service security: password change, authenticator reset with approval, recovery codes, login history (passkeys for partners: **todo**).
 - [ ] **todo** Wording fixes across the portal and management.
-- [ ] **needs-owner-decision** Management roles Owner / Fund admin / Compliance / Read-only / Auditor (D6).
+- [x] **done** Management roles Owner / Fund admin / Compliance / Read-only / Auditor, enforced server-side. **OWNER** to assign people (D6).
 - [ ] **todo** Tests: 30 s-away logout, mobile, statement PDF content, call / redemption / distribution / crystallise / fee payment, linking an algorithm to a fund, lockout, invite reuse and expiry.
