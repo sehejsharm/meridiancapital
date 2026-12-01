@@ -96,6 +96,17 @@ const NAV: { href: string; label: string; short: string; icon: ReactNode }[] = [
       </svg>
     ),
   },
+  {
+    href: "/management/roles",
+    label: "Roles and audit",
+    short: "Roles",
+    icon: (
+      <svg {...glyph} className="h-4 w-4 shrink-0">
+        <path d="M12 3.5 19 6v5.5c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6z" />
+        <path d="m9 12 2 2 4-4" />
+      </svg>
+    ),
+  },
 ];
 
 function isActive(path: string, href: string): boolean {
@@ -182,7 +193,7 @@ export function ManagementFrame({ children }: { children: ReactNode }) {
             {clock ? `${clock} IST` : ""} · {access}
           </span>
         </div>
-        <ul className="grid grid-cols-3 gap-1 rounded-xl border border-hairline bg-surface-raised/60 p-1 sm:grid-cols-6">
+        <ul className="grid grid-cols-4 gap-1 rounded-xl border border-hairline bg-surface-raised/60 p-1 sm:grid-cols-7">
           {NAV.map((n) => {
             const active = isActive(path, n.href);
             return (

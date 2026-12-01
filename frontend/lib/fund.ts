@@ -216,6 +216,8 @@ export interface FundSummary {
   asOf: string | null;
   /** Recent NAV closes, oldest first, when the server sends them (for a sparkline). */
   spark: number[];
+  /** Test data: badged TEST, never in any firm total. */
+  isTest: boolean;
 }
 
 function readIds(v: unknown): string[] {
@@ -262,6 +264,7 @@ export function readFund(o: unknown): FundSummary {
     algoIds: readIds(pick(o, "algos", "algo_ids")),
     investorCount: countOf(pick(o, "investors", "investor_count", "n_investors")),
     investorCapital: num(pick(o, "investor_capital")),
+    isTest: Boolean(pick(o, "is_test")),
     managerBalance: num(pick(o, "manager_balance")),
     asOf: str(pick(o, "as_of")),
     spark: readSpark(pick(o, "spark", "nav_spark", "sparkline", "nav_series")),
@@ -283,6 +286,11 @@ export interface FirmTotals {
   fees: FeeSplit;
   investorCount: number | null;
   investorCapital: number | null;
+  /** The fee-exempt house account's share of investor capital. */
+  houseCapital: number | null;
+  /** Equity of algorithms in no fund: the firm's own trading money, never part of AUM. */
+  proprietaryCapital: number | null;
+  proprietaryAlgos: number | null;
 }
 
 export interface AlgoSummary {
@@ -427,6 +435,9 @@ export function readOverview(raw: unknown): Overview {
       fees: readFees(firmRaw),
       investorCount: countOf(pick(firmRaw, "investors", "investor_count")),
       investorCapital: num(pick(firmRaw, "investor_capital")),
+      houseCapital: num(pick(firmRaw, "house_capital")),
+      proprietaryCapital: num(pick(firmRaw, "proprietary_capital")),
+      proprietaryAlgos: countOf(pick(firmRaw, "proprietary_algos")),
     },
     funds: listOf(pick(raw, "funds")).map(readFund),
     algos: listOf(pick(raw, "algos", "algorithms")).map(readAlgoSummary),

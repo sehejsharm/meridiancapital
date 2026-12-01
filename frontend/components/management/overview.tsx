@@ -124,11 +124,30 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
           <div className="relative">
             <div className="flex items-center gap-2 text-[0.625rem] uppercase tracking-[0.24em] text-ink-muted">
               <Light tone="brand" live />
-              Firm assets under management
+              Firm AUM · investor capital in funds
             </div>
             <div className="mt-2 truncate text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-ink sm:text-[2.6rem]">
               <RollMoney value={f.aum} />
             </div>
+            {(f.houseCapital !== null || f.proprietaryCapital !== null) && (
+              <dl className="mt-3 grid grid-cols-1 gap-2 text-2xs sm:grid-cols-2" data-testid="capital-split">
+                {f.houseCapital !== null && f.houseCapital > 0 && (
+                  <div className="min-w-0 rounded-md border border-hairline px-2.5 py-1.5">
+                    <dt className="uppercase tracking-[0.14em] text-ink-muted">of which the house (fee exempt)</dt>
+                    <dd className="truncate tabular-nums text-ink">{money(f.houseCapital)}</dd>
+                  </div>
+                )}
+                {f.proprietaryCapital !== null && (
+                  <div className="min-w-0 rounded-md border border-dashed border-hairline px-2.5 py-1.5">
+                    <dt className="uppercase tracking-[0.14em] text-ink-muted">Proprietary algorithm capital · not AUM</dt>
+                    <dd className="truncate tabular-nums text-ink">
+                      {money(f.proprietaryCapital)}
+                      <span className="text-ink-muted"> · {f.proprietaryAlgos ?? 0} algorithm{f.proprietaryAlgos === 1 ? "" : "s"} in no fund</span>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
             <div className="mt-2 text-2xs text-ink-muted">
               {overview.funds.length} fund{overview.funds.length === 1 ? "" : "s"} · {overview.algos.length} algorithm{overview.algos.length === 1 ? "" : "s"}
               {f.investorCount !== null && ` · ${f.investorCount} investor${f.investorCount === 1 ? "" : "s"}`}
