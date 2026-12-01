@@ -311,6 +311,29 @@ def _after_close(check: dict | None) -> dict:
     return src
 
 
+STATE_WORDS = {READ: "read", NOT_READ: "not read yet", COULD_NOT_READ: "could not read"}
+
+
+def reconciliation_lines(rec: dict) -> list[str]:
+    """The summary in words, for the CSV and PDF (the page renders the same fields)."""
+    if rec.get("state") == "no_trades":
+        lines = ["No real-money trade closed: nothing to match."]
+    else:
+        lines = [f"{rec['matched']} of {rec['trades']} matched to Angel"
+                 + (f"; {rec['fund_transfer']} on fund-transfer days" if rec.get("fund_transfer") else "")
+                 + (f"; {rec['provisional']} provisional" if rec.get("provisional") else "")]
+    if rec.get("source") and rec["source"] != "recorded":
+        lines.append(f"Newest trade matched per {rec.get('scope')} against {rec.get('source_label')}"
+                     + (f", read {rec['last_read_at']}" if rec.get("last_read_at") else ""))
+    if rec.get("not_read_reason"):
+        lines.append(f"Provisional: {rec['not_read_reason']}")
+    for src in rec.get("sources") or []:
+        lines.append(f"{src['label']} (per {src['scope']}): {STATE_WORDS.get(src['state'], src['state'])}"
+                     + (f" at {src['last_read_at']}" if src.get("last_read_at") else "")
+                     + (f" - {src['detail']}" if src.get("detail") else ""))
+    return lines
+
+
 def reconciliation_summary(db, trades: list[dict], algo_id: str | None = None,
                            base: Path | None = None, close_check: dict | None | bool = False) -> dict:
     """What the real-money trades were matched against, per source, and when it was last read.

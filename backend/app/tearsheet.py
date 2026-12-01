@@ -10,13 +10,13 @@ Sharpe and Sortino on daily results, and why trades closed.
 from __future__ import annotations
 
 import calendar
-import math
 from collections import Counter
 from datetime import date, timedelta
 
+from app import metrics_core as core
 from app import pdf, reports
 
-TRADING_DAYS = 252
+TRADING_DAYS = core.TRADING_DAYS
 # Below this many sessions the ratios are printed with a warning beside them.
 RATIO_MIN_DAYS = 20
 
@@ -34,20 +34,14 @@ def period_bounds(period: str, anchor: str) -> tuple[str, str, str]:
     raise ValueError("period must be week or month")
 
 
-def ratios(day_nets: list[float]) -> dict:
-    """Annualised Sharpe and Sortino on daily results (scale-free: rupees or returns give the same)."""
-    n = len(day_nets)
-    out = {"days": n, "sharpe": None, "sortino": None, "few_days": n < RATIO_MIN_DAYS}
-    if n < 2:
-        return out
-    mean = sum(day_nets) / n
-    var = sum((x - mean) ** 2 for x in day_nets) / (n - 1)
-    if var > 0:
-        out["sharpe"] = round(mean / math.sqrt(var) * math.sqrt(TRADING_DAYS), 2)
-    downside = math.sqrt(sum(min(x, 0.0) ** 2 for x in day_nets) / n)
-    if downside > 0:
-        out["sortino"] = round(mean / downside * math.sqrt(TRADING_DAYS), 2)
-    return out
+def ratios(daily_returns: list[float], rf: float = core.DEFAULT_RF) -> dict:
+    """Annualised Sharpe and Sortino on daily returns (app.metrics_core's definitions)."""
+    n = len(daily_returns)
+    rf_d = rf / TRADING_DAYS
+    sharpe = core.sharpe(daily_returns, rf_d, TRADING_DAYS)
+    sortino = core.sortino(daily_returns, rf_d, TRADING_DAYS)
+    return {"days": n, "sharpe": round(sharpe, 2) if sharpe is not None else None,
+            "sortino": round(sortino, 2) if sortino is not None else None, "few_days": n < RATIO_MIN_DAYS}
 
 
 def build(db, algo_id: str | None, period: str, anchor: str) -> dict:
@@ -64,24 +58,24 @@ def build(db, algo_id: str | None, period: str, anchor: str) -> dict:
         day = (t.get("exit_ts") or "")[:10]
         by_day[day] = by_day.get(day, 0.0) + float(t.get("net") or 0.0)
     daily = [{"day": d, "net": round(v, 2) + 0.0} for d, v in sorted(by_day.items())]
-    nets = [float(t.get("net") or 0.0) for t in closed]
-    wins = [x for x in nets if x > 0]
-    losses = [x for x in nets if x < 0]
+    m = s["period"]
     holds = [float(t["hold_min"]) for t in closed if t.get("hold_min") is not None]
     gross = sum(float(t.get("gross") or 0.0) for t in closed)
 
     algo = db.algo(algo_id) if algo_id else None
     extra = {
-        "avg_win": round(sum(wins) / len(wins), 2) if wins else None,
-        "avg_loss": round(sum(losses) / len(losses), 2) if losses else None,
-        "payoff": round((sum(wins) / len(wins)) / abs(sum(losses) / len(losses)), 2) if wins and losses else None,
+        "avg_win": m["avg_win"],
+        "avg_loss": m["avg_loss"],
+        "payoff": round(m["payoff"], 2) if m["payoff"] is not None else None,
         "green_days": sum(1 for d in daily if d["net"] > 0),
         "red_days": sum(1 for d in daily if d["net"] < 0),
         "best_day": max(daily, key=lambda d: d["net"]) if daily else None,
         "worst_day": min(daily, key=lambda d: d["net"]) if daily else None,
         "avg_hold_min": round(sum(holds) / len(holds), 1) if holds else None,
         "charges_pct_of_gross": round(100.0 * s["total_charges"] / gross, 1) if gross > 0 else None,
-        "return_pct": round(100.0 * s["net_pnl"] / s["start_balance"], 2) if s.get("start_balance") else None,
+        # On the period's opening capital (Angel's opening balance of its first session).
+        "return_pct": s.get("return_pct"),
+        "opening_capital": s.get("opening_capital"),
         "exit_reasons": [{"reason": r or "unknown", "n": n} for r, n in Counter(t.get("reason") for t in closed).most_common()],
     }
     return {
@@ -95,7 +89,10 @@ def build(db, algo_id: str | None, period: str, anchor: str) -> dict:
         "generated_at": p["generated_at"],
         "summary": s,
         "extra": extra,
-        "ratios": ratios([d["net"] for d in daily]),
+        # Daily returns over every session in the week or month, a session without a trade at 0 %.
+        "ratios": {"days": m["sessions"], "few_days": m["few_sessions"],
+                   "sharpe": round(m["sharpe_annual"], 2) if m["sharpe_annual"] is not None else None,
+                   "sortino": round(m["sortino_annual"], 2) if m["sortino_annual"] is not None else None},
         "daily": daily,
         "curve": p["pnl_curve"],
         "trades": closed,
@@ -160,7 +157,7 @@ def to_pdf(sheet: dict) -> bytes:
         dd += f" ({s['max_drawdown_pct']:.1f}%)"
     tiles = [
         ("Net P&L", pdf.money(s["net_pnl"], sign=True), _tone(s["net_pnl"])),
-        ("Return on opening balance", _pct(e["return_pct"], 2), _tone(e["return_pct"])),
+        ("Return on opening capital", _pct(e["return_pct"], 2), _tone(e["return_pct"])),
         ("Trades | win rate", f"{s['trades']} | {s['win_rate_pct']:.0f}%", pdf.INK),
         ("Profit factor", _num(s.get("profit_factor")), pdf.INK),
         ("Max drawdown", dd, pdf.LOSS if s.get("max_drawdown_rs") else pdf.INK),

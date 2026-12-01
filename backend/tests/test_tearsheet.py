@@ -54,6 +54,19 @@ def test_the_week_in_numbers(tmp_db):
     assert len(s["trades"]) == 3, "the paper trade is not in a real-money sheet"
 
 
+def test_the_ratios_are_on_daily_returns_over_every_session(tmp_db):
+    """Sharpe and Sortino come from metrics_core: each session's net over its opening balance,
+    a session without a trade at 0 %. They used to run on rupee results of trading days only."""
+    for day, bal in (("2026-11-02", 100000), ("2026-11-03", 101000), ("2026-11-04", 101000), ("2026-11-05", 100500)):
+        tmp_db.add_equity_sample(day, bal, 0, bal, 0, algo_id="og")
+    trade(tmp_db, "2026-11-02", 1000.0)
+    trade(tmp_db, "2026-11-04", -500.0)
+    s = tearsheet.build(tmp_db, "og", "week", "2026-11-04")
+    r = [0.01, 0.0, -500 / 101000, 0.0]                  # 2, 3 (no trade), 4, 5 Nov (no trade)
+    assert s["ratios"] == tearsheet.ratios(r) and s["ratios"]["days"] == 4
+    assert s["extra"]["return_pct"] == 0.5 and s["extra"]["opening_capital"] == 100000.0   # 500 / 100,000
+
+
 def test_the_pdf_draws_for_a_busy_month_and_an_empty_week(tmp_db):
     for i in range(45):
         trade(tmp_db, f"2026-11-{2 + i % 20:02d}", 500.0 if i % 3 else -400.0)
