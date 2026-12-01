@@ -8,6 +8,7 @@ investor's contact details are returned to the owner only and never logged.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -336,7 +337,7 @@ async def list_transactions(fund_id: int | None = None, investor_id: int | None 
     return {"transactions": [models.tx_view(t) for t in rows][::-1]}
 
 
-def _check_transaction(db, body: TransactionBody) -> tuple[models.Decimal, str]:
+def _check_transaction(db, body: TransactionBody) -> tuple[Decimal, str]:
     if body.type not in models.TX_TYPES:
         raise FundError("type must be one of " + ", ".join(models.TX_TYPES))
     fund = models.require_fund(db, body.fund_id)

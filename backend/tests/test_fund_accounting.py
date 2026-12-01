@@ -346,3 +346,19 @@ def test_pnl_shares_round_to_the_paisa_with_the_residual_to_the_manager(db):
     assert [acct(b, i, "2026-01-02")["pnl"] for i in ids] == [D("0.33")] * 3
     assert b.manager[-1] == D("0.01")
     assert_identity(b)
+
+
+def test_the_cache_follows_every_change_the_books_depend_on(db):
+    fid = fund(db, "2026-01-01", NO_FEES)
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 1_000, "2026-01-01")
+    first = accounting.build(db, fid, "2026-01-02")
+    assert accounting.build(db, fid, "2026-01-02") is first
+    tx(db, fid, a, "contribution", 500, "2026-01-02")
+    assert accounting.build(db, fid, "2026-01-02").totals[a].contributed == D("1500.00")
+    models.void_transaction(db, 2, "owner")
+    assert accounting.build(db, fid, "2026-01-02").totals[a].contributed == D("1000.00")
+    sample(db, "2026-01-02", 1_100)
+    assert accounting.build(db, fid, "2026-01-02").totals[a].capital == D("1100.00")
+    models.update_investor(db, a, "owner", {"fee_exempt": True})
+    assert accounting.build(db, fid, "2026-01-02").totals[a].fee_exempt is True

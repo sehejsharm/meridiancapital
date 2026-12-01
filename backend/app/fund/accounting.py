@@ -107,7 +107,7 @@ def _signature(db, fund_id: int) -> tuple:
         row = c.execute(
             """SELECT
                  (SELECT IFNULL(MAX(id), 0) FROM equity_samples) AS eq,
-                 (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(MAX(voided_ts), '') || ':' ||
+                 (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(SUM(voided_ts IS NOT NULL), 0) || ':' ||
                          IFNULL(SUM(algo_id IS NULL), 0)
                     FROM fund_transactions WHERE fund_id = ?1) AS tx,
                  (SELECT IFNULL(MAX(id), 0) FROM fund_terms WHERE fund_id = ?1) AS terms,
