@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { EquityChart, type ChartPoint } from "@/components/EquityChart";
+import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { Badge, Card, Empty, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { matchLine, matchOf } from "@/lib/blotter";
+import { rowMatchTitle, type ReconciliationSummary } from "@/lib/reconciliation";
 import { blotterScope } from "@/lib/reportContext";
 import { dayLabel, minutes, money, percent, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
 import type { DailyEquityPoint, TradeRow, TradeStats } from "@/lib/types";
@@ -40,6 +42,7 @@ function balanceSplit(daily: DailyEquityPoint[], trades: TradeRow[]) {
 export default function BlotterPage() {
   const [trades, setTrades] = useState<TradeRow[]>([]);
   const [stats, setStats] = useState<TradeStats | null>(null);
+  const [rec, setRec] = useState<ReconciliationSummary | null>(null);
   const [daily, setDaily] = useState<DailyEquityPoint[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,11 +51,12 @@ export default function BlotterPage() {
     const load = async () => {
       try {
         const [blotter, equity] = await Promise.all([
-          apiGet<{ trades: TradeRow[]; stats: TradeStats }>("/trades?limit=500"),
+          apiGet<{ trades: TradeRow[]; stats: TradeStats; reconciliation?: ReconciliationSummary }>("/trades?limit=500"),
           apiGet<{ daily: DailyEquityPoint[] }>("/equity"),
         ]);
         setTrades(blotter.trades);
         setStats(blotter.stats);
+        setRec(blotter.reconciliation ?? null);
         setDaily(equity.daily);
         setError(null);
       } catch (e) {
@@ -87,7 +91,7 @@ export default function BlotterPage() {
           <StatTile
             label="Win rate"
             value={stats.n ? percent(stats.win_rate, 1) : "—"}
-            hint={`${stats.wins} won · ${stats.losses} lost · ${stats.n} closed`}
+            hint={`${stats.wins} won · ${stats.losses} lost${stats.breakeven ? ` · ${stats.breakeven} even` : ""} · ${stats.n} closed`}
           />
           <StatTile
             label="Best / worst trade"
@@ -103,6 +107,7 @@ export default function BlotterPage() {
           <Link href="/reports" className="text-brand">Reports</Link>
         </p>
       )}
+      <ReconciliationStatus rec={rec} />
 
       <Card
         title="Angel balance at each close"
@@ -330,9 +335,9 @@ export default function BlotterPage() {
           </div>
             <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
               P&amp;L before charges is Angel&apos;s position book. Charges and net are Angel&apos;s own:{" "}
-              <span className="text-good">✓ Angel ledger</span> is the change in your Angel balance from that
+              <span className="text-good">✓ Angel ledger · day</span> is matched per session: the change in your Angel balance from that
               morning&apos;s opening to the next, to the paisa;{" "}
-              <span className="text-good">✓ Angel balance</span> is your trading balance right after the trade;{" "}
+              <span className="text-good">✓ Angel balance · trade</span> is matched per trade: your trading balance right after the trade;{" "}
               <span className="text-ink-secondary">provisional</span> is the program&apos;s own figure until the
               next morning&apos;s opening balance confirms it. A <span className="text-warning">~</span> marks a
               trade Angel could not be reached for at exit.
@@ -351,12 +356,7 @@ function Matched({ t, className = "" }: { t: TradeRow; className?: string }) {
     return (
       <span
         className={`flex items-center gap-1 text-2xs font-normal text-warning ${className}`}
-        title={
-          "Your Angel balance moved by more than this trade's charges can explain — a deposit or a withdrawal." +
-          (t.reconciled === "Angel balance"
-            ? " The trade's charges are Angel's own, from your trading balance right after it."
-            : " The program's figure is kept.")
-        }
+        title={rowMatchTitle(t)}
       >
         {signedMoney(t.ledger_gap ?? null)} moved outside trading
       </span>
@@ -366,20 +366,16 @@ function Matched({ t, className = "" }: { t: TradeRow; className?: string }) {
     return (
       <span
         className={`flex items-center gap-1 text-2xs font-normal text-good ${className}`}
-        title={
-          t.reconciled === "Angel ledger"
-            ? "Charges and net from the change in your Angel balance, this morning's opening to the next"
-            : "Charges and net from your Angel trading balance right after the trade"
-        }
+        title={rowMatchTitle(t)}
       >
-        ✓ {t.reconciled}
+        ✓ {t.reconciled === "Angel ledger" ? "Angel ledger · day" : "Angel balance · trade"}
       </span>
     );
   }
   return (
     <span
       className={`flex items-center gap-1 text-2xs font-normal text-ink-muted ${className}`}
-      title="The program's own figure; it is matched to Angel's ledger once the next morning's opening balance is read"
+      title={rowMatchTitle(t)}
     >
       provisional
     </span>

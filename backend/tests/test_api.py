@@ -263,6 +263,12 @@ def test_control_endpoints_reject_anonymous_callers(client):
 def test_trades_endpoint_returns_stats(client, auth):
     r = client.get("/api/trades", headers=auth)
     assert r.status_code == 200 and "stats" in r.json()
+    # The same reconciliation summary the Reports and Reliability pages show.
+    rec = r.json()["reconciliation"]
+    assert rec["state"] == "no_trades" and [s["key"] for s in rec["sources"]] == [
+        "angel_ledger", "money_log", "angel_trade_book"]
+    rel = client.get("/api/reliability", headers=auth).json()["reconciliation"]
+    assert rel["state"] == "no_trades" and rel["sources"][2]["state"] in ("read", "not_read", "could_not_read")
 
 
 def test_the_blotter_lists_trades_by_when_they_were_placed(client, auth):

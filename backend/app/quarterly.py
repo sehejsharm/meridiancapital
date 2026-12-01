@@ -19,6 +19,7 @@ import math
 from datetime import date, timedelta
 
 from app import ledger, research
+from app import metrics_core as core
 
 K_EXPECTATION = "research:expectation"
 
@@ -59,19 +60,17 @@ def band(db, trades: list[dict]) -> dict | None:
 def study_text(db, date_from: str, date_to: str, mode: str = "live", algo: str | None = None) -> str:
     trades = period_trades(db, date_from, date_to, mode, algo)
     nets = [n for n in (_net(t) for t in trades) if n is not None]
-    wins, losses = [n for n in nets if n > 0], [n for n in nets if n <= 0]
+    m = core.trade_metrics(nets)            # the desk's one set of definitions
     out = [f"QUARTERLY STUDY  {date_from} to {date_to}  ({'real money' if mode == 'live' else mode})", ""]
 
     out.append("1. Results")
     if not nets:
         out.append("   No closed trade in this period.")
     else:
-        aw = sum(wins) / len(wins) if wins else 0.0
-        al = sum(losses) / len(losses) if losses else 0.0
-        out += [f"   Trades {len(nets)}, won {len(wins)} ({100 * len(wins) / len(nets):.0f}%), net {_rs(sum(nets))}",
-                f"   Average win {_rs(aw)}, average loss {_rs(al)}"
-                + (f", win/loss ratio {aw / -al:.2f}" if wins and losses and al else ""),
-                f"   Best {_rs(max(nets))}, worst {_rs(min(nets))}"]
+        out += [f"   Trades {m['trades']}, won {m['wins']} ({100 * m['win_rate']:.0f}%), net {_rs(m['net'])}",
+                f"   Average win {_rs(m['avg_win'] or 0.0)}, average loss {_rs(m['avg_loss'] or 0.0)}"
+                + (f", win/loss ratio {m['payoff']:.2f}" if m["payoff"] is not None else ""),
+                f"   Best {_rs(m['best'])}, worst {_rs(m['worst'])}"]
 
     rules = research.rules_report(db, trades)
     out += ["", "2. Exit rule sets on the trades with a recorded price path"]

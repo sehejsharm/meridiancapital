@@ -22,6 +22,7 @@ import time
 import urllib.request
 
 from app import ledger
+from app import metrics_core as core
 
 DAILY_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval=1d&range=2y"
 DAILY_TTL = 6 * 3600.0
@@ -69,42 +70,28 @@ def _f(v):
     return f if math.isfinite(f) else None
 
 
-def performance(trades: list[dict]) -> dict:
-    """Ratios over closed real-money trades, oldest first, from Angel's net where known."""
-    closed = sorted((t for t in trades if t.get("mode") == "live" and t.get("exit_ts")),
-                    key=lambda t: str(t.get("exit_ts")))
-    nets = [n for n in (_f(t.get("net_angel")) if t.get("net_angel") is not None else _f(t.get("net")) for t in closed)
-            if n is not None]
-    if not nets:
+def performance(trades: list[dict], openings: dict | None = None, rf: float = core.DEFAULT_RF) -> dict:
+    """Every real-money trade since inception, from Angel's net where known
+    (app.metrics_core's definitions: the same figures Reports and the tear sheet give).
+
+    ``openings`` ({session_date: opening balance}) adds the drawdown in %, the
+    return on opening capital and the annualised, daily-return figures."""
+    s = core.summarise(trades, openings, rf=rf, mode="live")
+    if not s["trades"]:
         return {"trades": 0}
-    wins = [n for n in nets if n > 0]
-    losses = [n for n in nets if n <= 0]
-    mean = sum(nets) / len(nets)
-    sd = math.sqrt(sum((n - mean) ** 2 for n in nets) / (len(nets) - 1)) if len(nets) > 1 else None
-    down = [min(0.0, n) for n in nets]
-    dsd = math.sqrt(sum(d * d for d in down) / len(down)) if down else None
-    cum = high = dd = 0.0
-    for n in nets:
-        cum += n
-        high = max(high, cum)
-        dd = min(dd, cum - high)
-    streak, kind = 0, None
-    for n in reversed(nets):
-        k = "win" if n > 0 else "loss"
-        if kind in (None, k):
-            kind, streak = k, streak + 1
-        else:
-            break
     return {
-        "trades": len(nets), "net": round(sum(nets), 2), "win_rate": round(len(wins) / len(nets), 4),
-        "profit_factor": round(sum(wins) / -sum(losses), 2) if losses and sum(losses) < 0 else None,
-        "expectancy": round(mean, 2),
-        "avg_win": round(sum(wins) / len(wins), 2) if wins else None,
-        "avg_loss": round(sum(losses) / len(losses), 2) if losses else None,
-        "sharpe_per_trade": round(mean / sd, 3) if sd else None,
-        "sortino_per_trade": round(mean / dsd, 3) if dsd else None,
-        "max_drawdown": round(dd, 2), "from_best": round(cum - high, 2),
-        "streak": {"kind": kind, "count": streak},
+        "trades": s["trades"], "net": s["net"], "wins": s["wins"], "losses": s["losses"],
+        "win_rate": s["win_rate"], "profit_factor": s["profit_factor"], "expectancy": s["expectancy"],
+        "avg_win": s["avg_win"], "avg_loss": s["avg_loss"], "payoff": s["payoff"],
+        "sharpe_per_trade": s["sharpe_per_trade"], "sortino_per_trade": s["sortino_per_trade"],
+        # Rupees below the running best, as a negative number (the panel's convention).
+        "max_drawdown": -s["max_drawdown_rs"] + 0.0, "from_best": -s["current_drawdown_rs"] + 0.0,
+        "max_drawdown_pct": s["max_drawdown_pct"], "max_drawdown_duration_days": s["max_drawdown_duration_days"],
+        "return_pct": s["return_pct"], "opening_capital": s["opening_capital"],
+        "opening_capital_date": s["opening_capital_date"],
+        "streak": s["streak"],
+        "annualised": s["daily"],
+        "rolling_30d": s["rolling_30d"][-1] if s["rolling_30d"] else None,
     }
 
 
@@ -177,5 +164,5 @@ def build(db, fetch=None) -> dict:
     opens = ledger.openings(db, algo) if algo else {}
     chain = mk.option_chain(db)
     closes = daily_closes("%5ENSEI", fetch)
-    return {"performance": performance(rows), "vs_nifty": against_market(rows, opens, closes),
+    return {"performance": performance(rows, opens), "vs_nifty": against_market(rows, opens, closes),
             "market": market(db, chain if chain.get("available") else None, fetch)}

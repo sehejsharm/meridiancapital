@@ -174,20 +174,22 @@ async def ticker() -> dict:
 TICKER_FRESH_SEC = 90.0
 
 
+DATE = r"^\d{4}-\d{2}-\d{2}$"
 # Points of the equity curve sent to the results page's chart.
 REPORT_CHART_POINTS = 3000
 # Log lines sent to the results page (it shows this many; the downloads carry all).
 REPORT_PAGE_EVENTS = 300
 
 
-async def _payload(algo_id: str | None, start: str, end: str, title: str,
-                   max_points: int | None = None, with_equity: bool = True) -> dict:
-    if start > end:
+async def _payload(algo_id: str | None, start: str | None, end: str | None, title: str,
+                   max_points: int | None = None, with_equity: bool = True, rf: float = 0.0) -> dict:
+    # No start: from inception (the first trade or balance on record); no end: to today.
+    if start and end and start > end:
         raise HTTPException(status_code=400, detail="start date must not be after end date")
     # Off the event loop: a long period reads every sample in it, and the live
     # feed and every other request would wait for it.
     payload = await asyncio.to_thread(
-        reports.build_payload, ctx().db, algo_id, start, end, title, max_points, with_equity
+        reports.build_payload, ctx().db, algo_id, start, end, title, max_points, with_equity, rf
     )
     # Every account can read a report: its log lines are blanked like the journal on
     # screen (app/log_redact.py). The unredacted log is /api/logs.csv, the owner's.
@@ -197,12 +199,14 @@ async def _payload(algo_id: str | None, start: str, end: str, title: str,
 
 @router.get("/reports")
 async def report_json(
-    start: str, end: str, algo_id: str | None = None, title: str = "Meridian session report"
+    start: str | None = Query(None, pattern=DATE), end: str | None = Query(None, pattern=DATE),
+    algo_id: str | None = None, title: str = "Meridian session report",
+    rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> dict:
     """The same payload the CSV and PDF are rendered from, for the results page,
     with the curve thinned to what a chart can show."""
     # No balance marks: the page draws pnl_curve. They stay in the CSV download.
-    payload = await _payload(algo_id, start, end, title, REPORT_CHART_POINTS, with_equity=False)
+    payload = await _payload(algo_id, start, end, title, REPORT_CHART_POINTS, with_equity=False, rf=rf)
     # The page lists the newest REPORT_PAGE_EVENTS log lines and says how many there
     # are; the full log is in the CSV and PDF. 2,000 lines were 300 KB a visit.
     payload["events_total"] = len(payload["events"])
@@ -212,9 +216,11 @@ async def report_json(
 
 @router.get("/reports.csv", response_class=PlainTextResponse)
 async def report_csv(
-    start: str, end: str, algo_id: str | None = None, title: str = "Meridian session report"
+    start: str | None = Query(None, pattern=DATE), end: str | None = Query(None, pattern=DATE),
+    algo_id: str | None = None, title: str = "Meridian session report",
+    rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> Response:
-    payload = await _payload(algo_id, start, end, title)
+    payload = await _payload(algo_id, start, end, title, rf=rf)
     return Response(
         content=reports.to_csv(payload),
         media_type="text/csv; charset=utf-8",
@@ -224,9 +230,11 @@ async def report_csv(
 
 @router.get("/reports.pdf")
 async def report_pdf(
-    start: str, end: str, algo_id: str | None = None, title: str = "Meridian session report"
+    start: str | None = Query(None, pattern=DATE), end: str | None = Query(None, pattern=DATE),
+    algo_id: str | None = None, title: str = "Meridian session report",
+    rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> Response:
-    payload = await _payload(algo_id, start, end, title)
+    payload = await _payload(algo_id, start, end, title, rf=rf)
     content = await asyncio.to_thread(reports.to_pdf, payload)
     return Response(
         content=content,

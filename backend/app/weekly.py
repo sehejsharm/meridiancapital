@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from app import metrics_core as core
 from shared.market_calendar import is_trading_day
 
 SEND_AFTER = (15, 45)
@@ -66,17 +67,17 @@ def summary(db, day: date) -> dict:
     nets = [_net(t) for t in live]
     charges = sum(float(t.get("charges_angel") if t.get("charges_angel") is not None else (t.get("charges") or 0.0))
                   for t in live)
-    wins = sum(1 for n in nets if n > 0)
+    m = core.trade_metrics(nets)            # the desk's one set of definitions
     names = {a["id"]: a.get("name") or a["id"] for a in db.algos(include_retired=True)}
     algos = sorted({names.get(t.get("algo_id"), t.get("algo_id") or "") for t in live})
     return {
         "week": week_key(day), "from": lo, "to": hi,
-        "trades": len(live), "wins": wins, "losses": len(live) - wins,
-        "win_rate": round(wins / len(live), 4) if live else None,
-        "net": round(sum(nets), 2), "charges": round(charges, 2),
+        "trades": len(live), "wins": m["wins"], "losses": m["losses"],
+        "win_rate": m["win_rate"],
+        "net": m["net"], "charges": round(charges, 2),
         "gross": round(sum(float(t.get("gross") or 0.0) for t in live), 2),
-        "best": round(max(nets), 2) if nets else None,
-        "worst": round(min(nets), 2) if nets else None,
+        "best": m["best"],
+        "worst": m["worst"],
         "paper_trades": len(paper),
         "algos": algos,
     }

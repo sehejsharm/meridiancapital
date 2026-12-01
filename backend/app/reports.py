@@ -18,6 +18,7 @@ import io
 from datetime import datetime
 
 from app import ledger
+from app import metrics_core as core
 from engine.clock import now_ist
 
 
@@ -63,30 +64,80 @@ def context(db, every: list[dict], start: str, end: str) -> dict:
     }
 
 
-def build_payload(db, algo_id: str | None, start: str, end: str, title: str,
-                  max_points: int | None = None, with_equity: bool = True) -> dict:
+def inception(db, algo_id: str | None, every: list[dict] | None = None) -> str | None:
+    """The first session anything was recorded for: the first trade, or the first balance on record."""
+    every = every if every is not None else db.trades(limit=5000, algo_id=algo_id)
+    days = [str(t["session_date"]) for t in every if t.get("session_date")]
+    curve_algo = algo_id or ledger.live_algo(db)
+    if curve_algo:
+        days += list(ledger.openings(db, curve_algo))
+    return min(days) if days else None
+
+
+# The figures shown side by side for the selected period and since inception:
+# (label, key, kind). The CSV, the PDF and the results page all read this list.
+METRIC_ROWS = [
+    ("Net P&L", "net", "money"),
+    ("Return on opening capital", "return_pct", "pct"),
+    ("Opening capital", "opening_capital", "money"),
+    ("Trades", "trades", "int"),
+    ("Win rate", "win_rate_pct", "pct"),
+    ("Profit factor", "profit_factor", "ratio"),
+    ("Expectancy (avg trade)", "expectancy", "money"),
+    ("Average win", "avg_win", "money"),
+    ("Average loss", "avg_loss", "money"),
+    ("Payoff (avg win / avg loss)", "payoff", "ratio"),
+    ("Max drawdown", "max_drawdown_rs", "money"),
+    ("Max drawdown, % of peak", "max_drawdown_pct", "pct"),
+    ("Longest under water (sessions)", "max_drawdown_duration_days", "int"),
+    ("Sharpe per trade", "sharpe_per_trade", "ratio"),
+    ("Sortino per trade", "sortino_per_trade", "ratio"),
+    ("Sharpe, annualised", "sharpe_annual", "ratio"),
+    ("Sortino, annualised", "sortino_annual", "ratio"),
+]
+
+
+def _block(s: dict, start: str | None, end: str | None) -> dict:
+    """One column of the side-by-side figures, from metrics_core.summarise."""
+    d = s["daily"]
+    return {
+        "start": start or s["first"], "end": end or s["last"],
+        **{k: v for k, v in s.items() if k not in ("daily", "rolling_30d", "streak")},
+        "win_rate_pct": round(100.0 * s["win_rate"], 2) if s["win_rate"] is not None else None,
+        "sharpe_annual": d["sharpe"], "sortino_annual": d["sortino"], "volatility_annual": d["volatility"],
+        "sessions": d["days"], "few_sessions": d["few_days"], "risk_free": d["risk_free"],
+        "rolling_30d": s["rolling_30d"][-1] if s["rolling_30d"] else None,
+    }
+
+
+def build_payload(db, algo_id: str | None, start: str | None, end: str | None, title: str,
+                  max_points: int | None = None, with_equity: bool = True, rf: float = core.DEFAULT_RF) -> dict:
+    """The report for [start, end]; with no start, from inception, and with no end, to today.
+
+    Its summary carries the selected period's figures and, beside them, the same
+    figures since inception (``summary.period`` and ``summary.since_inception``),
+    all from app.metrics_core."""
     every = db.trades(limit=5000, algo_id=algo_id)
-    trades = [t for t in every if start <= (t.get("session_date") or "") <= end]
-    # Real-money trades carry Angel's own charges and net (its ledger); the
-    # figures the program recorded stay beside them for the record.
-    trades = ledger.reconcile(db, trades)
+    today = now_ist().date().isoformat()
+    end = end or today
+    start = start or inception(db, algo_id, every) or end
+    # Real-money trades carry Angel's own charges and net (its ledger); the figures
+    # the program recorded stay beside them for the record. Reconciled once over
+    # every trade (a day's charges are worked out over all of that day's trades).
+    reconciled = ledger.reconcile(db, every)
+    trades = [dict(t) for t in reconciled if start <= (t.get("session_date") or "") <= end]
     for t in trades:
         t["charges_recorded"], t["net_recorded"] = t.get("charges"), t.get("net")
-        t["charges"], t["net"] = t.get("charges_angel"), t.get("net_angel")
+        t["charges"], t["net"] = t.get("charges_angel"), core.trade_net(t)
     # Newest first by when each trade was placed.
     trades.sort(key=lambda t: (t.get("entry_ts") or t.get("exit_ts") or "").replace(" ", "T"), reverse=True)
     # The figures are one account's: real money whenever the period has any,
     # else paper. Paper trades beside real ones are listed, never added in.
     live = any(t.get("mode") == "live" for t in trades)
     scope = "real money" if live else "paper"
-    counted = [t for t in trades if (t.get("mode") == "live") == live]
-    closed = [t for t in counted if t.get("exit_ts")]
-    nets = [float(t.get("net") or 0.0) for t in closed]
-    wins = [n for n in nets if n > 0]
-    losses = [n for n in nets if n < 0]
-
-    gross_win = sum(wins)
-    gross_loss = abs(sum(losses))
+    mode = "live" if live else "paper"
+    counted = [t for t in trades if t.get("mode") == mode]
+    closed = core.closed(counted, mode)
     # One account's curve over the whole period: with every algorithm selected,
     # the one trading real money (several accounts on one line drew a zigzag
     # between them), and every sample in the window, not the newest 5,000.
@@ -95,64 +146,63 @@ def build_payload(db, algo_id: str | None, start: str, end: str, title: str,
     # tear sheet draw pnl_curve below and never read them: a year is 94,000 rows.
     equity = db.equity_curve(limit=200_000, algo_id=curve_algo, date_from=start, date_to=end) if with_equity else []
 
-    # Drawdown is measured on trading alone: the balance at the period's first
-    # open plus each closed trade's net, in the order they closed. Measured on
-    # the raw balance it counted money taken out of the account as a loss (a
-    # "92.54%" drawdown on the day funds left), and an open trade's paper high
-    # as a peak.
-    # The percentage is of the period's usual opening balance (the median of its
-    # sessions' openings). Of the first session's opening alone it read "240.62%"
-    # when that morning's balance was low because money was moving in or out.
-    start_balance = None
-    if curve_algo:
-        opens = ledger.openings(db, curve_algo)
-        in_period = sorted(float(v) for d, v in opens.items() if start <= d <= end and v is not None and float(v) > 0)
-        if in_period:
-            mid = len(in_period) // 2
-            start_balance = in_period[mid] if len(in_period) % 2 else (in_period[mid - 1] + in_period[mid]) / 2
-    in_order = sorted(closed, key=lambda t: (t.get("exit_ts") or "").replace(" ", "T"))
-    cum, high, max_dd_rs, max_dd_pct = 0.0, 0.0, 0.0, 0.0
-    pnl_curve = []
-    for t in in_order:
-        cum += float(t.get("net") or 0.0)
-        high = max(high, cum)
-        max_dd_rs = max(max_dd_rs, high - cum)
-        if start_balance:
-            max_dd_pct = max(max_dd_pct, (high - cum) / start_balance)
+    # Every figure is metrics_core's. Drawdown is on trading alone: the period's
+    # opening capital (Angel's opening balance of its first session) plus each
+    # closed trade's net in the order they closed, so money moved in or out is
+    # never a loss. Returns are on that same opening capital, stated beside them.
+    opens = ledger.openings(db, curve_algo) if curve_algo else {}
+    period = core.summarise(counted, opens, start, end, rf, mode=mode)
+    itd = core.summarise(reconciled, opens, None, None, rf, mode=mode)
+    pnl_curve, cum = [], 0.0
+    for t in closed:
+        n = core.trade_net(t)
+        if n is None:
+            continue
+        cum += n
         pnl_curve.append({"ts": (t.get("exit_ts") or "").replace(" ", "T"), "equity": round(cum, 2),
-                          "day_pl": round(float(t.get("net") or 0.0), 2), "realised_today": None, "peak_equity": None})
+                          "day_pl": round(n, 2), "realised_today": None, "peak_equity": None})
 
     # The period's newest 2,000 events, asked of the ts index. They used to be
     # filtered out of the newest 2,000 of all time, so a period further back than
     # that reported an empty log and "0 errors".
     events = db.events(limit=2000, algo_id=algo_id, date_from=start, date_to=end)
+    live_closed = [t for t in closed if live]
 
     summary = {
         "context": context(db, every, start, end) if live else None,
         "scope": scope,
         "not_counted": len(trades) - len(counted),
-        "trades": len(closed),
+        "trades": period["trades"],
         "open_trades": len(counted) - len(closed),
-        "wins": len(wins),
-        "losses": len(losses),
-        "win_rate_pct": round(100.0 * len(wins) / len(closed), 2) if closed else 0.0,
-        "net_pnl": round(sum(nets), 2),
-        "gross_profit": round(gross_win, 2),
-        "gross_loss": round(gross_loss, 2),
-        "profit_factor": round(gross_win / gross_loss, 3) if gross_loss else None,
-        "largest_win": round(max(wins), 2) if wins else 0.0,
-        "largest_loss": round(min(losses), 2) if losses else 0.0,
-        "average_trade": round(sum(nets) / len(nets), 2) if nets else 0.0,
-        "total_charges": round(sum(float(t.get("charges") or 0.0) for t in closed), 2),
-        "max_drawdown_rs": round(max_dd_rs, 2),
-        "max_drawdown_pct": round(100.0 * max_dd_pct, 2) if start_balance else None,
-        # The balance the percentage is of: the period's median opening balance.
-        "start_balance": round(start_balance, 2) if start_balance else None,
+        "wins": period["wins"],
+        "losses": period["losses"],
+        "breakeven": period["breakeven"],
+        "win_rate_pct": round(100.0 * period["win_rate"], 2) if period["win_rate"] is not None else 0.0,
+        "net_pnl": period["net"],
+        "gross_profit": period["gross_profit"],
+        "gross_loss": period["gross_loss"],
+        "profit_factor": period["profit_factor"],
+        "largest_win": period["largest_win"] or 0.0,
+        "largest_loss": period["largest_loss"] or 0.0,
+        "average_trade": period["expectancy"] or 0.0,
+        "total_charges": core.money_sum(float(t.get("charges") or 0.0) for t in closed),
+        "max_drawdown_rs": period["max_drawdown_rs"],
+        "max_drawdown_pct": period["max_drawdown_pct"],
+        # The return basis, stated: Angel's opening balance of the period's first session.
+        "opening_capital": period["opening_capital"],
+        "opening_capital_date": period["opening_capital_date"],
+        "return_pct": period["return_pct"],
+        "return_basis": period["return_basis"],
         "errors": sum(1 for e in events if e.get("level") in ("error", "critical")),
         # Reconciliation, one category per real-money trade (never a trade in two).
-        "matched_to_angel": sum(1 for t in closed if live and t.get("match") == ledger.MATCHED),
-        "fund_transfer_trades": sum(1 for t in closed if live and t.get("match") == ledger.FUND_TRANSFER),
-        "provisional_trades": sum(1 for t in closed if live and t.get("match") == ledger.PROVISIONAL),
+        "matched_to_angel": sum(1 for t in live_closed if t.get("match") == ledger.MATCHED),
+        "fund_transfer_trades": sum(1 for t in live_closed if t.get("match") == ledger.FUND_TRANSFER),
+        "provisional_trades": sum(1 for t in live_closed if t.get("match") == ledger.PROVISIONAL),
+        "reconciliation": ledger.reconciliation_summary(db, live_closed, curve_algo) if live else None,
+        # Side by side: the selected period and every trade since inception, same definitions.
+        "period": _block(period, start, end),
+        "since_inception": _block(itd, None, None),
+        "metric_rows": [{"label": lbl, "key": k, "kind": kind} for lbl, k, kind in METRIC_ROWS],
     }
 
     if max_points:
@@ -165,6 +215,7 @@ def build_payload(db, algo_id: str | None, start: str, end: str, title: str,
         "algo_id": algo_id or "all",
         "start": start,
         "end": end,
+        "inception": itd["first"],
         "generated_at": now_ist().isoformat(timespec="seconds"),
         "summary": summary,
         "trades": trades,
@@ -197,8 +248,28 @@ def to_csv(payload: dict) -> str:
 
     w.writerow(["SUMMARY"])
     for key, value in payload["summary"].items():
+        if isinstance(value, (dict, list)):
+            continue                     # the side-by-side table and reconciliation follow
         w.writerow([key.replace("_", " ").title(), "" if value is None else value])
     w.writerow([])
+
+    s = payload["summary"]
+    if s.get("period") and s.get("since_inception"):
+        p, i = s["period"], s["since_inception"]
+        w.writerow(["SELECTED PERIOD VS SINCE INCEPTION"])
+        w.writerow(["Figure", f"Selected period ({p.get('start')} to {p.get('end')})",
+                    f"Since inception ({i.get('start') or '-'} to {i.get('end') or '-'})"])
+        for label, key, _kind in METRIC_ROWS:
+            w.writerow([label, "" if p.get(key) is None else p.get(key), "" if i.get(key) is None else i.get(key)])
+        w.writerow(["Return basis", p.get("return_basis"), i.get("return_basis")])
+        w.writerow([])
+
+    rec = s.get("reconciliation")
+    if rec:
+        w.writerow(["RECONCILIATION"])
+        for line in ledger.reconciliation_lines(rec):
+            w.writerow([line])
+        w.writerow([])
 
     w.writerow(["TRADES"])
     w.writerow([c.replace("_", " ").title() for c in TRADE_COLUMNS])
@@ -245,6 +316,18 @@ def _money(v) -> str:
         return "-"
 
 
+def _cell(v, kind: str) -> str:
+    if v is None:
+        return "-"
+    if kind == "money":
+        return _money(v)
+    if kind == "pct":
+        return f"{float(v):.2f} %"
+    if kind == "ratio":
+        return f"{float(v):.2f}"
+    return str(v)
+
+
 def _report_lines(payload: dict) -> list[str]:
     s = payload["summary"]
     profit_factor = f"{s['profit_factor']:.3f}" if s["profit_factor"] is not None else "n/a"
@@ -271,6 +354,28 @@ def _report_lines(payload: dict) -> list[str]:
         f"Profit factor   {profit_factor:>10}     Max drawdown  {drawdown:>10}",
         f"Charges paid    {_money(s['total_charges']):>10}     Errors logged {s['errors']:>10}",
         "",
+    ]
+    p, i = s.get("period"), s.get("since_inception")
+    if p and i:
+        p_span = _fit(f"{p.get('start') or '-'} to {p.get('end') or '-'}", 27)
+        i_span = _fit(f"{i.get('start') or '-'} to {i.get('end') or '-'}", 27)
+        lines += [
+            "SELECTED PERIOD VS SINCE INCEPTION",
+            "-" * 92,
+            f"{'':<34}{'Selected period':>28}{'Since inception':>28}",
+            f"{'':<34}{p_span:>28}{i_span:>28}",
+        ]
+        for label, key, kind in METRIC_ROWS:
+            lines.append(f"{_fit(label, 33):<34}{_cell(p.get(key), kind):>28}{_cell(i.get(key), kind):>28}")
+        lines += [f"Return basis: {p.get('return_basis')}"
+                  + (f" ({_money(p['opening_capital'])} on {p['opening_capital_date']})" if p.get("opening_capital") else ""),
+                  "Drawdown: opening capital + cumulative net P&L, trade by trade (money moved in or out is not a loss).",
+                  ""]
+    if s.get("reconciliation"):
+        lines += ["RECONCILIATION", "-" * 92]
+        lines += [_fit(x, 92) for x in ledger.reconciliation_lines(s["reconciliation"])]
+        lines.append("")
+    lines += [
         "TRADES",
         "-" * 92,
         f"{'Date':<11}{'Mode':<6}{'Side':<5}{'Contract':<22}{'Lots':>5}{'Entry':>9}{'Exit':>9}{'Net':>12}{'Reason':>12}",
