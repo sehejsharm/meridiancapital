@@ -172,7 +172,7 @@ export default function InvestorDetailPage() {
                 <th className="hidden px-3 py-2.5 font-medium md:table-cell">Fund</th>
                 <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Note</th>
                 <th className="px-4 py-2.5 text-right font-medium sm:px-5">Amount</th>
-                {owner && <th className="w-16 px-2 py-2.5 sm:w-20"><span className="sr-only">Void</span></th>}
+                {owner && <th className="w-12 px-1 py-2.5 sm:w-20"><span className="sr-only">Void</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -361,7 +361,7 @@ function Checklist({ investor, owner, onSaved }: { investor: Investor; owner: bo
           <p className="text-sm font-semibold text-ink">
             {prog.done} of {prog.total} complete
           </p>
-          <p className="text-2xs text-ink-muted">Verified or not applicable counts as complete.</p>
+          <p className="text-2xs text-ink-muted">Done or not applicable counts as complete.</p>
         </div>
       </div>
       <ul className="max-h-[22rem] divide-y divide-hairline/60 overflow-y-auto">
@@ -498,7 +498,7 @@ function PortalCard({ investor, owner, onInvite, onChanged }: { investor: Invest
         </div>
         <div className="flex justify-between gap-3">
           <dt className="text-ink-secondary">Last sign-in</dt>
-          <dd className="tabular-nums text-ink">{at(p?.lastLoginMs ?? null)} IST</dd>
+          <dd className="tabular-nums text-ink">{p?.lastLoginMs ? `${at(p.lastLoginMs)} IST` : "never"}</dd>
         </div>
         {p?.invitePendingUntilMs ? (
           <div className="flex justify-between gap-3">

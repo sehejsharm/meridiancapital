@@ -234,7 +234,7 @@ export function TimeChart({
           {xIdx.map((i, k) => (
             <span
               key={`${i}-${k}`}
-              className={`absolute text-[0.625rem] tabular-nums text-ink-muted ${k === 0 ? "" : k === xIdx.length - 1 ? "-translate-x-full" : "-translate-x-1/2"}`}
+              className={`absolute whitespace-nowrap text-[0.625rem] tabular-nums text-ink-muted ${k === 0 ? "" : k === xIdx.length - 1 ? "-translate-x-full" : "-translate-x-1/2"}`}
               style={{ left: pc(geo.fx(i)) }}
             >
               {shortDate(dates[i], withYear)}
@@ -496,7 +496,7 @@ export function CapitalMeter({
           p.w > 0 ? <span key={p.key} className={`mc-grow h-full first:rounded-l-full last:rounded-r-full ${p.cls}`} style={{ width: `${p.w * 100}%`, ["--i" as string]: i }} /> : null,
         )}
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-4">
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
         <div className="min-w-0">
           <dt className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Committed</dt>
           <dd className="truncate text-sm font-semibold tabular-nums text-ink">{format(committed)}</dd>
@@ -509,7 +509,7 @@ export function CapitalMeter({
           .filter((p) => p.key !== "outstanding")
           .map((p) => (
             <div key={p.key} className="min-w-0">
-              <dt className="flex items-center gap-1.5 text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">
+              <dt className="flex min-w-0 items-center gap-1.5 truncate text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">
                 <span className={`h-2 w-2 shrink-0 rounded-sm ${p.cls}`} aria-hidden="true" />
                 {p.label}
               </dt>
