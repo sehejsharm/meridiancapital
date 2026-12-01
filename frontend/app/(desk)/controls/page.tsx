@@ -6,10 +6,12 @@ import { DevicesCard } from "@/components/DevicesCard";
 import { EmergencyStop } from "@/components/EmergencyStop";
 import { RunModeDialog } from "@/components/RunModeDialog";
 import { ExitSettingsCard } from "@/components/ExitSettingsCard";
-import { Badge, Button, Card, Empty, Field, Pending } from "@/components/ui";
+import { ErrorState } from "@/components/Async";
+import { Badge, Button, Card, Empty, Field, Pending, Skeleton } from "@/components/ui";
 import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
 import { appliesTo, controlTargets, defaultTarget } from "@/lib/controlTargets";
 import { istDateTime } from "@/lib/format";
+import { errorText } from "@/lib/resource";
 import { calendarDay } from "@/lib/holidays";
 import { useLiveFeed } from "@/lib/LiveContext";
 import type { Holiday, SpecialSession } from "@/lib/types";
@@ -472,10 +474,16 @@ function SpecialSessions({ onNotice, today, onChange }: { onNotice: (n: Notice) 
   const [data, setData] = useState<Specials | null>(null);
   const [edit, setEdit] = useState<SpecialSession | null>(null);
   const [busy, setBusy] = useState(false);
+  // A failed read used to stand in as "None ahead": an empty calendar the desk had not read.
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    apiGet<Specials>("/control/special-sessions").then(setData).catch(() => setData({ sessions: [], lead_min: 30, stop_before_min: 5 }));
+  const load = useCallback(() => {
+    setLoadError(null);
+    apiGet<Specials>("/control/special-sessions")
+      .then(setData)
+      .catch((e: unknown) => setLoadError(errorText(e)));
   }, []);
+  useEffect(() => load(), [load]);
 
   const save = async (s: SpecialSession) => {
     setBusy(true);
@@ -513,8 +521,10 @@ function SpecialSessions({ onNotice, today, onChange }: { onNotice: (n: Notice) 
           : "Muhurat trading and other sessions outside the calendar."
       }
     >
-      {!data ? (
-        <Empty>Loading…</Empty>
+      {!data && loadError ? (
+        <ErrorState what="the special sessions" error={loadError} onRetry={load} />
+      ) : !data ? (
+        <Skeleton rows={3} />
       ) : (
         <ul className="space-y-2">
           {sessions.length === 0 && <li className="text-xs text-ink-muted">None ahead.</li>}
@@ -586,11 +596,14 @@ function HolidayCalendar({ onNotice, today }: { onNotice: (n: Notice) => void; t
     setYears(data.published_years ?? []);
   };
 
+  // A failed read used to leave "Loading the calendar…" on screen for good.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       take(await apiGet<Calendar>("/control/holidays"));
-    } catch {
-      /* the page already reports connection problems */
+    } catch (e) {
+      setLoadError(errorText(e));
     }
   }, []);
 
@@ -641,9 +654,11 @@ function HolidayCalendar({ onNotice, today }: { onNotice: (n: Notice) => void; t
           : "Days the scheduler keeps every algorithm off."
       }
       action={
-        <Badge tone={upcoming.length ? "good" : "neutral"}>
-          {upcoming.length} ahead{past.length ? ` · ${past.length} past` : ""}
-        </Badge>
+        holidays === null ? undefined : (
+          <Badge tone={upcoming.length ? "good" : "neutral"}>
+            {upcoming.length} ahead{past.length ? ` · ${past.length} past` : ""}
+          </Badge>
+        )
       }
     >
       {next && (
@@ -654,8 +669,10 @@ function HolidayCalendar({ onNotice, today }: { onNotice: (n: Notice) => void; t
         </p>
       )}
 
-      {holidays === null ? (
-        <Empty>Loading the calendar…</Empty>
+      {holidays === null && loadError ? (
+        <ErrorState what="the holiday calendar" error={loadError} onRetry={() => void load()} />
+      ) : holidays === null ? (
+        <Skeleton rows={4} />
       ) : shown.length === 0 ? (
         <Empty>
           {all.length

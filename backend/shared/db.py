@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from engine.clock import now_ist
+from shared import event_types
+from shared.redact import redact_extra, safe_redact
 
 _SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -255,6 +257,10 @@ _ADDED_COLUMNS = (
     ("engine_runs", "version_id", "INTEGER"),
     # Which algorithm an audited action was about (app/audit.py); NULL for desk-wide ones.
     ("audit_log", "algo_id", "TEXT"),
+    # The journal's structured type (shared/event_types.py) and the key repeats are collapsed by.
+    # NULL on rows from before; app/journal.py fills them in, a batch at a time.
+    ("events", "type", "TEXT"),
+    ("events", "fp", "TEXT"),
 )
 
 
@@ -269,6 +275,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute(
             f"CREATE INDEX IF NOT EXISTS idx_{table}_algo ON {table}(algo_id)"
         )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_type ON events(type)")
     # Each session's first and last sample per algorithm (the opening and
     # closing balances the ledger reads) and a day's curve. Without these every
     # read scanned the whole table once per sample: two seconds a request with
@@ -347,10 +354,28 @@ class Database:
         extra: dict | None = None,
         source: str = "engine",
         algo_id: str = SYSTEM_ALGO,
+        type: str | None = None,  # noqa: A002 (the journal's column name)
     ) -> int:
+        """File one journal line.
+
+        The writer is where secrets stop: the message and ``extra`` are redacted before they are stored
+        (shared/redact.py), so a credential or an address a program printed never reaches the table, the
+        live tape or the archive. The line's structured type is inferred when the caller gives none
+        (shared/event_types.py). Neither step can stop the line being written."""
+        message = safe_redact(message)
+        if extra:
+            try:
+                extra = redact_extra(extra)
+            except Exception:
+                extra = {"redacted": True}
+        try:
+            etype = type or event_types.infer_type(level, source, message)
+            fp = event_types.fingerprint(etype, message)
+        except Exception:
+            etype, fp = None, None
         with self.conn() as c:
             cur = c.execute(
-                "INSERT INTO events(ts, level, source, message, extra, algo_id) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO events(ts, level, source, message, extra, algo_id, type, fp) VALUES(?,?,?,?,?,?,?,?)",
                 (
                     now_ist().isoformat(timespec="seconds"),
                     level,
@@ -358,22 +383,27 @@ class Database:
                     message,
                     json.dumps(extra, default=str) if extra else None,
                     algo_id,
+                    etype,
+                    fp,
                 ),
             )
         return int(cur.lastrowid)
 
-    def events(
-        self,
-        limit: int = 200,
+    @staticmethod
+    def _event_where(
         after_id: int | None = None,
+        before_id: int | None = None,
         levels: list[str] | None = None,
         algo_id: str | None = None,
         day: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
-    ) -> list[dict]:
-        sql = "SELECT * FROM events"
-        where, args = [], []
+        types: list[str] | None = None,
+        text: str | None = None,
+        fp: str | None = None,
+    ) -> tuple[list[str], list]:
+        where: list[str] = []
+        args: list = []
         if date_from:
             where.append("ts >= ?")
             args.append(date_from[:10])
@@ -390,12 +420,50 @@ class Database:
         if after_id is not None:
             where.append("id > ?")
             args.append(after_id)
+        if before_id is not None:
+            where.append("id < ?")
+            args.append(before_id)
         if levels:
             where.append(f"level IN ({','.join('?' * len(levels))})")
             args.extend(levels)
         if algo_id:
             where.append("algo_id = ?")
             args.append(algo_id)
+        if types:
+            # "order" or "order.*" is the whole area; "order.rejected" is one type.
+            parts = []
+            for t in types:
+                t = t.rstrip("*").rstrip(".")
+                parts.append("type = ? OR type LIKE ? ESCAPE '\\'")
+                args.extend([t, _like_escape(t) + ".%"])
+            where.append("(" + " OR ".join(parts) + ")")
+        if text:
+            where.append("message LIKE ? ESCAPE '\\'")
+            args.append("%" + _like_escape(text) + "%")
+        if fp:
+            where.append("fp = ?")
+            args.append(fp)
+        return where, args
+
+    def events(
+        self,
+        limit: int = 200,
+        after_id: int | None = None,
+        levels: list[str] | None = None,
+        algo_id: str | None = None,
+        day: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        before_id: int | None = None,
+        types: list[str] | None = None,
+        text: str | None = None,
+        fp: str | None = None,
+    ) -> list[dict]:
+        """Journal lines, newest first. ``before_id`` pages back (the last page's smallest id)."""
+        where, args = self._event_where(after_id=after_id, before_id=before_id, levels=levels, algo_id=algo_id,
+                                        day=day, date_from=date_from, date_to=date_to, types=types, text=text,
+                                        fp=fp)
+        sql = "SELECT * FROM events"
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id DESC LIMIT ?"
@@ -408,6 +476,69 @@ class Database:
         with self.conn() as c:
             rows = c.execute(sql, args).fetchall()
         return [_event_row(r) for r in rows]
+
+    def event_groups(
+        self,
+        limit: int = 200,
+        before_id: int | None = None,
+        levels: list[str] | None = None,
+        algo_id: str | None = None,
+        day: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        types: list[str] | None = None,
+        text: str | None = None,
+    ) -> list[dict]:
+        """Journal lines with repeats collapsed, newest group first.
+
+        A group is one algorithm's IST day of lines with the same type and fingerprint (shared/event_types.py);
+        a line with no fingerprint is a group of one. Each row is the group's newest line, with ``count``,
+        ``first_ts``/``last_ts`` and ``first_id``. ``before_id`` pages back: the last page's smallest
+        group id (a group's id is its newest line's)."""
+        where, args = self._event_where(levels=levels, algo_id=algo_id, day=day, date_from=date_from,
+                                        date_to=date_to, types=types, text=text)
+        sql = ("SELECT MAX(id) AS last_id, MIN(id) AS first_id, COUNT(*) AS n, MIN(ts) AS first_ts, "
+               "MAX(ts) AS last_ts FROM events")
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " GROUP BY algo_id, substr(ts, 1, 10), COALESCE(type, ''), COALESCE(fp, 'id:' || id)"
+        if before_id is not None:
+            sql += " HAVING MAX(id) < ?"
+            args.append(before_id)
+        sql += " ORDER BY last_id DESC LIMIT ?"
+        args.append(limit)
+        with self.conn() as c:
+            groups = c.execute(sql, args).fetchall()
+            ids = [int(g["last_id"]) for g in groups]
+            rows = {}
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for r in c.execute(f"SELECT * FROM events WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                    rows[int(r["id"])] = r
+        out = []
+        for g in groups:
+            r = rows.get(int(g["last_id"]))
+            if r is None:
+                continue
+            d = _event_row(r)
+            d.update(count=int(g["n"]), first_ts=g["first_ts"], last_ts=g["last_ts"], first_id=int(g["first_id"]))
+            out.append(d)
+        return out
+
+    def untyped_events(self, limit: int = 2000) -> list[dict]:
+        """Journal lines written before lines carried a type, oldest first (for the backfill)."""
+        with self.conn() as c:
+            rows = c.execute("SELECT id, level, source, message FROM events WHERE type IS NULL ORDER BY id LIMIT ?",
+                             (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_event_types(self, rows: list[tuple]) -> int:
+        """(type, fp, level, id) for each line, in one transaction."""
+        if not rows:
+            return 0
+        with self.conn() as c:
+            c.executemany("UPDATE events SET type = ?, fp = ?, level = ? WHERE id = ?", rows)
+        return len(rows)
 
     def find_events(self, algo_id: str, contains: str, limit: int = 1) -> list[dict]:
         """One algorithm's events whose text contains ``contains``, newest first."""
@@ -968,6 +1099,11 @@ def _open_version(row: dict, db: "Database") -> dict:
     from app import crypto_store
 
     return crypto_store.open_version_row(row, db)
+
+
+def _like_escape(text: str) -> str:
+    """``text`` for a LIKE pattern with ESCAPE '\\': its own % and _ match only themselves."""
+    return str(text).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _event_row(r: sqlite3.Row) -> dict:

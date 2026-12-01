@@ -15,7 +15,7 @@ from app import health, logs, market, reports, research, tax, tearsheet
 from app.deps import ctx
 from app.feeds import NewsFeed
 from app.log_redact import redact_events
-from app.security import Principal, client_ip, require_auth, require_owner
+from app.security import Principal, client_ip, require_auth, require_raw_logs
 from engine.clock import now_ist
 
 router = APIRouter(prefix="/api", tags=["desk"], dependencies=[Depends(require_auth)])
@@ -327,8 +327,8 @@ def log_summary(day: str | None = None, algo_id: str | None = None) -> dict:
 
 @router.get("/logs.csv", response_class=PlainTextResponse)
 def log_csv(day: str | None = None, algo_id: str | None = None,
-                  _owner: Principal = Depends(require_owner)) -> Response:
-    """The day's full journal, unredacted: the owner's."""
+                  _owner: Principal = Depends(require_raw_logs)) -> Response:
+    """The day's full journal as stored (no display redaction): app.security.can_read_raw_logs."""
     day = day or now_ist().strftime("%Y-%m-%d")
     events = _log_payload(day, algo_id)
     return Response(
@@ -342,8 +342,8 @@ def log_csv(day: str | None = None, algo_id: str | None = None,
 
 @router.get("/logs.txt", response_class=PlainTextResponse)
 def log_text(day: str | None = None, algo_id: str | None = None,
-                   _owner: Principal = Depends(require_owner)) -> Response:
-    """The day's full journal, unredacted: the owner's."""
+                   _owner: Principal = Depends(require_raw_logs)) -> Response:
+    """The day's full journal as stored (no display redaction): app.security.can_read_raw_logs."""
     day = day or now_ist().strftime("%Y-%m-%d")
     events = _log_payload(day, algo_id)
     return Response(

@@ -18,7 +18,9 @@ from app.ledger import money_log
 from app import session_close
 from app.program_status import has_figures, program_snapshot, read_status
 from app.program_trades import TradeLogs
+from shared import event_types
 from shared.db import snapshot_key
+from shared.redact import redact as redact_text
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 POLL_SECONDS = 2.0
@@ -28,13 +30,10 @@ MAX_BYTES_PER_POLL = 256 * 1024
 EQUITY_SAMPLE_SEC = 60.0
 
 # Angel's library logs its request headers when a call fails, so a program's
-# output can carry the session's bearer token and the API key. Neither belongs
-# in the journal, on the live tape, or in a screenshot of either.
-_BEARER = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+")
-_SECRET_FIELD = re.compile(
-    r"""(['"]?(?:X-PrivateKey|privateKey|api_key|jwtToken|refreshToken|feedToken|totp|password)['"]?\s*[:=]\s*['"]?)[^'",\s}]+""",
-    re.I,
-)
+# output can carry the session's bearer token, the API key, the machine's IP and
+# MAC address. None of it belongs in the journal, on the live tape, or in a
+# screenshot of either: every line is redacted before it is filed
+# (shared/redact.py; Database.add_event does it again for every other writer).
 
 
 CHAIN_FILE = "gk50k_chain.json"   # written by a program that publishes its chain (v16 and later)
@@ -42,8 +41,7 @@ CHAIN_FRESH_SEC = 60.0
 
 
 def redact(line: str) -> str:
-    line = _BEARER.sub(r"\1[redacted]", line)
-    return _SECRET_FIELD.sub(r"\1[redacted]", line)
+    return redact_text(line)
 
 
 # A program's periodic status board — framed by rows of "═", printed every
@@ -56,24 +54,20 @@ MAX_BOARD_LINES = 80  # a "board" longer than this was not one: stop skipping
 OPEN_LOOKAHEAD = 3    # lines after a border before its header must have shown
 
 
-_ERROR = re.compile(r"REJECT|ERROR|CRITICAL|FAIL|MISMATCH|Traceback|Exception|Refusing", re.I)
-_WARN = re.compile(r"WARN|throttl|backing off|stale|retry|NOT CONFIRMED", re.I)
-_OK = re.compile(r"FILLED|\bENTER\b|\bEXIT\b|\bOK\b|connected", re.I)
-
-
 def _minute(ts) -> str:
     """'2026-10-21T11:20:07' and '2026-10-21 11:20' both as '2026-10-21 11:20'."""
     return str(ts or "")[:16].replace("T", " ")
 
 
+def event_type(line: str) -> str:
+    """What a printed line is (shared/event_types.py): an order, a fill, a setting, a kill switch, ..."""
+    return event_types.classify_line(line)
+
+
 def classify(line: str) -> str:
-    if _ERROR.search(line):
-        return "error"
-    if _WARN.search(line):
-        return "warn"
-    if _OK.search(line):
-        return "ok"
-    return "info"
+    """A printed line's severity: its type's, never a keyword's. A startup setting that mentions "failed"
+    (``failed brk : v19: ...``) is a setting, filed as info; an order that failed is an error."""
+    return event_types.severity(event_type(line))
 
 
 class ProgramOutput:
@@ -138,14 +132,16 @@ class ProgramOutput:
                 if not line:
                     continue
                 for keep in self._filter(algo_id, line):
-                    self.db.add_event(classify(keep), keep[:500], source="program", algo_id=algo_id)
+                    t = event_type(keep)
+                    self.db.add_event(event_types.severity(t), keep[:500], source="program", algo_id=algo_id, type=t)
                     moved += 1
                     filed += 1
                     if session_close.EOD_HEADER.search(keep):
                         self._eod_pending.add(algo_id)
             if not running:
                 for held in self._board.pop(algo_id, {}).get("held", []):
-                    self.db.add_event(classify(held), held[:500], source="program", algo_id=algo_id)
+                    t = event_type(held)
+                    self.db.add_event(event_types.severity(t), held[:500], source="program", algo_id=algo_id, type=t)
                     moved += 1
             # The end-of-day block is printed in one go; once a poll brings no
             # more of it (or the program has exited) it is complete in the journal.

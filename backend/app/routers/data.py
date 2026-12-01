@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
@@ -8,8 +10,9 @@ from app import ledger
 from app.deps import ctx, system_status
 from app.log_redact import redact_events
 from app.program_status import live_snapshot_key
-from app.security import Principal, client_ip, require_auth
+from app.security import Principal, can_read_raw_logs, client_ip, require_auth
 from engine.clock import now_ist
+from shared import event_types
 from shared.db import DEFAULT_ALGO, snapshot_key
 
 router = APIRouter(prefix="/api", tags=["data"], dependencies=[Depends(require_auth)])
@@ -68,19 +71,68 @@ def trades(
     return {"trades": rows, "stats": ledger.stats(every), "reconciliation": ledger.reconciliation_summary(c.db, every)}
 
 
+_DATE = r"^\d{4}-\d{2}-\d{2}$"
+# A collapsed read with no dates is over the last month: grouping walks every matching line.
+GROUP_DEFAULT_DAYS = 30
+
+
 @router.get("/events")
 def events(
     limit: int = Query(200, ge=1, le=1000),
     after_id: int | None = None,
+    before_id: int | None = Query(None, ge=1),
     level: list[str] | None = Query(None),
+    severity: list[str] | None = Query(None),
+    type: list[str] | None = Query(None, max_length=40),  # noqa: A002 (the query parameter's name)
     algo: str | None = Query(None, max_length=80),
-    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    day: str | None = Query(None, pattern=_DATE),
+    date_from: str | None = Query(None, pattern=_DATE),
+    date_to: str | None = Query(None, pattern=_DATE),
+    q: str | None = Query(None, max_length=200),
+    fp: str | None = Query(None, pattern=r"^[0-9a-f]{16}$"),
+    group: bool = False,
+    raw: bool = False,
+    principal: Principal = Depends(require_auth),
 ) -> dict:
-    """The journal, optionally for one algorithm (or ``system`` for desk-wide
-    events) and one IST calendar day."""
-    # Shown on screen: anything shaped like a credential is blanked (app/log_redact.py).
-    return {"events": redact_events(ctx().db.events(limit=limit, after_id=after_id, levels=level, algo_id=algo,
-                                                    day=day))}
+    """The journal, filtered and paged.
+
+    Filters: ``algo`` (or ``system`` for desk-wide events), ``day`` or ``date_from``/``date_to`` (IST, inclusive),
+    ``severity`` (or ``level``), ``type`` (``order.rejected``, or a whole area: ``order``), ``q`` (text) and
+    ``fp`` (one collapsed group's lines). Paging: pass the last page's ``next_cursor`` as ``before_id``.
+    ``group=1`` collapses repeats (same type and message within an algorithm's day) into one row with
+    ``count``, ``first_ts`` and ``last_ts``. ``raw=1`` serves lines as stored, without the redaction pass, to an
+    account ``can_read_raw_logs`` allows (others get the redacted lines, ``raw: false``)."""
+    db = ctx().db
+    levels = [*(level or []), *(severity or [])] or None
+    show_raw = raw and can_read_raw_logs(principal)
+    text = (q or "").strip() or None
+    if group:
+        if not (day or date_from or date_to):
+            date_from = (now_ist().date() - timedelta(days=GROUP_DEFAULT_DAYS)).isoformat()
+        rows = db.event_groups(limit=limit, before_id=before_id, levels=levels, algo_id=algo, day=day,
+                               date_from=date_from, date_to=date_to, types=type, text=text)
+    else:
+        rows = db.events(limit=limit, after_id=after_id, before_id=before_id, levels=levels, algo_id=algo, day=day,
+                         date_from=date_from, date_to=date_to, types=type, text=text, fp=fp)
+    next_cursor = min((int(r["id"]) for r in rows), default=None) if len(rows) >= limit else None
+    for r in rows:
+        if not r.get("type"):  # a line from before types, not yet backfilled
+            r["type"] = event_types.infer_type(r.get("level") or "info", r.get("source") or "", r.get("message") or "")
+    if not show_raw:
+        # Shown on screen: anything shaped like a credential or an address is blanked (app/log_redact.py).
+        rows = redact_events(rows)
+        if text:
+            # A search must not find what the screen hides (an old row's IP, say): match the redacted text.
+            rows = [r for r in rows if text.lower() in str(r.get("message") or "").lower()]
+    return {"events": rows, "next_cursor": next_cursor, "raw": show_raw, "grouped": group,
+            "date_from": date_from if group else None}
+
+
+@router.get("/events/types")
+def event_type_list() -> dict:
+    """The journal's event types and the severity each carries (shared/event_types.py)."""
+    return {"types": [{"type": t, "severity": s} for t, s in event_types.SEVERITY.items()],
+            "levels": list(event_types.LEVELS)}
 
 
 @router.get("/equity")

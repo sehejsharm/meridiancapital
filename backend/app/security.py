@@ -260,6 +260,21 @@ async def require_owner(principal: Principal = Depends(require_auth)) -> Princip
     return principal
 
 
+def can_read_raw_logs(principal: Principal | None) -> bool:
+    """Whether this account may read journal lines as stored, without the API's redaction pass.
+
+    The one place the rule lives: the journal API (``raw=1``) and the full log downloads ask it. Today the
+    owner only; an "Admin" role arriving with RBAC is added here and nowhere else."""
+    return principal is not None and principal.is_owner
+
+
+async def require_raw_logs(principal: Principal = Depends(require_auth)) -> Principal:
+    """Routes that serve the journal unredacted (the full log downloads)."""
+    if not can_read_raw_logs(principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="owner only")
+    return principal
+
+
 # ── step-up: the password again, recently ────────────────────────────────────
 # Viewing code, replacing it, and the real-money and risk changes ask for the
 # password within this long: a session left open on a phone is not enough.
