@@ -33,7 +33,8 @@ export function Splash() {
   // The welcome and investor pages have their own entrance, so the load-time
   // splash would only cover it; a tap on the logo still plays it anywhere.
   const pathname = usePathname();
-  const ownEntrance = pathname === "/" || pathname === "/investor";
+  // The partners' pages (landing, sign-in, activation, portal) have their own entrance too.
+  const ownEntrance = pathname === "/" || pathname === "/investor" || pathname.startsWith("/investor/");
   const [run, setRun] = useState(1);
   const [shown, setShown] = useState(!ownEntrance);
 

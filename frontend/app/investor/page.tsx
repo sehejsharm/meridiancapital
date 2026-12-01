@@ -1,32 +1,53 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { BrandLockup, EntranceFrame } from "@/components/Entrance";
+import { BrandLockup, DoorCard, EntranceFrame } from "@/components/Entrance";
 
 export const metadata: Metadata = {
-  title: "Investors · Meridian Capital",
+  title: "Partners · Meridian Capital",
 };
 
-/** Public. A placeholder for the investor view, in the welcome's frame. */
-export default function InvestorPage() {
+const PRINCIPLES: [string, string][] = [
+  ["Systematic", "Rules decided in advance and tested on real market data, applied the same way every day."],
+  ["Disciplined", "Risk limits and stop-losses enforced by the system itself, not left to judgement in the moment."],
+  ["Transparent", "Each partner sees their own capital account, statements and letters, net of every fee."],
+];
+
+/**
+ * Public. The partners' landing: who Meridian is, and the two doors (sign-in and
+ * activation). No performance figures or returns appear here, by design: a public
+ * page is advertising, and performance is shown only to partners, signed in.
+ */
+export default function InvestorLanding() {
   return (
     <EntranceFrame>
-      <BrandLockup size={64} />
-      <div className="mt-10 w-full max-w-lg rounded-xl border border-hairline bg-surface/80 px-6 py-8 text-center backdrop-blur sm:px-10">
-        <p className="text-2xs font-semibold uppercase tracking-[0.28em] text-brand">Investor view</p>
-        <h2 className="mt-4 text-2xl font-semibold tracking-[0.04em] text-ink">Coming soon</h2>
-        <p className="mt-4 text-sm leading-relaxed text-ink-secondary">
-          A dedicated space for partners — statements, performance and reporting — is being prepared.
-          Until it opens, reports are shared with you directly.
-        </p>
-        <div className="mx-auto mt-8 h-px w-24 rule-gold" aria-hidden="true" />
-        <Link
-          href="/"
-          className="mt-8 inline-flex min-h-[44px] items-center justify-center rounded-md border border-hairline bg-surface-raised px-5 text-xs font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-brand/60 hover:text-brand"
-        >
-          ← Back
-        </Link>
-      </div>
+      <BrandLockup size={84} />
+      <p className="entrance-fade mt-5 max-w-xl text-center text-sm leading-relaxed text-ink-secondary sm:mt-7 sm:text-base" style={{ animationDelay: "1250ms" }}>
+        Meridian Capital manages a systematic trading strategy in Indian index derivatives for a small circle of partners.
+        Participation is by invitation only.
+      </p>
+
+      <nav aria-label="Partner access" className="mt-7 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:mt-10 sm:grid-cols-2 sm:gap-4">
+        <DoorCard href="/investor/login" eyebrow="Existing partners" title="Partner sign-in" body="Your capital account, statements and letters, behind two-step sign-in." order={0} />
+        <DoorCard href="/investor/activate" eyebrow="New partners" title="Activate your account" body="Use the one-time invite code Meridian sent you to set up secure access." order={1} />
+      </nav>
+
+      <ul className="entrance-fade mt-8 grid w-full max-w-3xl grid-cols-1 gap-4 sm:mt-12 sm:grid-cols-3 sm:gap-6" style={{ animationDelay: "1900ms" }}>
+        {PRINCIPLES.map(([title, body]) => (
+          <li key={title} className="text-center sm:text-left">
+            <p className="text-gold text-2xs font-semibold uppercase tracking-[0.28em]">{title}</p>
+            <p className="mt-2 text-xs leading-relaxed text-ink-secondary">{body}</p>
+          </li>
+        ))}
+      </ul>
+
+      <p className="entrance-fade mt-8 max-w-2xl text-center text-[10px] leading-relaxed text-ink-muted sm:mt-10" style={{ animationDelay: "2100ms" }}>
+        This page is for information only. It is not an offer or solicitation to buy or sell any security or to invest in any fund,
+        and nothing here is investment advice. Investing involves risk, including the loss of capital.
+      </p>
+      <Link href="/" className="entrance-fade mt-4 text-2xs uppercase tracking-[0.18em] text-ink-muted transition-colors hover:text-brand" style={{ animationDelay: "2200ms" }}>
+        ← Welcome
+      </Link>
     </EntranceFrame>
   );
 }
