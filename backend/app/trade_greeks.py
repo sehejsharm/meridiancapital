@@ -18,6 +18,7 @@ Display only: nothing here reaches a program.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 
 from engine import greeks as G
 
@@ -41,6 +42,17 @@ def _ts(v) -> datetime | None:
 
 def at(premium, spot, strike, expiry, side, when: datetime | None, qty) -> dict | None:
     """IV and Greeks of one contract at one moment; None when they cannot be solved."""
+    try:
+        g = _at(premium, spot, strike, expiry, side, when, qty)
+    except TypeError:            # an unhashable argument: worked out without the memo
+        g = _at.__wrapped__(premium, spot, strike, expiry, side, when, qty)
+    return dict(g) if g is not None else None
+
+
+# A pure function of its arguments, and the blotter asks it twice per trade on every visit (a
+# few hundred implied-volatility solves, most of /api/trades' time). Results are copied out.
+@lru_cache(maxsize=4096)
+def _at(premium, spot, strike, expiry, side, when: datetime | None, qty) -> dict | None:
     premium, spot, strike = _num(premium), _num(spot), _num(strike)
     if not (premium and spot and strike and when) or side not in ("CE", "PE"):
         return None

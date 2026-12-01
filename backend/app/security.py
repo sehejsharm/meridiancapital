@@ -85,11 +85,6 @@ def _away_problem(payload: dict, now: float | None = None) -> str | None:
     return None
 
 
-def reset_idle() -> None:
-    with _last_seen_lock:
-        _last_seen.clear()
-
-
 def issue_token(subject: str, ttl_seconds: int, scope: str = "dashboard", auth_time: int | None = None,
                 device: str | None = None, extra: dict | None = None) -> str:
     """A signed token. ``device`` ties a dashboard session to an approved device

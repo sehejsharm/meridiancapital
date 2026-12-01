@@ -27,6 +27,7 @@ import io
 import json
 import threading
 from pathlib import Path
+from typing import Any
 
 from app import exit_rules
 from app.log_redact import redact
@@ -108,6 +109,16 @@ def candle_days(db) -> list[str]:
         return sorted(p.name[8:18] for p in folder(db).glob("candles-*.json.gz"))
     except OSError:
         return []
+
+
+# "Look the day's candles up": distinct from None, which a caller passes for a day it already
+# looked up and found nothing for (most days). With None as the default as well, every trade on
+# such a day tried to open its missing file a second time.
+_LOOKUP: Any = object()
+
+
+def _day_candles(db, trade: dict, given: Any) -> dict | None:
+    return candles(db, str(trade.get("session_date") or "")) if given is _LOOKUP else given
 
 
 def contract_bars(day_candles: dict | None, tsym: str | None) -> list[list] | None:
@@ -197,7 +208,7 @@ def lean_ticks(db, trade: dict, index: dict | LazyOpened | None = None) -> list[
     return [{"ts": ts, "premium": prem, "stop_price": stop} for ts, prem, stop in rows]
 
 
-def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | None = None,
+def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | None = _LOOKUP,
          index: dict | LazyOpened | None = None) -> dict:
     """A trade's minute-by-minute path after its entry minute.
 
@@ -205,8 +216,7 @@ def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | N
     live exit), else from the recorded ticks (which stop at the live exit).
     """
     entry_min = _minute(trade.get("entry_ts"))
-    day = str(trade.get("session_date") or "")
-    bars = contract_bars(day_candles if day_candles is not None else candles(db, day), trade.get("tsym"))
+    bars = contract_bars(_day_candles(db, trade, day_candles), trade.get("tsym"))
     if bars:
         after = [(b[0], float(b[4])) for b in bars if entry_min < b[0] <= LAST_BAR]
         if after:
@@ -218,7 +228,7 @@ def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | N
 
 # ── execution quality ────────────────────────────────────────────────────────
 
-def execution(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | None = None) -> dict | None:
+def execution(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | None = _LOOKUP) -> dict | None:
     """The exit fill against the last price the program saw and against that minute's close.
 
     Negative is worse than the reference (sold lower). None when nothing was
@@ -232,8 +242,7 @@ def execution(db, trade: dict, ticks: list[dict] | None = None, day_candles: dic
     exit_ts = str(trade["exit_ts"]).replace(" ", "T")[:19]
     before = [t for t in ticks if str(t["ts"]) <= exit_ts] or ticks
     last = before[-1] if before else None
-    bars = contract_bars(day_candles if day_candles is not None else candles(db, str(trade.get("session_date"))),
-                         trade.get("tsym"))
+    bars = contract_bars(_day_candles(db, trade, day_candles), trade.get("tsym"))
     exit_min, entry_min = _minute(exit_ts), _minute(trade.get("entry_ts"))
     by_min = {b[0]: float(b[4]) for b in bars} if bars else {}
     minute_close = by_min.get(exit_min)
@@ -298,7 +307,7 @@ def execution_report(db, trades: list[dict]) -> dict:
 
 # ── the exit rule sets on live trades ────────────────────────────────────────
 
-def rules_on_trade(db, trade: dict, rulesets=exit_rules.STANDARD, day_candles: dict | None = None,
+def rules_on_trade(db, trade: dict, rulesets=exit_rules.STANDARD, day_candles: dict | None = _LOOKUP,
                    index: dict | LazyOpened | None = None) -> dict:
     p = path(db, trade, day_candles=day_candles, index=index)
     entry = float(trade.get("entry_prem") or 0.0)

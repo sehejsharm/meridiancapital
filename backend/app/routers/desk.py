@@ -23,8 +23,10 @@ router = APIRouter(prefix="/api", tags=["desk"], dependencies=[Depends(require_a
 _news = NewsFeed()
 
 
+# The reads below that touch the disk or walk a day's rows are plain `def`: FastAPI runs them on
+# its worker threads, so the live feed and other requests never wait on them.
 @router.get("/health/detail")
-async def health_detail() -> dict:
+def health_detail() -> dict:
     c = ctx()
     return health.collect(c.db, c.fleet)
 
@@ -37,8 +39,6 @@ async def news(force: bool = Query(default=False)) -> dict:
 @router.get("/market/nifty")
 async def market_nifty() -> dict:
     """Today's one-minute NIFTY candles for the deck's chart."""
-    import asyncio
-
     return await asyncio.to_thread(market.nifty_chart, ctx().db)
 
 
@@ -123,8 +123,6 @@ async def ticker() -> dict:
     before). With no engine running the strip falls back to the chart's public
     feed, labelled as delayed — never used for a trading decision.
     """
-    import asyncio
-
     c = ctx()
     best = None
     from shared.db import snapshot_key
@@ -312,7 +310,7 @@ def _log_payload(day: str, algo_id: str | None):
 
 
 @router.get("/logs")
-async def log_summary(day: str | None = None, algo_id: str | None = None) -> dict:
+def log_summary(day: str | None = None, algo_id: str | None = None) -> dict:
     """What a day's log holds, so the page can show it before downloading."""
     day = day or now_ist().strftime("%Y-%m-%d")
     events = _log_payload(day, algo_id)
@@ -320,7 +318,7 @@ async def log_summary(day: str | None = None, algo_id: str | None = None) -> dic
 
 
 @router.get("/logs.csv", response_class=PlainTextResponse)
-async def log_csv(day: str | None = None, algo_id: str | None = None,
+def log_csv(day: str | None = None, algo_id: str | None = None,
                   _owner: Principal = Depends(require_owner)) -> Response:
     """The day's full journal, unredacted: the owner's."""
     day = day or now_ist().strftime("%Y-%m-%d")
@@ -335,7 +333,7 @@ async def log_csv(day: str | None = None, algo_id: str | None = None,
 
 
 @router.get("/logs.txt", response_class=PlainTextResponse)
-async def log_text(day: str | None = None, algo_id: str | None = None,
+def log_text(day: str | None = None, algo_id: str | None = None,
                    _owner: Principal = Depends(require_owner)) -> Response:
     """The day's full journal, unredacted: the owner's."""
     day = day or now_ist().strftime("%Y-%m-%d")
@@ -448,7 +446,7 @@ def _expectation_view(db) -> dict:
 
 
 @router.get("/research/expectation")
-async def research_expectation() -> dict:
+def research_expectation() -> dict:
     """The expectation on record and the real-money trades since its start date."""
     return _expectation_view(ctx().db)
 

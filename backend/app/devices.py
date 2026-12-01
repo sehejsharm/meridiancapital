@@ -131,11 +131,6 @@ def find(db, secret: str) -> dict | None:
     return dict(r) if r else None
 
 
-def approved_count(db) -> int:
-    with db.conn() as c:
-        return int(c.execute("SELECT COUNT(*) FROM devices WHERE status=?", (APPROVED,)).fetchone()[0])
-
-
 def devices_since(db) -> int:
     """When approval became required here. Set once, the first time it is asked."""
     since = db.kv_get(K_DEVICES_SINCE, None)

@@ -35,6 +35,8 @@ def stable_status(value: Any) -> Any:
     if isinstance(value, list):
         return [stable_status(v) for v in value]
     return value
+
+
 # Every quiet second carries a heartbeat. The dashboard judges the link by the
 # time since its last message, so with nothing running (no snapshots, no
 # events) a 20-second heartbeat made a healthy connection read as stale after
@@ -94,10 +96,13 @@ class Hub:
     async def broadcast(self, message: dict[str, Any]) -> None:
         async with self._lock:
             targets = list(self.clients)
+        if not targets:
+            return
+        text = json.dumps(message, default=str)      # encoded once, whatever the number of dashboards
         dead = []
         for ws in targets:
             try:
-                await self._send(ws, message)
+                await ws.send_text(text)
             except Exception:
                 dead.append(ws)
         if dead:
@@ -109,31 +114,35 @@ class Hub:
     async def _send(ws: WebSocket, message: dict) -> None:
         await ws.send_text(json.dumps(message, default=str))
 
+    def _read_tick(self) -> tuple:
+        """One second's reads, on a worker thread: the snapshot's (key, revision), the snapshot
+        itself only when that moved, new events, and the status with its comparison text."""
+        key = self.snapshot_key()
+        rev = (key, self.db.kv_rev(key))
+        snap = self.db.kv_get(key, None) if rev != self._last_rev else None
+        new_events = self.db.events(100, self._last_event_id)
+        status = self.status_provider()
+        return rev, snap, new_events, status, json.dumps(stable_status(status), default=str, sort_keys=True)
+
     async def _poll(self) -> None:
         idle = 0.0
         while True:
             try:
                 if self.clients:
                     sent = False
-                    key = await asyncio.to_thread(self.snapshot_key)
-                    rev = (key, await asyncio.to_thread(self.db.kv_rev, key))
+                    # Every database read of the second in one trip to a worker thread.
+                    rev, snap, new_events, status, encoded = await asyncio.to_thread(self._read_tick)
                     if rev != self._last_rev:
                         self._last_rev = rev
-                        snap = await asyncio.to_thread(self.db.kv_get, key, None)
                         if snap:
                             await self.broadcast({"type": "snapshot", "data": snap})
                             sent = True
 
-                    new_events = await asyncio.to_thread(
-                        self.db.events, 100, self._last_event_id
-                    )
                     if new_events:
                         self._last_event_id = max(e["id"] for e in new_events)
                         await self.broadcast({"type": "events", "data": redact_events(list(reversed(new_events)))})
                         sent = True
 
-                    status = await asyncio.to_thread(self.status_provider)
-                    encoded = json.dumps(stable_status(status), default=str, sort_keys=True)
                     due = time.monotonic() - self._status_sent_at >= STATUS_REFRESH_SECONDS
                     if encoded != self._last_status or due:
                         self._last_status = encoded

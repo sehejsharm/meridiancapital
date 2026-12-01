@@ -93,11 +93,6 @@ def _key() -> bytes | None:
     return _parse_key(raw) if raw else None
 
 
-def generate_key() -> str:
-    """A fresh data key, as it goes in meridian.env."""
-    return base64.b64encode(os.urandom(32)).decode()
-
-
 # ── sealing ──────────────────────────────────────────────────────────────────
 def is_sealed(value: Any) -> bool:
     return isinstance(value, str) and value.startswith(PREFIX)
