@@ -30,7 +30,6 @@ from app.security import PBKDF2_ROUNDS, hash_password
 
 OWNER = "owner"
 OPERATOR = "operator"
-ROLES = (OWNER, OPERATOR)
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
 MIN_PASSWORD = 8
@@ -84,10 +83,6 @@ def ensure(db) -> None:
 
 
 # ── the owner ────────────────────────────────────────────────────────────────
-def owner_name() -> str:
-    return settings.operator
-
-
 def is_owner_name(name: str | None) -> bool:
     return bool(name) and name.strip().lower() == settings.operator.strip().lower()
 

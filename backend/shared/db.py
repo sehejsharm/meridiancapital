@@ -400,6 +400,11 @@ class Database:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id DESC LIMIT ?"
         args.append(limit)
+        if date_from or date_to or day:
+            # A date range is answered from the ts index. Sorting the matching ids alone, then reading
+            # only the rows kept, halves a long period's cost: the sort used to carry every matching
+            # row's text (a year of journal into a temporary b-tree for the newest 2,000).
+            sql = f"SELECT * FROM events WHERE id IN ({sql.replace('SELECT *', 'SELECT id', 1)}) ORDER BY id DESC"
         with self.conn() as c:
             rows = c.execute(sql, args).fetchall()
         return [_event_row(r) for r in rows]
@@ -985,5 +990,4 @@ def snapshot_key(algo_id: str = DEFAULT_ALGO) -> str:
 K_MODE = "settings:mode"  # "paper" | "live"
 K_SCHEDULE = "settings:schedule_enabled"  # bool
 K_TUNING = "settings:tuning"  # dashboard overrides of the strategy parameters
-K_SUPERVISOR = "supervisor:state"
 K_HOLIDAYS_SEEDED = "calendar:seeded_days"  # published holidays already loaded once
