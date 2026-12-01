@@ -739,7 +739,7 @@ html[data-hidden] :is(.scanline, .entrance-rose, .ticker-track, .candle-strip, .
 @keyframes inv-bar { from { transform: scaleX(0); } to { transform: none; } }
 .inv-ring { transition: stroke-dashoffset 1.6s cubic-bezier(0.16, 1, 0.3, 1); }
 .inv-cell { animation: inv-cell 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; }
-@keyframes inv-cell { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes inv-cell { from { transform: scale(0.82); } to { transform: none; } }
 
 /* Loading: a slow gold shimmer, never a spinner. */
 .inv-shimmer {
