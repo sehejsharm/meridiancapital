@@ -383,6 +383,9 @@ def test_log_summary_counts_errors(client, auth):
     from engine.clock import now_ist
 
     db = ctx().db
+    # The API's own machine check can file a critical event about the host's disk; this test is about counting.
+    with db.conn() as c:
+        c.execute("DELETE FROM events WHERE source = 'api' AND message LIKE 'machine:%'")
     db.add_event("error", "broker timeout", source="engine")
     db.add_event("critical", "kill switch", source="engine")
     db.add_event("info", "routine", source="engine")
