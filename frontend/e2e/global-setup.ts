@@ -48,11 +48,18 @@ export default async function globalSetup(): Promise<void> {
 
   // The partner signs in through the dashboard, so the cookie is exactly what a browser would hold.
   let partnerCookie: string | null = null;
-  const partner = await fetch(`${BASE_URL}/api/investor/session`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...DEMO_PARTNER, totp: totp(DEMO_TOTP_SECRET) }),
-  });
+  const partnerSignIn = () =>
+    fetch(`${BASE_URL}/api/investor/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...DEMO_PARTNER, totp: totp(DEMO_TOTP_SECRET) }),
+    });
+  let partner = await partnerSignIn();
+  if (partner.status === 401) {
+    // A code is accepted once: a second run inside the same 30 seconds waits for the next one.
+    await new Promise((r) => setTimeout(r, 30_000 - (Date.now() % 30_000) + 500));
+    partner = await partnerSignIn();
+  }
   if (partner.ok) {
     const set = partner.headers.getSetCookie().find((c) => /^(__Host-)?meridian_investor=/.test(c));
     if (set) partnerCookie = decodeURIComponent(set.split(";")[0].replace(/^(__Host-)?meridian_investor=/, ""));

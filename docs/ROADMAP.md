@@ -1,0 +1,122 @@
+# Roadmap
+
+The owner's brief, phase by phase, as a checklist. Status is one of **todo**, **in
+progress**, **done**, **needs-owner-decision**. Items marked **OWNER** need an explicit
+decision or approval from the owner before work starts or before cutover; nothing that
+touches trading logic, risk parameters, the uploaded program or a live account changes
+without it (CLAUDE.md ground rules 2–4). No figures or security to-dos with exploit detail
+go in this file: the repository is public.
+
+Statuses reflect the repository as of the Phase 0 baseline; other work streams update their
+own lines as they land.
+
+## Owner decisions waiting
+
+| # | Decision | Phase |
+|---|---|---|
+| D1 | Reports default period (ITD) and removal of the "usual balance" denominator: confirm the canonical return definition (time-weighted vs money-weighted, gross vs net of fees) | 1 |
+| D2 | Market-data vendor: Angel feed as primary, which vendor in the second slot, cost | 1 |
+| D3 | Execution gateway / OMS + risk engine design (ADR) and the cutover plan from programs placing their own orders | 3 |
+| D4 | Promotion gates paper → live: how many paper sessions (N), which metrics, who is the checker in maker-checker | 3 |
+| D5 | Secrets out of strategy files: vault/KMS choice and rotation cadence; this changes how the uploaded program logs in, so it needs a new program version and the full equivalence process | 3 |
+| D6 | Role set and who holds each role (Owner/Admin/Trader/Risk/Ops/Investor/Auditor; management Owner/Fund admin/Compliance/Read-only/Auditor) | 4, 6 |
+| D7 | Audit-log retention period and SIEM target (with counsel: docs/COMPLIANCE.md) | 4 |
+| D8 | Postgres + PITR migration: go/no-go, hosting, RPO/RTO targets | 5 |
+| D9 | KYC gate override policy: who may override, second approver | 6 |
+| D10 | Letters: compliance approval step required before publishing? | 6 |
+| D11 | Whether visual snapshots stay a hard CI gate or become advisory if they prove flaky across market hours (see F-9) | 0 |
+
+## Phase 0 — Baseline
+
+- [x] **done** Route map: every route, its data sources and API endpoints, relays, cookies, WebSocket, backend modules, tables, deploy scripts (`docs/ARCHITECTURE.md`).
+- [x] **done** E2E smoke of every route at 1280 / 820 / 390 px against a local production build and the check API: loads signed in (desk via relay token + sealed cookie + tab marker; partner via the partner session route), no 4xx/5xx, no console error (`frontend/e2e/routes.spec.ts`).
+- [x] **done** Axe scan per route and width; serious/critical violations baselined in `frontend/e2e/known-issues.json` so new ones fail (findings below).
+- [x] **done** Visual regression snapshots (animations off, figures/clocks/charts masked, font pinned), Linux snapshots committed; `npm run e2e:update` to re-record (`frontend/e2e/README.md`).
+- [x] **done** Security headers test: CSP with `frame-ancestors 'none'`, `X-Frame-Options: DENY`, HSTS on Vercel (asserted through `next.config.mjs` with `VERCEL=1`), `nosniff`, `Referrer-Policy`, control-plane headers, real cross-origin framing refused (`frontend/e2e/headers.spec.ts`).
+- [x] **done** CI `e2e` job (`.github/workflows/ci.yml`), trace off, diffs uploaded on failure.
+- [x] **done** Compliance questions for counsel (`docs/COMPLIANCE.md`).
+
+### Phase 0 findings
+
+Found by the baseline suite on the check API's made-up data. Each is baselined (the suite
+stays green) and must be removed from `frontend/e2e/known-issues.json` when fixed. No console
+errors and no failed page loads were found at any width.
+
+| ID | Route(s) | Issue | Evidence | Phase |
+|---|---|---|---|---|
+| F-1 | every desk and management page, `/admin`, `/operator`, `/investor/portal` (at 820 and 390 on desk pages, all widths on entry pages) | axe `label-content-name-mismatch` (serious, WCAG 2.5.3): the header logo link's `aria-label` ("Meridian Capital — deck" / "— welcome" / "— partner portal") does not contain its visible text | `<a class="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck" href="/desk">` | 2 (WCAG) |
+| F-2 | `/`, `/investor`, `/investor/login`, `/investor/activate` | axe `color-contrast` (serious): the 9 px "Last" badge on the door cards, `text-[color:var(--plane)]` on `bg-brand` | `<span class="absolute -top-2.5 right-3 rounded-sm bg-brand … text-[9px] …">Last</span>` | 2 |
+| F-3 | `/controls` (all widths) | axe `color-contrast` (serious): "Stop everything" button, `text-critical` on `bg-critical/15` | `<button class="min-h-[44px] … bg-critical/15 … text-critical …">Stop everything</button>` | 2 |
+| F-4 | `/management` (all widths) | axe `color-contrast` (serious): change figure in a KPI at `opacity-80` | `<span class="ml-1 text-[0.85em] opacity-80">+0.75%</span>` | 2 |
+| F-5 | `/management` | axe `definition-list` (serious): a `<dl>` with children other than `dt`/`dd` groups | `<dl class="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">` | 2 |
+| F-6 | `/management/analytics` | axe `aria-required-children` (critical): the monthly-returns heatmap has `role="grid"` without `row`/`gridcell` children | `<div class="grid grid-cols-[2.25rem_repeat(12,…)…]" role="grid" aria-label="Monthly returns">` | 2 |
+| F-7 | `/management/analytics` at 390 px | axe `target-size` (serious, WCAG 2.5.8): heatmap month buttons under 24 px | `<button aria-label="Jan 2026: no return" class="flex h-7 min-w-0 …">` (12 nodes) | 2 |
+| F-8 | `/desk` (all widths) | axe `scrollable-region-focusable` (serious): the live event feed (`role="log"`, `overflow-y-auto`, max-height 300 px) cannot be reached by keyboard | `<div class="-mx-1 overflow-y-auto px-1 pb-6 …" role="log" aria-live="polite">` | 2 |
+| F-9 | all | Risk, not a bug: the check API dates its data from the day it runs and reports market state from the real clock, so a page's layout can differ between a run in market hours, after hours and at weekends. Snapshots mask figures and allow 3 % pixel drift; if CI flakes, re-record or make visual advisory (D11) | two local runs, fresh data each, after hours: identical | 0 |
+| F-10 | `/`, `/investor`, `/investor/*` vs `/controls`, `/management` | The "Last" badge and some contrast results appear only at some widths/timings (entrance animations): the baseline is per route, union over widths | record runs | 2 |
+
+## Phase 1 — Data trust
+
+- [ ] **todo** Canonical metrics module: one implementation of returns, drawdown, Sharpe, win rate, used by desk, reports, management and the portal.
+- [ ] **needs-owner-decision** Reports: ITD as the default period; side-by-side periods; remove the "usual balance" denominator (D1).
+- [ ] **todo** Reconciliation clarity: show what was reconciled against Angel, when, and every unexplained difference.
+- [ ] **todo** Journal: structured severity, collapse repeats, filters and paging; reports link to the journal lines behind a figure.
+- [ ] **todo** Redaction at the writer and at the API (today it is display-side: `log_redact.py`, `code_redact.py`); raw logs owner/admin only.
+- [ ] **todo** Strategy parameters never shown as "not logged"; drift between what the program runs and what the desk shows is flagged.
+- [ ] **in progress** Record each trade's price path (`research.py`, `position_ticks`) and chain/minute snapshots (`chain_flow.py`, `chain_minutes`) — exists; **todo** backtest import feeding a Live vs Backtest view (real market data only, ground rule 4).
+- [ ] **needs-owner-decision** `MarketDataProvider` interface replacing Yahoo (news/ticker in `feeds.py`) with the Angel feed plus a vendor slot (D2).
+- [ ] **todo** Loading, empty and error states on every page (the e2e suite can assert them once defined).
+
+## Phase 2 — UI/UX
+
+- [ ] **todo** Responsive header right cluster at 390 / 820 / 1084 / 1440 px.
+- [ ] **todo** No full-screen splash on route change (today `components/Splash.tsx` plays on every page load); skeletons + SWR-style revalidation.
+- [ ] **todo** Chart last-price tag overlapping other labels.
+- [ ] **todo** WCAG 2.2 AA: fix F-1 … F-8, then keep the axe gate at zero.
+- [ ] **todo** Session UX: warn 2 minutes before expiry, "stay signed in", return to the same page after re-auth.
+- [ ] **in progress** Command palette (`components/CommandPalette.tsx`, exists) — **todo** keyboard shortcuts, saved views.
+- [ ] **todo** Trade notes and tags; post-trade review.
+- [ ] **todo** Alert centre with acknowledgement (ack exists for reliability alerts: `/reliability/ack`).
+- [ ] **todo** Plain-language labels on the investor side.
+- [ ] **todo** Pre-market checklist and week-ahead planner.
+
+## Phase 3 — Safety (design first; **OWNER** approves every cutover)
+
+- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3).
+- [ ] **todo** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits).
+- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4).
+- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5).
+
+## Phase 4 — Security and governance
+
+- [ ] **needs-owner-decision** RBAC Owner/Admin/Trader/Risk/Ops/Investor/Auditor, enforced server-side with tests; users/roles screen (D6).
+- [ ] **in progress** Passkeys exist for the desk (`passkeys.py`), device approval exists (`devices.py`) — **todo** TOTP for operators, pending sign-in requests with IP/geo/ASN + expiry + alert, remove "Owner if blank".
+- [ ] **todo** Hash-chained, append-only audit log; CSV/SIEM export; retention (**flag for compliance**, D7).
+- [ ] **in progress** Lockout exists for operators and partners — **todo** rate limiting at the edge, CSRF tokens beyond the same-origin check, WAF-ready headers.
+- [ ] **in progress** Dependency audit in CI (`pip-audit`, `npm audit`) — **todo** SBOM and secret scanning in CI.
+
+## Phase 5 — Reliability
+
+- [ ] **in progress** Off-site encrypted backups and monthly restore test exist (`backup.sh`, `restore-test.sh`, timers) — **todo** restore-test automation reporting to the alert channel, documented RPO.
+- [ ] **in progress** Uptime: outside heartbeat exists (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`) — **todo** alerts with ack/escalation, public status page.
+- [ ] **in progress** Market-hours deploy freeze exists in `install.sh` (`market-hours.sh`) — **todo** zero-downtime restart with an engine-adoption test.
+- [ ] **todo** WebSocket-first data, a shared cache, a visible backoff budget.
+- [ ] **needs-owner-decision** Postgres + PITR: ADR, dry-run migration, RPO/RTO (D8).
+- [ ] **todo** Structured logs, OpenTelemetry, error tracking, an SLO dashboard.
+
+## Phase 6 — Portals
+
+- [ ] **todo** E2E of fund → investor → commitment → invite → activate → partner sign-in → contribution → letter → statement.
+- [ ] **todo** P0: documents card from real KYC records.
+- [ ] **needs-owner-decision** P0: block "Active" and the first contribution until KYC is complete, or a logged override with a second approver (D9).
+- [ ] **todo** Statements list every investor with a capital account and explains exclusions.
+- [ ] **todo** Per-portal cookies (exist: `meridian_session` vs `meridian_investor`) — **todo** 2-minute warning and no lost form input.
+- [ ] **needs-owner-decision** Letters: targeting, drafts, edit, unpublish, compliance approval (D10).
+- [ ] **todo** Soft-delete/void everywhere (transactions can be voided today) and a sandbox flag excluded from AUM/NAV/reports; firm AUM vs proprietary capital.
+- [ ] **todo** Lifecycle automation (onboarding → active → redemption → closed).
+- [ ] **todo** Cr/L amounts with adaptive decimals.
+- [ ] **todo** Invite alphabet without 0/O/1/I.
+- [ ] **todo** Partner self-service security: password change, authenticator reset with approval, recovery codes, passkeys, device/login history, alerts.
+- [ ] **todo** Wording fixes across the portal and management.
+- [ ] **needs-owner-decision** Management roles Owner / Fund admin / Compliance / Read-only / Auditor (D6).
+- [ ] **todo** Tests: 30 s-away logout, mobile, statement PDF content, call / redemption / distribution / crystallise / fee payment, linking an algorithm to a fund, lockout, invite reuse and expiry.

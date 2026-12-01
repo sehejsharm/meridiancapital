@@ -1,173 +1,246 @@
 # Architecture
 
-Two processes on one VM, a dashboard on Vercel, and a database between them. The design
-decisions below all follow from one constraint: **the engine holds real positions, so it
-must be the thing least likely to be disturbed.**
+The current shape of the system, route by route and table by table. No figures, hosts or
+credentials here: the repository is public. Fund accounting has its own contract
+(`docs/FUND_ACCOUNTING.md`); deployment and operations are in `docs/DEPLOYMENT.md` and
+`docs/RUNBOOK.md`; the plan is `docs/ROADMAP.md`.
 
-## Today: the uploaded trading program
-
-The process that trades real money is a standalone Python **program** the owner uploads
-on the dashboard (stored in `algo_versions.source`, encrypted at rest; not in this
-repository). The API runs it exactly as written, as its own detached process: it starts it
-at 09:05 and stops it at 15:25 (SIGINT makes it sell and exit), restarts it after a crash,
-refuses a second process on real money, and turns its log into the journal, trades and
-strategy settings (`app/program_*.py`). A program reads no command queue; the desk's halt
-and "sell now" reach it through a control file. The built-in engine described below
-(`engine.runner`, gk50k) is retired by default (`MERIDIAN_BUILTIN_RETIRED`); its design
-reasons (a separate, detached process; SQLite as the record) are the same ones the program
-runs under.
-
-The dashboard never talks to the VM from the browser except for the live feed: every REST
-call goes through the Vercel relay, which signs it (`MERIDIAN_RELAY_SECRET`); the API
-refuses anything unsigned. The live feed is a WebSocket opened with a one-minute ticket.
-
-## Process layout
+The constraint everything follows from: **an algorithm holds real positions, so the process
+that trades must be the thing least likely to be disturbed.** The dashboard, the API and
+their deploys can all fail without touching it.
 
 ```
-systemd ──▶ meridian-api (uvicorn)
-              │
-              ├── Supervisor  ── spawns ──▶ engine.runner  (detached, own session)
-              ├── Scheduler   ── reconciles every 15s
-              └── Hub         ── one DB reader, fans out to N browsers
+ browser ──HTTPS──▶ Vercel: Next.js 16 dashboard (frontend/)
+    │                  ├─ proxy.ts           the doors: sealed desk / partner cookies
+    │                  ├─ /api/proxy/*       desk relay ─┐   signs each call with
+    │                  ├─ /api/investor-proxy/* partner relay (GET allow-list) ─┤ MERIDIAN_RELAY_SECRET
+    │                  └─ /api/session*, /api/investor/session*, /api/ws-ticket ┘
+    │                                                     │
+    └──WSS (ticket)──────────────────────────────┐        ▼
+                                                 ▼   Oracle Always Free VM (backend/)
+                                Caddy (TLS) ──▶ meridian-api (uvicorn, FastAPI)
+                                                 ├─ relay lock (403 to anything unsigned)
+                                                 ├─ Fleet: one Supervisor per algorithm ──spawns──▶ program / engine (detached)
+                                                 ├─ Scheduler (level-triggered start/stop)
+                                                 ├─ Upkeep (heartbeat, close check, weekly, retention)
+                                                 └─ Hub (one DB reader → N WebSockets)
+                                                          │
+                                         SQLite (WAL) /var/lib/meridian — the bus and the record
 ```
 
-### Why the engine is not a thread
+## Frontend (`frontend/`)
 
-A crash in the API — a bad request, an OOM, a bug in a route — would take a trading loop
-down with it. As a separate process the engine survives anything that happens to the API,
-and the API stays up to report that the engine died.
+Next.js 16 App Router (read `node_modules/next/dist/docs/` before relying on an API; see
+`frontend/AGENTS.md`), React 19, Tailwind 3, `lightweight-charts`. Every page is a client
+component that fetches through a relay; the server never renders account data into HTML.
 
-### Why the engine is detached
+### Doors, cookies and relays
 
-`subprocess.Popen(..., start_new_session=True)` plus `KillMode=process` in the systemd
-unit means `systemctl restart meridian-api` stops only uvicorn. An engine holding an open
-position keeps running through an API redeploy.
+| Piece | What it does |
+|---|---|
+| `proxy.ts` (Next "proxy", formerly middleware) | Public paths (`lib/publicPaths.ts`: `/`, `/investor` exactly; `/login`, `/offline`, `/sw.js`, `/investor/login`, `/investor/activate`, `/api/session*`, `/api/investor/session*`) pass. `/investor/portal` and `/api/investor-proxy/*` open only with the **partner** cookie; everything else only with the **desk** cookie. A failed check drops the cookie and redirects (pages) or answers 401 (API). |
+| Desk cookie | `meridian_session` (`__Host-meridian_session` on Vercel): the control plane's JWT sealed with AES-256-GCM under a key derived (HKDF) from `MERIDIAN_SESSION_SECRET`, else `MERIDIAN_RELAY_SECRET` (`lib/session-cookie.ts`). httpOnly, SameSite=Lax. |
+| Partner cookie | `meridian_investor` (`__Host-` on Vercel): the partner's token, sealed under its **own** derived key, so neither cookie opens the other's door. httpOnly, SameSite=Strict, browser-session only. |
+| Device cookie | `meridian_device`: a random secret identifying the browser to the device-approval list (400 days). |
+| Tab markers | sessionStorage `meridian_tab_signed_in` (desk, `lib/awayGuard.ts`) and `meridian_investor_tab` + `meridian_investor_signed_at` (partner, `lib/investor/guard.ts`). A tab that did not sign in itself, or was hidden 30 s or more, signs out; partner sessions are also capped at 30 min. |
+| `/api/proxy/[...path]` | Desk relay. Forwards only `/api/*` paths with `Authorization: Bearer <token>` and the relay signature `X-Meridian-Relay: v1.<ts>.<HMAC>` (`lib/server-api.ts`). Writes must come from the desk's own pages (Sec-Fetch-Site / Origin, `lib/request-guard.ts`). Polled reads time out fast; downloads and slow reads get two minutes; actions are never cut short. A 401 clears the cookie. ETag/304 for polls (`lib/etagCache.ts`). |
+| `/api/investor-proxy/[...path]` | Partner relay. GET only (405 otherwise) and only the allow-listed reads (`lib/investor/relayPolicy.ts`): `/api/investor/{me,accounts,nav,transactions,statements,statements/<period>.pdf,updates}`. Off-list paths answer 404. |
+| `/api/session` (+ `/passkey`, `/claim`) | Desk sign-in (password, passkey, device-claim code) → sets the sealed cookie; DELETE signs out. |
+| `/api/investor/session` (+ `/activate`, `/confirm`) | Partner sign-in (username + password + TOTP), activation with an invite code and authenticator enrolment; DELETE signs out on the server too. |
+| `/api/ws-ticket` | Exchanges the desk session for a one-minute WebSocket ticket (`/api/auth/ws-ticket`). |
 
-The cost is that a new API process is no longer the engine's parent and cannot `waitpid`
-it. So the supervisor **adopts** instead: it reads `engine.pid`, checks the process is
-alive, and verifies `/proc/<pid>/cmdline` actually contains `engine.runner` before
-claiming it — a recycled PID belonging to something unrelated is rejected. Liveness after
-adoption is polled rather than waited on.
+Step-up: code, real money and risk-setting writes need the owner's password within five
+minutes; the client asks for it on the specific 403 and retries once (`lib/stepUp.ts`).
+Presentation mode (`lib/presentation.ts`) hides figures for screen sharing and is written
+to the audit log (`/api/audit/presentation`).
 
-### Why SQLite is the bus
+### Live data
 
-A message broker is another daemon to run out of memory on a free-tier box. SQLite in WAL
-mode gives concurrent readers alongside one writer, survives a crash of either process
-with the trade record intact, and needs no supervision.
+`lib/useLive.ts` / `lib/LiveContext.tsx`: the desk layout opens
+`wss://<api>/ws/live?ticket=…` directly (Vercel cannot hold a socket). The Hub pushes the
+latest snapshot (`rev`) and new events (`id > last_seen`). If the socket fails, the client
+falls back to polling `/snapshot` and `/events?limit=80` and says so in the header. Polls
+pause when the tab is hidden (`lib/pollWhileVisible.ts`, `components/PauseWhenHidden.tsx`).
+A service worker (`/sw.js`) keeps only static assets and `/offline`; with no network a page
+becomes the offline page with the last saved figures marked old. Web Push
+(`/api/push/*`) delivers alerts to a phone's lock screen.
 
-The write split keeps it simple: the engine is the only writer of snapshots, trades,
-events and equity samples; the API is the only writer of commands. `claim_commands()`
-takes pending rows under `BEGIN IMMEDIATE` so a command is executed exactly once even if
-two readers race.
+### Routes
 
-Volume is trivial — a snapshot every 2s, an equity sample every 60s, one trade a day.
+API paths below are the control plane's, without the `/api` prefix (the relay adds it).
+"Desk shell" = the `(desk)` layout: `AppShell`, live context (`/snapshot`, `/events`,
+WebSocket), `SessionGuard`, crash and staleness banners, emergency stop (`/control/nuke`),
+alert acknowledgement (`/reliability/ack`), command palette.
 
-## Control flow
+| Route | Audience | Purpose | Data sources (beyond the shell) |
+|---|---|---|---|
+| `/` | public | Welcome: two doors (desk, partners) | none (links to `/login?next=/operator`, `/login?next=/management`, `/investor`) |
+| `/investor` | public | Partners' landing | none |
+| `/investor/login` | public | Partner sign-in | `POST /api/investor/session` (dashboard route) |
+| `/investor/activate` | public | Invite code → username, password, authenticator | `/api/investor/session/activate`, `/confirm` |
+| `/investor/portal` | partner | Capital accounts, value chart, monthly heatmap, transactions, statements (PDF), letters | partner relay: `investor/me`, `accounts`, `nav?fund_id=`, `transactions`, `statements`, `statements/<period>.pdf`, `updates` |
+| `/login` | public | Desk sign-in: password, passkey, device approval | `/api/session`, `/api/session/passkey`, `/api/session/claim` |
+| `/operator` | desk | Operator home (the `(entry)` group): pick an algorithm, register one | `algos`, `algos/<id>`, `POST algos`, `PATCH algos/<id>`, `auth/verify` |
+| `/admin` | desk (owner for writes) | Operators: add, rename, password, disable | `operators`, `PATCH operators/me`, `POST operators`, `operators/me/password`, `algos` |
+| `/management` | desk (owner for writes) | Fund control center overview | `fund/overview`, `status`, `health/detail`, `ticker`, `algos` |
+| `/management/funds` | desk | Funds list, create fund | `fund/funds`, `POST fund/funds` |
+| `/management/funds/[id]` | desk | One fund: terms, NAV, fees, linked algorithms, crystallize, CSV | `fund/funds/<id>`, `fund/funds/<id>/nav`, `fund/fees?fund_id=`, `POST/DELETE fund/funds/<id>/algos[/<algo>]`, `POST fund/funds/<id>/crystallize`, `PATCH fund/funds/<id>` |
+| `/management/investors` | desk | Investors list, create investor | `fund/investors`, `fund/funds`, `POST fund/investors` |
+| `/management/investors/[id]` | desk | One investor: onboarding checklist, commitments, transactions (void), invite, remove access, statements | `fund/investors/<id>`, `fund/transactions?investor_id=`, `POST fund/investors/<id>/commitments`, `POST fund/investors/<id>/invite`, `DELETE fund/investors/<id>/login`, `POST fund/transactions`, `DELETE fund/transactions/<id>`, `fund/investors/<id>/statement?period=` (PDF) |
+| `/management/reports` | desk | Fund reports and CSV exports | `fund/funds`, `fund/investors`, `fund/funds/<id>/nav`, `fund/fees?fund_id=` |
+| `/management/updates` | desk | Investor letters | `fund/updates`, `POST fund/updates`, `fund/funds` |
+| `/management/analytics` | desk | Firm / fund / algorithm performance analytics | `fund/analytics?scope=&from=&to=&rf=&basis=`, `fund/funds`, `algos` |
+| `/desk` | desk | The deck: algorithm cards, NIFTY chart, chain, flow, liquidity, health, news | `algos`, `equity?limit=600&daily=0`, `trades?limit=80`, `market/{nifty,chain,flow,expiry-outlook}`, `tuning/programs`, `health/detail`, `news`, `ticker`, `POST algos/<id>/<start|stop|…>` |
+| `/metrics` | desk | Performance vs NIFTY, market metrics | `desk/metrics` |
+| `/algos` | desk | Algorithms: upload, gate report, delete | `algos`, `algos/gate-catalogue`, `POST algos`, `DELETE algos/<id>` |
+| `/algos/[id]` | desk | One algorithm: versions, diff, activate, mode, start/stop/switch, shadow | `algos/<id>`, `algos/<id>/versions/<v>`, `algos/<id>/diff`, `algos/<id>/shadow`, `POST algos/<id>/{activate,mode,start,stop,switch,shadow}` |
+| `/trades` | desk | Blotter | `trades?limit=500`, `equity` |
+| `/trades/[id]` | desk | One trade: price path, Greeks, exit plan | `trades/<id>/detail` |
+| `/reports` | desk | Period reports, tear sheet, tax P&L (CSV/PDF) | `reports?…`, `tearsheet?…`, `tax?year=`, `algos` (+ `.csv`/`.pdf` downloads) |
+| `/analytics` | desk | Research: execution, rules, expectation | `research`, `research/execution`, `research/rules`, `research/expectation` (GET/POST), `trades?limit=1000`, `tuning/programs` |
+| `/journal` | desk | Event log, filters, download | `logs?…` (+ `logs.csv`, `logs.txt`), `algos` |
+| `/replay` | desk | A past session replayed | `replay?day=` |
+| `/reliability` | desk | Uptime, crash loops, alerts, host, after-close check, push | `reliability?days=`, `reliability/{alerts,host}`, `POST reliability/{ack,alerts/test,close-check/run}`, `push`, `POST push/{subscribe,unsubscribe,test}` |
+| `/strategy` | desk | Strategy settings as the program runs them, tuning | `tuning`, `tuning/programs`, `POST tuning`, `POST tuning/reset`, `trades?limit=200` |
+| `/controls` | desk | Kill switches, schedule, holidays, special sessions, exit settings, devices | `control/{halt,resume,flatten,sell-now,nuke,schedule,engine/stop,engine/restart}`, `control/holidays`, `control/special-sessions`, `control/exit-settings?algo_id=`, `auth/devices` (+ approve/deny/delete), `auth/sessions/revoke-all`, `POST algos/<id>/start` |
+| `/today` | desk | Phone-first view of today | `market/expiry-outlook` (+ shell) |
+| `/offline` | public | Shown by the service worker with no network | localStorage figures only |
 
-Commands travel through the database rather than a socket, so a command survives an API
-restart between issue and execution, and the engine picks it up on its next loop
-iteration — within 2–20 seconds depending on phase.
+Unit tests (`frontend/tests`, `node --test`) cover the pure libs; the end-to-end suite
+(`frontend/e2e`, Playwright) opens every route above at 1280/820/390 px with console, axe and
+visual checks plus the security headers (`frontend/e2e/README.md`); `scripts/site-check.cjs`
+is the older all-pages check (sideways scroll, service worker, push, offline).
 
-```
-dashboard ──▶ Next relay ──▶ POST /api/control/halt
-                                 │
-                                 ▼
-                         commands table (pending)
-                                 │  engine polls each iteration
-                                 ▼
-                         claim → execute → finish (done | failed)
-```
+### Security headers (`next.config.mjs`)
 
-Commands the engine honours: `halt`, `resume`, `flatten`, `stop`, `reload_scrip`, `ping`.
-Process-level `start` / `restart` are the supervisor's job — a stopped engine cannot start
-itself.
+CSP `default-src 'self'` with `script-src 'self' 'unsafe-inline'` (no nonces, to keep pages
+static), `connect-src` limited to the site and the API's socket origin, `frame-ancestors
+'none'`, `object-src 'none'`, `base-uri 'none'`; `X-Frame-Options: DENY`, `nosniff`,
+`Referrer-Policy: no-referrer`, COOP/CORP same-origin, a restrictive `Permissions-Policy`,
+`X-Robots-Tag: noindex`. HSTS (two years, subdomains) and `upgrade-insecure-requests` only
+on Vercel (`VERCEL=1`). The API sets its own (`default-src 'none'; frame-ancestors 'none'`,
+`no-store`).
 
-`stop` is refused while a position is open unless forced, because an engine that exits
-mid-trade leaves a position with nothing watching its stop-loss.
+## Backend (`backend/`)
 
-## The scheduler is level-triggered
+FastAPI under uvicorn, one systemd unit (`meridian-api.service`, `KillMode=process`), behind
+Caddy for TLS. Python 3.11.
 
-Cron fires at an instant. If the machine is rebooting at 09:05, the trigger is simply
-missed and the engine stays down all day.
+### Request path
 
-Instead the scheduler asks "should the engine be up right now?" every 15 seconds and
-reconciles toward that answer. A reboot at 11:00 brings the engine back at 11:00. An API
-redeploy reconciles on its first tick, which `lifespan` calls immediately at startup.
+1. **Relay lock** (`app/main.py`): every path except `/health` needs a valid
+   `X-Meridian-Relay` HMAC of the shared secret; without `MERIDIAN_RELAY_SECRET` it fails
+   closed (403) while the scheduler keeps running.
+2. **Auth** (`app/security.py`, `app/deps.py`): desk JWTs (operators, PBKDF2 passwords,
+   lockout, device approval `app/devices.py`, passkeys `app/passkeys.py`, step-up for owner
+   writes); investor tokens with scope `investor` (`app/fund/investors.py`); one-minute WS
+   tickets.
+3. **Security headers** and ETag/304 middleware; slow requests logged.
 
-Two brakes stop it fighting the operator:
+### Routers (`app/routers/`)
 
-- **`manual_override`** — an operator stop during market hours sets it, and the scheduler
-  will not restart the engine while it holds. It clears automatically outside the session
-  window, so tomorrow starts clean.
-- **Crash budget** — after `MERIDIAN_MAX_RESTARTS` (default 5) restarts in one session it
-  stops trying and waits for a human, rather than looping into a broken broker connection
-  all day.
+| Router | Prefix | Endpoints |
+|---|---|---|
+| `auth` | `/api/auth` | login, device/claim, renew, me, verify, ws-ticket, logout, sessions/revoke-all, devices (list/approve/deny/delete), passkeys (available, register, authenticate, list, delete) |
+| `operators` | `/api/operators` | list, add, `me` (rename, password), per-operator password/disable/enable/delete |
+| `data` | `/api` | status, snapshot, trades, events, equity, reports/eod, runs, commands, audit, audit/presentation, replay |
+| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/metrics, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
+| `control` | `/api/control` | engine start/stop/restart, mode, halt, resume, flatten, sell-now, reload-scrip, schedule, holidays, special-sessions, nuke, exit-settings (get/set/reset) |
+| `algos` | `/api/algos` | list, upload, gate-catalogue, get, versions, patch, diff, activate, mode, start, switch, stop, delete, shadow |
+| `tuning` | `/api/tuning` | get, programs, set, reset |
+| `reliability` | `/api/reliability` | summary, ack, alerts (+ test), host, close-check (+ run) |
+| `push` | `/api/push` | status, subscribe, unsubscribe, test |
+| `fund` | `/api/fund` | overview, funds (CRUD, algos link/unlink, nav, crystallize), fees, investors (CRUD, commitments, invite, login removal, statement PDF), transactions (list/add/void), updates, analytics |
+| `investor` | `/api/investor` | activate (+ confirm), login, logout, me, accounts, nav, transactions, statements (+ PDF), updates |
+| `ws` | `/ws/live` | the live WebSocket (ticket in the query string) |
 
-### The holiday calendar
+### Modules
 
-NSE's published list ships in `shared/nse_holidays.py` and is loaded into the database at
-startup, each date once: a closure the operator removes (one NSE called off) stays removed,
-and a year added to the file later is picked up on the next restart. The operator can add
-a closure NSE declares at short notice. The deck announces a closure on the last day
-before it (Friday's included, for a Monday holiday) and on the day itself.
+- **Process control** (never touched by UI work): `fleet.py` (one `Supervisor` per
+  algorithm, isolation by `algo_id`), `supervisor.py` (spawn detached, adopt by pidfile and
+  `/proc/<pid>/cmdline`), `scheduler.py` (level-triggered: arms an algorithm on start, brings
+  it up at the open and down after the close; a mid-session stop disarms it for the day;
+  crash budget), `programs.py` (standalone programs run as written, paper/live flag passed
+  in; one live process at most), `program_control.py` (the control file: `entries: halt`,
+  one-shot `exit_now`), `child_env.py`, `paper_first.py` (paper sessions before live),
+  `special_sessions.py`, `shared/market_calendar.py`, `shared/nse_holidays.py`.
+- **Reading programs**: `program_output.py` (output → journal), `program_status.py`
+  (status file → snapshot), `program_trades.py` (trade log → blotter), `program_config.py`
+  and `exit_rules.py`/`exit_settings.py` (what the program actually runs),
+  `session_close.py`.
+- **Money and records**: `ledger.py` (every real-money figure reconciled to Angel's
+  ledger), `close_check.py` (after-close flatness and fill match), `angel_after_close.py`
+  (read-only Angel queries in their own process), `shadow.py` (live vs paper),
+  `reports.py`, `tax.py`, `tearsheet.py`, `quarterly.py`, `weekly.py`, `pdf.py`,
+  `desk_metrics.py`, `trade_greeks.py`, `research.py` (per-trade price path recorder),
+  `replay.py`, `chain_flow.py` (minute snapshots of the chain), `market.py`, `feeds.py`
+  (news, ticker; Yahoo today).
+- **Fund accounting** (`app/fund/`): `models.py`, `nav.py`, `accounting.py`, `fees.py`,
+  `analytics.py`, `statements.py`, `views.py`, `investors.py` (contract:
+  `docs/FUND_ACCOUNTING.md`).
+- **Safety and hygiene**: `algo_store.py` + `crypto_store.py` (sources encrypted at rest with
+  `MERIDIAN_DATA_KEY`), `code_redact.py` and `log_redact.py` (credential-shaped lines blanked
+  for display), `audit.py`, `retention.py` (journal lines older than a year archived then
+  removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
+  `backups.py`, `upkeep.py` (outside heartbeat, close check, weekly summary, retention,
+  machine warnings), `build.py`, `hub.py`, `config.py`.
+- **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
+  `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget
+  `shared/ratelimit.py`), `gate.py` + `gate_runner.py` (acceptance gate, run in a
+  resource-limited process), `sandbox.py` (static screening of uploads), `market_feed.py`,
+  `telemetry.py`, `state.py`, `greeks.py`, `clock.py`.
 
-An unconfigured calendar is a cost, not a risk: on a holiday the candle feed goes stale,
-and the engine's own `MAX_BAR_AGE_SEC` guard refuses to trade a stale feed. So the
-dashboard surfaces an empty calendar as a warning rather than an error.
+### SQLite tables (`shared/db.py`, `app/fund/models.py`)
 
-## Telemetry
+WAL mode; the program/engine processes write snapshots, events, trades and equity; the API
+writes commands, configuration and the fund books. Every algorithm-scoped row carries
+`algo_id`.
 
-The original build painted an ANSI dashboard every 60 seconds. That became a structured
-snapshot published to a single database row, overwritten in place with a monotonically
-increasing `rev`.
+| Area | Tables |
+|---|---|
+| Algorithms | `algos`, `algo_versions` (encrypted `source`), `algo_version_changes`, `algo_meta`, `engine_runs` |
+| Trading record | `trades`, `equity_samples`, `events` (the journal), `position_ticks` (price paths), `chain_minutes`, `commands`, `rate_ledger`, `kv` (snapshot, chain, settings) |
+| Calendar | `holidays`; special sessions (Muhurat) are a `kv` entry (`app/special_sessions.py`) |
+| People and access | `operators`, `devices`, `operator_device_claims`, `passkeys`, `audit_log` |
+| Fund books | `fund_funds`, `fund_terms`, `fund_algos`, `fund_investors`, `fund_commitments`, `fund_transactions`, `fund_crystallizations`, `fund_updates`, `fund_invites`, `fund_logins` |
 
-The hub polls that `rev` once a second. A change means one read and a fan-out to every
-connected browser — a roomful of open tabs costs one reader, not N. Events stream the
-same way via `id > last_seen`.
+### The program / supervisor model
 
-The snapshot is the contract between the two systems. `engine/runner.py:build_snapshot`
-produces it; `frontend/lib/types.ts` mirrors it. Its sections are `engine`, `market`,
-`account`, `signal`, `position`, `guards`, `health`.
+The real-money trader is an operator-uploaded Python **program** stored in
+`algo_versions.source` (not in this repository). The API runs it exactly as written as a
+detached process (`start_new_session=True`), so an API restart or redeploy never kills a
+process holding a position; a new API **adopts** running processes by pidfile after checking
+`/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit, and
+from v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
+interrupt a program but cannot square off for it. Real money and paper run side by side,
+same code path, different flag. A change to a program is delivered as a file for the owner
+to upload and must pass its self-test, money harness and backtest equivalence.
 
-## Dashboard data path
-
-```
-browser ──▶ /api/proxy/[...path]  (Next route handler, attaches the session JWT)
-                    │
-                    └──▶ https://api.../api/...
-browser ◀── wss://api.../ws/live?ticket=...   (direct — Vercel cannot hold a socket)
-```
-
-REST goes through the Next relay, so the API origin and the token never reach the
-browser. The WebSocket cannot: Vercel's serverless runtime will not hold a long-lived
-connection, so the browser connects straight to Oracle, using a short-lived ticket rather
-than the session token.
-
-When the socket cannot be held the client falls back to 5-second polling and says so in
-the header. A trading dashboard that silently stops updating is worse than one that is
-visibly degraded, so connection state is rendered, not hidden.
-
-## What was deliberately not changed
-
-The strategy. Every constant in `engine/config.py` and every function in
-`engine/strategy.py` is carried over verbatim, and `tests/test_strategy.py` is the
-original build's `selftest()` as pytest. If one of those assertions fails, the deployed
-strategy is no longer the strategy that was backtested.
-
-Two behaviours were corrected in the port, both about session-boundary correctness rather
-than trading logic: `todays_realised()` and `emit_eod_report()` now key on the engine's
-own `session_date` instead of the wall clock, so a query landing either side of a rollover
-reads one coherent session.
-
-## Failure modes
+Failure modes:
 
 | What fails | What happens |
 |---|---|
-| API crashes | Engine keeps trading. systemd restarts the API, which re-adopts the engine. |
-| Engine crashes | API reports it; scheduler restarts it within 15s, up to the crash budget. |
-| VM reboots | systemd starts the API; the scheduler starts the engine if inside the window. State file restores an open position. |
-| Angel unreachable at exit | Exit retried `ORDER_RETRIES + 2` times. If all fail, the position stays open and a `critical` event says to square off manually. |
-| Angel P&L unreadable | Trade booked from a local estimate, flagged `pnl_source=estimate` and marked `~` in the blotter. |
-| Clock drift > 30s | New entries halted — skewed time would move the entry and force-close windows. |
-| Candle feed stale or diverged | Entry blocked, reason logged and shown on the Signal panel. |
-| Dashboard offline | Engine is unaffected. It never depends on the dashboard being reachable. |
+| API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them. |
+| A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. |
+| VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
+| Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
+| WebSocket fails | Dashboard falls back to polling and shows it. |
+| Dashboard offline | Trading unaffected; it never depends on the dashboard. |
+
+## Deploy and operations (`backend/deploy/`)
+
+| Script / unit | Role |
+|---|---|
+| `install.sh` | Idempotent provisioning and update (`git pull && sudo bash backend/deploy/install.sh`); never rewrites values in `/etc/meridian/meridian.env`; refuses inside market hours or while an algorithm runs unless `--force` (`market-hours.sh`). |
+| `market-hours.sh` | `update_blocked_reason`: a running algorithm, or a weekday 09:00–15:30 IST that is not an NSE holiday. |
+| `configure.sh` | Owner-only settings: outside heartbeat, Telegram alerts, off-VM backup target and passphrase. |
+| `backup.sh` + `meridian-backup.{service,timer}` | Nightly (22:30 IST) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
+| `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
+| `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |
+| `meridian-api.service`, `Caddyfile`, `meridian.env.example` | The unit (hardened, `KillMode=process`), TLS proxy, the environment template (no values). |
+
+The dashboard deploys from `main` on Vercel (`test` builds previews). CI
+(`.github/workflows/ci.yml`): backend ruff + pytest + pip-audit; frontend tsc + unit tests +
+build + npm audit; the acceptance gate on the reference strategy; the all-pages site check;
+the end-to-end suite.
