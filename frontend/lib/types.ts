@@ -369,12 +369,6 @@ export interface CommandRow {
   algo_id?: string;
 }
 
-export interface LiveState {
-  snapshot: Snapshot | null;
-  status: SystemStatus | null;
-  events: EventRow[];
-}
-
 export type TuningKind = "int" | "float" | "pct" | "money" | "time";
 
 export interface TuningParam {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
@@ -41,7 +41,7 @@ export function useProgramConfigs(): ProgramConfigs | null {
  * started from an older upload, or the code changed since. Loud on purpose:
  * the desk's record of the strategy no longer describes the live process.
  */
-export function ConfigDriftNotice() {
+function ConfigDriftNoticePanel() {
   const data = useProgramConfigs();
   const drifted = (data?.programs ?? []).filter((p) => p.drift.length);
   if (!drifted.length) return null;
@@ -151,3 +151,6 @@ export function ProgramConfigCard({
     </Card>
   );
 }
+
+/** Memoised: the deck redraws with every engine tick, and nothing this panel shows comes from it. */
+export const ConfigDriftNotice = memo(ConfigDriftNoticePanel);

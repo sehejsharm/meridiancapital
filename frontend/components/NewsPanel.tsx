@@ -1,5 +1,7 @@
 "use client";
 
+import { memo } from "react";
+
 import { Card, Empty } from "@/components/ui";
 import { useNews } from "@/lib/useDeskFeeds";
 
@@ -15,7 +17,7 @@ function ago(iso: string | null): string {
 }
 
 /** Market headlines from public RSS, fetched and deduped by the control plane. */
-export function NewsPanel({ limit = 12 }: { limit?: number }) {
+function NewsPanelPanel({ limit = 12 }: { limit?: number }) {
   const { data, error } = useNews();
   const items = (data?.items ?? []).slice(0, limit);
 
@@ -65,3 +67,6 @@ export function NewsPanel({ limit = 12 }: { limit?: number }) {
     </Card>
   );
 }
+
+/** Memoised: the deck redraws with every engine tick, and nothing this panel shows comes from it. */
+export const NewsPanel = memo(NewsPanelPanel);

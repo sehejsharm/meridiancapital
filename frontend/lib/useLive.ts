@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { apiGet } from "@/lib/client-api";
+import { singleFlight } from "@/lib/singleFlight";
 import { stableKey, statusChanged } from "@/lib/liveStatus";
 import type { EventRow, Snapshot, SystemStatus } from "@/lib/types";
 
@@ -126,25 +127,33 @@ export function useLive(): { live: Live; clock: LiveClock } {
   }, []);
 
   const pollCount = useRef(0);
-  const pollOnce = useCallback(async () => {
-    try {
-      const withEvents = pollCount.current++ % EVENTS_EVERY === 0;
-      const [snap, evts] = await Promise.all([
-        apiGet<{ snapshot: Snapshot | null; status: SystemStatus }>("/snapshot"),
-        withEvents ? apiGet<{ events: EventRow[] }>("/events?limit=80") : Promise.resolve({ events: [] as EventRow[] }),
-      ]);
-      setSnapshot(snap.snapshot);
-      setStatus(snap.status);
-      mergeEvents(evts.events);
-      setLastUpdate(Date.now());
-      // Reads are landing but the socket is not: once the grace is over that is
-      // slow data, not a connection still being set up.
-      const settling = Date.now() < settleRef.current;
-      setConnection((c) => (c === "live" || (c === "connecting" && settling) ? c : "polling"));
-    } catch {
-      setConnection((c) => (c === "live" ? c : "offline"));
-    }
-  }, [mergeEvents, setSnapshot, setStatus]);
+  // One direct read at a time (lib/singleFlight.ts). The interval, a return to
+  // the foreground, the first paint and a socket that failed to open all ask for
+  // one; on a slow link they used to pile up behind each other. An explicit
+  // refresh after a control action still gets a read that starts after it.
+  const pollOnce = useMemo(
+    () =>
+      singleFlight(async () => {
+        try {
+          const withEvents = pollCount.current++ % EVENTS_EVERY === 0;
+          const [snap, evts] = await Promise.all([
+            apiGet<{ snapshot: Snapshot | null; status: SystemStatus }>("/snapshot"),
+            withEvents ? apiGet<{ events: EventRow[] }>("/events?limit=80") : Promise.resolve({ events: [] as EventRow[] }),
+          ]);
+          setSnapshot(snap.snapshot);
+          setStatus(snap.status);
+          mergeEvents(evts.events);
+          setLastUpdate(Date.now());
+          // Reads are landing but the socket is not: once the grace is over that is
+          // slow data, not a connection still being set up.
+          const settling = Date.now() < settleRef.current;
+          setConnection((c) => (c === "live" || (c === "connecting" && settling) ? c : "polling"));
+        } catch {
+          setConnection((c) => (c === "live" ? c : "offline"));
+        }
+      }),
+    [mergeEvents, setSnapshot, setStatus],
+  );
 
   const startPolling = useCallback(() => {
     if (pollRef.current) return;
@@ -316,7 +325,7 @@ export function useLive(): { live: Live; clock: LiveClock } {
     };
   }, [connect, stopPolling]);
 
-  const refresh = useCallback(() => void pollOnce(), [pollOnce]);
+  const refresh = useCallback(() => void pollOnce(true), [pollOnce]);
   const live = useMemo<Live>(
     () => ({ snapshot, status, events, connection, refresh }),
     [snapshot, status, events, connection, refresh],

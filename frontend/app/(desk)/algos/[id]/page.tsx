@@ -1,10 +1,10 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 
 import { ModeBadge } from "@/components/AlgoCard";
-import { CodeDiff } from "@/components/CodeDiff";
 import { useIsOwner } from "@/components/OwnerAccess";
 import { GateReport } from "@/components/GateReport";
 import { RunModeDialog } from "@/components/RunModeDialog";
@@ -18,6 +18,9 @@ import { gateText } from "@/lib/gate";
 import { switchPlan } from "@/lib/switchLive";
 import type { Algo, GateReport as Report } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
+
+// The version diff is the owner's, at the foot of the page: its code loads when it is shown.
+const CodeDiff = dynamic(() => import("@/components/CodeDiff").then((m) => m.CodeDiff));
 
 type Notice = { tone: "good" | "critical"; text: string } | null;
 

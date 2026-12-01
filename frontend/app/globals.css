@@ -293,6 +293,8 @@ body {
   justify-content: center;
   background: var(--plane);
   animation: splash-out 250ms ease-in 3000ms forwards;
+  /* The name tracks in by letter-spacing; this keeps that re-layout inside the overlay. */
+  contain: layout paint;
 }
 .splash-mark {
   width: 132px;
@@ -618,8 +620,13 @@ body {
 /* After the first set has built (~2.4 s), the whole chart scrolls like a live feed. */
 .candle-strip { animation: candle-scroll 70s linear 2.6s infinite; }
 @keyframes candle-scroll { to { transform: translateX(-50%); } }
-.last-price { top: 45%; animation: last-price 7s ease-in-out 2.6s infinite alternate, fade-in 0.8s ease 2.4s both; }
-@keyframes last-price { 0% { top: 52%; } 30% { top: 40%; } 55% { top: 47%; } 80% { top: 34%; } 100% { top: 42%; } }
+/* The level rides on transform, not top: animating top re-laid the page out every frame and
+   counted as layout shift. The box spans the chart's height, so translateY(45%) is top: 45%. */
+.last-price { top: 0; height: 100%; transform: translateY(45%); animation: last-price 7s ease-in-out 2.6s infinite alternate, fade-in 0.8s ease 2.4s both; }
+@keyframes last-price {
+  0% { transform: translateY(52%); } 30% { transform: translateY(40%); } 55% { transform: translateY(47%); }
+  80% { transform: translateY(34%); } 100% { transform: translateY(42%); }
+}
 
 /* The depth ladders */
 .depth-in { animation: fade-in 1.2s ease 1.2s both; }
@@ -657,6 +664,11 @@ body {
   transition: background-position 900ms ease;
 }
 .door-card:hover .door-sheen { background-position: -30% 0; }
+
+/* In a hidden tab the endless motion holds where it is (components/PauseWhenHidden.tsx). */
+html[data-hidden] :is(.scanline, .entrance-rose, .ticker-track, .candle-strip, .last-price, .depth-bar, .medallion-halo, .medallion-glow) {
+  animation-play-state: paused;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .scanline, .entrance-rose, .tape-in, .ticker-track, .candle-in, .candle-strip, .last-price, .depth-in, .depth-bar,

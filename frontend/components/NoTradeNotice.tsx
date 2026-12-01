@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 import { apiGet } from "@/lib/client-api";
 import { expiryNotice, type ExpiryOutlook } from "@/lib/expiry";
@@ -11,7 +11,7 @@ import { pollWhileVisible } from "@/lib/pollWhileVisible";
  * the nearest contracts are too close to or too far from expiry (7 or 8 days out,
  * say), it takes no trade, and the desk says so up front.
  */
-export function NoTradeNotice({ always = false }: { always?: boolean }) {
+function NoTradeNoticePanel({ always = false }: { always?: boolean }) {
   const [outlook, setOutlook] = useState<ExpiryOutlook | null>(null);
   useEffect(() => pollWhileVisible(() => { apiGet<ExpiryOutlook>("/market/expiry-outlook").then(setOutlook).catch(() => setOutlook(null)); }, 300_000), []);
   const n = expiryNotice(outlook);
@@ -31,3 +31,6 @@ export function NoTradeNotice({ always = false }: { always?: boolean }) {
     </div>
   );
 }
+
+/** Memoised: the deck redraws with every engine tick, and nothing this panel shows comes from it. */
+export const NoTradeNotice = memo(NoTradeNoticePanel);

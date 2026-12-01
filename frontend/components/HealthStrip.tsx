@@ -1,5 +1,7 @@
 "use client";
 
+import { memo } from "react";
+
 import { Card } from "@/components/ui";
 import { useHealth } from "@/lib/useDeskFeeds";
 import { duration } from "@/lib/format";
@@ -90,7 +92,7 @@ function CodeRow({ build }: { build: HealthDetail["build"] }) {
 }
 
 /** Backend health on the deck: the machine the algorithms are standing on. */
-export function HealthStrip() {
+function HealthStripPanel() {
   const { data, error } = useHealth();
 
   return (
@@ -137,3 +139,6 @@ export function HealthStrip() {
     </Card>
   );
 }
+
+/** Memoised: the deck redraws with every engine tick, and nothing this panel shows comes from it. */
+export const HealthStrip = memo(HealthStripPanel);

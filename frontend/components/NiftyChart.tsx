@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { apiGet } from "@/lib/client-api";
 import type { NiftyChartPayload } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { useNearViewport } from "@/lib/useNearViewport";
 
 /**
  * Today's NIFTY 50 in one-minute candles.
@@ -14,7 +15,7 @@ import { pollWhileVisible } from "@/lib/pollWhileVisible";
  * free widget does not reliably carry NSE's index, so this is the default view.
  * The chart library loads with the chart, not with the page.
  */
-export function NiftyChart({ height = 380 }: { height?: number }) {
+function NiftyChartPanel({ height = 380 }: { height?: number }) {
   const holder = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<{ remove: () => void; timeScale: () => { fitContent: () => void } } | null>(
     null,
@@ -25,6 +26,8 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
   const seriesRef = useRef<{ setData: (d: unknown[]) => void } | null>(null);
   const [data, setData] = useState<NiftyChartPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Set once the chart has been created and can take data.
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -46,8 +49,13 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
     };
   }, []);
 
+  // The chart library (about 60 KB compressed) loads once the chart is about to be seen:
+  // at once on a desktop, where it is in view; on a phone, when the deck is scrolled to it.
+  const near = useNearViewport(holder);
+
   // Create the chart once, lazily.
   useEffect(() => {
+    if (!near) return;
     let disposed = false;
     let observer: ResizeObserver | null = null;
     void (async () => {
@@ -102,6 +110,7 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
       resize();
       observer = new ResizeObserver(resize);
       observer.observe(node);
+      setReady(true);
     })();
     return () => {
       disposed = true;
@@ -110,23 +119,17 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
       chartRef.current = null;
       seriesRef.current = null;
     };
-  }, []);
+  }, [near]);
 
-  // Push data whenever it or the chart arrives.
+  // Push data whenever it or the chart arrives (it used to retry every 200 ms until the chart was up).
   useEffect(() => {
-    const push = () => {
-      if (!seriesRef.current || !data?.bars?.length) return false;
-      seriesRef.current.setData(
-        data.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
-      );
-      // The whole session, newest candle included, unless the operator has zoomed or dragged.
-      if (!userMoved.current) chartRef.current?.timeScale().fitContent();
-      return true;
-    };
-    if (push()) return;
-    const retry = setInterval(() => push() && clearInterval(retry), 200);
-    return () => clearInterval(retry);
-  }, [data]);
+    if (!ready || !seriesRef.current || !data?.bars?.length) return;
+    seriesRef.current.setData(
+      data.bars.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
+    );
+    // The whole session, newest candle included, unless the operator has zoomed or dragged.
+    if (!userMoved.current) chartRef.current?.timeScale().fitContent();
+  }, [data, ready]);
 
   const last = data?.bars?.length ? data.bars[data.bars.length - 1] : null;
   const first = data?.bars?.length ? data.bars[0] : null;
@@ -164,3 +167,6 @@ export function NiftyChart({ height = 380 }: { height?: number }) {
     </div>
   );
 }
+
+/** Memoised: the deck redraws with every engine tick, and nothing this panel shows comes from it. */
+export const NiftyChart = memo(NiftyChartPanel);

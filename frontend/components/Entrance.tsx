@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { Logo } from "@/components/Logo";
+import { PauseWhenHidden } from "@/components/PauseWhenHidden";
 
 export { DoorCard } from "@/components/Door";
 
@@ -8,7 +9,8 @@ export { DoorCard } from "@/components/Door";
  * The public face of meridiancap.app: the welcome and the investor page share
  * this frame. Server-rendered and free of any desk data: nothing here needs a
  * session, and nothing shown is a price. The motion is CSS only (globals.css,
- * "Entrance motion") and stops for anyone who asks for reduced motion.
+ * "Entrance motion"), stops for anyone who asks for reduced motion, and holds still in a
+ * hidden tab.
  *
  * The scene is a trading floor at night:
  *  - a ticker tape running along the top (index names and their shape, no prices)
@@ -31,6 +33,7 @@ export function EntranceFrame({ children }: { children: ReactNode }) {
       <CandleField />
       <DepthLadder side="bid" />
       <DepthLadder side="ask" />
+      <PauseWhenHidden />
       <div className="relative z-10 flex w-full max-w-4xl flex-col items-center">{children}</div>
       <p
         className="entrance-fade relative z-10 mt-8 rounded-full sm:mt-12 border border-hairline bg-plane/70 px-4 py-1.5 text-2xs uppercase tracking-[0.28em] text-ink-muted backdrop-blur"

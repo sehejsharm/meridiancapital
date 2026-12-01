@@ -1,7 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AlgoCard } from "@/components/AlgoCard";
 import { AngelBalance } from "@/components/AngelBalance";
@@ -16,7 +17,6 @@ import { NiftyTicker } from "@/components/NiftyTicker";
 import { RateGauges } from "@/components/RateGauges";
 import { RunModeDialog } from "@/components/RunModeDialog";
 import { StalenessMonitor } from "@/components/StalenessMonitor";
-import { TradingViewChart } from "@/components/TradingViewChart";
 import { NiftyChart } from "@/components/NiftyChart";
 import { ChainSection } from "@/components/ChainSection";
 import { ConfigDriftNotice } from "@/components/ProgramConfig";
@@ -53,6 +53,10 @@ function breakdown(f: AccountFigures, asOf: string | null): string {
   if (asOf) parts.push(asOf);
   return parts.join(" · ");
 }
+
+// TradingView's embed shows only when its tab is chosen; its code loads then too.
+const TradingViewChart = dynamic(() => import("@/components/TradingViewChart").then((m) => m.TradingViewChart));
+
 export default function DeckPage() {
   const { status, events } = useLiveFeed();
   // With nothing running this is the last snapshot any algorithm recorded;
@@ -129,6 +133,10 @@ export default function DeckPage() {
     },
     [asking, control],
   );
+
+  // The same list until a line arrives: a new one every render restarted the tape's
+  // new-line highlight with each engine tick, so it never cleared while one ran.
+  const tape = useMemo(() => events.slice(0, 60), [events]);
 
   const fleet = status?.fleet;
   const list = algos?.algos ?? [];
@@ -317,12 +325,18 @@ export default function DeckPage() {
           )}
           <HealthStrip />
           <RateGauges api={snapshot?.health?.api} recordedAt={live ? null : (snapshot?.ts ?? null)} />
-          <LiveTape events={events.slice(0, 60)} height={300} />
+          <LiveTape events={tape} height={300} />
           <NewsPanel limit={10} />
         </div>
       </div>
     </div>
   );
+}
+
+/** Its own component so only this tile re-renders as the link ages. */
+function LinkTile({ hint }: { hint: string }) {
+  const v = useLinkView();
+  return <StatTile label="Data link" value={v.tone === "good" ? "Connected" : (v.label ?? "—")} hint={hint} />;
 }
 
 /**
@@ -333,12 +347,6 @@ export default function DeckPage() {
  * grid-cols-1 on phones is load-bearing: without it the implicit column sizes
  * to the longest line in a card and the whole page scrolls sideways.
  */
-/** Its own component so only this tile re-renders as the link ages. */
-function LinkTile({ hint }: { hint: string }) {
-  const v = useLinkView();
-  return <StatTile label="Data link" value={v.tone === "good" ? "Connected" : (v.label ?? "—")} hint={hint} />;
-}
-
 function fleetColumns(n: number): string {
   if (n <= 1) return "grid-cols-1";
   if (n === 2) return "grid-cols-1 sm:grid-cols-2";
