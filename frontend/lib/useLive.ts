@@ -9,7 +9,11 @@ import type { EventRow, Snapshot, SystemStatus } from "@/lib/types";
 export type ConnectionState = "connecting" | "live" | "polling" | "offline";
 
 const MAX_EVENTS = 400;
-const POLL_MS = 5000;
+// While the socket is down the desk reads the snapshot directly this often (the
+// journal every fourth read), so the screen never goes stale while the socket
+// reconnects. Only while visible; nothing reads it in the background.
+export const POLL_MS = 1500;
+const EVENTS_EVERY = 4;
 // Reconnect quickly: every second the socket is down the desk falls back to
 // slower reads. First retry after a quarter second, then doubling, never more
 // than 5s apart, so a restarted server is picked up within 5s of coming back.
@@ -121,11 +125,13 @@ export function useLive(): { live: Live; clock: LiveClock } {
     });
   }, []);
 
+  const pollCount = useRef(0);
   const pollOnce = useCallback(async () => {
     try {
+      const withEvents = pollCount.current++ % EVENTS_EVERY === 0;
       const [snap, evts] = await Promise.all([
         apiGet<{ snapshot: Snapshot | null; status: SystemStatus }>("/snapshot"),
-        apiGet<{ events: EventRow[] }>("/events?limit=80"),
+        withEvents ? apiGet<{ events: EventRow[] }>("/events?limit=80") : Promise.resolve({ events: [] as EventRow[] }),
       ]);
       setSnapshot(snap.snapshot);
       setStatus(snap.status);

@@ -405,3 +405,16 @@ def test_staging_is_off_unless_the_server_says_so(monkeypatch):
     assert Settings().staging is False
     monkeypatch.setenv("MERIDIAN_STAGING", "1")
     assert Settings().staging is True
+
+
+def test_the_live_feed_is_not_limited_to_one_dashboard_address():
+    """The socket is ticket-gated; Caddy's single-origin fence refused it from every
+    dashboard address but one, and the desk fell back to polling ("Feed stale")."""
+    from pathlib import Path
+
+    deploy = Path(__file__).resolve().parents[1] / "deploy"
+    caddy = (deploy / "Caddyfile").read_text()
+    block = caddy[caddy.index("@blocked {"):caddy.index("}", caddy.index("@blocked {"))]
+    assert "not path /ws/live" in block
+    install = (deploy / "install.sh").read_text()
+    assert "not path /ws/live" in install and "caddy validate" in install and "Caddyfile.bak-ws" in install

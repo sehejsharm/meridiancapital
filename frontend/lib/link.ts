@@ -1,6 +1,6 @@
 import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
 import type { ConnectionState } from "@/lib/useLive";
-import { DEAD_MS, STALE_MS, useTickAge } from "@/lib/useTickAge";
+import { DEAD_MS, staleLimit, useTickAge } from "@/lib/useTickAge";
 
 export type LinkView = {
   /** Short label for the header and the deck, or null to show nothing. */
@@ -27,7 +27,7 @@ export function linkView(
 ): LinkView {
   const settling = now < settlingUntil && connection !== "live";
   const age = lastUpdate === null ? null : now - lastUpdate;
-  const fresh = age !== null && age <= STALE_MS;
+  const fresh = age !== null && age <= staleLimit(connection);
 
   if (connection === "live") {
     if (age !== null && age > DEAD_MS) return { label: "No data", tone: "critical", settling };

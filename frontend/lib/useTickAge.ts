@@ -6,6 +6,14 @@ import { useEffect, useState } from "react";
  *  server sends at least one message every second (a heartbeat when nothing
  *  else changes), so 3.5s is three missed beats — not a phone network's jitter. */
 export const STALE_MS = 3500;
+/** While the socket is down and the desk reads directly every POLL_MS (1.5 s, see
+ *  useLive.ts), a reading is due every 1.5 s plus the round trip; three missed
+ *  readings is the same alarm as three missed heartbeats. */
+export const POLL_STALE_MS = 5000;
+/** The stale limit for the transport in use. */
+export function staleLimit(connection: string): number {
+  return connection === "polling" ? POLL_STALE_MS : STALE_MS;
+}
 /** Beyond this it is dead. */
 export const DEAD_MS = 15_000;
 /** How often the age is re-read. */
@@ -21,7 +29,7 @@ export type Freshness = "fresh" | "stale" | "dead";
  * price that stopped being true a minute ago. This ticks on its own rather than
  * on incoming data, because the whole point is to notice the absence of data.
  */
-export function useTickAge(lastUpdate: number | null): {
+export function useTickAge(lastUpdate: number | null, staleMs: number = STALE_MS): {
   ageMs: number | null;
   state: Freshness;
 } {
@@ -39,6 +47,6 @@ export function useTickAge(lastUpdate: number | null): {
 
   const ageMs = Math.max(0, now - lastUpdate);
   const state: Freshness =
-    ageMs > DEAD_MS ? "dead" : ageMs > STALE_MS ? "stale" : "fresh";
+    ageMs > DEAD_MS ? "dead" : ageMs > staleMs ? "stale" : "fresh";
   return { ageMs, state };
 }

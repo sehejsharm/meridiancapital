@@ -197,6 +197,23 @@ else
     warn "Re-run as: sudo bash deploy/install.sh api.your-host.example https://your-app.vercel.app"
 fi
 
+# An existing Caddyfile (an update run with no domain leaves it as it is) gets the
+# live-feed exemption added once: the feed is ticket-gated, and the single-origin
+# check refused it from every dashboard address but one, so the desk fell back to
+# polling and showed "Feed stale". Validated before use; restored if it fails.
+if [[ -f /etc/caddy/Caddyfile ]] && grep -q '@blocked {' /etc/caddy/Caddyfile \
+        && ! grep -q 'not path /ws/live' /etc/caddy/Caddyfile; then
+    cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-ws
+    sed -i 's#^\([[:space:]]*\)@blocked {#&\n\1\tnot path /ws/live#' /etc/caddy/Caddyfile
+    if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+        systemctl reload caddy || systemctl restart caddy || true
+        echo "    Live feed: no longer limited to one dashboard address"
+    else
+        cp -p /etc/caddy/Caddyfile.bak-ws /etc/caddy/Caddyfile
+        warn "Could not add the live-feed exemption to the Caddyfile; left it as it was."
+    fi
+fi
+
 log "Firewall"
 # Oracle's Ubuntu image ships an iptables chain that drops everything except SSH,
 # and it is NOT managed by ufw. The rules must sit above that catch-all REJECT.

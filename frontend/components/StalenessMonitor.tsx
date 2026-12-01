@@ -1,6 +1,6 @@
 "use client";
 
-import { STALE_MS, useTickAge } from "@/lib/useTickAge";
+import { staleLimit, useTickAge } from "@/lib/useTickAge";
 import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
 
 /**
@@ -13,7 +13,8 @@ import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
 export function StalenessMonitor() {
   const { connection } = useLiveFeed();
   const { lastUpdate, settlingUntil } = useLiveClock();
-  const { ageMs, state } = useTickAge(lastUpdate);
+  const limit = staleLimit(connection);
+  const { ageMs, state } = useTickAge(lastUpdate, limit);
 
   if (state === "fresh") return null;
   // Opening the app, or coming back to it, takes a moment to reconnect; the
@@ -38,7 +39,7 @@ export function StalenessMonitor() {
       <span className="tabular-nums">
         {seconds === null
           ? "nothing has arrived yet"
-          : `no update for ${seconds}s (threshold ${(STALE_MS / 1000).toFixed(1)}s)`}
+          : `no update for ${seconds}s (threshold ${(limit / 1000).toFixed(1)}s)`}
       </span>
       <span className="ml-auto text-2xs opacity-80">
         {connection === "live"
@@ -55,7 +56,7 @@ export function StalenessMonitor() {
 export function StalenessDot() {
   const { connection } = useLiveFeed();
   const { lastUpdate, settlingUntil } = useLiveClock();
-  const { ageMs, state: raw } = useTickAge(lastUpdate);
+  const { ageMs, state: raw } = useTickAge(lastUpdate, staleLimit(connection));
   const settling = Date.now() < settlingUntil && connection !== "live";
   const state = settling && raw !== "fresh" ? "fresh" : raw;
   const seconds = ageMs === null || settling ? "" : `${(ageMs / 1000).toFixed(1)}s`;

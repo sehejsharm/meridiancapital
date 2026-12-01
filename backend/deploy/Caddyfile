@@ -9,7 +9,12 @@ api.meridiancapital.example {
 
 	# Only the dashboard origin may call the API from a browser. The API also
 	# sets its own CORS headers; this is the outer fence.
+	# The live feed is exempt: it opens only with a fresh one-minute ticket that the
+	# dashboard's server mints for a signed-in session, so the address it is opened
+	# from (meridiancap.app, a vercel.app link, the installed app) adds nothing, and
+	# checking it refused the feed from every address but one.
 	@blocked {
+		not path /ws/live
 		not header Origin https://meridian.vercel.app
 		not header Origin https://api.meridiancapital.example
 		header Origin *
