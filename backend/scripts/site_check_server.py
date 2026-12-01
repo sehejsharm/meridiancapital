@@ -6,6 +6,19 @@ Not for production: the password is fixed and public ("site-check"), nothing
 trades, and the data directory is whatever empty folder it is given. It talks to
 no broker. The figures are invented and exist only so every page has something
 to draw.
+
+Fund accounting demo (docs/FUND_ACCOUNTING.md), all made up: "Demo Fund I" holding
+the "check" algorithm, with sixty days of invented equity before today, three
+investors (one the fee-exempt house), commitments, calls (one of them overdue),
+contributions, a redemption and two update letters. Demo credentials, public and
+valid only against this local throwaway server:
+
+* investor portal sign-in: username "demo.investor", password "site-check-investor",
+  authenticator seed DEMO_TOTP_SECRET below (base32; any TOTP library makes the
+  6-digit code, e.g. pyotp or otplib). Each code is accepted once: a second sign-in
+  within the same 30 seconds needs the next step's code.
+* an unused invite code for the activation pages: DEMO_INVITE_CODE below (for
+  "Demo Investor B"; single use, valid 72 hours from the server's start).
 """
 import os
 import sys
@@ -38,6 +51,79 @@ db.upsert_algo("check", "site check program")
 vid = db.add_version("check", "import sys\nMIN_DTE, MAX_DTE = 2, 6\nif __name__ == '__main__':\n    live = '--live' in sys.argv or '--paper' in sys.argv\n",
                      "0" * 64, "site-check")
 db.set_algo_fields("check", active_version=vid)
+
+# ── fund accounting demo (made-up figures; see the docstring) ────────────────
+DEMO_TOTP_SECRET = "MERIDIANSITECHECKDEMOTOTP234567A"
+DEMO_INVESTOR = ("demo.investor", "site-check-investor")
+DEMO_INVITE_CODE = "MC-DEMO-SITE-CHEC-KINV"
+
+
+def _seed_fund(db) -> None:
+    import secrets
+    import time
+    from datetime import timedelta as _td
+    from decimal import Decimal
+
+    from app.fund import investors, models
+
+    models.ensure(db)
+    today = now_ist().date()
+    days = [d for d in ((today - _td(days=k)) for k in range(60, 0, -1)) if d.weekday() < 5]
+    rets = [0.004 * ((k * 7919) % 11 - 4.2) / 4 for k in range(len(days))]     # a fixed, made-up walk
+    redeem_day, redeem_amt = days[-14], 2_000.0
+    closes = [0.0] * len(days)
+    closes[-1] = 50_000.0                      # today's marks (below) open at 50,000
+    for i in range(len(days) - 1, 0, -1):
+        out = redeem_amt if days[i] == redeem_day else 0.0
+        closes[i - 1] = round((closes[i] + out) / (1 + rets[i]), 2)
+    opening = round(closes[0] / (1 + rets[0]), 2)
+    prev = opening
+    for d, c in zip(days, closes):
+        db.add_equity_sample(d.isoformat(), prev, 0.0, prev, 0.0, algo_id="check")
+        db.add_equity_sample(d.isoformat(), c, 0.0, max(prev, c), round(c - prev, 2), algo_id="check")
+        prev = c
+    inception = days[0].isoformat()
+    f = models.create_fund(db, "Demo Fund I", inception, {"crystallization": "quarterly"}, "site-check",
+                           notes="made up for the site check")
+    models.add_algo(db, f["id"], "check", "site-check")
+    house = models.create_investor(db, "site-check", "Demo House", type="company", status="active", fee_exempt=True,
+                                   contact={"email": "house@example.invalid"})
+    a = models.create_investor(db, "site-check", "Demo Investor A", type="individual", status="active",
+                               contact={"email": "a@example.invalid", "phone": "+91 90000 00000"},
+                               onboarding={"pan": {"status": "done"}, "identity": {"status": "done"},
+                                           "risk_profile": {"status": "done",
+                                                            "expires": (today + _td(days=20)).isoformat()}})
+    b = models.create_investor(db, "site-check", "Demo Investor B", type="HUF", status="onboarding")
+    total = Decimal(str(opening))
+    shares = {house["id"]: (total * Decimal("0.25")).quantize(Decimal("0.01")),
+              b["id"]: (total * Decimal("0.30")).quantize(Decimal("0.01"))}
+    shares[a["id"]] = total - sum(shares.values())
+    for iid, amt in shares.items():
+        models.add_commitment(db, iid, f["id"], amt * 2, inception, "site-check")
+        models.insert_transaction(db, f["id"], iid, "call", amt, inception, "first close", None, "site-check")
+        models.insert_transaction(db, f["id"], iid, "contribution", amt, inception, "first close", None, "site-check")
+    models.insert_transaction(db, f["id"], b["id"], "redemption", Decimal(str(redeem_amt)), redeem_day.isoformat(),
+                              "partial redemption", None, "site-check")
+    models.insert_transaction(db, f["id"], b["id"], "call", Decimal("5000.00"), days[-25].isoformat(),
+                              "second call (overdue)", None, "site-check")
+    models.insert_transaction(db, f["id"], a["id"], "call", Decimal("4000.00"), days[-3].isoformat(),
+                              "second call", None, "site-check")
+    models.add_update(db, "Quarterly letter", "Dear investors,\n\nMade-up text for the site check: the fund traded "
+                      "as planned this quarter.\n\nMeridian Capital", f["id"], days[-5].isoformat(), "site-check")
+    models.add_update(db, "Holiday calendar", "Made-up text: the desk is closed on exchange holidays.", None,
+                      days[-2].isoformat(), "site-check")
+    now_ms = int(time.time() * 1000)
+    with db.conn() as c:
+        c.execute("INSERT INTO fund_logins(investor_id, username, password_hash, totp_secret, session_id, created_ms) "
+                  "VALUES(?,?,?,?,?,?)", (a["id"], DEMO_INVESTOR[0], hash_password(DEMO_INVESTOR[1], rounds=1000),
+                                          DEMO_TOTP_SECRET, secrets.token_hex(12), now_ms))
+        c.execute("INSERT INTO fund_invites(investor_id, code_hash, created_ms, expires_ms, created_by) "
+                  "VALUES(?,?,?,?,?)", (b["id"], investors._code_hash(DEMO_INVITE_CODE), now_ms,
+                                        now_ms + investors.INVITE_TTL_MS, "site-check"))
+
+
+# Before the check algorithm's own marks below, so today's marks stay the latest it wrote.
+_seed_fund(db)
 day = now_ist().date().isoformat()
 TSYM = "NIFTY-CHECK-25500CE"
 rec, t = research.TickRecorder(db), 1000.0
