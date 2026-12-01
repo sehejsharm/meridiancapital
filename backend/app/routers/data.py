@@ -42,7 +42,19 @@ def trades(
     """Every trade, with Angel's own charges and net beside the recorded ones;
     the headline figures are over real-money trades, from Angel's numbers."""
     c = ctx()
-    rows = ledger.reconcile(c.db, c.db.trades(limit=limit, session_date=session_date))
+    picked = c.db.trades(limit=limit, session_date=session_date)
+    # A day's Angel charges are worked out over all of that day's trades. If the
+    # limit cut through the oldest day shown, that day is reconciled whole and
+    # only the trades asked for are returned; otherwise its charges were spread
+    # over the trades that happened to make the cut.
+    whole = list(picked)
+    if session_date is None and len(picked) == limit:
+        oldest = min((t.get("session_date") or "" for t in picked), default="")
+        if oldest:
+            have = {t.get("id") for t in picked}
+            whole += [t for t in c.db.trades(limit=1000, session_date=oldest) if t.get("id") not in have]
+    wanted = {t.get("id") for t in picked}
+    rows = [t for t in ledger.reconcile(c.db, whole) if t.get("id") in wanted]
     every = rows if session_date is None and len(rows) < limit else ledger.reconcile(c.db, c.db.trades(limit=5000))
     # Newest first by when the trade was placed: a trade imported late (a
     # program's log read after a restart) is not a newer trade.

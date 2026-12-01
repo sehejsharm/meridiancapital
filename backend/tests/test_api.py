@@ -484,3 +484,28 @@ def test_a_programs_weekly_kill_cannot_be_cleared_and_resume_means_start(client,
     r = client.post("/api/control/resume", json={"algo_id": "og"}, headers=auth)
     assert r.status_code == 409 and "paper or real money" in r.json()["detail"]
     assert not sup.calls
+
+
+def test_a_limit_never_splits_a_days_angel_charges(client, auth):
+    """Two trades in one session, Angel's balance says Rs 120 of charges for the day.
+    Asking for only the newest trade must give it its share of the whole day's
+    charges, not the whole Rs 120 (the limit used to reconcile only what it kept)."""
+    from app.deps import ctx
+
+    db = ctx().db
+    algo = "gk-limit"
+    db.add_equity_sample("2026-10-12", 50000.0, 0.0, 50000.0, 0.0, algo_id=algo)
+    db.add_equity_sample("2026-10-13", 50880.0, 0.0, 50880.0, 0.0, algo_id=algo)   # gross 1000 - charges 120
+    for hh, gross in (("10", 400.0), ("13", 600.0)):
+        db.add_trade({"entry_ts": f"2026-10-12T{hh}:30", "exit_ts": f"2026-10-12 {hh}:50", "session_date": "2026-10-12",
+                      "mode": "live", "gross": gross, "charges": 50.0, "net": gross - 50.0, "qty": 65,
+                      "entry_prem": 100.0, "exit_prem": 110.0, "algo_id": algo})
+    both = client.get("/api/trades", params={"limit": 2}, headers=auth).json()["trades"]
+    newest = client.get("/api/trades", params={"limit": 1}, headers=auth).json()["trades"]
+    assert sum(t["charges_angel"] for t in both) == pytest.approx(120.0)
+    from app import ledger
+
+    # Recorded charges were 50 a trade; only the whole day's balance gives Angel's 60.
+    assert len(newest) == 1 and newest[0]["charges_angel"] == pytest.approx(60.0)
+    assert newest[0]["reconciled"] == ledger.LEDGER
+    assert newest[0]["charges_angel"] == next(t["charges_angel"] for t in both if t["id"] == newest[0]["id"])
