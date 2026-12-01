@@ -465,6 +465,24 @@ export function readMe(v: unknown): Me {
   };
 }
 
+/**
+ * Fees on the first day in the fund are a single day's management-fee accrual: shown as such,
+ * never as "fees paid" next to a return that looks like a loss. `days` is the number of days
+ * the account has been booked (its daily rows).
+ */
+export function dayOneFees(days: number, mgmtFees: number | null, perfFees: number | null): { dayOne: boolean; note: string | null } {
+  if (days > 1) return { dayOne: false, note: null };
+  const perf = perfFees ?? 0;
+  const mgmt = mgmtFees ?? 0;
+  if (perf > 0.005) return { dayOne: false, note: null };
+  return {
+    dayOne: true,
+    note: mgmt > 0.005
+      ? "This is your first day in the fund: the management fee so far is one day's accrual, and no performance fee has been charged."
+      : "This is your first day in the fund: no fees have been charged yet. The management fee accrues a little each day from today.",
+  };
+}
+
 /** A friendly greeting for the time of day in India. */
 export function greeting(nowMs: number): string {
   const h = new Date(nowMs + 5.5 * 3600_000).getUTCHours();

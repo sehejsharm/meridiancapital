@@ -19,6 +19,7 @@ import {
   type Txn,
   greeting,
   growthIndex,
+  dayOneFees,
   monthlyReturns,
   onboardingProgress,
   paragraphs,
@@ -175,7 +176,7 @@ export function Portal() {
         <ActivityCard load={txns} filter={inFund} unit={unit} />
       </div>
 
-      <FeesCard account={account} unit={unit} />
+      <FeesCard account={account} unit={unit} days={points.length} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 sm:gap-8">
         <StatementsCard load={statements} filter={inFund} />
@@ -356,8 +357,9 @@ function ActivityCard({ load: state, filter, unit }: { load: Load<Txn[]>; filter
 }
 
 // ── fees and the high-water mark ────────────────────────────────────────────
-function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
+function FeesCard({ account, unit, days }: { account: Account; unit: MoneyUnit; days: number }) {
   const t = account.terms;
+  const first = dayOneFees(days, account.mgmtFees, account.perfFees);
   const total = (account.mgmtFees ?? 0) + (account.perfFees ?? 0);
   const anyFee = account.mgmtFees !== null || account.perfFees !== null;
   const threshold = account.hwm !== null ? account.hwm * (1 + t.hurdlePct / 100) : null;
@@ -369,11 +371,12 @@ function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
       <Heading eyebrow="Fees" title={t.known ? `${trimPct(t.mgmtPct)} and ${trimPct(t.perfPct)}, with a high-water mark` : "Management and performance fees, with a high-water mark"} />
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:gap-8">
         <dl className="space-y-4 lg:col-span-1">
-          <FeeRow label="Management fees paid" value={inr(account.mgmtFees, unit)} />
+          {first.note && <p className="rounded-lg border border-brand/30 bg-brand-dim px-3 py-2 text-xs leading-relaxed text-ink-secondary">{first.note}</p>}
+          <FeeRow label={first.dayOne ? "Management fee accrued today" : "Management fees paid"} value={inr(account.mgmtFees, unit)} />
           <FeeRow label="Performance fees paid" value={inr(account.perfFees, unit)} />
           {account.perfAccrued !== null && <FeeRow label="Performance fee accrued, not yet charged" value={inr(account.perfAccrued, unit)} muted />}
           <div className="h-px rule-gold opacity-50" aria-hidden="true" />
-          <FeeRow label="Total fees paid" value={anyFee ? inr(total, unit) : "—"} strong />
+          <FeeRow label={first.dayOne ? "Total fees so far" : "Total fees paid"} value={anyFee ? inr(total, unit) : "—"} strong />
         </dl>
 
         <div className="rounded-xl border border-hairline bg-plane/40 p-5 lg:col-span-1">

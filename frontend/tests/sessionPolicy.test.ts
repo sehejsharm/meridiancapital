@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { onboardingProgress, readMe } from "../lib/investor/data.ts";
+import { dayOneFees, onboardingProgress, readMe } from "../lib/investor/data.ts";
 import { CODE_ALPHABET, normalizeRecoveryCode, normalizeSecondFactor, validSecondFactor } from "../lib/investor/validate.ts";
 import { IDLE_LIMIT_MS, SESSION_CAP_MS, WARN_BEFORE_MS, mmss, sessionWarning, withoutSecrets } from "../lib/sessionPolicy.ts";
 
@@ -53,4 +53,11 @@ test("codes avoid 0/O/1/I/L; recovery codes are a second factor at sign-in", () 
   assert.equal(normalizeSecondFactor("123 456"), "123456");
   assert.equal(normalizeSecondFactor("wxyz-2345"), "WXYZ-2345");
   assert.ok(validSecondFactor("123456") && validSecondFactor("WXYZ-2345") && !validSecondFactor("WXYZ-234"));
+});
+
+test("day one: fees are a single day's accrual, never presented as fees paid", () => {
+  assert.equal(dayOneFees(1, 16.44, 0).dayOne, true);
+  assert.match(dayOneFees(1, 16.44, 0).note ?? "", /one day's accrual/);
+  assert.match(dayOneFees(0, 0, 0).note ?? "", /no fees have been charged/);
+  assert.deepEqual(dayOneFees(30, 500, 0), { dayOne: false, note: null });
 });

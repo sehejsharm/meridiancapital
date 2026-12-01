@@ -2,8 +2,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { dateTimeLabel, dayLabel, istDateTime, tradeTime } from "../lib/format.ts";
+import { dateTimeLabel, dayLabel, istDateTime, pnlClass, signedPercent, tradeTime } from "../lib/format.ts";
 import { calendarDay } from "../lib/holidays.ts";
+
+test("a figure that shows as zero is neutral, never red", () => {
+  assert.equal(signedPercent(-0.00001, 1), "0.0%");
+  assert.equal(pnlClass(-0.00001), "text-ink-secondary");
+  assert.equal(pnlClass(0), "text-ink-secondary");
+  assert.equal(pnlClass(-0.002, 0.005), "text-ink-secondary", "−₹0.002 shows ₹0.00");
+  assert.equal(pnlClass(-0.01), "text-loss");
+  assert.equal(pnlClass(0.01), "text-profit");
+});
 
 test("a date reads day first, month in words, with the year", () => {
   assert.equal(dayLabel("2026-11-06"), "06 Nov 2026");
