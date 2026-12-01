@@ -14,7 +14,7 @@ own lines as they land.
 
 | # | Decision | Phase |
 |---|---|---|
-| D1 | Reports default period (ITD) and removal of the "usual balance" denominator: confirm the canonical return definition (time-weighted vs money-weighted, gross vs net of fees) | 1 |
+| D1 | Reports now default to inception (ITD) with period and ITD side by side: confirm the canonical return definition in `metrics_core.py` (time-weighted vs money-weighted, gross vs net of fees) | 1 |
 | D2 | Market-data vendor: Angel feed as primary, which vendor in the second slot, cost | 1 |
 | D3 | Execution gateway / OMS + risk engine design (ADR) and the cutover plan from programs placing their own orders | 3 |
 | D4 | Promotion gates paper → live: how many paper sessions (N), which metrics, who is the checker in maker-checker | 3 |
@@ -57,14 +57,14 @@ errors and no failed page loads were found at any width.
 
 ## Phase 1 — Data trust
 
-- [ ] **todo** Canonical metrics module: one implementation of returns, drawdown, Sharpe, win rate, used by desk, reports, management and the portal.
-- [ ] **needs-owner-decision** Reports: ITD as the default period; side-by-side periods; remove the "usual balance" denominator (D1).
-- [ ] **todo** Reconciliation clarity: show what was reconciled against Angel, when, and every unexplained difference.
+- [x] **done** Canonical metrics module: `backend/app/metrics_core.py`, used by desk metrics, the Blotter headline, Reports (+ CSV/PDF), tear sheet, weekly, quarterly and fund analytics (`tests/test_metrics_core.py`).
+- [x] **done** Reports from inception by default, the selected period and since inception side by side; the "usual balance" denominator no longer appears in the code. Owner to confirm the return definition (D1).
+- [ ] **in progress** Reconciliation clarity: Blotter, Reports and Reliability carry the ledger's reconciliation summary (`ledger.py`, `components/ReconciliationStatus.tsx`) — **todo** every unexplained difference itemised with its journal lines.
 - [ ] **todo** Journal: structured severity, collapse repeats, filters and paging; reports link to the journal lines behind a figure.
 - [ ] **todo** Redaction at the writer and at the API (today it is display-side: `log_redact.py`, `code_redact.py`); raw logs owner/admin only.
 - [ ] **todo** Strategy parameters never shown as "not logged"; drift between what the program runs and what the desk shows is flagged.
-- [ ] **in progress** Record each trade's price path (`research.py`, `position_ticks`) and chain/minute snapshots (`chain_flow.py`, `chain_minutes`) — exists; **todo** backtest import feeding a Live vs Backtest view (real market data only, ground rule 4).
-- [ ] **needs-owner-decision** `MarketDataProvider` interface replacing Yahoo (news/ticker in `feeds.py`) with the Angel feed plus a vendor slot (D2).
+- [x] **done** Trade price paths stored on close and backfilled (`trade_paths.py`, `GET /api/trades/{id}/path`), shown on Replay and the trade page; chain minutes keep symbol and NIFTY with a retention setting; backtest import (owner, step-up, dry run) feeding live vs backtest by day on Analytics (`backtests.py`). Real market data only (ground rule 4).
+- [ ] **in progress** `MarketDataProvider`: one provider chain in `app/marketdata/` (program feed = Angel data as the program publishes it → recorded bars → vendor slot → Yahoo only if enabled) — **needs-owner-decision** which vendor fills the slot (D2).
 - [ ] **todo** Loading, empty and error states on every page (the e2e suite can assert them once defined).
 
 ## Phase 2 — UI/UX
@@ -112,7 +112,7 @@ errors and no failed page loads were found at any width.
 - [ ] **todo** Statements list every investor with a capital account and explains exclusions.
 - [ ] **todo** Per-portal cookies (exist: `meridian_session` vs `meridian_investor`) — **todo** 2-minute warning and no lost form input.
 - [ ] **needs-owner-decision** Letters: targeting, drafts, edit, unpublish, compliance approval (D10).
-- [ ] **todo** Soft-delete/void everywhere (transactions can be voided today) and a sandbox flag excluded from AUM/NAV/reports; firm AUM vs proprietary capital.
+- [ ] **todo** Soft-delete/void everywhere (transactions can be voided today) and a sandbox flag excluded from AUM/NAV/reports; firm AUM vs proprietary capital. Until then, test records are removed by hand with the one-off `backend/scripts/purge_test_records.py` (dry run by default, backup and rehearsal first, audit entry).
 - [ ] **todo** Lifecycle automation (onboarding → active → redemption → closed).
 - [ ] **todo** Cr/L amounts with adaptive decimals.
 - [ ] **todo** Invite alphabet without 0/O/1/I.

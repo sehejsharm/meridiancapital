@@ -94,13 +94,13 @@ alert acknowledgement (`/reliability/ack`), command palette.
 | `/metrics` | desk | Performance vs NIFTY, market metrics | `desk/metrics` |
 | `/algos` | desk | Algorithms: upload, gate report, delete | `algos`, `algos/gate-catalogue`, `POST algos`, `DELETE algos/<id>` |
 | `/algos/[id]` | desk | One algorithm: versions, diff, activate, mode, start/stop/switch, shadow | `algos/<id>`, `algos/<id>/versions/<v>`, `algos/<id>/diff`, `algos/<id>/shadow`, `POST algos/<id>/{activate,mode,start,stop,switch,shadow}` |
-| `/trades` | desk | Blotter | `trades?limit=500`, `equity` |
-| `/trades/[id]` | desk | One trade: price path, Greeks, exit plan | `trades/<id>/detail` |
-| `/reports` | desk | Period reports, tear sheet, tax P&L (CSV/PDF) | `reports?…`, `tearsheet?…`, `tax?year=`, `algos` (+ `.csv`/`.pdf` downloads) |
-| `/analytics` | desk | Research: execution, rules, expectation | `research`, `research/execution`, `research/rules`, `research/expectation` (GET/POST), `trades?limit=1000`, `tuning/programs` |
+| `/trades` | desk | Blotter with metrics headline and reconciliation status | `trades?limit=500` (carries the reconciliation summary), `equity` |
+| `/trades/[id]` | desk | One trade: stored price path (chart loaded lazily), Greeks, exit plan | `trades/<id>/detail`, `trades/<id>/path` |
+| `/reports` | desk | Reports from inception by default, the selected period and since-inception side by side, reconciliation status; tear sheet; tax P&L (CSV/PDF) | `reports?…`, `tearsheet?…`, `tax?year=`, `algos` (+ `.csv`/`.pdf` downloads) |
+| `/analytics` | desk | Research: execution, rules, expectation; backtest import (preview/dry run, owner + step-up) and live vs backtest by day | `research`, `research/execution`, `research/rules`, `research/expectation` (GET/POST), `backtests`, `POST backtests`, `backtests/<id>/compare`, `trades?limit=1000`, `tuning/programs` |
 | `/journal` | desk | Event log, filters, download | `logs?…` (+ `logs.csv`, `logs.txt`), `algos` |
-| `/replay` | desk | A past session replayed | `replay?day=` |
-| `/reliability` | desk | Uptime, crash loops, alerts, host, after-close check, push | `reliability?days=`, `reliability/{alerts,host}`, `POST reliability/{ack,alerts/test,close-check/run}`, `push`, `POST push/{subscribe,unsubscribe,test}` |
+| `/replay` | desk | A past session replayed, with stored trade paths | `replay?day=`, `trades/<id>/path` |
+| `/reliability` | desk | Uptime, crash loops, alerts, host, after-close check, reconciliation, push | `reliability?days=` (carries the reconciliation summary), `reliability/{alerts,host}`, `POST reliability/{ack,alerts/test,close-check/run}`, `push`, `POST push/{subscribe,unsubscribe,test}` |
 | `/strategy` | desk | Strategy settings as the program runs them, tuning | `tuning`, `tuning/programs`, `POST tuning`, `POST tuning/reset`, `trades?limit=200` |
 | `/controls` | desk | Kill switches, schedule, holidays, special sessions, exit settings, devices | `control/{halt,resume,flatten,sell-now,nuke,schedule,engine/stop,engine/restart}`, `control/holidays`, `control/special-sessions`, `control/exit-settings?algo_id=`, `auth/devices` (+ approve/deny/delete), `auth/sessions/revoke-all`, `POST algos/<id>/start` |
 | `/today` | desk | Phone-first view of today | `market/expiry-outlook` (+ shell) |
@@ -152,6 +152,7 @@ Caddy for TLS. Python 3.11.
 | `push` | `/api/push` | status, subscribe, unsubscribe, test |
 | `fund` | `/api/fund` | overview, funds (CRUD, algos link/unlink, nav, crystallize), fees, investors (CRUD, commitments, invite, login removal, statement PDF), transactions (list/add/void), updates, analytics |
 | `investor` | `/api/investor` | activate (+ confirm), login, logout, me, accounts, nav, transactions, statements (+ PDF), updates |
+| `history` | `/api` | trades/<id>/path, trades/paths/coverage, marketdata/providers, backtests (list, get, compare, import, delete) |
 | `ws` | `/ws/live` | the live WebSocket (ticket in the query string) |
 
 ### Modules
@@ -174,7 +175,11 @@ Caddy for TLS. Python 3.11.
   `reports.py`, `tax.py`, `tearsheet.py`, `quarterly.py`, `weekly.py`, `pdf.py`,
   `desk_metrics.py`, `trade_greeks.py`, `research.py` (per-trade price path recorder),
   `replay.py`, `chain_flow.py` (minute snapshots of the chain), `market.py`, `feeds.py`
-  (news, ticker; Yahoo today).
+  (news, ticker), `metrics_core.py` (the one definition of every performance figure: desk
+  metrics, Blotter headline, reports, tear sheet, weekly, quarterly, fund analytics),
+  `trade_paths.py` (each trade's path stored on close, backfilled), `backtests.py`
+  (imported backtests and live-vs-backtest by day), `marketdata/` (one provider chain:
+  program feed → recorded bars → vendor slot → Yahoo if enabled).
 - **Fund accounting** (`app/fund/`): `models.py`, `nav.py`, `accounting.py`, `fees.py`,
   `analytics.py`, `statements.py`, `views.py`, `investors.py` (contract:
   `docs/FUND_ACCOUNTING.md`).
@@ -199,7 +204,7 @@ writes commands, configuration and the fund books. Every algorithm-scoped row ca
 | Area | Tables |
 |---|---|
 | Algorithms | `algos`, `algo_versions` (encrypted `source`), `algo_version_changes`, `algo_meta`, `engine_runs` |
-| Trading record | `trades`, `equity_samples`, `events` (the journal), `position_ticks` (price paths), `chain_minutes`, `commands`, `rate_ledger`, `kv` (snapshot, chain, settings) |
+| Trading record | `trades`, `equity_samples`, `events` (the journal), `position_ticks` (ticks while a position is open), `trade_paths` (each closed trade's stored path), `chain_minutes`, `backtests`, `commands`, `rate_ledger`, `kv` (snapshot, chain, settings) |
 | Calendar | `holidays`; special sessions (Muhurat) are a `kv` entry (`app/special_sessions.py`) |
 | People and access | `operators`, `devices`, `operator_device_claims`, `passkeys`, `audit_log` |
 | Fund books | `fund_funds`, `fund_terms`, `fund_algos`, `fund_investors`, `fund_commitments`, `fund_transactions`, `fund_crystallizations`, `fund_updates`, `fund_invites`, `fund_logins` |
@@ -238,6 +243,7 @@ Failure modes:
 | `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
 | `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
 | `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |
+| `backend/scripts/purge_test_records.py` | One-off: removes the UAT test fund and investor (dry run by default; backup, rehearsal on a copy, one transaction, audit entry). |
 | `meridian-api.service`, `Caddyfile`, `meridian.env.example` | The unit (hardened, `KillMode=process`), TLS proxy, the environment template (no values). |
 
 The dashboard deploys from `main` on Vercel (`test` builds previews). CI
