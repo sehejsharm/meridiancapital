@@ -137,6 +137,9 @@ def reconcile(db, trades: list[dict], base: Path | None = None) -> list[dict]:
                 charges = gross - change
                 if plausible_charges(charges, turnover):
                     _split(ts, charges, LEDGER)
+                    for t in ts:
+                        # Matched per session: this morning's opening balance to the next one's.
+                        t["reconciled_on"] = nxt
                     continue
                 for t in ts:
                     t["ledger_gap"] = _f(change - (gross - sum((_d(x.get("charges")) or Decimal(0)) for x in ts)))
@@ -191,24 +194,30 @@ def _split(ts: list[dict], charges: Decimal, how: str) -> None:
 
 
 def stats(trades: list[dict]) -> dict:
-    """The blotter's headline figures over real-money trades, from Angel's numbers."""
-    closed = [t for t in trades if t.get("mode") == "live" and t.get("exit_ts")]
-    nets = [(_d(t.get("net_angel")) if t.get("net_angel") is not None else _d(t.get("net"))) for t in closed]
-    nets = [n for n in nets if n is not None]
+    """The blotter's headline figures over real-money trades, from Angel's numbers.
+
+    Win rate, net, best and worst are app.metrics_core's definitions (the same
+    ones Reports, the tear sheet and the desk metrics use)."""
+    from app import metrics_core as core
+
+    closed = core.closed(trades, "live")
+    m = core.trade_metrics(core.nets_of(closed))
     gross = sum((_d(t.get("gross")) or Decimal(0)) for t in closed)
     charges = sum((_d(t.get("charges_angel")) or Decimal(0)) for t in closed)
-    wins = sum(1 for n in nets if n > 0)
     holds = [float(t["hold_min"]) for t in closed if t.get("hold_min") is not None]
     return {
         "n": len(closed),
-        "wins": wins,
-        "losses": len(closed) - wins,
-        "win_rate": (wins / len(closed)) if closed else 0.0,
-        "net": _f(sum(nets, Decimal(0))),
+        "wins": m["wins"],
+        "losses": m["losses"],
+        "breakeven": m["breakeven"],
+        "win_rate": m["win_rate"] or 0.0,
+        "net": m["net"],
         "gross": _f(gross),
         "charges": _f(charges),
-        "best": _f(max(nets)) if nets else 0.0,
-        "worst": _f(min(nets)) if nets else 0.0,
+        "best": m["best"] if m["best"] is not None else 0.0,
+        "worst": m["worst"] if m["worst"] is not None else 0.0,
+        "profit_factor": m["profit_factor"],
+        "expectancy": m["expectancy"],
         "avg_hold": (sum(holds) / len(holds)) if holds else 0.0,
         # Distinct categories, summing to n: a trade on a fund-transfer session is
         # never also counted as matched.
@@ -256,3 +265,117 @@ def _last_sample(db, algo_id: str, day: str) -> Decimal | None:
             (algo_id, day),
         ).fetchone()
     return _d(row["equity"]) if row and row["equity"] is not None else None
+
+
+# ── what reconciliation was done, against what, and when ─────────────────────
+# One summary for every place that shows reconciliation (Blotter, Reports,
+# Reliability), so they all say the same thing in the same words.
+SOURCE_KEYS = {LEDGER: "angel_ledger", BALANCE: "money_log", RECORDED: "recorded"}
+SOURCE_LABELS = {
+    "angel_ledger": "Angel ledger balance (each session's opening to the next)",
+    "money_log": "Angel trading balance after the trade (the program's money log)",
+    "angel_trade_book": "Angel order and trade book (after-close check)",
+    "recorded": "recorded only (the program's own figure)",
+}
+SOURCE_SCOPE = {"angel_ledger": "day", "money_log": "trade", "angel_trade_book": "day", "recorded": "trade"}
+READ, NOT_READ, COULD_NOT_READ = "read", "not_read", "could_not_read"
+
+
+def _first_sample_ts(db, algo_id: str, day: str) -> str | None:
+    with db.conn() as c:
+        row = c.execute("SELECT ts FROM equity_samples WHERE algo_id = ? AND session_date = ? ORDER BY id LIMIT 1",
+                        (algo_id, day)).fetchone()
+    return row["ts"] if row else None
+
+
+def _after_close(check: dict | None) -> dict:
+    """The after-close check's reading of Angel's books, as a source line."""
+    src = {"key": "angel_trade_book", "label": SOURCE_LABELS["angel_trade_book"], "scope": "day",
+           "state": NOT_READ, "last_read_at": None, "day": None, "detail": None}
+    if not isinstance(check, dict):
+        src["detail"] = "the after-close check has not run yet"
+        return src
+    angel = str(check.get("angel") or "")
+    src["day"] = check.get("day")
+    src["checked_at"] = check.get("ran_at")
+    if angel == "asked":
+        src["state"], src["last_read_at"] = READ, check.get("ran_at")
+        src["status"] = check.get("status")
+        src["detail"] = ("fills and positions agree with the desk's records" if check.get("status") == "ok"
+                         else f"{len(check.get('findings') or [])} finding(s): see Reliability")
+    elif angel.startswith("could not be asked"):
+        src["state"] = COULD_NOT_READ
+        src["detail"] = angel.split(":", 1)[1].strip() if ":" in angel else angel
+    else:
+        src["detail"] = (angel.split(":", 1)[1].strip() if angel.startswith("not asked:") else angel) or "not asked"
+    return src
+
+
+def reconciliation_summary(db, trades: list[dict], algo_id: str | None = None,
+                           base: Path | None = None, close_check: dict | None | bool = False) -> dict:
+    """What the real-money trades were matched against, per source, and when it was last read.
+
+    ``trades`` must already have been through :func:`reconcile`. Returns
+    ``{source, last_read_at, matched, provisional, fund_transfer, not_read_reason,
+    trades, state, sources: [...]}``: ``source`` is what the newest trade is
+    matched against; each entry of ``sources`` says whether it was read
+    (``read``), not yet (``not_read``) or failed (``could_not_read``), what it
+    matches (a ``day`` or a ``trade``), and when. ``close_check`` is the
+    after-close check's result (read from the database when not given).
+    """
+    closed = sorted((t for t in trades if t.get("mode") == "live" and t.get("exit_ts")),
+                    key=lambda t: str(t.get("exit_ts") or "").replace(" ", "T"))
+    cats = [t.get("match") or match_category(t) for t in closed]
+    algo = algo_id or (closed[-1].get("algo_id") if closed else None) or live_algo(db)
+    opens = openings(db, algo) if algo else {}
+    days = sorted(opens)
+    log = money_log(algo, base) if algo else []
+
+    ledger_src = {"key": "angel_ledger", "label": SOURCE_LABELS["angel_ledger"], "scope": "day",
+                  "state": READ if days else NOT_READ, "last_read_at": None, "day": days[-1] if days else None,
+                  "trades": sum(1 for t in closed if t.get("reconciled") == LEDGER)}
+    if days:
+        ledger_src["last_read_at"] = _first_sample_ts(db, algo, days[-1])
+        ledger_src["detail"] = f"latest opening balance read for {days[-1]}"
+    else:
+        ledger_src["detail"] = "no opening balance on record yet (the program reads it when a session starts)"
+    log_ts = max((str(r.get("exit_ts") or r.get("ts") or r.get("entry_ts") or r.get("session_date") or "")
+                  for r in log), default="") or None
+    log_src = {"key": "money_log", "label": SOURCE_LABELS["money_log"], "scope": "trade",
+               "state": READ if log else NOT_READ, "last_read_at": log_ts, "day": (log_ts or "")[:10] or None,
+               "trades": sum(1 for t in closed if t.get("reconciled") == BALANCE),
+               "detail": (f"{len(log)} trade record(s)" if log
+                          else "no money log from the program (programs from v8 write one)")}
+    if close_check is False:
+        from app.close_check import K_LATEST
+        close_check = db.kv_get(K_LATEST, None)
+    book_src = _after_close(close_check if isinstance(close_check, dict) else None)
+
+    newest = closed[-1] if closed else None
+    key = SOURCE_KEYS.get(str(newest.get("reconciled")), "recorded") if newest else None
+    last_read = {"angel_ledger": ledger_src["last_read_at"], "money_log": log_src["last_read_at"]}.get(key or "")
+    provisional = [t for t, c in zip(closed, cats) if c == PROVISIONAL]
+    reason = None
+    if provisional:
+        day = str(provisional[-1].get("session_date") or "")
+        if day not in opens:
+            reason = f"no Angel opening balance on record for {day}"
+        elif not any(d > day for d in days):
+            reason = f"Angel's ledger for {day} is read when the next session opens"
+        else:
+            reason = f"Angel's ledger could not be matched for {day}"
+        if not log:
+            reason += "; the program keeps no money log to match it sooner"
+    return {
+        "trades": len(closed),
+        "matched": cats.count(MATCHED),
+        "provisional": cats.count(PROVISIONAL),
+        "fund_transfer": cats.count(FUND_TRANSFER),
+        "source": key,
+        "source_label": SOURCE_LABELS.get(key or ""),
+        "scope": SOURCE_SCOPE.get(key or ""),
+        "last_read_at": last_read,
+        "not_read_reason": reason,
+        "state": "no_trades" if not closed else "provisional" if provisional else "matched",
+        "sources": [ledger_src, log_src, book_src],
+    }
