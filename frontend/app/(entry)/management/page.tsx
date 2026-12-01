@@ -16,6 +16,7 @@ import { istClockAt, useFundData } from "@/lib/management";
 export default function ManagementOverviewPage() {
   const ov = useFundData(fundPaths.overview, readOverview, 30_000);
   const [navSpark, setNavSpark] = useState<(number | null)[]>([]);
+  const [fundSparks, setFundSparks] = useState<Record<string, (number | null)[]>>({});
   const data = ov.data;
 
   return (
@@ -40,7 +41,7 @@ export default function ManagementOverviewPage() {
       {ov.missing ? (
         <>
           <BooksMissing />
-          <AlgoTiles summaries={[]} funds={[]} index={3} />
+          <AlgoTiles summaries={[]} funds={[]} index={3} books={false} />
         </>
       ) : !data ? (
         ov.error ? (
@@ -56,7 +57,7 @@ export default function ManagementOverviewPage() {
           <Hero overview={data} navSpark={navSpark} />
 
           <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-            <NavCurve funds={data.funds} index={2} onSpark={setNavSpark} />
+            <NavCurve funds={data.funds} index={2} onSpark={setNavSpark} onFundSparks={setFundSparks} />
             <AlertsRail alerts={data.alerts} index={3} />
           </div>
 
@@ -66,7 +67,7 @@ export default function ManagementOverviewPage() {
               {data.funds.length ? (
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {data.funds.map((f, i) => (
-                    <FundCard key={f.id} fund={f} i={i} />
+                    <FundCard key={f.id} fund={f} i={i} spark={fundSparks[f.id]} />
                   ))}
                 </div>
               ) : (

@@ -20,6 +20,8 @@ const readAny = (raw: unknown) => readAnalytics(raw);
 export default function AnalyticsPage() {
   const [mode, setMode] = useState<Mode>("firm");
   const [range, setRange] = useState<Range>("1Y");
+  const [basis, setBasis] = useState<"gross" | "net">("gross");
+  const [rfText, setRfText] = useState("0");
   const [fundId, setFundId] = useState("");
   const [algoId, setAlgoId] = useState("");
   // Fixed colour slots: an algorithm keeps its colour while others are added or removed.
@@ -43,7 +45,13 @@ export default function AnalyticsPage() {
 
   const from = rangeStart(range, istToday());
   const scope = mode === "fund" ? (fundId ? `fund:${fundId}` : null) : mode === "algo" ? (algoId ? `algo:${algoId}` : null) : "firm";
-  const path = useMemo(() => (scope ? fundPaths.analytics(scope, from) : null), [scope, from]);
+  // The risk-free rate for Sharpe and Sortino, typed as a percentage, sent as a fraction.
+  const rf = Math.min(1, Math.max(0, Number(rfText) / 100 || 0));
+  const netOk = mode === "firm" || mode === "fund";
+  const path = useMemo(
+    () => (scope ? fundPaths.analytics(scope, from, undefined, { rf, basis: netOk ? basis : "gross" }) : null),
+    [scope, from, rf, basis, netOk],
+  );
   const single = useFundData(path, readAny);
   const names = useMemo(() => Object.fromEntries((algos ?? []).map((a) => [a.id, a.display_name || a.name])), [algos]);
   const title =
@@ -77,6 +85,34 @@ export default function AnalyticsPage() {
           />
           <Segmented label="Range" size="xs" value={range} onChange={setRange} options={(["3M", "6M", "YTD", "1Y", "ALL"] as Range[]).map((r) => ({ value: r, label: r === "ALL" ? "All" : r }))} />
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {netOk && (
+            <Segmented
+              label="Return basis"
+              size="xs"
+              value={basis}
+              onChange={setBasis}
+              options={[
+                { value: "gross", label: "Gross (NAV)" },
+                { value: "net", label: "Net of fees" },
+              ]}
+            />
+          )}
+          <label className="inline-flex items-center gap-2 text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">
+            Risk-free
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              max="20"
+              step="0.25"
+              value={rfText}
+              onChange={(e) => setRfText(e.target.value)}
+              className="w-16 rounded-md border border-hairline bg-surface-raised px-2 py-1 text-xs tabular-nums text-ink outline-none focus:border-brand"
+            />
+            % a year
+          </label>
+        </div>
         {mode === "fund" && (
           <ChipPicker
             items={(funds.data ?? []).map((f) => ({ id: f.id, label: f.name }))}
@@ -97,7 +133,7 @@ export default function AnalyticsPage() {
       {single.missing || (mode === "fund" && funds.missing) ? (
         <BooksMissing />
       ) : mode === "compare" ? (
-        <CompareView picks={picks} names={names} from={from} firm={single.data} />
+        <CompareView picks={picks} names={names} from={from} rf={rf} firm={single.data} />
       ) : !single.data ? (
         single.error ? (
           <ErrorLine>{single.error}</ErrorLine>
@@ -107,7 +143,7 @@ export default function AnalyticsPage() {
           </Panel>
         )
       ) : (
-        <ScopeView key={path ?? ""} a={single.data} title={title} />
+        <ScopeView key={path ?? ""} a={single.data} title={title} names={names} />
       )}
     </div>
   );

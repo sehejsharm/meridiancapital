@@ -32,9 +32,9 @@ const METRICS: { key: keyof Metrics; label: string; show: (m: Metrics) => string
   { key: "sortino", label: "Sortino", show: (m) => ratio(m.sortino) },
   { key: "calmar", label: "Calmar", show: (m) => ratio(m.calmar) },
   { key: "maxDd", label: "Max drawdown", show: (m) => signedPercent(m.maxDd, 2), tone: (m) => (m.maxDd ? "text-loss" : "text-ink"), sub: (m) => (m.maxDdDays !== null ? `${m.maxDdDays} days underwater` : "") },
-  { key: "winRate", label: "Win rate", show: (m) => share(m.winRate, 1) },
+  { key: "winRate", label: "Win rate", show: (m) => share(m.winRate, 1), sub: () => "of trading days" },
   { key: "profitFactor", label: "Profit factor", show: (m) => ratio(m.profitFactor) },
-  { key: "expectancy", label: "Expectancy", show: (m) => signedMoney(m.expectancy), tone: (m) => pnlClass(m.expectancy), sub: () => "per trade" },
+  { key: "expectancy", label: "Expectancy", show: (m) => signedMoney(m.expectancy), tone: (m) => pnlClass(m.expectancy), sub: () => "per trading day" },
   { key: "bestDay", label: "Best day", show: (m) => signedPercent(m.bestDay, 2), tone: (m) => pnlClass(m.bestDay) },
   { key: "worstDay", label: "Worst day", show: (m) => signedPercent(m.worstDay, 2), tone: (m) => pnlClass(m.worstDay) },
 ];
@@ -54,7 +54,8 @@ export function MetricsGrid({ metrics }: { metrics: Metrics }) {
 }
 
 /** One scope: firm, a fund or an algorithm. */
-export function ScopeView({ a, title }: { a: Analytics; title: string }) {
+export function ScopeView({ a, title, names = {} }: { a: Analytics; title: string; names?: Record<string, string> }) {
+  const corr = a.correlation ? { ...a.correlation, names: a.correlation.ids.map((id, i) => names[id] ?? a.correlation!.names[i] ?? id) } : null;
   const metrics = useMemo(() => withFallbacks(a.metrics, a.daily), [a]);
   const dates = a.daily.map((d) => d.date);
   const idx = useMemo(() => equityIndex(a.daily.map((d) => d.ret)), [a.daily]);
@@ -137,10 +138,10 @@ export function ScopeView({ a, title }: { a: Analytics; title: string }) {
 
       <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
         <Panel title="Attribution" kicker="Each algorithm's share of the P&L in this period" index={5}>
-          <AttributionBars rows={a.attribution} />
+          <AttributionBars rows={a.attribution.map((r) => ({ ...r, name: names[r.id] ?? r.name }))} />
         </Panel>
-        <Panel title="Correlation" kicker="Between algorithms, on daily returns" index={6}>
-          {a.correlation ? <CorrelationMatrix corr={a.correlation} /> : <Blank>The server sent no correlation for this scope.</Blank>}
+        <Panel title="Correlation" kicker="Between algorithms, on trading-day returns" index={6}>
+          {corr ? <CorrelationMatrix corr={corr} /> : <Blank>The server sent no correlation for this scope.</Blank>}
         </Panel>
       </div>
     </div>
@@ -155,7 +156,7 @@ function subMatrix(corr: Correlation | null, ids: string[], names: string[]): Co
 }
 
 /** Several algorithms on one axis (each rebased to 100), side by side. */
-export function CompareView({ picks, names, from, firm }: { picks: { id: string; color: string }[]; names: Record<string, string>; from?: string; firm: Analytics | null }) {
+export function CompareView({ picks, names, from, rf, firm }: { picks: { id: string; color: string }[]; names: Record<string, string>; from?: string; rf?: number; firm: Analytics | null }) {
   const ids = picks.map((p) => p.id);
   const [data, setData] = useState<Record<string, Analytics> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -164,7 +165,7 @@ export function CompareView({ picks, names, from, firm }: { picks: { id: string;
   useEffect(() => {
     let alive = true;
     setData(null);
-    Promise.all(ids.map((id) => apiGet<unknown>(fundPaths.analytics(`algo:${id}`, from)).then((raw) => [id, readAnalytics(raw, `algo:${id}`)] as const)))
+    Promise.all(ids.map((id) => apiGet<unknown>(fundPaths.analytics(`algo:${id}`, from, undefined, { rf })).then((raw) => [id, readAnalytics(raw, `algo:${id}`)] as const)))
       .then((pairs) => {
         if (!alive) return;
         setData(Object.fromEntries(pairs));
@@ -176,7 +177,7 @@ export function CompareView({ picks, names, from, firm }: { picks: { id: string;
     };
     // `key` stands for the ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, from]);
+  }, [key, from, rf]);
 
   const chart = useMemo(() => {
     if (!data) return null;

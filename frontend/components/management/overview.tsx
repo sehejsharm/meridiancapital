@@ -25,7 +25,7 @@ import {
   type FundSummary,
   type Overview,
 } from "@/lib/fund";
-import { alignSeries, compactMoney, meterSegments, rangeStart, share } from "@/lib/fundMath";
+import { alignSeries, compactMoney, drawdownSeries, equityIndex, meterSegments, rangeStart, readAnalytics, share, withFallbacks } from "@/lib/fundMath";
 import { istToday, usePolled } from "@/lib/management";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { sensitive } from "@/lib/presentation";
@@ -114,6 +114,8 @@ export function SystemStrip({ overview, booksMissing }: { overview: Overview | n
 
 export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (number | null)[] }) {
   const f = overview.firm;
+  const [basis, setBasis] = useState<"gross" | "net">("gross");
+  const periods = basis === "net" && f.net ? f.net : f.periods;
   return (
     <Panel index={1} bodyClass="p-0">
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -134,14 +136,22 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
             <div className="mt-4 h-10 text-brand">
               <Sparkline values={navSpark} height={40} label="Firm NAV, recent days" />
             </div>
-            <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+            {f.net && (
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <span className="text-[0.625rem] uppercase tracking-[0.16em] text-ink-muted">
+                  {basis === "gross" ? "NAV, before fees" : "Investors, after all fees"}
+                </span>
+                <Segmented label="Return basis" size="xs" value={basis} onChange={setBasis} options={[{ value: "gross", label: "Gross" }, { value: "net", label: "Net" }]} />
+              </div>
+            )}
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
               {PERIOD_KEYS.map((k) => (
                 <div key={k} className="min-w-0 border-l border-hairline pl-3">
                   <dt className="text-[0.625rem] uppercase tracking-[0.16em] text-ink-muted">{PERIOD_LABEL[k] === "Since inception" ? "ITD" : PERIOD_LABEL[k]}</dt>
-                  <dd className={`mt-0.5 truncate text-sm font-semibold tabular-nums ${pnlClass(f.periods[k].pnl ?? f.periods[k].ret)}`}>
-                    {signedPercent(f.periods[k].ret, 2)}
+                  <dd className={`mt-0.5 truncate text-sm font-semibold tabular-nums ${pnlClass(periods[k].pnl ?? periods[k].ret)}`}>
+                    {signedPercent(periods[k].ret, 2)}
                   </dd>
-                  <dd className={`truncate text-2xs tabular-nums ${pnlClass(f.periods[k].pnl)}`}>{signedMoney(f.periods[k].pnl)}</dd>
+                  <dd className={`truncate text-2xs tabular-nums ${pnlClass(periods[k].pnl)}`}>{signedMoney(periods[k].pnl)}</dd>
                 </div>
               ))}
             </dl>
@@ -166,18 +176,21 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
 
 export function FeesPanel({ overview, index }: { overview: Overview; index: number }) {
   const fe = overview.firm.fees;
-  const accrued = (fe.mgmtAccrued ?? 0) + (fe.perfAccrued ?? 0);
-  const collected = (fe.mgmtCollected ?? 0) + (fe.perfCollected ?? 0);
   return (
-    <Panel title="Fees" kicker="Accrued (not yet collected) and collected, by type" index={index}>
+    <Panel title="Fees" kicker="Management fee is taken daily; performance fee accrues until crystallized" index={index}>
       <div className="grid grid-cols-2 gap-4">
-        <Readout label="Accrued" value={money(accrued)} size="sm" />
-        <Readout label="Collected" value={money(collected)} size="sm" tone="text-brand" />
+        <Readout label="Management, ITD" value={money(fe.mgmtCollected)} size="sm" sub={fe.mgmtYtd !== null ? `YTD ${money(fe.mgmtYtd)}` : undefined} />
+        <Readout label="Performance, crystallized" value={money(fe.perfCollected)} size="sm" tone="text-brand" sub={fe.perfYtd !== null ? `YTD ${money(fe.perfYtd)}` : undefined} />
       </div>
-      <div className="mt-5 space-y-5">
-        <FeeBar label="Management" accrued={fe.mgmtAccrued} collected={fe.mgmtCollected} format={(v) => money(v)} />
-        <FeeBar label="Performance" accrued={fe.perfAccrued} collected={fe.perfCollected} format={(v) => money(v)} />
+      <div className="mt-5">
+        <FeeBar label="Performance: crystallized vs accrued" accrued={fe.perfAccrued} collected={fe.perfCollected} format={(v) => money(v)} />
       </div>
+      {(fe.managerBalance !== null || fe.paidOut !== null) && (
+        <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">
+          <Readout label="Manager balance" value={money(fe.managerBalance)} size="sm" sub="held in the fund" />
+          <Readout label="Paid out" value={money(fe.paidOut)} size="sm" sub="fee payments" />
+        </dl>
+      )}
     </Panel>
   );
 }
@@ -187,7 +200,17 @@ export function FeesPanel({ overview, index }: { overview: Overview; index: numb
 type Range = "1M" | "3M" | "YTD" | "1Y" | "ALL";
 
 /** NAV for the firm (the funds summed, each carried over holidays) or each fund on one axis. */
-export function NavCurve({ funds, index, onSpark }: { funds: FundSummary[]; index: number; onSpark?: (v: (number | null)[]) => void }) {
+export function NavCurve({
+  funds,
+  index,
+  onSpark,
+  onFundSparks,
+}: {
+  funds: FundSummary[];
+  index: number;
+  onSpark?: (v: (number | null)[]) => void;
+  onFundSparks?: (m: Record<string, (number | null)[]>) => void;
+}) {
   const [view, setView] = useState<"firm" | "funds">("firm");
   const [range, setRange] = useState<Range>("3M");
   const [rows, setRows] = useState<{ date: string; value: number | null }[][] | null>(null);
@@ -214,8 +237,12 @@ export function NavCurve({ funds, index, onSpark }: { funds: FundSummary[]; inde
 
   const aligned = useMemo(() => (rows ? alignSeries(rows) : null), [rows]);
   useEffect(() => {
-    if (aligned && onSpark) onSpark(aligned.total.slice(-30));
-  }, [aligned, onSpark]);
+    if (!aligned) return;
+    onSpark?.(aligned.total.slice(-30));
+    onFundSparks?.(Object.fromEntries(funds.map((f, i) => [f.id, aligned.values[i]?.slice(-30) ?? []])));
+    // `funds` is read for its ids, which `aligned` already follows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aligned, onSpark, onFundSparks]);
 
   const series: Series[] = !aligned
     ? []
@@ -269,7 +296,7 @@ export function NavCurve({ funds, index, onSpark }: { funds: FundSummary[]; inde
 
 // ── funds ───────────────────────────────────────────────────────────────────
 
-export function FundCard({ fund, i }: { fund: FundSummary; i: number }) {
+export function FundCard({ fund, i, spark }: { fund: FundSummary; i: number; spark?: (number | null)[] }) {
   const seg = meterSegments(fund.committed, fund.called, fund.contributed);
   return (
     <Link
@@ -297,7 +324,7 @@ export function FundCard({ fund, i }: { fund: FundSummary; i: number }) {
         </div>
       </div>
       <div className="mt-3 h-8 text-brand">
-        <Sparkline values={fund.spark} height={32} />
+        <Sparkline values={fund.spark.length ? fund.spark : (spark ?? [])} height={32} />
       </div>
       <div className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-surface-raised" aria-hidden="true">
         <span className="mc-grow h-full bg-brand" style={{ width: `${seg.contributed * 100}%` }} />
@@ -340,10 +367,49 @@ export function useAlgoFleet(): { algos: Algo[] | null; fleet: SystemStatus["fle
   return { algos, fleet: status.data?.fleet ?? null };
 }
 
-export function AlgoTiles({ summaries, funds, index }: { summaries: AlgoSummary[]; funds: FundSummary[]; index: number }) {
+interface AlgoRisk {
+  drawdown: number | null;
+  maxDrawdown: number | null;
+  spark: (number | null)[];
+}
+
+/**
+ * Each algorithm's drawdown and recent equity, from the books' analytics (its own equity, with
+ * the cash booked to its account). Asked once per page view, not polled; a server without the
+ * books leaves the tiles without them.
+ */
+function useAlgoRisk(ids: string[], enabled: boolean): Record<string, AlgoRisk> {
+  const [risk, setRisk] = useState<Record<string, AlgoRisk>>({});
+  const key = ids.join("|");
+  useEffect(() => {
+    if (!enabled || !ids.length) return;
+    let alive = true;
+    const from = rangeStart("1Y", istToday());
+    for (const id of ids) {
+      apiGet<unknown>(fundPaths.analytics(`algo:${id}`, from))
+        .then((raw) => {
+          if (!alive) return;
+          const a = readAnalytics(raw);
+          const dd = drawdownSeries(equityIndex(a.daily.map((d) => d.ret)));
+          const m = withFallbacks(a.metrics, a.daily);
+          setRisk((r) => ({ ...r, [id]: { drawdown: dd.length ? dd[dd.length - 1] : null, maxDrawdown: m.maxDd, spark: a.daily.slice(-30).map((d) => d.value) } }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      alive = false;
+    };
+    // `key` stands for the ids.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, enabled]);
+  return risk;
+}
+
+export function AlgoTiles({ summaries, funds, index, books = true }: { summaries: AlgoSummary[]; funds: FundSummary[]; index: number; books?: boolean }) {
   const router = useRouter();
   const { algos, fleet } = useAlgoFleet();
   const ids = [...new Set([...(algos ?? []).map((a) => a.id), ...summaries.map((s) => s.algoId)])].filter(Boolean);
+  const risk = useAlgoRisk(ids, books && algos !== null);
   const fundOf = (id: string, s?: AlgoSummary) => funds.find((f) => f.id === s?.fundId) ?? funds.find((f) => f.algoIds.includes(id));
 
   return (
@@ -371,8 +437,11 @@ export function AlgoTiles({ summaries, funds, index }: { summaries: AlgoSummary[
             const fa = fleet?.algos.find((x) => x.algo_id === id);
             const state = algoState(a, fa?.running, fa?.mode);
             const fund = fundOf(id, s);
-            const dd = s?.drawdown ?? null;
-            const ddDepth = dd !== null && s?.maxDrawdown ? Math.min(1, Math.abs(dd) / Math.abs(s.maxDrawdown)) : dd !== null ? Math.min(1, Math.abs(dd) / 0.2) : 0;
+            const rk = risk[id];
+            const dd = s?.drawdown ?? rk?.drawdown ?? null;
+            const maxDd = s?.maxDrawdown ?? rk?.maxDrawdown ?? null;
+            // The bar is today's drawdown against the deepest one on record.
+            const ddDepth = dd !== null && maxDd ? Math.min(1, Math.abs(dd) / Math.abs(maxDd)) : dd !== null ? Math.min(1, Math.abs(dd) / 0.2) : 0;
             return (
               <li key={id} className="mc-rise min-w-0" style={{ ["--i" as string]: i + index }}>
                 <button
@@ -401,7 +470,7 @@ export function AlgoTiles({ summaries, funds, index }: { summaries: AlgoSummary[
                       {state}
                     </span>
                   </div>
-                  <div className="mt-3 flex items-end justify-between gap-2">
+                  <div className="mt-3 flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Today</div>
                       <div className={`truncate text-sm font-semibold tabular-nums ${pnlClass(s?.dayPnl ?? null)}`}>{signedMoney(s?.dayPnl ?? null)}</div>
@@ -412,11 +481,11 @@ export function AlgoTiles({ summaries, funds, index }: { summaries: AlgoSummary[
                     </div>
                   </div>
                   <div className="mt-2.5 h-6 text-brand">
-                    <Sparkline values={s?.spark ?? []} height={24} fill={false} />
+                    <Sparkline values={s?.spark.length ? s.spark : (rk?.spark ?? [])} height={24} fill={false} />
                   </div>
                   <div className="mt-2">
                     <div className="flex justify-between text-[0.625rem] tabular-nums text-ink-muted">
-                      <span>Drawdown</span>
+                      <span>Drawdown{maxDd !== null ? ` · worst ${signedPercent(maxDd, 1)}` : ""}</span>
                       <span className={dd ? "text-loss" : ""}>{signedPercent(dd, 2)}</span>
                     </div>
                     <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-raised">
