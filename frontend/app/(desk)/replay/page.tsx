@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { LazyTradePathChart } from "@/components/LazyTradePathChart";
 import { Badge, Button, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { dayLabel, pnlClass, signedMoney } from "@/lib/format";
 import { barMinute, clock, minuteOf, openAt, SESSION_MINUTES, valueAt } from "@/lib/replay";
+import type { TradePath } from "@/lib/tradePathSeries";
 import type { TradeRow } from "@/lib/types";
 
 interface ReplaySession {
@@ -18,6 +20,11 @@ interface ReplaySession {
   events: { id: number; ts: string; level: string; source: string; message: string }[];
   bars: { t: number; o: number; h: number; l: number; c: number }[];
   bars_source?: string | null;
+  /** Which feed the candles came from, as the market-data chain labels it (app/marketdata). */
+  bars_label?: string | null;
+  bars_stale?: boolean;
+  /** Each trade's stored price path, by trade id (app/trade_paths.py). */
+  paths?: Record<string, Omit<TradePath, "trade_id" | "session_date">>;
   report?: { net: number; trades: number } | null;
 }
 
@@ -42,6 +49,7 @@ export default function ReplayPage() {
   const [cursor, setCursor] = useState(SESSION_MINUTES);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(4);
+  const [picked, setPicked] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async (d: string | null) => {
@@ -51,6 +59,7 @@ export default function ReplayPage() {
       const s = await apiGet<ReplaySession>(`/replay${d ? `?day=${d}` : ""}`);
       setData(s);
       setDay(s.day);
+      setPicked(s.trades[0]?.id ?? null);
       setCursor(SESSION_MINUTES);
       setPlaying(false);
     } catch (e) {
@@ -147,7 +156,7 @@ export default function ReplayPage() {
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatTile label={`Day's P&L at ${clock(cursor)}`} value={signedMoney(plNow)} tone={plNow == null ? "neutral" : plNow >= 0 ? "profit" : "loss"} />
         <StatTile label="NIFTY" value={idx != null ? idx.toLocaleString("en-IN", { maximumFractionDigits: 1 }) : "—"}
-          hint={view.bars.length ? `candles: ${data.bars_source ?? "archived"}` : view.spot.some((p) => p.value != null) ? "from the program's status" : "no index recorded for this day"} />
+          hint={view.bars.length ? `candles: ${data.bars_label ?? data.bars_source ?? "archived"}${data.bars_stale ? " (stale)" : ""}` : view.spot.some((p) => p.value != null) ? "from the program's status" : "no index recorded for this day"} />
         <StatTile label="Position" value={open.length ? open.map(contract).join(", ") : "flat"} />
         <StatTile label="Session result" value={signedMoney(data.trades.reduce((a, t) => a + Number(t.net_angel ?? t.net ?? 0), 0))}
           hint={`${data.trades.length} trade${data.trades.length === 1 ? "" : "s"}`} />
@@ -173,6 +182,28 @@ export default function ReplayPage() {
         </Card>
       </div>
 
+      {data.trades.length > 0 && (() => {
+        const t = data.trades.find((x) => x.id === picked) ?? data.trades[0];
+        const stored = data.paths?.[String(t.id)];
+        return (
+          <Card
+            title={`Trade path · ${contract(t)}`}
+            subtitle="The option's price from entry to exit and NIFTY over the same window, as stored when the trade closed. Pick a trade below."
+          >
+            {data.paths === undefined ? (
+              <Empty>The server does not store trade paths yet. Update the server to switch it on.</Empty>
+            ) : (
+              <LazyTradePathChart
+                path={stored ? { ...stored, trade_id: t.id, session_date: data.day ?? t.session_date } : null}
+                entryPrice={t.entry_prem}
+                exitPrice={t.exit_prem}
+                height={240}
+              />
+            )}
+          </Card>
+        );
+      })()}
+
       <Card title="Trades" subtitle="Each buy and sell of the session">
         {!data.trades.length ? (
           <Empty>No trade this session.</Empty>
@@ -180,7 +211,8 @@ export default function ReplayPage() {
           <ul className="space-y-1 text-xs">
             {view.trades.map((t) => (
               <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline py-1.5 last:border-0">
-                <button type="button" className="text-left text-ink hover:text-brand" onClick={() => t.entry != null && setCursor(t.entry)}>
+                <button type="button" className={`text-left hover:text-brand ${t.id === picked ? "text-brand" : "text-ink"}`}
+                  onClick={() => { setPicked(t.id); if (t.entry != null) setCursor(t.entry); }}>
                   {contract(t)} · in {t.entry != null ? clock(t.entry) : "—"} @ {t.entry_prem?.toFixed(2) ?? "—"} · out{" "}
                   {t.exit != null ? clock(t.exit) : "—"} @ {t.exit_prem?.toFixed(2) ?? "—"} · {t.reason ?? ""}
                 </button>

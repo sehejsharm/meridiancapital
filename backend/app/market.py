@@ -1,9 +1,10 @@
 """NIFTY candles and the option chain, as the dashboard reads them.
 
 Candles come from a running engine — the same Angel feed the strategy trades
-on — and fall back to Yahoo Finance's public ^NSEI series when no engine is
-up. Yahoo is a courtesy feed with no key: fine for looking at the index,
-never used for a trading decision, and labelled as such.
+on — then from what was recorded of it, and fall back to Yahoo Finance's public
+^NSEI series (app/marketdata/). Yahoo is a courtesy feed with no key: fine for
+looking at the index, never used for a trading decision, labelled as such, and
+switched off with MERIDIAN_MARKETDATA_PUBLIC_FALLBACK=0.
 
 The chain only exists while an engine is running, because it is read through
 that engine's Angel session; there is no public source for NFO quotes worth
@@ -20,7 +21,7 @@ import urllib.request
 from datetime import datetime
 
 from engine.clock import now_ist
-from engine.market_feed import K_BARS, K_CHAIN
+from engine.market_feed import K_CHAIN
 
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?interval=1m&range=1d"
 YAHOO_TTL = 30.0
@@ -76,20 +77,15 @@ def _fetch(url: str) -> bytes:
 
 
 def nifty_chart(db, fetch=None) -> dict:
-    """Today's one-minute NIFTY candles, from the best source available now."""
-    engine = db.kv_get(K_BARS, None) or {}
-    age = _age(engine.get("ts"))
-    if engine.get("bars") and age is not None and age < ENGINE_FRESH_SEC:
-        return {"source": "angel", "label": "Angel One, via the running engine",
-                "bars": engine["bars"], "age_seconds": round(age, 1)}
-    bars, error = _yahoo_bars(fetch)
-    if bars:
-        return {"source": "yahoo", "label": "Yahoo Finance (public feed, may lag a minute)",
-                "bars": bars, "age_seconds": None}
-    if engine.get("bars"):
-        return {"source": "angel", "label": "Angel One — last candles from before the engine stopped",
-                "bars": engine["bars"], "age_seconds": round(age, 1) if age else None, "stale": True}
-    return {"source": None, "label": None, "bars": [], "error": error or "no source available"}
+    """Today's one-minute NIFTY candles, from the best source available now.
+
+    Through app.marketdata's chain: the running program's Angel feed, then what was
+    recorded of it, then (if switched on) Yahoo's public series. The answer's ``label``
+    says which, and ``stale`` marks candles from a feed that has stopped.
+    """
+    from app import marketdata
+
+    return marketdata.index_bars(db, None, fetch=fetch)
 
 
 def option_chain(db) -> dict:
