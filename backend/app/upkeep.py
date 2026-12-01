@@ -21,7 +21,7 @@ import os
 import time
 import urllib.request
 
-from app import backups, close_check, health, notify, retention, weekly
+from app import backups, close_check, health, journal, notify, retention, weekly
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -59,6 +59,7 @@ class Upkeep:
                           "last_error": None, "sent": 0, "failed": 0}
         self._beat_at = 0.0
         self._machine_at = 0.0
+        self._journal_typed = False
 
     # ── what has been done today ─────────────────────────────────────────────
     def _done(self) -> dict:
@@ -200,6 +201,15 @@ class Upkeep:
             return False
         return chain_flow.record(self.db, chain)
 
+    def journal_types(self, now) -> int:
+        """Give lines from before the event taxonomy their type, a batch a tick, until none is left."""
+        if self._journal_typed:
+            return 0
+        n = journal.backfill(self.db)
+        if n == 0:
+            self._journal_typed = True
+        return n
+
     # ── the clock ────────────────────────────────────────────────────────────
     def tick(self, now=None) -> None:
         now = now or now_ist()
@@ -208,7 +218,8 @@ class Upkeep:
             self._guard("heartbeat", lambda: self.beat(now))
         for name, job in (("after-close check", self.after_close), ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
-                          ("backup watch", self.backup_watch), ("option flow", self.option_flow)):
+                          ("backup watch", self.backup_watch), ("option flow", self.option_flow),
+                          ("journal types", self.journal_types)):
             self._guard(name, lambda job=job: job(now))
 
     def _guard(self, name: str, job) -> None:

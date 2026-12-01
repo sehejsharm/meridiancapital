@@ -473,9 +473,20 @@ def test_credential_shaped_values_are_blanked_in_the_journal(client, operator, o
     joined = " ".join(msgs)
     assert seed not in joined and "A123456" not in joined
     assert "BUY NIFTY 24500 CE qty 75 at 212.40" in joined
-    # The full download is the owner's, unredacted.
+    # The writer redacts before storing (shared/redact.py): not even the owner's full download has it.
     full = client.get("/api/logs.txt", headers=owner).text
-    assert seed in full
+    assert seed not in full and "BUY NIFTY 24500 CE qty 75 at 212.40" in full
+    # A row stored before the writer redacted is blanked by the API for everyone but the owner's raw read.
+    with ctx().db.conn() as c:
+        c.execute("INSERT INTO events(ts, level, source, message, algo_id) VALUES(?,?,?,?,?)",
+                  ("2026-01-05T10:00:00", "info", "program", f"old line {name}={seed}", "system"))
+    old = "/api/events?day=2026-01-05&raw=1"
+    assert seed not in client.get(old, headers=operator).text, "raw=1 is not the operator's"
+    assert client.get(old, headers=operator).json()["raw"] is False
+    assert seed in client.get(old, headers=owner).text
+    assert seed not in client.get("/api/events?day=2026-01-05", headers=owner).text, "redacted unless asked"
+    assert seed in client.get("/api/logs.txt?day=2026-01-05", headers=owner).text
+    assert client.get("/api/logs.txt?day=2026-01-05", headers=operator).status_code == 403
 
 
 def test_reports_replay_and_trade_research_blank_the_journal_too(client, operator):
