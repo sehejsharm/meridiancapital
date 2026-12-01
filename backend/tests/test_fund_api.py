@@ -23,6 +23,9 @@ OWNER_PIN = "owner-fund-pin-5151"
 OP_PW = "operator-fund-777"
 INV_PW = "investor-password-long-1"
 KEY = base64.b64encode(b"F" * 32).decode()
+KYC_DONE = {k: {"status": "done"} for k in ("eligibility", "pan", "identity", "address", "bank", "photo", "fatca_crs",
+                                             "pep_sanctions", "risk_profile", "nominee", "fee_schedule",
+                                             "offering_document", "subscription_agreement")} | {"side_letter": {"status": "na"}}
 
 
 @pytest.fixture(autouse=True)
@@ -117,7 +120,8 @@ def books(client, owner):
     ids = {}
     for name, extra in (("Investor A", {"contact": {"email": "a@example.invalid", "phone": "+91 98765 43210"}}),
                         ("Investor B", {}), ("House", {"fee_exempt": True})):
-        r = client.post("/api/fund/investors", json={"name": name, "type": "individual", **extra}, headers=owner)
+        r = client.post("/api/fund/investors", json={"name": name, "type": "individual", "onboarding": KYC_DONE,
+                                                     **extra}, headers=owner)
         assert r.status_code == 200, r.text
         ids[name] = r.json()["investor"]["id"]
     for name, amt in (("Investor A", 300_000), ("Investor B", 200_000), ("House", 100_000)):
@@ -167,7 +171,7 @@ def test_operators_read_but_never_write(client, books, operator):
         assert r.status_code == 200, (url, r.text)
     for method, url, body in _writes(books):
         r = _call(client, method, url, body, operator)
-        assert r.status_code == 403 and r.json()["detail"] == "owner only", (url, r.text)
+        assert r.status_code == 403 and "cannot do this" in r.json()["detail"], (url, r.text)
 
 
 def test_the_owner_needs_a_fresh_password_for_every_write(client, books, stale_owner):
@@ -357,8 +361,11 @@ def test_investors_see_only_their_own_data(client, books, owner):
     f2 = client.post("/api/fund/funds", json={"name": "Beta Fund", "inception": _day(10)}, headers=owner).json()["fund"]
     client.post(f"/api/fund/investors/{books['Investor B']}/commitments",
                 json={"fund_id": f2["id"], "amount": 1000, "date": _day(10)}, headers=owner)
-    client.post("/api/fund/updates", json={"title": "To Beta only", "body": "x", "fund_id": f2["id"]}, headers=owner)
-    client.post("/api/fund/updates", json={"title": "To everyone", "body": "y"}, headers=owner)
+    from app.fund import models
+
+    models.add_update(_db(), "To Beta only", "x", f2["id"], None, "owner", status="published")
+    models.add_update(_db(), "To everyone", "y", None, None, "owner", status="published")
+    models.add_update(_db(), "Draft to everyone", "z", None, None, "owner")
 
     acc_a = client.get("/api/investor/accounts", headers=a).json()["accounts"]
     assert [x["fund_id"] for x in acc_a] == [fid] and acc_a[0]["contributed"] == 300_000.0
@@ -370,7 +377,7 @@ def test_investors_see_only_their_own_data(client, books, owner):
     txs = client.get("/api/investor/transactions", headers=a).json()["transactions"]
     assert txs and all(t["amount"] in (300_000.0,) for t in txs)
     titles = [u["title"] for u in client.get("/api/investor/updates", headers=a).json()["updates"]]
-    assert "To everyone" in titles and "To Beta only" not in titles
+    assert "To everyone" in titles and "To Beta only" not in titles and "Draft to everyone" not in titles
     periods = client.get("/api/investor/statements", headers=a).json()["statements"]
     r = client.get(periods[0]["url"], headers=a)
     assert r.status_code == 200 and r.content.startswith(b"%PDF") and b"Investor A" in r.content

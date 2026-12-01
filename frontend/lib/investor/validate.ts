@@ -31,6 +31,27 @@ export function validTotp(code: string): boolean {
   return /^\d{6}$/.test(code);
 }
 
+/** The invite / recovery code alphabet: no 0/O, 1/I/L (nothing to misread). */
+export const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/** A one-time recovery code as typed: "abcd efgh" → "ABCD-EFGH"; null if it is not one. */
+export function normalizeRecoveryCode(raw: string): string | null {
+  const s = raw.replace(/[\s-]/g, "").toUpperCase();
+  if (s.length !== 8 || [...s].some((c) => !CODE_ALPHABET.includes(c))) return null;
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+/** The second factor at sign-in: a six-digit authenticator code or a one-time recovery code. */
+export function normalizeSecondFactor(raw: string): string {
+  const digits = raw.replace(/[\s-]/g, "");
+  if (/^\d+$/.test(digits)) return digits.slice(0, 6);
+  return normalizeRecoveryCode(raw) ?? raw.trim().slice(0, 12);
+}
+
+export function validSecondFactor(code: string): boolean {
+  return validTotp(code) || normalizeRecoveryCode(code) === code;
+}
+
 /** The digits of a six-digit code as typed ("123 456", "123-456"). */
 export function normalizeTotp(raw: string): string {
   return raw.replace(/[\s-]/g, "").slice(0, 6);

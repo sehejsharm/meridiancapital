@@ -8,7 +8,7 @@ import { PageHead } from "@/components/management/Frame";
 import { Blank, BooksMissing, ErrorLine, Loading, Panel, PnlPair, Readout, SelectInput, TextInput } from "@/components/management/kit";
 import { fetchAlgos } from "@/lib/algos";
 import { money, signedMoney, signedPercent, pnlClass } from "@/lib/format";
-import { fundPaths, periodLabel, readFeeBooks, readFunds, readInvestors, readNavRows } from "@/lib/fund";
+import { fundPaths, periodLabel, readFeeBooks, readFunds, readNavRows } from "@/lib/fund";
 import { daysBefore } from "@/lib/fundMath";
 import { csvLine, downloadText, istToday, useFundData } from "@/lib/management";
 import type { Algo } from "@/lib/types";
@@ -174,21 +174,33 @@ function FundReports({ today }: { today: string }) {
   );
 }
 
+/** GET /fund/statements?period → who gets a statement this month, and why the others do not. */
+function readRoster(raw: unknown): { included: { id: string; name: string; status: string; note: string | null }[]; excluded: { id: string; name: string; reason: string; isTest: boolean }[] } {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rows = (k: string) => (Array.isArray(o[k]) ? (o[k] as Record<string, unknown>[]) : []);
+  return {
+    included: rows("included").map((r) => ({ id: String(r.investor_id ?? ""), name: String(r.name ?? ""), status: String(r.status ?? ""), note: typeof r.note === "string" ? r.note : null })),
+    excluded: rows("excluded").map((r) => ({ id: String(r.investor_id ?? ""), name: String(r.name ?? ""), reason: String(r.reason ?? ""), isTest: Boolean(r.is_test) })),
+  };
+}
+
 function Statements({ today }: { today: string }) {
-  const investors = useFundData(fundPaths.investors, readInvestors);
   const [period, setPeriod] = useState(today.slice(0, 7));
+  const roster = useFundData(fundPaths.statementsRoster(period), readRoster);
   const [q, setQ] = useState("");
-  if (investors.missing) return null;
-  const list = (investors.data ?? []).filter((i) => i.status !== "prospect" && (!q || i.name.toLowerCase().includes(q.toLowerCase())));
+  if (roster.missing) return null;
+  const match = (name: string) => !q || name.toLowerCase().includes(q.toLowerCase());
+  const list = (roster.data?.included ?? []).filter((i) => match(i.name));
+  const left = (roster.data?.excluded ?? []).filter((i) => match(i.name));
   return (
-    <Panel title="Investor statements" kicker={`Monthly PDF per investor · ${periodLabel(period)}`} index={3}>
+    <Panel title="Investor statements" kicker={`Monthly PDF for every investor with a capital account · ${periodLabel(period)}`} index={3}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <TextInput label="Month" type="month" value={period} onChange={(v) => v && setPeriod(v)} />
         <TextInput label="Find" value={q} onChange={setQ} placeholder="Investor name" />
       </div>
       <div className="mt-4">
-        {!investors.data ? (
-          investors.error ? <ErrorLine>{investors.error}</ErrorLine> : <Loading rows={3} />
+        {!roster.data ? (
+          roster.error ? <ErrorLine>{roster.error}</ErrorLine> : <Loading rows={3} />
         ) : !list.length ? (
           <Blank>No investor with a capital account matches.</Blank>
         ) : (
@@ -199,12 +211,31 @@ function Statements({ today }: { today: string }) {
                   href={fundPaths.statementHref(i.id, period)}
                   className="flex min-h-[42px] items-center justify-between gap-2 rounded-lg border border-hairline px-3 text-xs text-ink transition-colors hover:border-brand/50 hover:text-brand"
                 >
-                  <span className="truncate">{i.name}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate">{i.name}</span>
+                    <span className="block truncate text-[0.625rem] text-ink-muted">{i.status}{i.note ? ` · ${i.note}` : ""}</span>
+                  </span>
                   <span className="shrink-0 text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-ink-muted">PDF ↓</span>
                 </a>
               </li>
             ))}
           </ul>
+        )}
+        {left.length > 0 && (
+          <details className="mt-4 rounded-lg border border-hairline p-3 text-xs">
+            <summary className="cursor-pointer text-ink-secondary">No statement this month ({left.length})</summary>
+            <ul className="mt-2 divide-y divide-hairline/60">
+              {left.map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                  <span className="text-ink">
+                    {i.name}
+                    {i.isTest && <span className="ml-1.5 rounded border border-warning/50 px-1 text-[0.625rem] font-semibold uppercase text-warning">Test</span>}
+                  </span>
+                  <span className="text-ink-muted">{i.reason}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
     </Panel>

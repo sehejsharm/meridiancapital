@@ -108,12 +108,13 @@ def _signature(db, fund_id: int) -> tuple:
             """SELECT
                  (SELECT IFNULL(MAX(id), 0) FROM equity_samples) AS eq,
                  (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(SUM(voided_ts IS NOT NULL), 0) || ':' ||
-                         IFNULL(SUM(algo_id IS NULL), 0)
+                         IFNULL(SUM(algo_id IS NULL), 0) || ':' || IFNULL(SUM(deleted_at IS NOT NULL), 0)
                     FROM fund_transactions WHERE fund_id = ?1) AS tx,
                  (SELECT IFNULL(MAX(id), 0) FROM fund_terms WHERE fund_id = ?1) AS terms,
                  (SELECT COUNT(*) || ':' || IFNULL(MAX(added_ts), '') || ':' || IFNULL(GROUP_CONCAT(algo_id), '')
                     FROM fund_algos WHERE fund_id = ?1) AS algos,
-                 (SELECT IFNULL(MAX(id), 0) FROM fund_commitments) AS com,
+                 (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(SUM(voided_at IS NOT NULL), 0) || ':' ||
+                         IFNULL(MAX(updated_at), '') FROM fund_commitments) AS com,
                  (SELECT IFNULL(MAX(id), 0) FROM fund_crystallizations WHERE fund_id = ?1) AS cry,
                  (SELECT COUNT(*) || ':' || IFNULL(SUM(fee_exempt), 0) || ':' || IFNULL(MAX(updated_ts), '')
                     FROM fund_investors) AS inv,

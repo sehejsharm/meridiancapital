@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import hmac
 import re
@@ -29,7 +28,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app import crypto_store
 from app.fund import models
-from app.security import LoginThrottle, decode_token, hash_password, issue_token, verify_password
+from app.security import (
+    MAX_SESSION_SEC,
+    LoginThrottle,
+    _away_problem,
+    decode_token,
+    hash_password,
+    issue_token,
+    verify_password,
+)
 
 INVITE_TTL_MS = 72 * 3600 * 1000
 SESSION_TTL_SEC = 30 * 60
@@ -66,8 +73,16 @@ def _invite_totp_aad(invite_id: int) -> str:
     return f"fund_invites:{int(invite_id)}:totp"
 
 
+# No 0/O, 1/I/L: nothing a partner can misread off a screen or a phone call.
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def _random_chars(n: int) -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(n))
+
+
 def new_code() -> str:
-    raw = base64.b32encode(secrets.token_bytes(10)).decode().rstrip("=")   # 80 bits
+    raw = _random_chars(16)                         # 31^16: 79 bits
     return "MC-" + "-".join(raw[i:i + 4] for i in range(0, 16, 4))
 
 
@@ -194,7 +209,13 @@ async def authenticate(db, username: str, password: str, totp: str) -> dict:
         except crypto_store.Unreadable:
             secret = None
         step = _totp_step(secret, totp, int(row["last_step"])) if secret else None
+        if step is None and is_recovery_code(totp) and use_recovery_code(db, row["investor_id"], totp):
+            row = {**row, "via_recovery": True}
+            step = int(row["last_step"])
     if not ok or step is None:
+        raise InvestorAuthError("invalid username, password or authenticator code")
+    inv = models.investor_row(db, row["investor_id"])
+    if inv is None or inv.get("deleted_at"):
         raise InvestorAuthError("invalid username, password or authenticator code")
     with db.conn() as c:
         c.execute("UPDATE fund_logins SET last_step = ?, last_login_ms = ? WHERE investor_id = ?",
@@ -202,9 +223,171 @@ async def authenticate(db, username: str, password: str, totp: str) -> dict:
     return row
 
 
-def session_token(row: dict) -> str:
-    return issue_token(f"investor:{row['investor_id']}", SESSION_TTL_SEC, scope=SCOPE,
-                       extra={"inv": int(row["investor_id"]), "isid": row["session_id"]})
+async def check_credentials(db, investor_id: int, password: str, totp: str) -> None:
+    """The signed-in partner proves it again (password and a fresh authenticator code)."""
+    with db.conn() as c:
+        r = c.execute("SELECT * FROM fund_logins WHERE investor_id = ?", (investor_id,)).fetchone()
+    if r is None:
+        raise InvestorAuthError("signed out — sign in again")
+    row = dict(r)
+    if not await asyncio.to_thread(verify_password, password or "", row["password_hash"]):
+        raise InvestorAuthError("the current password or authenticator code is not right")
+    secret = crypto_store.open_text(row["totp_secret"], _totp_aad(investor_id))
+    step = _totp_step(secret, totp, int(row["last_step"]))
+    if step is None:
+        raise InvestorAuthError("the current password or authenticator code is not right")
+    with db.conn() as c:
+        c.execute("UPDATE fund_logins SET last_step = ? WHERE investor_id = ?", (step, investor_id))
+
+
+def change_password(db, investor_id: int, new_password: str) -> None:
+    """A new password; every session ends (this one too), so the partner signs in again with it."""
+    check_password(new_password)
+    with db.conn() as c:
+        c.execute("UPDATE fund_logins SET password_hash = ?, password_changed_ms = ?, session_id = ? "
+                  "WHERE investor_id = ?", (hash_password(new_password), _now_ms(), secrets.token_hex(12), investor_id))
+
+
+# ── recovery codes ───────────────────────────────────────────────────────────
+RECOVERY_COUNT = 10
+_RECOVERY_RE = re.compile(r"^[A-Z2-9]{4}-?[A-Z2-9]{4}$")
+
+
+def _recovery_hash(investor_id: int, code: str) -> str:
+    norm = re.sub(r"[\s-]", "", (code or "").upper())
+    return hashlib.sha256(f"meridian-recovery-v1:{int(investor_id)}:{norm}".encode()).hexdigest()
+
+
+def is_recovery_code(code: str) -> bool:
+    return bool(_RECOVERY_RE.match(re.sub(r"\s", "", (code or "").upper())))
+
+
+def new_recovery_codes(db, investor_id: int) -> list[str]:
+    """Ten one-time codes, each usable once in place of an authenticator code. Shown once; only
+    their hashes are kept. A new set replaces the old one."""
+    codes = []
+    for _ in range(RECOVERY_COUNT):
+        raw = _random_chars(8)
+        codes.append(f"{raw[:4]}-{raw[4:]}")
+    now = _now_ms()
+    with db.conn() as c:
+        c.execute("DELETE FROM fund_recovery_codes WHERE investor_id = ?", (investor_id,))
+        for code in codes:
+            c.execute("INSERT INTO fund_recovery_codes(investor_id, code_hash, created_ms) VALUES(?,?,?)",
+                      (investor_id, _recovery_hash(investor_id, code), now))
+    return codes
+
+
+def use_recovery_code(db, investor_id: int, code: str) -> bool:
+    with db.conn() as c:
+        cur = c.execute("UPDATE fund_recovery_codes SET used_ms = ? WHERE investor_id = ? AND code_hash = ? "
+                        "AND used_ms IS NULL", (_now_ms(), investor_id, _recovery_hash(investor_id, code)))
+        return cur.rowcount == 1
+
+
+def recovery_left(db, investor_id: int) -> int:
+    with db.conn() as c:
+        return c.execute("SELECT COUNT(*) n FROM fund_recovery_codes WHERE investor_id = ? AND used_ms IS NULL",
+                         (investor_id,)).fetchone()["n"]
+
+
+# ── sign-in history and alerts ───────────────────────────────────────────────
+def agent_label(agent: str) -> str:
+    """A coarse device name ("Safari on iPhone") from a User-Agent: enough to spot a stranger."""
+    a = agent or ""
+    browser = next((b for b in ("Edg", "OPR", "Firefox", "Chrome", "Safari") if b in a), "Browser")
+    browser = {"Edg": "Edge", "OPR": "Opera"}.get(browser, browser)
+    os_ = next((o for k, o in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Mac OS", "Mac"),
+                                ("Windows", "Windows"), ("Linux", "Linux")) if k in a), "unknown device")
+    return f"{browser} on {os_}"
+
+
+def record_login_event(db, investor_id: int, kind: str, ok: bool, ip: str, agent: str) -> bool:
+    """Writes the event; returns whether a successful sign-in came from a device not seen before."""
+    label = agent_label(agent)
+    with db.conn() as c:
+        seen = c.execute("SELECT 1 FROM fund_login_events WHERE investor_id = ? AND ok = 1 AND agent = ? LIMIT 1",
+                         (investor_id, label)).fetchone()
+        first = c.execute("SELECT 1 FROM fund_login_events WHERE investor_id = ? AND ok = 1 LIMIT 1",
+                          (investor_id,)).fetchone()
+        new_device = bool(ok and not seen and first)
+        c.execute("INSERT INTO fund_login_events(investor_id, ts_ms, kind, ok, ip, agent, new_device) "
+                  "VALUES(?,?,?,?,?,?,?)", (investor_id, _now_ms(), kind, int(bool(ok)), (ip or "")[:64], label,
+                                            int(new_device)))
+        c.execute("DELETE FROM fund_login_events WHERE investor_id = ? AND id NOT IN (SELECT id FROM "
+                  "fund_login_events WHERE investor_id = ? ORDER BY id DESC LIMIT 200)", (investor_id, investor_id))
+    return new_device
+
+
+def login_history(db, investor_id: int, limit: int = 30) -> list[dict]:
+    with db.conn() as c:
+        rows = c.execute("SELECT ts_ms, kind, ok, ip, agent, new_device FROM fund_login_events WHERE investor_id = ? "
+                         "ORDER BY id DESC LIMIT ?", (investor_id, limit)).fetchall()
+    return [{"ts_ms": r["ts_ms"], "kind": r["kind"], "ok": bool(r["ok"]), "ip": r["ip"], "device": r["agent"],
+             "new_device": bool(r["new_device"])} for r in rows]
+
+
+def alert_owner(title: str, text: str) -> None:
+    """The owner's Telegram / push channel (app/notify.py). Never names the partner or their contact."""
+    try:
+        from app import notify
+
+        notify.send(title, text, kind="investor_security", level="warn")
+    except Exception:  # noqa: BLE001 - an alert that cannot go out never blocks a sign-in
+        pass
+
+
+# ── authenticator reset: asked for by the partner, approved by the owner ─────
+def request_reset(db, investor_id: int) -> dict:
+    with db.conn() as c:
+        open_ = c.execute("SELECT * FROM fund_security_requests WHERE investor_id = ? AND kind = 'totp_reset' "
+                          "AND status = 'pending'", (investor_id,)).fetchone()
+        if open_:
+            return dict(open_)
+        cur = c.execute("INSERT INTO fund_security_requests(investor_id, kind, created_ms) VALUES(?,?,?)",
+                        (investor_id, "totp_reset", _now_ms()))
+        rid = int(cur.lastrowid)
+        return dict(c.execute("SELECT * FROM fund_security_requests WHERE id = ?", (rid,)).fetchone())
+
+
+def security_requests(db, investor_id: int | None = None, pending_only: bool = False) -> list[dict]:
+    models.ensure(db)
+    where, args = [], []
+    if investor_id is not None:
+        where.append("investor_id = ?")
+        args.append(investor_id)
+    if pending_only:
+        where.append("status = 'pending'")
+    sql = "SELECT * FROM fund_security_requests" + (" WHERE " + " AND ".join(where) if where else "") + \
+        " ORDER BY id DESC"
+    with db.conn() as c:
+        return [dict(r) for r in c.execute(sql, args)]
+
+
+def decide_reset(db, request_id: int, approve: bool, by: str) -> tuple[dict, dict | None]:
+    """Approving issues a one-time re-enrolment code (an invite, 72 h) the owner hands to the partner,
+    who sets a new password and authenticator with it. Declining closes the request."""
+    with db.conn() as c:
+        r = c.execute("SELECT * FROM fund_security_requests WHERE id = ?", (request_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such request")
+    if r["status"] != "pending":
+        raise models.FundError("this request is already decided")
+    invite = issue_invite(db, r["investor_id"], by) if approve else None
+    with db.conn() as c:
+        c.execute("UPDATE fund_security_requests SET status = ?, decided_by = ?, decided_ms = ? WHERE id = ?",
+                  ("approved" if approve else "declined", by, _now_ms(), request_id))
+    return dict(r), invite
+
+
+def session_token(row: dict, auth_time: int | None = None) -> tuple[str, int]:
+    """A token and its lifetime. Every session ends 30 minutes after the password was entered
+    (security.MAX_SESSION_SEC): a renewal keeps the original sign-in time, so it never extends that."""
+    now = int(time.time())
+    at = int(auth_time) if auth_time is not None else now
+    ttl = max(1, min(SESSION_TTL_SEC, at + MAX_SESSION_SEC - now))
+    return issue_token(f"investor:{row['investor_id']}", ttl, scope=SCOPE, auth_time=at,
+                       extra={"inv": int(row["investor_id"]), "isid": row["session_id"]}), ttl
 
 
 def end_sessions(db, investor_id: int) -> None:
@@ -237,6 +420,7 @@ class InvestorPrincipal:
     investor_id: int
     username: str
     jti: str | None
+    auth_time: int | None = None
 
 
 def _unauthorised(detail: str) -> HTTPException:
@@ -253,6 +437,10 @@ async def require_investor(creds: HTTPAuthorizationCredentials | None = Depends(
         raise _unauthorised(str(e))
     if payload.get("scope") != SCOPE or not isinstance(payload.get("inv"), int):
         raise _unauthorised("token is not valid for this endpoint")
+    # One policy for both portals: 30 minutes from the password, 5 minutes idle.
+    problem = _away_problem(payload)
+    if problem:
+        raise _unauthorised(problem)
     from app.deps import ctx
 
     try:
@@ -265,8 +453,11 @@ async def require_investor(creds: HTTPAuthorizationCredentials | None = Depends(
                       (payload["inv"],)).fetchone()
     if r is None or r["disabled"] or not hmac.compare_digest(str(r["session_id"]), str(payload.get("isid") or "")):
         raise _unauthorised("signed out — sign in again")
-    if models.investor_row(db, payload["inv"]) is None:
+    inv = models.investor_row(db, payload["inv"])
+    if inv is None or inv.get("deleted_at"):
         raise _unauthorised("signed out — sign in again")
+    at = payload.get("at", payload.get("iat"))
     return InvestorPrincipal(investor_id=int(payload["inv"]), username=r["username"],
-                             jti=str(payload.get("jti")) if payload.get("jti") else None)
+                             jti=str(payload.get("jti")) if payload.get("jti") else None,
+                             auth_time=int(at) if at is not None else None)
 

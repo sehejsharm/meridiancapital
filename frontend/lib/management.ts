@@ -16,6 +16,7 @@ import { ClientApiError, apiGet } from "@/lib/client-api";
 import { isBooksMissing } from "@/lib/fund";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { singleFlight } from "@/lib/singleFlight";
+import { clearDraft, loadDraft, saveDraft, withoutSecrets } from "@/lib/sessionPolicy";
 
 export interface Loaded<T> {
   data: T | null;
@@ -113,6 +114,62 @@ export function usePolled<T>(path: string, pollMs: number): { data: T | null; er
   );
   useEffect(() => pollWhileVisible(() => void tick(), pollMs), [tick, pollMs]);
   return { data, error, updatedAt };
+}
+
+export interface MgmtRole {
+  role: string;
+  label: string;
+  can: Set<string>;
+  subject: string;
+}
+
+function readRole(raw: unknown): MgmtRole | null {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!o || typeof o.role !== "string") return null;
+  return {
+    role: o.role,
+    label: typeof o.role_label === "string" ? o.role_label : o.role,
+    can: new Set(Array.isArray(o.can) ? o.can.filter((x): x is string => typeof x === "string") : []),
+    subject: typeof o.subject === "string" ? o.subject : "",
+  };
+}
+
+/**
+ * The signed-in account's management role (GET /fund/me): Owner, Fund admin, Compliance,
+ * Read-only or Auditor. The control plane enforces it on every call; the page only hides what
+ * the role cannot do. Null while loading or on a server without roles.
+ */
+export function useMgmtRole(): MgmtRole | null {
+  return useFundData("/fund/me", readRole).data ?? null;
+}
+
+/**
+ * Form state kept as a draft in sessionStorage (lib/sessionPolicy.ts): if the session ends
+ * mid-entry, signing in again in this tab brings the typed values back. Secrets are never kept.
+ */
+export function useDraftState<T extends Record<string, unknown>>(key: string, initial: T): [T, (patch: Partial<T>) => void, () => void] {
+  const [value, setValue] = useState<T>(initial);
+  const loaded = useRef(false);
+  useEffect(() => {
+    const saved = loadDraft<T>(key);
+    if (saved) setValue((v) => ({ ...v, ...saved }));
+    loaded.current = true;
+  }, [key]);
+  const update = useCallback(
+    (patch: Partial<T>) =>
+      setValue((v) => {
+        const next = { ...v, ...patch };
+        if (loaded.current) saveDraft(key, withoutSecrets(next));
+        return next;
+      }),
+    [key],
+  );
+  const reset = useCallback(() => {
+    clearDraft(key);
+    setValue(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return [value, update, reset];
 }
 
 /** A write with its own busy flag and error line. */

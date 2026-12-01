@@ -55,7 +55,7 @@ db.set_algo_fields("check", active_version=vid)
 # ── fund accounting demo (made-up figures; see the docstring) ────────────────
 DEMO_TOTP_SECRET = "MERIDIANSITECHECKDEMOTOTP234567A"
 DEMO_INVESTOR = ("demo.investor", "site-check-investor")
-DEMO_INVITE_CODE = "MC-DEMO-SITE-CHEC-KINV"
+DEMO_INVITE_CODE = "MC-DEMS-STEC-HECK-NVTE"
 
 
 def _seed_fund(db) -> None:
@@ -86,13 +86,14 @@ def _seed_fund(db) -> None:
     f = models.create_fund(db, "Demo Fund I", inception, {"crystallization": "quarterly"}, "site-check",
                            notes="made up for the site check")
     models.add_algo(db, f["id"], "check", "site-check")
+    kyc_done = {k: {"status": "done"} for k in models.ONBOARDING_KEYS if k != "side_letter"} | \
+        {"side_letter": {"status": "na"}}
     house = models.create_investor(db, "site-check", "Demo House", type="company", status="active", fee_exempt=True,
-                                   contact={"email": "house@example.invalid"})
+                                   contact={"email": "house@example.invalid"}, onboarding=kyc_done)
     a = models.create_investor(db, "site-check", "Demo Investor A", type="individual", status="active",
                                contact={"email": "a@example.invalid", "phone": "+91 90000 00000"},
-                               onboarding={"pan": {"status": "done"}, "identity": {"status": "done"},
-                                           "risk_profile": {"status": "done",
-                                                            "expires": (today + _td(days=20)).isoformat()}})
+                               onboarding=kyc_done | {"risk_profile": {"status": "done",
+                                                                       "expires": (today + _td(days=20)).isoformat()}})
     b = models.create_investor(db, "site-check", "Demo Investor B", type="HUF", status="onboarding")
     total = Decimal(str(opening))
     shares = {house["id"]: (total * Decimal("0.25")).quantize(Decimal("0.01")),
@@ -109,9 +110,15 @@ def _seed_fund(db) -> None:
     models.insert_transaction(db, f["id"], a["id"], "call", Decimal("4000.00"), days[-3].isoformat(),
                               "second call", None, "site-check")
     models.add_update(db, "Quarterly letter", "Dear investors,\n\nMade-up text for the site check: the fund traded "
-                      "as planned this quarter.\n\nMeridian Capital", f["id"], days[-5].isoformat(), "site-check")
+                      "as planned this quarter.\n\nMeridian Capital", f["id"], days[-5].isoformat(), "site-check",
+                      status="published")
     models.add_update(db, "Holiday calendar", "Made-up text: the desk is closed on exchange holidays.", None,
-                      days[-2].isoformat(), "site-check")
+                      days[-2].isoformat(), "site-check", status="published")
+    models.add_update(db, "Draft: next quarter", "Made-up draft waiting for compliance approval.", None,
+                      days[-1].isoformat(), "site-check")
+    # A test investor in a test fund: visible with a TEST badge, never in any total.
+    models.create_fund(db, "Demo Test Fund", inception, None, "site-check", notes="test data", is_test=True)
+    models.create_investor(db, "site-check", "Demo Test Investor", is_test=True)
     now_ms = int(time.time() * 1000)
     with db.conn() as c:
         c.execute("INSERT INTO fund_logins(investor_id, username, password_hash, totp_secret, session_id, created_ms) "
@@ -173,4 +180,4 @@ chain_flow.record(db, _chain(_now, 1.0))
 
 import uvicorn  # noqa: E402
 
-uvicorn.run("app.main:app", host="127.0.0.1", port=8090, log_level="warning")
+uvicorn.run("app.main:app", host="127.0.0.1", port=int(os.environ.get("SITE_CHECK_PORT", "8090")), log_level="warning")

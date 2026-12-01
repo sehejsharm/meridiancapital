@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { Wordmark } from "@/components/Logo";
 import { IconSignOut } from "@/components/NavIcons";
 import { PauseWhenHidden } from "@/components/PauseWhenHidden";
+import { SessionTimeout } from "@/components/SessionTimeout";
 import { investorSignOut } from "@/lib/investor/client";
 import type { MoneyUnit } from "@/lib/investor/format";
 import {
@@ -105,6 +106,15 @@ export const SECTIONS: [string, string][] = [
 /** The partners' frame: their own header, sign-out and session clock; none of the desk. */
 export function PortalShell({ children }: { children: ReactNode }) {
   const signedInAt = useInvestorGuard();
+  const signedAt = useCallback(() => readInvestorMarks()?.signedInAt ?? null, []);
+  const renew = useCallback(async () => {
+    try {
+      return (await fetch("/api/investor/session", { method: "PUT", credentials: "same-origin" })).ok;
+    } catch {
+      return false;
+    }
+  }, []);
+  const endSession = useCallback((reason: "idle" | "cap") => void investorSignOut(reason === "cap" ? "expired" : "away"), []);
   const [unit, setUnitState] = useState<MoneyUnit>("full");
   useEffect(() => {
     try {
@@ -126,6 +136,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   return (
     <PortalContext.Provider value={{ unit, setUnit, signedInAt }}>
       <PauseWhenHidden />
+      <SessionTimeout signedInAt={signedAt} renew={renew} signOut={endSession} />
       <div className="min-h-[100svh]">
         <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
         <header className="header-glass pt-safe sticky top-0 z-30 border-b">

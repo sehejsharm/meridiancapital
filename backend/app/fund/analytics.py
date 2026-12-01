@@ -219,7 +219,7 @@ def analyse(db, scope: str, start: str | None = None, end: str | None = None, rf
     algos_in: list[str]
     if scope == "firm" or scope.startswith("fund:"):
         if scope == "firm":
-            fund_ids = [f["id"] for f in models.list_funds(db)]
+            fund_ids = [f["id"] for f in models.list_funds(db, include_test=False)]
         else:
             try:
                 fid = int(scope.split(":", 1)[1])
