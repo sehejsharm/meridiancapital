@@ -1,60 +1,84 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+"use client";
 
-export const metadata: Metadata = {
-  title: "Management · Meridian Capital",
-};
+import { useState } from "react";
 
-const PLANNED = [
-  ["Firm overview", "Capital, results and risk across every algorithm and account, in one place."],
-  ["Risk & limits", "Exposure, drawdown and kill-switch status for the whole firm."],
-  ["Reporting", "Monthly statements and investor letters, prepared from the desk's own records."],
-  ["Team & access", "Who operates what, and the activity log for the firm."],
-];
+import { PageHead } from "@/components/management/Frame";
+import { BooksMissing, Blank, ErrorLine, Light, Loading, Panel } from "@/components/management/kit";
+import { AlertsRail, AlgoTiles, FeesPanel, FundCard, Hero, NavCurve, SystemStrip } from "@/components/management/overview";
+import { fundPaths, readOverview } from "@/lib/fund";
+import { istClockAt, useFundData } from "@/lib/management";
 
 /**
- * Management: the firm-level view. Signed-in only (proxy.ts keeps it behind the
- * operator sign-in, like the algorithm picker). A placeholder until it is built;
- * it shows no figures.
+ * Mission control: the firm at a glance. AUM and its periods, capital and fees, the NAV
+ * curve, each fund and each algorithm, the alerts the books raise and the systems underneath.
+ * The overview polls every 30 s while the page is visible.
  */
-export default function ManagementPage() {
+export default function ManagementOverviewPage() {
+  const ov = useFundData(fundPaths.overview, readOverview, 30_000);
+  const [navSpark, setNavSpark] = useState<(number | null)[]>([]);
+  const [fundSparks, setFundSparks] = useState<Record<string, (number | null)[]>>({});
+  const data = ov.data;
+
   return (
-    <div className="mx-auto max-w-3xl py-6 sm:py-10">
-      <div className="text-center">
-        <span className="inline-flex items-center gap-2 rounded-full border border-brand/40 bg-brand-dim px-3 py-1 text-2xs font-semibold uppercase tracking-[0.24em] text-brand">
-          <span className="live-dot h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
-          Coming soon
-        </span>
-        <h1 className="mt-5 text-3xl font-light tracking-[0.04em] text-ink sm:text-4xl">Management</h1>
-        <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-ink-secondary">
-          The firm-level view of Meridian Capital is being built. Until it opens, everything lives on each
-          algorithm&apos;s desk.
-        </p>
-      </div>
+    <div className="space-y-4 sm:space-y-5">
+      <PageHead
+        kicker="Mission control"
+        title="The firm"
+        sub={
+          <span className="inline-flex items-center gap-2">
+            <Light tone={ov.missing ? "warning" : data ? "good" : "muted"} live={Boolean(data)} />
+            {ov.missing
+              ? "Fund books not on this server"
+              : ov.updatedAt
+                ? `Live · refreshed ${istClockAt(ov.updatedAt)} IST`
+                : "Connecting…"}
+          </span>
+        }
+      />
 
-      <div className="mt-8 grid grid-cols-1 gap-3 sm:mt-10 sm:grid-cols-2 sm:gap-4">
-        {PLANNED.map(([title, body]) => (
-          <div key={title} className="rounded-xl border border-hairline bg-surface p-5 opacity-80">
-            <p className="text-gold text-2xs font-semibold uppercase tracking-[0.22em]">{title}</p>
-            <p className="mt-2 text-xs leading-relaxed text-ink-secondary">{body}</p>
+      <SystemStrip overview={data} booksMissing={ov.missing} />
+
+      {ov.missing ? (
+        <>
+          <BooksMissing />
+          <AlgoTiles summaries={[]} funds={[]} index={3} books={false} />
+        </>
+      ) : !data ? (
+        ov.error ? (
+          <ErrorLine>{ov.error}</ErrorLine>
+        ) : (
+          <Panel index={1}>
+            <Loading rows={5} />
+          </Panel>
+        )
+      ) : (
+        <>
+          {ov.error && <ErrorLine>Showing the last good figures: {ov.error}</ErrorLine>}
+          <Hero overview={data} navSpark={navSpark} />
+
+          <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+            <NavCurve funds={data.funds} index={2} onSpark={setNavSpark} onFundSparks={setFundSparks} />
+            <AlertsRail alerts={data.alerts} index={3} />
           </div>
-        ))}
-      </div>
 
-      <div className="mt-8 flex flex-wrap justify-center gap-3 sm:mt-10">
-        <Link
-          href="/operator"
-          className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-hairline bg-surface-raised px-5 text-xs font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-brand/60 hover:text-brand"
-        >
-          Go to the algorithms
-        </Link>
-        <Link
-          href="/"
-          className="inline-flex min-h-[44px] items-center justify-center rounded-lg px-5 text-xs font-semibold uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-ink"
-        >
-          ← Welcome
-        </Link>
-      </div>
+          <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <FeesPanel overview={data} index={4} />
+            <Panel title="Funds" kicker="Each vehicle, its terms and today" index={5} bodyClass="p-3 sm:p-4">
+              {data.funds.length ? (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {data.funds.map((f, i) => (
+                    <FundCard key={f.id} fund={f} i={i} spark={fundSparks[f.id]} />
+                  ))}
+                </div>
+              ) : (
+                <Blank>No funds yet. The owner creates one under Funds.</Blank>
+              )}
+            </Panel>
+          </div>
+
+          <AlgoTiles summaries={data.algos} funds={data.funds} index={6} />
+        </>
+      )}
     </div>
   );
 }
