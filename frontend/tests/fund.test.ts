@@ -23,8 +23,10 @@ import {
   type Txn,
 } from "../lib/fund.ts";
 import {
+  alignSeries,
   compactMoney,
   corrBucket,
+  rangeStart,
   drawdownSeries,
   equityIndex,
   feeRate,
@@ -264,6 +266,22 @@ test("analytics: metrics as fractions, correlation from pairs, attribution by P&
   assert.deepEqual(a.correlation?.ids, ["x", "y"]);
   assert.deepEqual(a.correlation?.matrix, [[1, 0.4], [0.4, 1]]);
   assert.deepEqual(a.attribution.map((r) => r.id), ["y", "x"]);
+});
+
+test("series align on one date axis, carrying each close forward", () => {
+  const a = alignSeries([
+    [{ date: "2026-11-02", value: 10 }, { date: "2026-11-04", value: 12 }],
+    [{ date: "2026-11-03", value: 5 }],
+  ]);
+  assert.deepEqual(a.dates, ["2026-11-02", "2026-11-03", "2026-11-04"]);
+  assert.deepEqual(a.values, [[10, 10, 12], [null, 5, 5]]);
+  assert.deepEqual(a.total, [10, 15, 17]);
+});
+
+test("range buttons start where they say", () => {
+  assert.equal(rangeStart("YTD", "2026-12-01"), "2026-01-01");
+  assert.equal(rangeStart("1M", "2026-12-01"), "2026-11-01");
+  assert.equal(rangeStart("ALL", "2026-12-01"), undefined);
 });
 
 test("niceTicks lands on round values", () => {

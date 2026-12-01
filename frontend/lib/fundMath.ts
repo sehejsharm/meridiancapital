@@ -358,3 +358,36 @@ export function daysBefore(iso: string, days: number): string {
   const t = new Date(Date.UTC(y, m - 1, d) - days * 86_400_000);
   return t.toISOString().slice(0, 10);
 }
+
+/**
+ * Several dated series on one date axis (the union of their dates), each carried forward over
+ * days it has no value for (weekends and holidays carry the previous close: no P&L), null
+ * before its first value. `total` is the sum across series where at least one has a value.
+ */
+export function alignSeries(list: { date: string; value: number | null }[][]): {
+  dates: string[];
+  values: (number | null)[][];
+  total: (number | null)[];
+} {
+  const dates = [...new Set(list.flatMap((s) => s.map((p) => p.date)))].filter(Boolean).sort();
+  const values = list.map((s) => {
+    const by = new Map(s.filter((p) => p.value !== null).map((p) => [p.date, p.value as number]));
+    let last: number | null = null;
+    return dates.map((d) => {
+      if (by.has(d)) last = by.get(d) as number;
+      return last;
+    });
+  });
+  const total = dates.map((_, i) => {
+    const have = values.map((v) => v[i]).filter((v): v is number => v !== null);
+    return have.length ? have.reduce((a, b) => a + b, 0) : null;
+  });
+  return { dates, values, total };
+}
+
+/** The start date for a range button, from today (IST date). */
+export function rangeStart(range: "1M" | "3M" | "6M" | "YTD" | "1Y" | "ALL", today: string): string | undefined {
+  if (range === "ALL") return undefined;
+  if (range === "YTD") return `${today.slice(0, 4)}-01-01`;
+  return daysBefore(today, { "1M": 30, "3M": 91, "6M": 182, "1Y": 365 }[range]);
+}
