@@ -23,7 +23,7 @@ const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH", "DELETE"]);
 
 // Reads that are asked for once, not polled, and can take a while on the small VM the first
 // time (a year of research paths, a year's report, the tax year): two minutes, like downloads.
-const SLOW_READS = new Set(["research", "reports", "tax", "tearsheet", "replay", "reliability", "logs"]);
+const SLOW_READS = new Set(["research", "reports", "tax", "tearsheet", "replay", "reliability", "logs", "fund"]);
 
 /**
  * How long the relay waits for the control plane. Polled reads should fail fast and let the

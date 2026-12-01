@@ -40,8 +40,11 @@ export function percent(value: number | null | undefined, digits = 1): string {
 export function signedPercent(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   if (presenting()) return MASK;
-  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-  return `${sign}${Math.abs(value * 100).toFixed(digits)}%`;
+  // Rounded first: a tiny negative that rounds to zero is "0.0%", not "−0.0%".
+  const shown = Math.abs(value * 100).toFixed(digits);
+  const zero = Number(shown) === 0;
+  const sign = zero ? "" : value > 0 ? "+" : "−";
+  return `${sign}${shown}%`;
 }
 
 /** A quantity or lot count, which reveals the size of the account: masked while presenting. */
