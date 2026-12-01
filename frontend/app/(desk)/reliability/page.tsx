@@ -5,8 +5,10 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertChannels } from "@/components/AlertChannels";
 import { ServerCard } from "@/components/ServerCard";
 import { Sparkline } from "@/components/Sparkline";
+import { ErrorState } from "@/components/Async";
 import { Badge, Button, Card, Empty, StatTile } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
+import { errorText } from "@/lib/resource";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { dayLabel } from "@/lib/format";
 import { recordedAt } from "@/lib/recorded";
@@ -33,7 +35,7 @@ export default function ReliabilityPage() {
       setData(await apiGet<ReliabilityReport>(`/reliability?days=${days}`));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "could not load the reliability report");
+      setError(errorText(e));
     }
   }, [days]);
 
@@ -70,13 +72,20 @@ export default function ReliabilityPage() {
         </div>
       </div>
 
-      {error && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
-          {error}
-        </div>
+      {/* A failed first read is an error with Retry, not a skeleton left up for good; a failed refresh keeps
+          the last report on screen and says so (lib/resource.ts). */}
+      {error && data && (
+        <p role="status" className="text-2xs text-warning">
+          Could not refresh ({error}); showing the last report.{" "}
+          <button type="button" className="underline underline-offset-2" onClick={() => void load()}>
+            Retry
+          </button>
+        </p>
       )}
 
-      {!data ? (
+      {!data && error ? (
+        <ErrorState what="the reliability report" error={error} onRetry={() => void load()} />
+      ) : !data ? (
         <ReliabilitySkeleton />
       ) : (
         <>

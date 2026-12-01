@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-import { Badge, Card } from "@/components/ui";
+import { ErrorState } from "@/components/Async";
+import { Badge, Card, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { betaWord, channelPosition, trail, trendWord, type DeskMetrics as Metrics } from "@/lib/deskMetrics";
 import { money, pnlClass, qty, signedMoney } from "@/lib/format";
 import { sensitive } from "@/lib/presentation";
 import { useLiveFeed } from "@/lib/LiveContext";
-import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { resourceView } from "@/lib/resource";
+import { useResource } from "@/lib/useResource";
+
+const loadMetrics = () => apiGet<Metrics>("/desk/metrics");
 
 const n = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const pct = (v: number | null | undefined, d = 1, signed = true) =>
@@ -39,12 +41,12 @@ function Group({ title, note, children }: { title: string; note?: string; childr
 /** Delta, the trail, alpha against NIFTY, performance ratios and market gauges, in one panel. */
 export function DeskMetrics() {
   const { snapshot } = useLiveFeed();
-  const [m, setM] = useState<Metrics | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => pollWhileVisible(() => {
-    apiGet<Metrics>("/desk/metrics").then((x) => { setM(x); setFailed(false); }).catch(() => setFailed(true));
-  }, 60_000), []);
+  // Skeleton until the metrics are read, Retry if they could not be (never "no real-money trade yet" before an
+  // answer); the open position's tiles come from the live snapshot and show at once (lib/resource.ts).
+  const res = useResource("desk-metrics", loadMetrics, { pollMs: 60_000 });
+  const m = res.data ?? null;
+  const failed = res.error !== null && m !== null;
+  const view = resourceView(res, () => false);
 
   const pos = snapshot?.position ?? null;
   const g = pos?.greeks ?? null;
@@ -60,7 +62,7 @@ export function DeskMetrics() {
     <Card
       title="Desk metrics"
       subtitle="The open position's Greeks and trail, the strategy against NIFTY, performance and the market"
-      action={failed ? <Badge tone="warning">update the server</Badge> : undefined}
+      action={failed ? <Badge tone="warning">not refreshed</Badge> : undefined}
     >
       <div className="space-y-5">
         <Group title="Open position" note={pos ? `${pos.side} ${pos.strike} · ${qty(pos.qty)} qty` : "flat"}>
@@ -75,6 +77,12 @@ export function DeskMetrics() {
           />
         </Group>
 
+        {view === "loading" ? (
+          <Skeleton rows={6} />
+        ) : view === "error" ? (
+          <ErrorState what="the desk metrics" error={res.error} onRetry={res.reload} />
+        ) : (
+        <>
         <Group title="Against NIFTY" note={v?.available ? `${v.days} trading days since ${v.since}${v.enough ? "" : " · too few to mean much yet"}` : v?.reason}>
           <Tile label="Alpha (a year)" value={v?.available ? pct(v.alpha_annual) : "—"} hint="return not explained by NIFTY's moves" tone={v?.available ? pnlClass(v.alpha_annual ?? 0) : undefined} />
           <Tile label="Beta" value={v?.available ? n(v.beta, 2) : "—"} hint={v?.available ? betaWord(v.beta) : undefined} />
@@ -100,6 +108,8 @@ export function DeskMetrics() {
           <Tile label="India VIX" value={n(mk?.vix ?? null, 2)} hint="expected volatility, a year" />
           <Tile label="PCR · ATM IV" value={mk?.pcr_oi != null || mk?.atm_iv != null ? `${n(mk?.pcr_oi ?? null, 2)} · ${n(mk?.atm_iv ?? null, 1)}%` : "—"} hint={mk?.max_pain ? `max pain ${mk.max_pain}` : "from the option chain"} />
         </Group>
+        </>
+        )}
       </div>
     </Card>
   );

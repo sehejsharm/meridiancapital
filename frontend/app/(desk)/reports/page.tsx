@@ -5,11 +5,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { LazyMarkedChart } from "@/components/LazyMarkedChart";
 import { TaxPnl } from "@/components/TaxPnl";
 import { TearSheetCard } from "@/components/TearSheetCard";
-import { Badge, Button, Card, Empty, StatTile } from "@/components/ui";
+import { ErrorState } from "@/components/Async";
+import { Badge, Button, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { contextNote, contextRows } from "@/lib/reportContext";
 import { fetchAlgos } from "@/lib/algos";
-import { dayLabel, istDateTime, istTime, money, pnlClass, qty, signedMoney } from "@/lib/format";
+import { dayLabel, istDateTime, money, pnlClass, qty, signedMoney } from "@/lib/format";
+import { journalHref } from "@/lib/journal";
 import { sensitive } from "@/lib/presentation";
 import type { AlgoList, ReportPayload } from "@/lib/types";
 
@@ -128,11 +130,8 @@ export default function ReportsPage() {
         </div>
       </Card>
 
-      {error && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
-          {error}
-        </div>
-      )}
+      {error && <ErrorState what="the report" error={error} onRetry={() => void run()} />}
+      {!error && !report && busy && <Skeleton rows={8} />}
 
       {s && (
         <>
@@ -284,26 +283,14 @@ export default function ReportsPage() {
             )}
           </Card>
 
-          <Card
-            title="Event log"
-            subtitle={
-              (report.events_total ?? report.events.length) > report.events.length
-                ? `Newest ${report.events.length} of ${(report.events_total ?? 0).toLocaleString("en-IN")} entries — the download has them all`
-                : `${report.events.length} entries, newest first`
-            }
-          >
-            {!report.events.length ? (
-              <Empty>No events in this window.</Empty>
-            ) : (
-              <ul className="max-h-96 divide-y divide-hairline overflow-y-auto">
-                {report.events.slice(0, 300).map((e) => (
-                  <li key={e.id} className="flex gap-3 py-2">
-                    <span className="shrink-0 tabular-nums text-2xs text-ink-muted">{istTime(e.ts)}</span>
-                    <span className="min-w-0 flex-1 text-2xs text-ink-secondary">{e.message}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+          {/* The period's log lives on the Journal (filters, collapsed repeats, paging), not embedded here. */}
+          <Card title="Event log" subtitle={`${(report.events_total ?? report.events.length).toLocaleString("en-IN")} entries in this period`}>
+            <a
+              href={journalHref({ from: report.start, to: report.end, algo: algoId || undefined })}
+              className="text-xs text-brand underline underline-offset-2"
+            >
+              Open this period in the Journal
+            </a>
           </Card>
 
           <p className="text-2xs text-ink-muted">

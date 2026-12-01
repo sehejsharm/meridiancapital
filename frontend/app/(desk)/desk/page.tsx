@@ -22,10 +22,12 @@ import { ChainSection } from "@/components/ChainSection";
 import { ConfigDriftNotice } from "@/components/ProgramConfig";
 import { CountUpMoney } from "@/components/CountUp";
 import { Sparkline } from "@/components/Sparkline";
+import { ErrorState } from "@/components/Async";
 import { Badge, Card, Empty, Pending, Skeleton, StatTile } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
 import { accountFigures, valueLabel, type AccountFigures } from "@/lib/account";
 import { fetchAlgos } from "@/lib/algos";
+import { errorText } from "@/lib/resource";
 import { dayLabel, money, signedMoney } from "@/lib/format";
 import { sensitive } from "@/lib/presentation";
 import { useLinkView } from "@/lib/link";
@@ -72,11 +74,17 @@ export default function DeckPage() {
   const [chartView, setChartView] = useState<"native" | "tradingview">("native");
   const [notice, setNotice] = useState<string | null>(null);
 
+  // A failed read used to leave the fleet's skeleton up for good (and the chart's "no samples yet" stood in for
+  // an answer it never got): each now shows the failure with a Retry (lib/resource.ts).
+  const [algosError, setAlgosError] = useState<string | null>(null);
+  const [chartError, setChartError] = useState<string | null>(null);
+  const [chartRead, setChartRead] = useState(false);
   const loadAlgos = useCallback(async () => {
     try {
       setAlgos(await fetchAlgos());
-    } catch {
-      /* the fleet summary in status still renders */
+      setAlgosError(null);
+    } catch (e) {
+      setAlgosError(errorText(e));
     }
   }, []);
 
@@ -86,6 +94,7 @@ export default function DeckPage() {
   // It used to re-read on every engine snapshot — two relay calls a second
   // while an engine ran — for a chart that changes a few times a day.
   const positionKey = snapshot?.position?.tsym ?? "flat";
+  const [chartTick, setChartTick] = useState(0);
   useEffect(() => {
     const load = async () => {
       try {
@@ -100,12 +109,14 @@ export default function DeckPage() {
         setEquity(e.intraday ?? []);
         setEquityDay(e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded) } : null);
         setTrades(t.trades ?? []);
-      } catch {
-        /* chart falls back to its empty state */
+        setChartRead(true);
+        setChartError(null);
+      } catch (e) {
+        setChartError(errorText(e));
       }
     };
     return pollWhileVisible(() => void load(), 30_000);
-  }, [positionKey]);
+  }, [positionKey, chartTick]);
 
   const control = useCallback(
     async (algoId: string, action: "start" | "stop", mode?: "paper" | "live") => {
@@ -240,7 +251,9 @@ export default function DeckPage() {
           )}
         </div>
 
-        {!algos ? (
+        {!algos && algosError ? (
+          <ErrorState what="the algorithms" error={algosError} onRetry={() => void loadAlgos()} />
+        ) : !algos ? (
           <Skeleton rows={4} className="rounded-lg border border-hairline bg-surface p-4" />
         ) : !list.length ? (
           <Empty>No algorithms registered yet.</Empty>
@@ -308,13 +321,19 @@ export default function DeckPage() {
                 : "After charges, minute by minute · every buy marked as it fills, every sell with its result"
             }
           >
-            <LazyMarkedChart
-              equity={equity}
-              trades={trades}
-              position={live ? (snapshot?.position ?? null) : null}
-              height={280}
-              measure="day_pl"
-            />
+            {!chartRead && chartError ? (
+              <ErrorState what="the day's P&L" error={chartError} onRetry={() => setChartTick((n) => n + 1)} />
+            ) : !chartRead ? (
+              <Skeleton rows={6} />
+            ) : (
+              <LazyMarkedChart
+                equity={equity}
+                trades={trades}
+                position={live ? (snapshot?.position ?? null) : null}
+                height={280}
+                measure="day_pl"
+              />
+            )}
           </Card>
         </div>
 

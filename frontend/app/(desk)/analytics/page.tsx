@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
+import { ErrorState } from "@/components/Async";
 import { useProgramConfigs } from "@/components/ProgramConfig";
 import { Sparkline } from "@/components/Sparkline";
 import { Badge, Card, Empty, Skeleton, StatTile } from "@/components/ui";
@@ -14,7 +15,9 @@ import { ResearchCard } from "@/components/ResearchCard";
 import { apiGet } from "@/lib/client-api";
 import { dayLabel, money, percent, signedMoney } from "@/lib/format";
 import { useDeskSnapshot } from "@/lib/recorded";
+import { resourceView } from "@/lib/resource";
 import type { TradeRow } from "@/lib/types";
+import { useResource } from "@/lib/useResource";
 
 /**
  * Where the money comes from: every real-money trade on the blotter, cut by
@@ -22,17 +25,13 @@ import type { TradeRow } from "@/lib/types";
  * trades say about the road ahead. Pure aggregation of figures the blotter
  * already shows (Angel's net where reconciled), so each number can be checked.
  */
+const loadTrades = () => apiGet<{ trades: TradeRow[] }>("/trades?limit=1000").then((d) => d.trades ?? []);
+
 export default function AnalyticsPage() {
-  const [rows, setRows] = useState<TradeRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const res = useResource("analytics-trades", loadTrades);
+  const rows = res.data ?? null;
   const configs = useProgramConfigs();
   const { snapshot } = useDeskSnapshot();
-
-  useEffect(() => {
-    apiGet<{ trades: TradeRow[] }>("/trades?limit=1000")
-      .then((d) => setRows(d.trades ?? []))
-      .catch((e) => setError(e instanceof Error ? e.message : "could not load the blotter"));
-  }, []);
 
   const trades = useMemo(() => closedTrades(rows ?? []), [rows]);
   const daily = useMemo(() => dailyPnl(trades), [trades]);
@@ -62,11 +61,11 @@ export default function AnalyticsPage() {
   );
   const k = useMemo(() => kelly(trades, 30), [trades]);
 
-  if (error) {
-    return <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">{error}</div>;
-  }
-  if (!rows) return <Skeleton rows={8} />;
-  if (!trades.length) return <Empty>No closed real-money trades yet.</Empty>;
+  // Skeleton until read, Retry when the read failed, the empty text only after an answer (lib/resource.ts).
+  const view = resourceView(res, () => !trades.length);
+  if (view === "error") return <ErrorState what="the blotter" error={res.error} onRetry={res.reload} />;
+  if (view === "loading") return <Skeleton rows={8} />;
+  if (view === "empty") return <Empty>No closed real-money trades yet.</Empty>;
 
   const net = curve[curve.length - 1]?.cum ?? 0;
   const maxDd = Math.min(0, ...curve.map((p) => p.drawdown));

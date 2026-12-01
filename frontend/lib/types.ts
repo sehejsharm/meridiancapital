@@ -320,6 +320,23 @@ export interface EventRow {
   message: string;
   extra: Record<string, unknown> | null;
   algo_id?: string;
+  /** The line's structured type (backend shared/event_types.py), e.g. "order.rejected"; severity is its level. */
+  type?: string | null;
+  /** The key repeats are collapsed by; null for a line that never collapses (trades, orders, settings). */
+  fp?: string | null;
+  /** A collapsed group (`group=1`): how many lines, and the first and last of them. */
+  count?: number;
+  first_ts?: string;
+  last_ts?: string;
+  first_id?: number;
+}
+
+export interface EventPage {
+  events: EventRow[];
+  /** Pass as `before_id` for the next (older) page; null on the last. */
+  next_cursor: number | null;
+  raw?: boolean;
+  grouped?: boolean;
 }
 
 export interface EquityPoint {

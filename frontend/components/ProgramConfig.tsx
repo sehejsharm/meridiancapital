@@ -1,39 +1,29 @@
 "use client";
 
-import { memo, useEffect, useState } from "react";
+import { memo } from "react";
 
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
-import { builtinDifferences, driftSummary, effectiveValue, formatParam, unlistedSummary } from "@/lib/programConfig";
+import { builtinDifferences, driftSummary, effectiveValue, formatParam, runningCell, unlistedSummary } from "@/lib/programConfig";
 import { recordedAt } from "@/lib/recorded";
 import type { ProgramConfigReport } from "@/lib/types";
-import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { useResource, type Resource } from "@/lib/useResource";
 
 export interface ProgramConfigs {
   programs: ProgramConfigReport[];
   builtin: { name: string; version: string };
 }
 
-/** Every uploaded program's configuration, re-read once a minute. */
+const loadConfigs = () => apiGet<ProgramConfigs>("/tuning/programs");
+
+/** Every uploaded program's configuration, re-read once a minute, with its loading and error states. */
+export function useProgramConfigsResource(): Resource<ProgramConfigs> {
+  return useResource("program-configs", loadConfigs, { pollMs: 60_000 });
+}
+
+/** The same, as the data alone (null until read): for panels that show nothing until there is something. */
 export function useProgramConfigs(): ProgramConfigs | null {
-  const [data, setData] = useState<ProgramConfigs | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const d = await apiGet<ProgramConfigs>("/tuning/programs");
-        if (!cancelled) setData(d);
-      } catch {
-        /* the page still renders the built-in's form */
-      }
-    };
-    const stop = pollWhileVisible(() => void load(), 60_000);
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, []);
-  return data;
+  return useProgramConfigsResource().data ?? null;
 }
 
 /**
@@ -125,7 +115,7 @@ export function ProgramConfigCard({
                   {r.drift && <span className="ml-2"><Badge tone="critical">drift</Badge></span>}
                 </td>
                 <td className="py-1.5 pr-3 text-right tabular-nums text-ink">
-                  {r.running_known ? formatParam(r.kind, r.running) : "not logged"}
+                  <RunningCell row={r} />
                 </td>
                 <td className="py-1.5 pr-3 text-right tabular-nums text-ink-secondary">
                   {r.code_known ? formatParam(r.kind, r.code) : "—"}
@@ -142,6 +132,18 @@ export function ProgramConfigCard({
             ))}
           </tbody>
         </table>
+        {report.drift.length > 0 && (
+          <p role="alert" className="mt-3 rounded-md border border-critical/50 bg-critical/10 px-3 py-2 text-2xs leading-relaxed text-critical">
+            Drift since its last start — {driftSummary(report)}. The running process uses the logged values until it
+            is restarted.
+          </p>
+        )}
+        {report.rows.some((r) => !r.running_known && r.code_known) && (
+          <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
+            &ldquo;from code&rdquo;: the program did not print this setting at startup, so the value shown is the one in
+            its uploaded code{report.code ? ` (v${report.code.version ?? "?"})` : ""}.
+          </p>
+        )}
         {unlistedSummary(report) && (
           <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-2xs leading-relaxed text-warning">
             {unlistedSummary(report)} Their meaning is in the program&apos;s change log.
@@ -149,6 +151,17 @@ export function ProgramConfigCard({
         )}
       </div>
     </Card>
+  );
+}
+
+function RunningCell({ row }: { row: ProgramConfigReport["rows"][number] }) {
+  const cell = runningCell(row);
+  if (!cell.fromCode) return <>{cell.text}</>;
+  return (
+    <span title="Not printed by the program at startup: the value in its uploaded code">
+      {cell.text}
+      <span className="ml-1.5 rounded bg-surface-raised px-1 py-0.5 text-2xs font-normal text-ink-muted">from code</span>
+    </span>
   );
 }
 
