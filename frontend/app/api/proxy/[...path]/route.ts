@@ -10,6 +10,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 
+import { deskRelayRefuses } from "@/lib/investor/relayPolicy";
 import { sameOrigin } from "@/lib/request-guard";
 import { ApiError, ConfigError, apiBase, clearSessionCookie, clientIpHeaders, sessionToken } from "@/lib/server-api";
 
@@ -56,6 +57,11 @@ async function relay(request: NextRequest, segments: string[]) {
   // Reject traversal and any attempt to leave the API surface.
   if (segments.some((s) => s === "." || s === ".." || s.includes("/"))) {
     return NextResponse.json({ detail: "invalid path" }, { status: 400 });
+  }
+  // The partners' endpoints are reached only through their own relay, with their own
+  // session (/api/investor-proxy); the desk's relay never forwards there.
+  if (deskRelayRefuses(segments)) {
+    return NextResponse.json({ detail: "not found" }, { status: 404 });
   }
 
   const search = request.nextUrl.search;

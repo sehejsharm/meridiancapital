@@ -1,22 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isPublicPath } from "./lib/publicPaths";
-import { openSession, sessionCookieName, staleSessionCookieNames } from "./lib/session-cookie";
+import { INVESTOR_LOGIN_PATH, isInvestorZone, isPublicPath } from "./lib/publicPaths";
+import {
+  investorCookieName,
+  openInvestorSession,
+  openSession,
+  sessionCookieName,
+  staleInvestorCookieNames,
+  staleSessionCookieNames,
+} from "./lib/session-cookie";
 
-// The public paths — the welcome, the investor page, sign-in and what the browser
-// fetches before anyone is signed in — are listed in lib/publicPaths.ts.
+// The public paths — the welcome, the investor landing, both sign-ins and what the
+// browser fetches before anyone is signed in — are listed in lib/publicPaths.ts.
 
 /**
- * The door to the desk. No page, and no relayed call, is served without a
- * session cookie this deployment sealed and that has not expired — a made-up or
- * altered cookie is turned away here, before anything renders. (The control
- * plane checks the token inside again on every call, along with its device.)
+ * The doors. No page, and no relayed call, is served without a session cookie this
+ * deployment sealed and that has not expired — a made-up or altered cookie is
+ * turned away here, before anything renders. (The control plane checks the token
+ * inside again on every call.)
+ *
+ * Two audiences, two doors: the partners' portal and relay (/investor/portal,
+ * /api/investor-proxy) open only with the investor cookie; everything else opens
+ * only with the desk's. Each cookie is sealed under its own key, so neither opens
+ * the other's door (lib/session-cookie.ts).
  */
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (isPublicPath(pathname)) {
     return NextResponse.next();
+  }
+
+  if (isInvestorZone(pathname)) {
+    const held = request.cookies.get(investorCookieName())?.value;
+    if (await openInvestorSession(held)) return NextResponse.next();
+    const response = pathname.startsWith("/api/")
+      ? NextResponse.json({ detail: "not signed in" }, { status: 401 })
+      : redirectTo(request, INVESTOR_LOGIN_PATH);
+    for (const name of [investorCookieName(), ...staleInvestorCookieNames()]) {
+      if (request.cookies.get(name)) dropCookie(response, request, name, "strict");
+    }
+    return response;
   }
 
   const held = request.cookies.get(sessionCookieName())?.value;
@@ -30,11 +54,20 @@ export async function proxy(request: NextRequest) {
     : redirectToLogin(request, pathname);
   // A cookie that failed the check is worthless: drop it rather than send it again.
   for (const name of [sessionCookieName(), ...staleSessionCookieNames()]) {
-    if (request.cookies.get(name)) {
-      response.cookies.set({ name, value: "", path: "/", maxAge: 0, httpOnly: true, secure: name.startsWith("__Host-") || request.nextUrl.protocol === "https:", sameSite: "lax" });
-    }
+    if (request.cookies.get(name)) dropCookie(response, request, name, "lax");
   }
   return response;
+}
+
+function dropCookie(response: NextResponse, request: NextRequest, name: string, sameSite: "lax" | "strict") {
+  response.cookies.set({ name, value: "", path: "/", maxAge: 0, httpOnly: true, secure: name.startsWith("__Host-") || request.nextUrl.protocol === "https:", sameSite });
+}
+
+function redirectTo(request: NextRequest, pathname: string) {
+  const target = request.nextUrl.clone();
+  target.pathname = pathname;
+  target.search = "";
+  return NextResponse.redirect(target);
 }
 
 function redirectToLogin(request: NextRequest, pathname: string) {
