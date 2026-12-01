@@ -253,7 +253,7 @@ PYEOF
     if [[ -n "$old_ip" && -n "$new_ip" && "$old_ip" != "$new_ip" ]]; then
         warn "This VM is not on ${old_ip} yet, so nothing will trade live from here until it is."
         warn "Recommended: move the reserved public IP ${old_ip} from the old VM to this one"
-        warn "(DEPLOYMENT.md, 'Moving to a new VM'). Then Angel, DNS, Vercel, ANGEL_PUBLIC_IP"
+        warn "(docs/DEPLOYMENT.md, 'Moving to a new VM'). Then Angel, DNS, Vercel, ANGEL_PUBLIC_IP"
         warn "and the algorithms above all stay exactly as they are."
         warn "Only if ${old_ip} is not a reserved IP: whitelist ${new_ip} at smartapi.angelone.in,"
         [[ -n "$declared" ]] && warn "set ANGEL_PUBLIC_IP=${new_ip} in ${ENV_FILE},"
@@ -285,7 +285,7 @@ PYEOF
 Restored. To finish:
 
   1. Move the reserved public IP ${ip} from the old VM to this one
-     (OCI console; DEPLOYMENT.md, 'Moving to a new VM'). SSH back in on ${ip}.
+     (OCI console; docs/DEPLOYMENT.md, 'Moving to a new VM'). SSH back in on ${ip}.
   2. sudo systemctl restart caddy        (fetches the certificate on the new VM)
   3. Check from your laptop:  curl -s https://${domain:-your-host}/health
      then open the dashboard. Vercel, DuckDNS and Angel need no change.

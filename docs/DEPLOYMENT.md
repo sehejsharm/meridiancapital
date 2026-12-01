@@ -178,7 +178,7 @@ sudo nano /etc/meridian/meridian.env
 Fill in:
 
 - `ANGEL_API_KEY`, `ANGEL_CLIENT_ID`, `ANGEL_PASSWORD`, `ANGEL_TOTP_SECRET` — **the
-  rotated ones**, see [SECURITY.md](SECURITY.md)
+  rotated ones**, see [SECURITY.md](../SECURITY.md)
 - `MERIDIAN_PASSWORD_HASH`, `MERIDIAN_JWT_SECRET` — from the command above
 - `MERIDIAN_CORS_ORIGINS` — your Vercel URL, e.g. `https://meridian.vercel.app`
 - Leave `MERIDIAN_TRADING_MODE=paper`

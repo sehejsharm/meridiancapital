@@ -12,7 +12,7 @@
 #               Without it the script refuses then: an update restarts the API,
 #               and a failed one leaves you without the dashboard mid-session.
 #   --staging   set this machine up as a staging copy: the same desk, paper only.
-#               For a second VM, never the one that trades (see DEPLOYMENT.md).
+#               For a second VM, never the one that trades (see docs/DEPLOYMENT.md).
 #
 # Before running, in the OCI console: VCN > Security List > add ingress rules for
 # TCP 80 and 443 from 0.0.0.0/0. The console rule and the local firewall rule

@@ -49,7 +49,7 @@ detached process, so the API can be restarted or redeployed mid-session without 
 process that is holding a live position, and either side can crash without losing a trade
 record.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the detail, including why the engine runs
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the detail, including why the engine runs
 detached and how a restarted API re-adopts it.
 
 ## Automatic on/off
@@ -91,7 +91,7 @@ echo "MERIDIAN_API_URL=http://127.0.0.1:8080" > .env.local
 npm run dev
 ```
 
-Deploying for real: [DEPLOYMENT.md](DEPLOYMENT.md). On the VM, `sudo bash backend/deploy/install.sh`
+Deploying for real: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (all documents: [docs/](docs/README.md)). On the VM, `sudo bash backend/deploy/install.sh`
 installs or updates everything; `sudo bash backend/deploy/configure.sh` then asks, step by step,
 for the outside monitor, Telegram alerts, off-VM backups and the Angel values for the
 after-close check. Day-to-day operation: [docs/RUNBOOK.md](docs/RUNBOOK.md).
@@ -121,3 +121,8 @@ frontend/
   components/  dashboard panels, chart, design primitives
   lib/         types mirroring the engine snapshot, formatting, live feed hook
 ```
+
+## Branches
+
+Two only: `main` (production: Vercel deploys it, the VM pulls it) and `test` (changes land
+here first and are checked by CI before `main` is moved to them).

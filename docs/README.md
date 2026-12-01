@@ -1,0 +1,13 @@
+# Documentation
+
+| Document | What it covers |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the dashboard, the control plane and the trading program fit together |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Setting up the VM, the hostname, the dashboard on Vercel, updating and moving |
+| [RUNBOOK.md](RUNBOOK.md) | Day-to-day operation and what to do when something goes wrong |
+| [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md) | Every version of the uploaded trading program and the evidence behind it |
+| [../SECURITY.md](../SECURITY.md) | Sign-in, devices, roles, encryption and what to rotate |
+
+## Branches
+
+`main` is production; `test` is where changes land first. Nothing else lives on GitHub.

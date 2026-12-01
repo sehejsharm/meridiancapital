@@ -1,10 +1,11 @@
 name: CI
 
-# Every push and every pull request. The suite is the only thing standing
-# between a bad edit and an engine that trades on it.
+# Every push to the two branches (main deploys; test is where work lands first)
+# and every pull request. The suite is the only thing standing between a bad edit
+# and an engine that trades on it.
 on:
   push:
-    branches: [main]
+    branches: [main, test]
   pull_request:
 
 concurrency:

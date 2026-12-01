@@ -13,7 +13,7 @@ export function SecuritySetupNotice() {
       <strong className="font-semibold">Security setup is not finished.</strong> <code>MERIDIAN_RELAY_SECRET</code> is
       not set on this deployment. Until the same value is set here (Vercel, Environment Variables) and in{" "}
       <code>/etc/meridian/meridian.env</code> on the server, the control plane answers anyone on the internet and the
-      session cookie is not sealed. DEPLOYMENT.md, “The relay secret”, has the three commands.
+      session cookie is not sealed. docs/DEPLOYMENT.md, “The relay secret”, has the three commands.
     </div>
   );
 }

@@ -29,9 +29,10 @@ not been pasted into the session.
 
 ## Release routine
 
-Work on the branch the session's instructions assign. Then:
-commit → push the branch → fast-forward `main` (Vercel auto-deploys the dashboard from
-`main`) → check CI (`.github/workflows/ci.yml`: backend ruff + pytest, frontend tsc +
+The repository has exactly two branches: **`main`** (production: Vercel deploys the
+dashboard from it, and the VM pulls it) and **`test`** (where work lands first; Vercel
+builds it as a preview). Do not create other branches on GitHub. Then:
+commit on `test` → push `test` → fast-forward `main` to it → check CI (`.github/workflows/ci.yml`: backend ruff + pytest, frontend tsc +
 `npm test` + build, acceptance gate).
 
 The container is ephemeral and can restart mid-task: run `git status` first, commit and
@@ -41,13 +42,13 @@ jobs run.
 The VM is updated **by the owner, by hand, outside market hours**:
 `cd ~/meridiancapital && git pull && sudo bash backend/deploy/install.sh` (no arguments:
 it keeps the existing domain and dashboard origin). Moving to another VM:
-`backend/deploy/migrate.sh` and `DEPLOYMENT.md` → "Moving to a new VM".
+`backend/deploy/migrate.sh` and `docs/DEPLOYMENT.md` → "Moving to a new VM".
 
 ## The system in one paragraph
 
 `frontend/` is a Next.js dashboard on Vercel. `backend/` is a FastAPI control plane on an
 Oracle Always Free VM that supervises trading processes and talks to them through SQLite
-(see `ARCHITECTURE.md`). The real-money trader is an operator-uploaded Python *program*,
+(see `docs/ARCHITECTURE.md`). The real-money trader is an operator-uploaded Python *program*,
 stored in the VM database (`algo_versions.source`), **not in this repo**; programs read no
 command queue, and SIGINT makes them sell and exit. The built-in engine (gk50k) is retired
 by default (`db.builtin_retired()`, env `MERIDIAN_BUILTIN_RETIRED`; tests set it to 0 in

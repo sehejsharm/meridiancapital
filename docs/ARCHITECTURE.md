@@ -4,6 +4,23 @@ Two processes on one VM, a dashboard on Vercel, and a database between them. The
 decisions below all follow from one constraint: **the engine holds real positions, so it
 must be the thing least likely to be disturbed.**
 
+## Today: the uploaded trading program
+
+The process that trades real money is a standalone Python **program** the owner uploads
+on the dashboard (stored in `algo_versions.source`, encrypted at rest; not in this
+repository). The API runs it exactly as written, as its own detached process: it starts it
+at 09:05 and stops it at 15:25 (SIGINT makes it sell and exit), restarts it after a crash,
+refuses a second process on real money, and turns its log into the journal, trades and
+strategy settings (`app/program_*.py`). A program reads no command queue; the desk's halt
+and "sell now" reach it through a control file. The built-in engine described below
+(`engine.runner`, gk50k) is retired by default (`MERIDIAN_BUILTIN_RETIRED`); its design
+reasons (a separate, detached process; SQLite as the record) are the same ones the program
+runs under.
+
+The dashboard never talks to the VM from the browser except for the live feed: every REST
+call goes through the Vercel relay, which signs it (`MERIDIAN_RELAY_SECRET`); the API
+refuses anything unsigned. The live feed is a WebSocket opened with a one-minute ticket.
+
 ## Process layout
 
 ```
