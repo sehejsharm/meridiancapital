@@ -78,8 +78,10 @@ export function Readout({
 export function PnlPair({ pnl, ret, compact = false }: { pnl: number | null; ret: number | null; compact?: boolean }) {
   return (
     <span className={`tabular-nums ${pnlClass(pnl ?? ret)}`}>
-      {signedMoney(pnl)}
-      {ret !== null && <span className={`${compact ? "ml-1" : "ml-1.5"} text-[0.85em] opacity-80`}>{signedPercent(ret, 2)}</span>}
+      {(pnl !== null || ret === null) && signedMoney(pnl)}
+      {ret !== null && (
+        <span className={pnl === null ? "" : `${compact ? "ml-1" : "ml-1.5"} text-[0.85em] opacity-80`}>{signedPercent(ret, 2)}</span>
+      )}
     </span>
   );
 }

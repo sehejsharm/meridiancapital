@@ -770,6 +770,26 @@ export function readLetters(raw: unknown): Letter[] {
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+// ── list readers (module-level, so a hook keeps one function object) ───────
+
+export function readFunds(raw: unknown): FundSummary[] {
+  return listOf(raw, "funds").map(readFund);
+}
+
+export function readInvestors(raw: unknown): Investor[] {
+  return listOf(raw, "investors").map(readInvestor);
+}
+
+/** One investor's detail: the investor plus whatever the server nests beside it. */
+export function readInvestorDetail(raw: unknown): { investor: Investor; commitments: Commitment[]; transactions: Txn[] } {
+  const inv = pick(raw, "investor") ?? raw;
+  return {
+    investor: readInvestor(inv),
+    commitments: readCommitments(pick(raw, "commitments") ?? pick(inv, "commitments") ?? []),
+    transactions: readTxns(pick(raw, "transactions") ?? pick(inv, "transactions") ?? []),
+  };
+}
+
 // ── statements ──────────────────────────────────────────────────────────────
 
 /** Every month from `first` (YYYY-MM-DD or YYYY-MM) to `today`, newest first, as YYYY-MM. */

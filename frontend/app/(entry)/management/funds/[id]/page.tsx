@@ -1,0 +1,300 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useMemo, useState } from "react";
+
+import { useIsOwner } from "@/components/OwnerAccess";
+import { Button } from "@/components/ui";
+import { PageHead } from "@/components/management/Frame";
+import { CapitalMeter, FeeBar, SERIES, TimeChart } from "@/components/management/charts";
+import { CrystallizeForm, FundForm, LinkAlgoForm, unlinkAlgo } from "@/components/management/forms";
+import { Blank, BooksMissing, Chip, ErrorLine, Light, Loading, Panel, Readout, ReadOnlyNote, Segmented } from "@/components/management/kit";
+import { useAlgoFleet } from "@/components/management/overview";
+import { dayLabel, money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
+import { feeTermsLabel, fundPaths, readFeeRows, readFunds, readNavRows, type FeeRow, type NavRow } from "@/lib/fund";
+import { compactMoney, feeRate, rangeStart } from "@/lib/fundMath";
+import { csvLine, downloadText, istToday, useAction, useFundData } from "@/lib/management";
+import { sensitive } from "@/lib/presentation";
+
+type Range = "1M" | "3M" | "YTD" | "1Y" | "ALL";
+
+export default function FundDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = decodeURIComponent(String(params?.id ?? ""));
+  const owner = useIsOwner();
+  const funds = useFundData(fundPaths.funds, readFunds, 60_000);
+  const [range, setRange] = useState<Range>("1Y");
+  const navPath = useMemo(() => fundPaths.nav(id, rangeStart(range, istToday())), [id, range]);
+  const nav = useFundData(navPath, readNavRows);
+  const fees = useFundData(fundPaths.fees(id), readFeeRows);
+  const { algos, fleet } = useAlgoFleet();
+  const [sheet, setSheet] = useState<"edit" | "crystallize" | "link" | null>(null);
+  const unlink = useAction();
+
+  const fund = funds.data?.find((f) => f.id === id) ?? null;
+  const taken = useMemo(() => new Set((funds.data ?? []).filter((f) => f.id !== id).flatMap((f) => f.algoIds)), [funds.data, id]);
+
+  if (funds.missing) return <BooksMissing />;
+  if (!funds.data) return funds.error ? <ErrorLine>{funds.error}</ErrorLine> : <Panel><Loading rows={5} /></Panel>;
+  if (!fund) {
+    return (
+      <Blank>
+        No fund with this id. <Link href="/management/funds" className="ml-1 text-brand">All funds →</Link>
+      </Blank>
+    );
+  }
+
+  const reloadAll = () => {
+    setSheet(null);
+    void funds.reload();
+    void nav.reload();
+    void fees.reload();
+  };
+
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      <PageHead
+        kicker="Fund"
+        title={fund.name}
+        sub={
+          <span className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Chip tone={fund.status === "active" ? "good" : "neutral"}>{fund.status}</Chip>
+            <Chip tone="brand">{feeTermsLabel(fund.terms)}</Chip>
+            <Chip>hurdle {feeRate(fund.terms.hurdle)}</Chip>
+            <Chip>{fund.terms.hwm ? "high-water mark" : "no HWM"}</Chip>
+            <Chip>{fund.terms.crystallization} crystallization</Chip>
+            <Chip>mgmt on {fund.terms.mgmtFeeBasis === "nav" ? "NAV" : "commitment"}</Chip>
+            {fund.inception && <span className="text-2xs text-ink-muted">since {dayLabel(fund.inception)}</span>}
+          </span>
+        }
+        actions={
+          owner ? (
+            <>
+              <Button onClick={() => setSheet("edit")}>Edit terms</Button>
+              <Button variant="primary" onClick={() => setSheet("crystallize")}>Crystallize</Button>
+            </>
+          ) : (
+            <ReadOnlyNote />
+          )
+        }
+      />
+
+      <Panel index={1} bodyClass="grid grid-cols-2 gap-x-4 gap-y-4 p-4 sm:grid-cols-4 sm:p-5 lg:grid-cols-7">
+        <Readout label="NAV" value={money(fund.nav)} size="sm" />
+        <Readout label="Today" value={signedMoney(fund.periods.day.pnl)} tone={pnlClass(fund.periods.day.pnl)} size="sm" sub={signedPercent(fund.periods.day.ret, 2)} />
+        <Readout label="MTD" value={signedPercent(fund.periods.mtd.ret, 2)} tone={pnlClass(fund.periods.mtd.ret)} size="sm" sub={signedMoney(fund.periods.mtd.pnl)} />
+        <Readout label="YTD" value={signedPercent(fund.periods.ytd.ret, 2)} tone={pnlClass(fund.periods.ytd.ret)} size="sm" sub={signedMoney(fund.periods.ytd.pnl)} />
+        <Readout label="ITD" value={signedPercent(fund.periods.itd.ret, 2)} tone={pnlClass(fund.periods.itd.ret)} size="sm" sub={signedMoney(fund.periods.itd.pnl)} />
+        <Readout label="Investors" value={fund.investorCount ?? "—"} size="sm" />
+        <Readout label="Algorithms" value={fund.algoIds.length} size="sm" />
+      </Panel>
+
+      <Panel
+        title="NAV"
+        kicker="Daily close: the sum of the fund's algorithm accounts, carried over holidays"
+        index={2}
+        action={
+          <Segmented label="Range" size="xs" value={range} onChange={setRange} options={(["1M", "3M", "YTD", "1Y", "ALL"] as Range[]).map((r) => ({ value: r, label: r === "ALL" ? "All" : r }))} />
+        }
+      >
+        {nav.data ? (
+          <TimeChart
+            key={range}
+            dates={nav.data.map((r) => r.date)}
+            series={[{ id: "nav", name: fund.name, color: SERIES[0], values: nav.data.map((r) => r.nav) }]}
+            mode="area"
+            format={(v) => compactMoney(v)}
+            tipFormat={(v) => money(v)}
+            height={240}
+            label={`${fund.name} NAV by day`}
+          />
+        ) : nav.error ? (
+          <Blank>{nav.error}</Blank>
+        ) : (
+          <Loading rows={4} />
+        )}
+      </Panel>
+
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
+        <Panel title="Capital" kicker="Commitments, calls and contributions into this fund" index={3}>
+          <CapitalMeter committed={fund.committed} called={fund.called} contributed={fund.contributed} uncalled={fund.uncalled} format={(v) => money(v)} />
+        </Panel>
+        <Panel title="Fees" kicker="Accrued and collected, by type" index={4}>
+          <div className="space-y-5">
+            <FeeBar label="Management" accrued={fund.fees.mgmtAccrued} collected={fund.fees.mgmtCollected} format={(v) => money(v)} />
+            <FeeBar label="Performance" accrued={fund.fees.perfAccrued} collected={fund.fees.perfCollected} format={(v) => money(v)} />
+          </div>
+        </Panel>
+      </div>
+
+      <Panel
+        title="Linked algorithms"
+        kicker="One algorithm, one Angel account; an algorithm belongs to at most one fund"
+        index={5}
+        action={owner ? <Button onClick={() => setSheet("link")} disabled={!algos}>+ Link</Button> : null}
+      >
+        {!fund.algoIds.length ? (
+          <Blank>No algorithm linked: this fund&apos;s NAV has nothing to sum.</Blank>
+        ) : (
+          <ul className="divide-y divide-hairline">
+            {fund.algoIds.map((aid) => {
+              const a = algos?.find((x) => x.id === aid);
+              const fa = fleet?.algos.find((x) => x.algo_id === aid);
+              const running = fa?.running ?? a?.runtime.running ?? false;
+              const live = running && (fa?.mode ?? a?.runtime.mode) === "live";
+              return (
+                <li key={aid} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Light tone={live ? "critical" : running ? "good" : "muted"} live={running} />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-ink">{a?.display_name || a?.name || aid}</p>
+                      <p className="truncate text-[0.625rem] text-ink-muted">
+                        {live ? "Live" : running ? "Paper" : "Stopped"}
+                        {a?.angel_account_label ? ` · ${sensitive(a.angel_account_label)}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  {owner && (
+                    <button
+                      type="button"
+                      disabled={unlink.busy}
+                      onClick={() => {
+                        if (!window.confirm(`Unlink ${a?.display_name || aid} from ${fund.name}? Its account stops counting in this fund's NAV from the next close.`)) return;
+                        void unlink.run("the unlink", () => unlinkAlgo(fund.id, aid)).then(() => void funds.reload());
+                      }}
+                      className="min-h-[36px] rounded-md px-2 text-2xs uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-critical"
+                    >
+                      Unlink
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="mt-2">
+          <ErrorLine>{unlink.error}</ErrorLine>
+        </div>
+      </Panel>
+
+      <NavTable rows={nav.data} fundName={fund.name} />
+      <FeeLedger rows={fees.data} error={fees.error} />
+
+      {sheet === "edit" && <FundForm fund={fund} onClose={() => setSheet(null)} onSaved={reloadAll} />}
+      {sheet === "crystallize" && <CrystallizeForm fund={fund} onClose={() => setSheet(null)} onSaved={reloadAll} />}
+      {sheet === "link" && algos && <LinkAlgoForm fund={fund} algos={algos} taken={taken} onClose={() => setSheet(null)} onSaved={reloadAll} />}
+    </div>
+  );
+}
+
+function NavTable({ rows, fundName }: { rows: NavRow[] | null; fundName: string }) {
+  const [all, setAll] = useState(false);
+  const newest = rows ? [...rows].reverse() : [];
+  const shown = all ? newest : newest.slice(0, 20);
+  const csv = () =>
+    downloadText(
+      `${fundName.replace(/\W+/g, "_")}_nav.csv`,
+      [
+        csvLine(["date", "nav", "flows", "gross_pnl", "mgmt_fee", "perf_fee_accrued", "perf_fee_crystallized", "net_return_pct"]),
+        ...(rows ?? []).map((r) =>
+          csvLine([r.date, r.nav, r.flows, r.grossPnl, r.mgmtFee, r.perfFeeAccrued, r.perfFeeCrystallized, r.netReturn === null ? null : Math.round(r.netReturn * 1e8) / 1e6]),
+        ),
+      ].join("\n"),
+    );
+  return (
+    <Panel title="Daily NAV" kicker="Flows are effective at the start of their day; gross P&L excludes them" index={6} bodyClass="p-0" action={rows?.length ? <Button onClick={csv}>CSV</Button> : null}>
+      {!rows ? (
+        <div className="p-5">
+          <Loading rows={4} />
+        </div>
+      ) : !rows.length ? (
+        <div className="p-5">
+          <Blank>No days in this range.</Blank>
+        </div>
+      ) : (
+        <>
+          <table className="w-full table-fixed text-left text-xs">
+            <thead className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">
+              <tr className="border-b border-hairline">
+                <th className="px-4 py-2.5 font-medium">Date</th>
+                <th className="px-3 py-2.5 text-right font-medium">NAV</th>
+                <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">Flows</th>
+                <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Gross P&amp;L</th>
+                <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">Mgmt fee</th>
+                <th className="hidden px-3 py-2.5 text-right font-medium xl:table-cell">Perf accrued</th>
+                <th className="hidden px-3 py-2.5 text-right font-medium xl:table-cell">Crystallized</th>
+                <th className="px-4 py-2.5 text-right font-medium">Net</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => (
+                <tr key={r.date} className="border-b border-hairline/50 tabular-nums last:border-0">
+                  <td className="px-4 py-2 text-ink-secondary">{dayLabel(r.date)}</td>
+                  <td className="truncate px-3 py-2 text-right text-ink">{money(r.nav)}</td>
+                  <td className="hidden truncate px-3 py-2 text-right text-ink-secondary md:table-cell">{r.flows ? signedMoney(r.flows) : "—"}</td>
+                  <td className={`hidden truncate px-3 py-2 text-right sm:table-cell ${pnlClass(r.grossPnl)}`}>{signedMoney(r.grossPnl)}</td>
+                  <td className="hidden truncate px-3 py-2 text-right text-ink-secondary lg:table-cell">{money(r.mgmtFee)}</td>
+                  <td className="hidden truncate px-3 py-2 text-right text-ink-secondary xl:table-cell">{money(r.perfFeeAccrued)}</td>
+                  <td className="hidden truncate px-3 py-2 text-right text-ink-secondary xl:table-cell">{r.perfFeeCrystallized ? money(r.perfFeeCrystallized) : "—"}</td>
+                  <td className={`px-4 py-2 text-right ${pnlClass(r.netReturn)}`}>{signedPercent(r.netReturn, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {newest.length > 20 && (
+            <div className="border-t border-hairline px-4 py-2.5 text-center">
+              <button type="button" onClick={() => setAll((v) => !v)} className="min-h-[36px] text-2xs uppercase tracking-[0.14em] text-brand">
+                {all ? "Show the latest 20" : `Show all ${newest.length} days`}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function FeeLedger({ rows, error }: { rows: FeeRow[] | null; error: string | null }) {
+  const totals = useMemo(() => {
+    const t = { mgmt: 0, perf: 0 };
+    for (const r of rows ?? []) if (r.type === "mgmt" || r.type === "perf") t[r.type] += r.amount ?? 0;
+    return t;
+  }, [rows]);
+  return (
+    <Panel title="Fees ledger" kicker="Management fees accrued daily; performance fees accrued, then crystallized" index={7} bodyClass="p-0">
+      {error ? (
+        <div className="p-5">
+          <Blank>{error}</Blank>
+        </div>
+      ) : !rows ? (
+        <div className="p-5">
+          <Loading rows={3} />
+        </div>
+      ) : !rows.length ? (
+        <div className="p-5">
+          <Blank>No fees booked yet.</Blank>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-4 border-b border-hairline px-4 py-3 sm:px-5">
+            <Readout label="Management, all rows" value={money(totals.mgmt)} size="sm" />
+            <Readout label="Performance, all rows" value={money(totals.perf)} size="sm" />
+          </div>
+          <ul className="max-h-[26rem] divide-y divide-hairline/60 overflow-y-auto">
+            {rows.slice(0, 300).map((r) => (
+              <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2 text-xs sm:grid-cols-[7rem_minmax(0,1fr)_7rem_auto] sm:px-5">
+                <span className="tabular-nums text-ink-secondary">{dayLabel(r.date)}</span>
+                <span className="truncate text-ink max-sm:order-3">{r.investorName ?? (r.investorId ? `Investor ${r.investorId}` : "Fund")}</span>
+                <span className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted max-sm:order-4">
+                  {r.type === "mgmt" ? "Management" : r.type === "perf" ? "Performance" : r.type} · {r.state}
+                </span>
+                <span className="text-right tabular-nums text-ink max-sm:order-2">{money(r.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
