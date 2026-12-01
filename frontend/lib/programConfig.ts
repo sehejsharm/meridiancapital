@@ -36,6 +36,17 @@ export function effectiveValue(row: ProgramConfigRow): number | string | null | 
   return undefined;
 }
 
+/**
+ * The "Running" cell of a parameter row. A value the program printed at startup shows as logged; one it did
+ * not print shows the value in its uploaded code, marked "from code" — never a bare "not logged", which read as
+ * "unknown" for a value the desk does know. Making the program print every parameter is a program change.
+ */
+export function runningCell(row: ProgramConfigRow): { text: string; fromCode: boolean } {
+  if (row.running_known) return { text: formatParam(row.kind, row.running), fromCode: false };
+  if (row.code_known) return { text: formatParam(row.kind, row.code), fromCode: true };
+  return { text: "—", fromCode: false };
+}
+
 /** One line for the deck and the page: is the live program running what the desk holds? */
 export function driftSummary(report: ProgramConfigReport): string | null {
   if (!report.drift.length) return null;
