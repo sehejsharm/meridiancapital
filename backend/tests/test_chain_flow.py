@@ -72,7 +72,8 @@ def test_a_program_that_writes_its_chain_feeds_the_desk(tmp_path):
     assert po.publish_chain("og", sup) is False                       # a stale file is ignored
 
 
-def test_a_minute_is_one_small_row_and_old_days_are_dropped(tmp_path):
+def test_a_minute_is_one_small_row_and_old_days_are_dropped(tmp_path, monkeypatch):
+    monkeypatch.setenv("MERIDIAN_CHAIN_KEEP_DAYS", "10")
     db = Database(tmp_path / "f.db")
     db.kv_set(chain_flow._key("2026-10-01"), {"minutes": [], "meta": {}})        # a blob from before the table
     db.chain_minute_put("2026-11-01", "09:30", {"c1": [1, 2, 3, 25300, "CE"]})   # twelve days back
@@ -104,3 +105,32 @@ def test_a_day_kept_as_one_blob_before_the_table_still_reads(tmp_path):
         "meta": {"c1": [25300, "CE"]}})
     f = chain_flow.for_day(db, "2026-11-17")
     assert f["available"] and f["timeline"] == [{"t": "09:31", "ce": 104000.0, "pe": 0.0}]
+
+
+def test_chain_retention_is_a_setting_with_a_floor(monkeypatch):
+    monkeypatch.delenv("MERIDIAN_CHAIN_KEEP_DAYS", raising=False)
+    assert chain_flow.keep_days() == 30
+    monkeypatch.setenv("MERIDIAN_CHAIN_KEEP_DAYS", "90")
+    assert chain_flow.keep_days() == 90
+    monkeypatch.setenv("MERIDIAN_CHAIN_KEEP_DAYS", "0")
+    assert chain_flow.keep_days() == chain_flow.MIN_KEEP_DAYS
+    monkeypatch.setenv("MERIDIAN_CHAIN_KEEP_DAYS", "lots")
+    assert chain_flow.keep_days() == 30
+
+
+def test_each_minute_keeps_the_symbol_and_nifty_and_the_flow_ignores_them(tmp_path):
+    db = Database(tmp_path / "f.db")
+    c = chain("2026-11-13T09:30:05", (100, 1000, 5000), (90, 2000, 8000))
+    c["spot"] = 25310.5
+    for row in c["rows"]:
+        for side in ("ce", "pe"):
+            row[side]["tsym"] = f"NIFTY18NOV26{row['strike']}{side.upper()}"
+    assert chain_flow.record(db, c)
+    (hhmm, snap), = db.chain_minutes("2026-11-13")
+    assert snap["_spot"] == [25310.5]
+    assert any(v[5] and v[5].startswith("NIFTY18NOV26") for k, v in snap.items() if not k.startswith("_"))
+    c2 = chain("2026-11-13T09:31:05", (101, 1500, 5100), (89, 2500, 8100))
+    c2["spot"] = 25312.0
+    chain_flow.record(db, c2)
+    out = chain_flow.for_day(db, "2026-11-13")
+    assert out["available"] and all(s["strike"] for s in out["strikes"])
