@@ -1,0 +1,850 @@
+/**
+ * The fund books (docs/FUND_ACCOUNTING.md), as the management control center reads them.
+ *
+ * Every answer from /api/fund/* is normalised here, at the point it arrives, the same way
+ * lib/algos.ts treats the algorithm registry: the dashboard redeploys on every push while the
+ * VM moves only when the owner updates it, so for a while the two can disagree on a field's
+ * name or nesting. A reader that tolerates both shapes degrades to a dash instead of a blank page.
+ *
+ * Units. Fields the contract names `*_pct` are percentages (2 means 2 %); everything below is
+ * kept as a fraction (0.02) so lib/format.ts's percent() and signedPercent() read it directly.
+ * Money arrives as a number or as a Decimal string ("1234.56"); both read as a number.
+ *
+ * Pure (no React, no `@/` imports): the tests import it directly.
+ */
+
+// ── readers ─────────────────────────────────────────────────────────────────
+
+type Raw = Record<string, unknown>;
+
+export function isObj(v: unknown): v is Raw {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** A number from a number or a numeric string (Decimals often travel as strings); otherwise null. */
+export function num(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
+  return null;
+}
+
+/** A `*_pct` value (percent) as a fraction. */
+export function pct(v: unknown): number | null {
+  const n = num(v);
+  return n === null ? null : n / 100;
+}
+
+export function str(v: unknown): string | null {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return null;
+}
+
+/** The first of `keys` that is present on `o`. */
+export function pick(o: unknown, ...keys: string[]): unknown {
+  if (!isObj(o)) return undefined;
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k];
+  return undefined;
+}
+
+/** A list that may come bare or wrapped (`[...]` or `{funds: [...]}`). */
+export function listOf(raw: unknown, ...keys: string[]): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  for (const k of [...keys, "items", "rows", "data"]) {
+    const v = pick(raw, k);
+    if (Array.isArray(v)) return v;
+  }
+  return [];
+}
+
+// ── shared shapes ───────────────────────────────────────────────────────────
+
+export interface PeriodFigure {
+  pnl: number | null;
+  /** Fraction (0.012 = 1.2 %). */
+  ret: number | null;
+}
+
+export interface Periods {
+  day: PeriodFigure;
+  mtd: PeriodFigure;
+  ytd: PeriodFigure;
+  itd: PeriodFigure;
+}
+
+export const PERIOD_KEYS = ["day", "mtd", "ytd", "itd"] as const;
+export type PeriodKey = (typeof PERIOD_KEYS)[number];
+export const PERIOD_LABEL: Record<PeriodKey, string> = { day: "Today", mtd: "MTD", ytd: "YTD", itd: "Since inception" };
+
+function readPeriod(o: unknown, key: PeriodKey): PeriodFigure {
+  const nested = pick(o, key) ?? pick(pick(o, "returns", "periods"), key);
+  if (isObj(nested)) {
+    return { pnl: num(pick(nested, "pnl", "pnl_abs", "amount")), ret: pct(pick(nested, "return_pct", "ret_pct", "pct")) };
+  }
+  return {
+    pnl: num(pick(o, `${key}_pnl`)),
+    ret: pct(pick(o, `${key}_return_pct`, `${key}_ret_pct`, `${key}_pct`)),
+  };
+}
+
+export function readPeriods(o: unknown): Periods {
+  return { day: readPeriod(o, "day"), mtd: readPeriod(o, "mtd"), ytd: readPeriod(o, "ytd"), itd: readPeriod(o, "itd") };
+}
+
+export interface FeeSplit {
+  mgmtAccrued: number | null;
+  mgmtCollected: number | null;
+  perfAccrued: number | null;
+  perfCollected: number | null;
+}
+
+export function readFees(o: unknown): FeeSplit {
+  const f = pick(o, "fees") ?? o;
+  const mg = pick(f, "management", "mgmt");
+  const pf = pick(f, "performance", "perf");
+  return {
+    mgmtAccrued: num(pick(f, "mgmt_accrued", "mgmt_fee_accrued", "management_accrued") ?? pick(mg, "accrued")),
+    mgmtCollected: num(pick(f, "mgmt_collected", "mgmt_fee_collected", "management_collected") ?? pick(mg, "collected")),
+    perfAccrued: num(pick(f, "perf_accrued", "perf_fee_accrued", "performance_accrued") ?? pick(pf, "accrued")),
+    perfCollected: num(
+      pick(f, "perf_collected", "perf_fee_collected", "perf_crystallized", "performance_collected") ??
+        pick(pf, "collected", "crystallized"),
+    ),
+  };
+}
+
+// ── funds ───────────────────────────────────────────────────────────────────
+
+export type Crystallization = "annual" | "quarterly";
+export type FeeBasis = "nav" | "committed";
+
+export interface FundTerms {
+  /** Fractions: 0.02 is 2 %. */
+  mgmtFee: number | null;
+  perfFee: number | null;
+  hurdle: number | null;
+  hwm: boolean;
+  crystallization: Crystallization;
+  mgmtFeeBasis: FeeBasis;
+}
+
+export const DEFAULT_TERMS: FundTerms = {
+  mgmtFee: 0.02,
+  perfFee: 0.2,
+  hurdle: 0,
+  hwm: true,
+  crystallization: "annual",
+  mgmtFeeBasis: "nav",
+};
+
+export function readTerms(o: unknown): FundTerms {
+  const t = pick(o, "terms") ?? o;
+  const cr = str(pick(t, "crystallization", "crystallisation"));
+  const basis = str(pick(t, "mgmt_fee_basis", "fee_basis", "basis"));
+  const hwm = pick(t, "hwm", "high_water_mark", "hwm_enabled");
+  return {
+    mgmtFee: pct(pick(t, "mgmt_fee_pct", "management_fee_pct")),
+    perfFee: pct(pick(t, "perf_fee_pct", "performance_fee_pct")),
+    hurdle: pct(pick(t, "hurdle_pct", "hurdle")),
+    hwm: hwm === undefined ? true : Boolean(hwm),
+    crystallization: cr === "quarterly" ? "quarterly" : "annual",
+    mgmtFeeBasis: basis === "committed" ? "committed" : "nav",
+  };
+}
+
+/** The terms as the backend takes them (percent units). */
+export function termsPayload(t: FundTerms): Raw {
+  const p = (v: number | null) => (v === null ? null : Math.round(v * 1e8) / 1e6);
+  return {
+    mgmt_fee_pct: p(t.mgmtFee),
+    perf_fee_pct: p(t.perfFee),
+    hurdle_pct: p(t.hurdle),
+    hwm: t.hwm,
+    crystallization: t.crystallization,
+    mgmt_fee_basis: t.mgmtFeeBasis,
+  };
+}
+
+/** "2 / 20": the management and performance fees the way the industry says them. */
+export function feeTermsLabel(t: Pick<FundTerms, "mgmtFee" | "perfFee">): string {
+  const f = (v: number | null) => (v === null ? "—" : String(Math.round(v * 10000) / 100));
+  return `${f(t.mgmtFee)} / ${f(t.perfFee)}`;
+}
+
+export interface FundSummary {
+  id: string;
+  name: string;
+  status: string;
+  inception: string | null;
+  terms: FundTerms;
+  nav: number | null;
+  committed: number | null;
+  called: number | null;
+  contributed: number | null;
+  uncalled: number | null;
+  distributed: number | null;
+  periods: Periods;
+  fees: FeeSplit;
+  algoIds: string[];
+  investorCount: number | null;
+  /** Recent NAV closes, oldest first, when the server sends them (for a sparkline). */
+  spark: number[];
+}
+
+function readIds(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .map((x) => (isObj(x) ? str(pick(x, "algo_id", "id")) : str(x)))
+    .filter((x): x is string => Boolean(x));
+}
+
+function readSpark(v: unknown): number[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => (isObj(x) ? num(pick(x, "nav", "value", "equity")) : num(x))).filter((x): x is number => x !== null);
+}
+
+export function readFund(o: unknown): FundSummary {
+  const committed = num(pick(o, "committed"));
+  const called = num(pick(o, "called"));
+  return {
+    id: str(pick(o, "id", "fund_id")) ?? "",
+    name: str(pick(o, "name")) ?? "Unnamed fund",
+    status: str(pick(o, "status")) ?? "active",
+    inception: str(pick(o, "inception", "inception_date")),
+    terms: readTerms(o),
+    nav: num(pick(o, "nav", "aum", "value")),
+    committed,
+    called,
+    contributed: num(pick(o, "contributed")),
+    uncalled: num(pick(o, "uncalled")) ?? (committed !== null && called !== null ? committed - called : null),
+    distributed: num(pick(o, "distributed")),
+    periods: readPeriods(o),
+    fees: readFees(o),
+    algoIds: readIds(pick(o, "algos", "algo_ids")),
+    investorCount: num(pick(o, "investors", "investor_count", "n_investors")),
+    spark: readSpark(pick(o, "spark", "nav_spark", "sparkline", "nav_series")),
+  };
+}
+
+// ── overview ────────────────────────────────────────────────────────────────
+
+export interface FirmTotals {
+  asOf: string | null;
+  aum: number | null;
+  committed: number | null;
+  called: number | null;
+  contributed: number | null;
+  uncalled: number | null;
+  distributed: number | null;
+  periods: Periods;
+  fees: FeeSplit;
+  investorCount: number | null;
+}
+
+export interface AlgoSummary {
+  algoId: string;
+  name: string | null;
+  fundId: string | null;
+  equity: number | null;
+  dayPnl: number | null;
+  /** Fraction. */
+  dayRet: number | null;
+  /** Current drawdown from the peak, a fraction (negative or zero). */
+  drawdown: number | null;
+  maxDrawdown: number | null;
+  spark: number[];
+}
+
+export type Severity = "critical" | "warning" | "info";
+
+export interface FundAlert {
+  id: string;
+  kind: string;
+  severity: Severity;
+  message: string;
+  date: string | null;
+  fundId: string | null;
+  investorId: string | null;
+  algoId: string | null;
+  amount: number | null;
+}
+
+export interface Overview {
+  firm: FirmTotals;
+  funds: FundSummary[];
+  algos: AlgoSummary[];
+  alerts: FundAlert[];
+}
+
+function negDrawdown(v: number | null): number | null {
+  // A drawdown is a fall: shown as a negative fraction whichever sign the server used.
+  return v === null ? null : -Math.abs(v);
+}
+
+export function readAlgoSummary(o: unknown): AlgoSummary {
+  const dd = pick(o, "drawdown_pct", "dd_pct", "current_drawdown_pct");
+  return {
+    algoId: str(pick(o, "algo_id", "id")) ?? "",
+    name: str(pick(o, "name", "display_name")),
+    fundId: str(pick(o, "fund_id")),
+    equity: num(pick(o, "equity", "nav", "balance")),
+    dayPnl: num(pick(o, "day_pnl", "today_pnl", "pnl_today")) ?? readPeriod(o, "day").pnl,
+    dayRet: pct(pick(o, "day_return_pct", "today_return_pct")) ?? readPeriod(o, "day").ret,
+    drawdown: negDrawdown(dd !== undefined ? pct(dd) : num(pick(o, "drawdown"))),
+    maxDrawdown: negDrawdown(pct(pick(o, "max_drawdown_pct", "max_dd_pct"))),
+    spark: readSpark(pick(o, "spark", "equity_spark", "sparkline")),
+  };
+}
+
+const SEVERITY_ALIASES: Record<string, Severity> = {
+  critical: "critical",
+  error: "critical",
+  high: "critical",
+  warning: "warning",
+  warn: "warning",
+  medium: "warning",
+  info: "info",
+  low: "info",
+  notice: "info",
+};
+
+/** The alert kinds the contract names, in words. Unknown kinds show their own name. */
+export const ALERT_KIND_LABEL: Record<string, string> = {
+  unexplained_balance_move: "Unexplained balance move",
+  ledger_gap: "Unexplained balance move",
+  stale_nav: "Stale NAV",
+  overdue_call: "Overdue capital call",
+  kyc_expiring: "KYC expiring",
+};
+
+export function alertKindLabel(kind: string): string {
+  return ALERT_KIND_LABEL[kind] ?? kind.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+export function readAlert(o: unknown, i: number): FundAlert {
+  const sev = (str(pick(o, "severity", "level", "state")) ?? "").toLowerCase();
+  const kind = str(pick(o, "kind", "type", "code")) ?? "alert";
+  return {
+    id: str(pick(o, "id")) ?? `${kind}-${i}`,
+    kind,
+    severity: SEVERITY_ALIASES[sev] ?? "warning",
+    message: str(pick(o, "message", "detail", "text", "title")) ?? alertKindLabel(kind),
+    date: str(pick(o, "date", "ts", "since", "due")),
+    fundId: str(pick(o, "fund_id")),
+    investorId: str(pick(o, "investor_id")),
+    algoId: str(pick(o, "algo_id")),
+    amount: num(pick(o, "amount", "gap")),
+  };
+}
+
+const SEVERITY_RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
+
+/** Worst first; within a severity, the newest first; then by message so the order is stable. */
+export function sortAlerts(alerts: FundAlert[]): FundAlert[] {
+  return [...alerts].sort(
+    (a, b) =>
+      SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
+      (b.date ?? "").localeCompare(a.date ?? "") ||
+      a.message.localeCompare(b.message),
+  );
+}
+
+export function alertCounts(alerts: FundAlert[]): Record<Severity, number> {
+  const out: Record<Severity, number> = { critical: 0, warning: 0, info: 0 };
+  for (const a of alerts) out[a.severity] += 1;
+  return out;
+}
+
+/** Alerts about money the books cannot explain: the reconciliation light on the system strip. */
+export function isReconciliationAlert(a: FundAlert): boolean {
+  return /balance|ledger|reconcil|unexplained/i.test(a.kind);
+}
+
+export function readOverview(raw: unknown): Overview {
+  const firmRaw = pick(raw, "firm", "totals") ?? raw;
+  const committed = num(pick(firmRaw, "committed"));
+  const called = num(pick(firmRaw, "called"));
+  return {
+    firm: {
+      asOf: str(pick(raw, "as_of", "date") ?? pick(firmRaw, "as_of", "date")),
+      aum: num(pick(firmRaw, "aum", "nav")),
+      committed,
+      called,
+      contributed: num(pick(firmRaw, "contributed")),
+      uncalled: num(pick(firmRaw, "uncalled")) ?? (committed !== null && called !== null ? committed - called : null),
+      distributed: num(pick(firmRaw, "distributed")),
+      periods: readPeriods(firmRaw),
+      fees: readFees(firmRaw),
+      investorCount: num(pick(firmRaw, "investors", "investor_count")),
+    },
+    funds: listOf(pick(raw, "funds")).map(readFund),
+    algos: listOf(pick(raw, "algos", "algorithms")).map(readAlgoSummary),
+    alerts: sortAlerts(listOf(pick(raw, "alerts")).map(readAlert)),
+  };
+}
+
+// ── NAV ─────────────────────────────────────────────────────────────────────
+
+export interface NavRow {
+  date: string;
+  nav: number | null;
+  flows: number | null;
+  grossPnl: number | null;
+  mgmtFee: number | null;
+  perfFeeAccrued: number | null;
+  perfFeeCrystallized: number | null;
+  /** Fraction. */
+  netReturn: number | null;
+}
+
+export function readNavRows(raw: unknown): NavRow[] {
+  return listOf(raw, "nav", "days")
+    .map((o) => ({
+      date: str(pick(o, "date", "day")) ?? "",
+      nav: num(pick(o, "nav", "value")),
+      flows: num(pick(o, "flows", "net_flows")),
+      grossPnl: num(pick(o, "gross_pnl")),
+      mgmtFee: num(pick(o, "mgmt_fee")),
+      perfFeeAccrued: num(pick(o, "perf_fee_accrued")),
+      perfFeeCrystallized: num(pick(o, "perf_fee_crystallized")),
+      netReturn: pct(pick(o, "net_return_pct", "return_pct")),
+    }))
+    .filter((r) => r.date)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// ── investors ───────────────────────────────────────────────────────────────
+
+export const INVESTOR_TYPES = ["individual", "HUF", "company", "trust", "LLP"] as const;
+export const INVESTOR_STATUSES = ["prospect", "onboarding", "active", "redeemed"] as const;
+export type InvestorStatus = (typeof INVESTOR_STATUSES)[number];
+
+export const STATUS_TONE: Record<string, "neutral" | "brand" | "good" | "warning"> = {
+  prospect: "neutral",
+  onboarding: "warning",
+  active: "good",
+  redeemed: "neutral",
+};
+
+/** The onboarding checklist, in the contract's order (docs/FUND_ACCOUNTING.md). */
+export const CHECKLIST: { key: string; label: string }[] = [
+  { key: "eligibility", label: "Eligibility and ticket size confirmed" },
+  { key: "pan", label: "PAN" },
+  { key: "identity_proof", label: "Identity proof" },
+  { key: "address_proof", label: "Address proof" },
+  { key: "bank_proof", label: "Bank account proof" },
+  { key: "photograph", label: "Photograph" },
+  { key: "fatca_crs", label: "FATCA/CRS self-certification" },
+  { key: "pep_sanctions", label: "PEP and sanctions screening" },
+  { key: "risk_profile", label: "Risk profile" },
+  { key: "nominee", label: "Nominee" },
+  { key: "fee_schedule", label: "Fee schedule acknowledged" },
+  { key: "offering_document", label: "Offering document acknowledged" },
+  { key: "subscription_agreement", label: "Subscription / contribution agreement signed" },
+  { key: "side_letter", label: "Side letter (if any)" },
+];
+
+export const CHECKLIST_STATUSES = ["pending", "received", "verified", "not_applicable"] as const;
+export type ChecklistStatus = (typeof CHECKLIST_STATUSES)[number];
+export const CHECKLIST_STATUS_LABEL: Record<ChecklistStatus, string> = {
+  pending: "Pending",
+  received: "Received",
+  verified: "Verified",
+  not_applicable: "N/A",
+};
+
+export interface ChecklistItem {
+  key: string;
+  label: string;
+  status: ChecklistStatus;
+  date: string | null;
+  by: string | null;
+}
+
+function normStatus(v: unknown): ChecklistStatus {
+  const s = (str(v) ?? "").toLowerCase().replace(/[\s/-]+/g, "_");
+  if (s === "done" || s === "complete" || s === "completed" || s === "ok") return "verified";
+  if (s === "na" || s === "n_a") return "not_applicable";
+  return (CHECKLIST_STATUSES as readonly string[]).includes(s) ? (s as ChecklistStatus) : "pending";
+}
+
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * The checklist with every contract item present, in order, whatever the server holds: a list of
+ * `{key|item|label, status, date, by}` or an object keyed by item. Items the server added beyond
+ * the contract follow at the end.
+ */
+export function readChecklist(raw: unknown): ChecklistItem[] {
+  const entries: { id: string; v: unknown }[] = Array.isArray(raw)
+    ? raw.map((v) => ({ id: str(pick(v, "key", "item", "id", "label", "name")) ?? "", v }))
+    : isObj(raw)
+      ? Object.entries(raw).map(([id, v]) => ({ id, v }))
+      : [];
+  const used = new Set<number>();
+  const find = (key: string, label: string) => {
+    const i = entries.findIndex((e, j) => !used.has(j) && (squash(e.id) === squash(key) || squash(e.id) === squash(label)));
+    if (i >= 0) used.add(i);
+    return i >= 0 ? entries[i].v : undefined;
+  };
+  const toItem = (key: string, label: string, v: unknown): ChecklistItem => ({
+    key,
+    label,
+    status: normStatus(isObj(v) ? pick(v, "status", "state") : v),
+    date: isObj(v) ? str(pick(v, "date", "at", "ts")) : null,
+    by: isObj(v) ? str(pick(v, "by", "who", "checked_by")) : null,
+  });
+  const known = CHECKLIST.map(({ key, label }) => toItem(key, label, find(key, label)));
+  const extra = entries
+    .filter((_, j) => !used.has(j))
+    .filter((e) => e.id)
+    .map((e) => toItem(e.id, str(pick(e.v, "label")) ?? e.id, e.v));
+  return [...known, ...extra];
+}
+
+/** Done = verified or not applicable; the share of the checklist that no longer needs anything. */
+export function checklistProgress(items: ChecklistItem[]): { done: number; total: number; ratio: number } {
+  const total = items.length;
+  const done = items.filter((i) => i.status === "verified" || i.status === "not_applicable").length;
+  return { done, total, ratio: total ? done / total : 0 };
+}
+
+export function checklistPayload(items: ChecklistItem[]): Raw[] {
+  return items.map((i) => ({ key: i.key, label: i.label, status: i.status, date: i.date, by: i.by }));
+}
+
+export interface InvestorAccount {
+  fundId: string;
+  fundName: string | null;
+  committed: number | null;
+  called: number | null;
+  contributed: number | null;
+  distributed: number | null;
+  value: number | null;
+  pnl: number | null;
+  /** Fraction. */
+  pnlPct: number | null;
+  mgmtFeesPaid: number | null;
+  perfFeesPaid: number | null;
+  hwm: number | null;
+  /** Fraction of the fund. */
+  share: number | null;
+}
+
+function readFeesPaid(o: unknown): { mgmt: number | null; perf: number | null } {
+  const fp = pick(o, "fees_paid");
+  if (isObj(fp)) {
+    return { mgmt: num(pick(fp, "mgmt", "management")), perf: num(pick(fp, "perf", "performance")) };
+  }
+  return { mgmt: num(pick(o, "mgmt_fees_paid", "mgmt_fee_paid")), perf: num(pick(o, "perf_fees_paid", "perf_fee_paid")) };
+}
+
+export function readAccount(o: unknown): InvestorAccount {
+  const fees = readFeesPaid(o);
+  return {
+    fundId: str(pick(o, "fund_id", "id")) ?? "",
+    fundName: str(pick(o, "fund_name", "fund", "name")),
+    committed: num(pick(o, "committed")),
+    called: num(pick(o, "called")),
+    contributed: num(pick(o, "contributed")),
+    distributed: num(pick(o, "distributed")),
+    value: num(pick(o, "value", "current_value", "capital")),
+    pnl: num(pick(o, "pnl", "pnl_abs")),
+    pnlPct: pct(pick(o, "pnl_pct", "return_pct")),
+    mgmtFeesPaid: fees.mgmt,
+    perfFeesPaid: fees.perf,
+    hwm: num(pick(o, "hwm", "high_water_mark")),
+    share: pct(pick(o, "share_pct", "share_of_fund_pct")),
+  };
+}
+
+export interface Investor {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  feeExempt: boolean;
+  contact: string | null;
+  notes: string;
+  checklist: ChecklistItem[];
+  committed: number | null;
+  called: number | null;
+  contributed: number | null;
+  distributed: number | null;
+  value: number | null;
+  pnl: number | null;
+  pnlPct: number | null;
+  mgmtFeesPaid: number | null;
+  perfFeesPaid: number | null;
+  accounts: InvestorAccount[];
+  createdAt: string | null;
+}
+
+function sumOf(xs: (number | null)[]): number | null {
+  const ns = xs.filter((x): x is number => x !== null);
+  return ns.length ? ns.reduce((a, b) => a + b, 0) : null;
+}
+
+function contactText(v: unknown): string | null {
+  if (typeof v === "string") return v || null;
+  if (isObj(v)) {
+    const parts = Object.values(v).map(str).filter((x): x is string => Boolean(x));
+    return parts.length ? parts.join(" · ") : null;
+  }
+  return null;
+}
+
+export function readInvestor(o: unknown): Investor {
+  const accounts = listOf(pick(o, "accounts", "capital_accounts")).map(readAccount);
+  const agg = (k: keyof InvestorAccount, ...keys: string[]) =>
+    num(pick(o, ...keys)) ?? sumOf(accounts.map((a) => a[k] as number | null));
+  const fees = readFeesPaid(o);
+  const contributed = agg("contributed", "contributed");
+  const pnl = agg("pnl", "pnl", "pnl_abs");
+  const ownPct = pct(pick(o, "pnl_pct", "return_pct"));
+  return {
+    id: str(pick(o, "id", "investor_id")) ?? "",
+    name: str(pick(o, "name")) ?? "Unnamed investor",
+    type: str(pick(o, "type", "investor_type")) ?? "individual",
+    status: str(pick(o, "status")) ?? "prospect",
+    feeExempt: Boolean(pick(o, "fee_exempt")),
+    contact: contactText(pick(o, "contact")),
+    notes: str(pick(o, "notes")) ?? "",
+    checklist: readChecklist(pick(o, "checklist", "onboarding", "onboarding_checklist")),
+    committed: agg("committed", "committed"),
+    called: agg("called", "called"),
+    contributed,
+    distributed: agg("distributed", "distributed"),
+    value: agg("value", "value", "current_value"),
+    pnl,
+    pnlPct: ownPct ?? (pnl !== null && contributed ? pnl / contributed : null),
+    mgmtFeesPaid: fees.mgmt ?? sumOf(accounts.map((a) => a.mgmtFeesPaid)),
+    perfFeesPaid: fees.perf ?? sumOf(accounts.map((a) => a.perfFeesPaid)),
+    accounts,
+    createdAt: str(pick(o, "created", "created_at", "created_ts")),
+  };
+}
+
+// ── transactions, commitments, fees, updates ────────────────────────────────
+
+export const TXN_TYPES = ["call", "contribution", "redemption", "distribution"] as const;
+export type TxnType = (typeof TXN_TYPES)[number];
+export const TXN_LABEL: Record<string, string> = {
+  call: "Capital call",
+  contribution: "Contribution",
+  redemption: "Redemption",
+  distribution: "Distribution",
+  commitment: "Commitment",
+  mgmt_fee: "Management fee",
+  perf_fee: "Performance fee",
+};
+
+/** Money in (+1), out (-1) or neither (0, a call is a request, a commitment a promise). */
+export function txnDirection(type: string): -1 | 0 | 1 {
+  if (type === "contribution") return 1;
+  if (type === "redemption" || type === "distribution" || type === "mgmt_fee" || type === "perf_fee") return -1;
+  return 0;
+}
+
+export interface Txn {
+  id: string;
+  investorId: string | null;
+  investorName: string | null;
+  fundId: string | null;
+  type: string;
+  amount: number | null;
+  date: string;
+  note: string;
+}
+
+export function readTxns(raw: unknown): Txn[] {
+  return listOf(raw, "transactions")
+    .map((o, i) => ({
+      id: str(pick(o, "id")) ?? `t${i}`,
+      investorId: str(pick(o, "investor_id")),
+      investorName: str(pick(o, "investor_name", "investor")),
+      fundId: str(pick(o, "fund_id")),
+      type: str(pick(o, "type", "kind")) ?? "contribution",
+      amount: num(pick(o, "amount")),
+      date: str(pick(o, "date", "ts")) ?? "",
+      note: str(pick(o, "note", "notes")) ?? "",
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export interface Commitment {
+  fundId: string | null;
+  amount: number | null;
+  date: string;
+}
+
+export function readCommitments(raw: unknown): Commitment[] {
+  return listOf(raw, "commitments").map((o) => ({
+    fundId: str(pick(o, "fund_id")),
+    amount: num(pick(o, "amount")),
+    date: str(pick(o, "date")) ?? "",
+  }));
+}
+
+export interface TimelineEntry {
+  date: string;
+  type: string;
+  amount: number | null;
+  fundId: string | null;
+  note: string;
+  /** Running contributed-minus-returned capital after this entry. */
+  netInvested: number;
+}
+
+/**
+ * The capital account as a story, oldest first: commitments, calls, contributions and money
+ * returned, with the running net invested (contributions minus redemptions and distributions).
+ */
+export function capitalTimeline(txns: Txn[], commitments: Commitment[]): TimelineEntry[] {
+  const all = [
+    ...commitments.map((c) => ({ date: c.date, type: "commitment", amount: c.amount, fundId: c.fundId, note: "" })),
+    ...txns.map((t) => ({ date: t.date, type: t.type, amount: t.amount, fundId: t.fundId, note: t.note })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || order(a.type) - order(b.type));
+  let net = 0;
+  return all.map((e) => {
+    const d = txnDirection(e.type);
+    if (d !== 0 && e.type !== "mgmt_fee" && e.type !== "perf_fee") net += d * Math.abs(e.amount ?? 0);
+    return { ...e, netInvested: Math.round(net * 100) / 100 };
+  });
+}
+
+function order(type: string): number {
+  return ["commitment", "call", "contribution", "redemption", "distribution"].indexOf(type);
+}
+
+export interface FeeRow {
+  id: string;
+  date: string;
+  fundId: string | null;
+  investorId: string | null;
+  investorName: string | null;
+  type: "mgmt" | "perf" | string;
+  state: string;
+  amount: number | null;
+  period: string | null;
+}
+
+export function readFeeRows(raw: unknown): FeeRow[] {
+  return listOf(raw, "fees", "ledger")
+    .map((o, i) => {
+      const t = (str(pick(o, "type", "kind", "fee_type")) ?? "").toLowerCase();
+      return {
+        id: str(pick(o, "id")) ?? `f${i}`,
+        date: str(pick(o, "date", "period_end", "ts")) ?? "",
+        fundId: str(pick(o, "fund_id")),
+        investorId: str(pick(o, "investor_id")),
+        investorName: str(pick(o, "investor_name", "investor")),
+        type: t.startsWith("perf") ? "perf" : t.startsWith("m") ? "mgmt" : t,
+        state: str(pick(o, "state", "status")) ?? (pick(o, "crystallized") ? "crystallized" : "accrued"),
+        amount: num(pick(o, "amount")),
+        period: str(pick(o, "period", "period_end")),
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export interface Letter {
+  id: string;
+  title: string;
+  body: string;
+  fundId: string | null;
+  date: string;
+  author: string | null;
+}
+
+export function readLetters(raw: unknown): Letter[] {
+  return listOf(raw, "updates", "letters")
+    .map((o, i) => ({
+      id: str(pick(o, "id")) ?? `u${i}`,
+      title: str(pick(o, "title")) ?? "Untitled",
+      body: str(pick(o, "body", "text")) ?? "",
+      fundId: str(pick(o, "fund_id", "fund")),
+      date: str(pick(o, "date", "created", "ts")) ?? "",
+      author: str(pick(o, "author", "by")),
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+// ── statements ──────────────────────────────────────────────────────────────
+
+/** Every month from `first` (YYYY-MM-DD or YYYY-MM) to `today`, newest first, as YYYY-MM. */
+export function statementPeriods(first: string | null, today: string, max = 36): string[] {
+  const m = /^(\d{4})-(\d{2})/.exec(today);
+  if (!m) return [];
+  const f = first ? /^(\d{4})-(\d{2})/.exec(first) : null;
+  let y = Number(m[1]);
+  let mo = Number(m[2]);
+  const stop = f ? Number(f[1]) * 12 + Number(f[2]) : y * 12 + mo - 11;
+  const out: string[] = [];
+  while (y * 12 + mo >= stop && out.length < max) {
+    out.push(`${y}-${String(mo).padStart(2, "0")}`);
+    mo -= 1;
+    if (mo === 0) {
+      mo = 12;
+      y -= 1;
+    }
+  }
+  return out;
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+export function periodLabel(period: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  return m ? `${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}` : period;
+}
+
+// ── paths ───────────────────────────────────────────────────────────────────
+
+const enc = encodeURIComponent;
+
+export const fundPaths = {
+  overview: "/fund/overview",
+  funds: "/fund/funds",
+  fund: (id: string) => `/fund/funds/${enc(id)}`,
+  fundAlgos: (id: string) => `/fund/funds/${enc(id)}/algos`,
+  fundAlgo: (id: string, algoId: string) => `/fund/funds/${enc(id)}/algos/${enc(algoId)}`,
+  nav: (id: string, from?: string, to?: string) => {
+    const q = new URLSearchParams();
+    if (from) q.set("from", from);
+    if (to) q.set("to", to);
+    const s = q.toString();
+    return `/fund/funds/${enc(id)}/nav${s ? `?${s}` : ""}`;
+  },
+  crystallize: (id: string) => `/fund/funds/${enc(id)}/crystallize`,
+  fees: (fundId?: string) => `/fund/fees${fundId ? `?fund_id=${enc(fundId)}` : ""}`,
+  investors: "/fund/investors",
+  investor: (id: string) => `/fund/investors/${enc(id)}`,
+  commitments: (id: string) => `/fund/investors/${enc(id)}/commitments`,
+  invite: (id: string) => `/fund/investors/${enc(id)}/invite`,
+  transactions: (filter?: { investorId?: string; fundId?: string }) => {
+    const q = new URLSearchParams();
+    if (filter?.investorId) q.set("investor_id", filter.investorId);
+    if (filter?.fundId) q.set("fund_id", filter.fundId);
+    const s = q.toString();
+    return `/fund/transactions${s ? `?${s}` : ""}`;
+  },
+  updates: "/fund/updates",
+  analytics: (scope: string, from?: string, to?: string) => {
+    const q = new URLSearchParams({ scope });
+    if (from) q.set("from", from);
+    if (to) q.set("to", to);
+    return `/fund/analytics?${q.toString()}`;
+  },
+  /** A browser link (the relay), not an apiGet path: the PDF downloads under its own name. */
+  statementHref: (id: string, period: string) => `/api/proxy/fund/investors/${enc(id)}/statement?period=${enc(period)}`,
+};
+
+/**
+ * A 404 that means the VM has no fund books at all (it predates them), not a missing fund or
+ * investor. FastAPI answers an unknown route with the bare detail "Not Found"; the books' own
+ * 404s name what was not found ("investor not found").
+ */
+export function isBooksMissing(status: number, detail: string | undefined): boolean {
+  return status === 404 && (!detail || detail === "Not Found");
+}
