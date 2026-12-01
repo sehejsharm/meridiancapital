@@ -1,0 +1,103 @@
+{
+  "a11y": {
+    "admin": [
+      "label-content-name-mismatch"
+    ],
+    "algo": [
+      "label-content-name-mismatch"
+    ],
+    "algos": [
+      "label-content-name-mismatch"
+    ],
+    "analytics": [
+      "label-content-name-mismatch"
+    ],
+    "controls": [
+      "color-contrast",
+      "label-content-name-mismatch"
+    ],
+    "desk": [
+      "label-content-name-mismatch",
+      "scrollable-region-focusable"
+    ],
+    "investor": [
+      "color-contrast"
+    ],
+    "investor-activate": [
+      "color-contrast"
+    ],
+    "investor-login": [
+      "color-contrast"
+    ],
+    "investor-portal": [
+      "label-content-name-mismatch"
+    ],
+    "journal": [
+      "label-content-name-mismatch"
+    ],
+    "management": [
+      "color-contrast",
+      "definition-list",
+      "label-content-name-mismatch"
+    ],
+    "management-analytics": [
+      "aria-required-children",
+      "label-content-name-mismatch",
+      "target-size"
+    ],
+    "management-fund": [
+      "label-content-name-mismatch"
+    ],
+    "management-funds": [
+      "label-content-name-mismatch"
+    ],
+    "management-investor": [
+      "label-content-name-mismatch"
+    ],
+    "management-investors": [
+      "label-content-name-mismatch"
+    ],
+    "management-reports": [
+      "label-content-name-mismatch"
+    ],
+    "management-updates": [
+      "label-content-name-mismatch"
+    ],
+    "metrics": [
+      "label-content-name-mismatch"
+    ],
+    "operator": [
+      "label-content-name-mismatch"
+    ],
+    "reliability": [
+      "label-content-name-mismatch"
+    ],
+    "replay": [
+      "label-content-name-mismatch"
+    ],
+    "reports": [
+      "label-content-name-mismatch"
+    ],
+    "strategy": [
+      "label-content-name-mismatch"
+    ],
+    "today": [
+      "label-content-name-mismatch"
+    ],
+    "trade": [
+      "label-content-name-mismatch"
+    ],
+    "trades": [
+      "label-content-name-mismatch"
+    ],
+    "welcome": [
+      "color-contrast"
+    ]
+  },
+  "console": {
+    "journal": [
+      "pageerror: Minified React error #418; visit for the full message or use the non-minified dev environment for full errors"
+    ]
+  },
+  "fixme": {}
+}
