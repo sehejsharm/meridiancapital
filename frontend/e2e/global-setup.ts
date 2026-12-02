@@ -16,6 +16,7 @@ import {
   API_URL,
   BASE_URL,
   DATA_DIR,
+  DEMO_DESK_OPERATOR,
   DEMO_DESK_PASSWORD,
   DEMO_DEVICE,
   DEMO_PARTNER,
@@ -36,7 +37,7 @@ export default async function globalSetup(): Promise<void> {
   const login = await fetch(`${API_URL}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Meridian-Device": DEMO_DEVICE, "X-Meridian-Relay": relayToken() },
-    body: JSON.stringify({ password: DEMO_DESK_PASSWORD }),
+    body: JSON.stringify({ operator: DEMO_DESK_OPERATOR, password: DEMO_DESK_PASSWORD }),
   });
   if (!login.ok) throw new Error(`desk sign-in to the check API failed: ${login.status} (is site_check_server.py running with the same MERIDIAN_RELAY_SECRET?)`);
   const { token, expires_in: expiresIn } = (await login.json()) as { token: string; expires_in?: number };

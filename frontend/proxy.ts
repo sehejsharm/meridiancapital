@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { csrfCookieName, csrfCookieOptions, csrfForSession } from "./lib/csrf";
 import { INVESTOR_LOGIN_PATH, isInvestorZone, isPublicPath } from "./lib/publicPaths";
 import {
   investorCookieName,
@@ -44,8 +45,18 @@ export async function proxy(request: NextRequest) {
   }
 
   const held = request.cookies.get(sessionCookieName())?.value;
-  if (await openSession(held)) {
-    return NextResponse.next();
+  const token = await openSession(held);
+  if (token) {
+    const response = NextResponse.next();
+    // A page of a session that has no CSRF cookie yet (signed in before it existed) or a stale
+    // one gets this session's, so its next change is not refused (lib/csrf.ts).
+    if (!pathname.startsWith("/api/")) {
+      const csrf = await csrfForSession(token);
+      if (csrf && request.cookies.get(csrfCookieName())?.value !== csrf) {
+        response.cookies.set({ name: csrfCookieName(), value: csrf, ...csrfCookieOptions() });
+      }
+    }
+    return response;
   }
 
   // API relays answer with a status the client can act on; pages redirect.

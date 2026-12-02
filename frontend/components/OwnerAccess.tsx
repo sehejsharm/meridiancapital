@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Button } from "@/components/ui";
 import { fetchMe } from "@/lib/admin";
 import { setStepUpHandler } from "@/lib/stepUp";
+import { csrfHeaders } from "@/lib/csrfClient";
 
 /**
  * Who is signed in, for the desk's pages: the owner sees the algorithms' code, uploads,
@@ -82,7 +83,7 @@ function StepUpDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
       // A raw fetch, not apiPost: a wrong password must not bounce the page to sign-in.
       const res = await fetch("/api/proxy/auth/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...csrfHeaders() },
         body: JSON.stringify({ password }),
         cache: "no-store",
       });

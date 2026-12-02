@@ -34,8 +34,11 @@ function LoginForm() {
   const params = useSearchParams();
   const [mode, setMode] = useState<Mode>("passphrase");
   const [secret, setSecret] = useState("");
-  // Blank signs in as the owner.
+  // Who is signing in: the owner's name or an operator's. Required: a blank name signs in as nobody.
   const [operator, setOperator] = useState("");
+  // The account has an authenticator: the password was right, now its 6-digit code (or a recovery code).
+  const [needCode, setNeedCode] = useState(false);
+  const [code, setCode] = useState("");
   // The control plane refused this deployment outright (relay secret mismatch):
   // known before anyone types, from the Face ID availability check.
   const [relayBroken, setRelayBroken] = useState(false);
@@ -155,13 +158,26 @@ function LoginForm() {
   const submit = useCallback(
     async (value: string) => {
       if (!value) return;
+      if (!operator.trim()) {
+        setError("enter your sign-in name");
+        return;
+      }
+      if (needCode && !code.trim()) {
+        setError("enter the code from your authenticator app");
+        return;
+      }
       setBusy(true);
       setError(null);
       try {
         const res = await fetch("/api/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ operator: operator.trim(), password: value, [HONEYPOT_FIELD]: trap.current }),
+          body: JSON.stringify({
+            operator: operator.trim(),
+            password: value,
+            ...(needCode ? { totp: code.trim() } : {}),
+            [HONEYPOT_FIELD]: trap.current,
+          }),
         });
         try {
           if (operator.trim()) localStorage.setItem(OPERATOR_KEY, operator.trim());
@@ -189,7 +205,14 @@ function LoginForm() {
           return;
         }
         if (!res.ok) {
-          const body = (await res.json().catch(() => ({}))) as { detail?: string };
+          const body = (await res.json().catch(() => ({}))) as { detail?: string; totp_required?: boolean };
+          if (res.status === 401 && body.totp_required) {
+            // The password was right: ask for the authenticator's code, keeping what was typed.
+            setNeedCode(true);
+            setCode("");
+            return;
+          }
+          if (needCode) setCode("");
           setError(signInDetail(res.status, body.detail));
           // Clear the keypad so the next attempt starts clean, but keep a typed
           // password: retyping twelve characters because of a server-side
@@ -205,7 +228,7 @@ function LoginForm() {
         setBusy(false);
       }
     },
-    [goOn, mode, operator],
+    [code, goOn, mode, needCode, operator],
   );
 
   const signInWithFaceId = useCallback(async () => {
@@ -280,9 +303,11 @@ function LoginForm() {
           value={operator}
           onChange={(e) => {
             setOperator(e.target.value);
+            setNeedCode(false);
             if (error) setError(null);
           }}
-          placeholder="Owner if blank"
+          placeholder="Your sign-in name"
+          required
           autoComplete="username"
           autoCapitalize="none"
           autoCorrect="off"
@@ -291,6 +316,33 @@ function LoginForm() {
           className="mt-2 w-full rounded-md border border-hairline bg-surface px-3 py-2.5 text-sm text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-brand"
         />
       </div>
+
+      {needCode && (
+        <div className="mt-5">
+          <label htmlFor="operator-code" className="block text-2xs uppercase tracking-[0.14em] text-ink-muted">
+            Authenticator code
+          </label>
+          <input
+            id="operator-code"
+            type="text"
+            inputMode="numeric"
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void submit(secret);
+            }}
+            placeholder="6 digits, or a recovery code"
+            autoComplete="one-time-code"
+            autoFocus
+            maxLength={20}
+            className="mt-2 w-full rounded-md border border-hairline bg-surface px-3 py-2.5 text-sm tabular-nums text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-brand"
+          />
+          <p className="mt-1.5 text-2xs text-ink-muted">From the authenticator app on your phone. Then press Enter the desk.</p>
+        </div>
+      )}
 
       {/* Decoy for form-filling bots. Off-screen rather than display:none —
           the cruder bots skip hidden fields but fill anything laid out — and
