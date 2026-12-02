@@ -65,3 +65,9 @@ test("Journal: no date read during the prerender (React #418)", () => {
   assert.doesNotMatch(s, /useState<string>\(istToday\)/);
   assert.match(s, /useState<string>\(""\)/);
 });
+
+test("heatmap cells: the accessible name contains the one-decimal figure the cell shows", () => {
+  const s = src("components/management/charts.tsx");
+  assert.match(s, /signedPercent\(v, 1\)\}, exactly \$\{signedPercent\(v, 2\)\}/);
+  assert.match(s, /signedPercent\(row\.total, 1\)\}, exactly \$\{signedPercent\(row\.total, 2\)\}/);
+});

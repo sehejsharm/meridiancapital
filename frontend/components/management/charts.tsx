@@ -349,7 +349,8 @@ function Row({ row, scale, setFocus }: { row: { year: string; months: (number | 
         <button
           key={i}
           type="button"
-          aria-label={`${MONTHS[i]} ${row.year}: ${v === null ? "no return" : signedPercent(v, 2)}`}
+          // The name starts with what the cell shows (one decimal) and then gives two (WCAG 2.5.3).
+          aria-label={`${MONTHS[i]} ${row.year}: ${v === null ? "no return" : `${signedPercent(v, 1)}, exactly ${signedPercent(v, 2)}`}`}
           onPointerEnter={() => setFocus(`${row.year}-${i}`)}
           onFocus={() => setFocus(`${row.year}-${i}`)}
           onClick={() => setFocus(`${row.year}-${i}`)}
@@ -361,7 +362,7 @@ function Row({ row, scale, setFocus }: { row: { year: string; months: (number | 
       ))}
       <button
         type="button"
-        aria-label={`${row.year}: ${signedPercent(row.total, 2)}`}
+        aria-label={`${row.year}: ${row.total === null ? "no return" : `${signedPercent(row.total, 1)}, exactly ${signedPercent(row.total, 2)}`}`}
         onPointerEnter={() => setFocus(`${row.year}-Y`)}
         onFocus={() => setFocus(`${row.year}-Y`)}
         onClick={() => setFocus(`${row.year}-Y`)}
