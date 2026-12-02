@@ -1,5 +1,6 @@
 "use client";
 
+import { retryText } from "@/lib/reconnectBudget";
 import type { ConnectionState } from "@/lib/useLive";
 import { staleLimit, tickAge, useRetick, useTickAge } from "@/lib/useTickAge";
 import { useLiveClock, useLiveFeed } from "@/lib/LiveContext";
@@ -89,5 +90,35 @@ export function StalenessDot() {
         {seconds}
       </span>
     </span>
+  );
+}
+
+/**
+ * While the live socket is down: "Reconnecting — next try in 4s · 7 of 20 retries used in 5 min".
+ *
+ * The figures on screen keep coming from direct reads every 1.5 s meanwhile (StalenessMonitor
+ * shouts if those stop too); this line says what the socket is doing and how much of its retry
+ * budget is spent (lib/reconnectBudget.ts). Silent while the socket is open, and during the few
+ * seconds a fresh open or a return to the app may take.
+ */
+export function ReconnectNotice() {
+  const { connection } = useLiveFeed();
+  const { retry, settlingUntil } = useLiveClock();
+  const text = (now: number) =>
+    !retry || connection === "live" || now < settlingUntil ? "" : retryText(retry, now);
+  useRetick(text);
+  const shown = text(Date.now());
+  if (!shown) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`mx-auto max-w-[2200px] px-4 pt-3 text-2xs tabular-nums sm:px-6 xl:px-8 ${
+        retry?.exhausted ? "text-warning" : "text-ink-muted"
+      }`}
+    >
+      <span className="font-semibold uppercase tracking-[0.12em]">Reconnecting</span> — {shown}
+      {connection === "polling" ? " · figures still updating by direct reads" : ""}
+    </div>
   );
 }

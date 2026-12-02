@@ -25,7 +25,7 @@ import {
   IconTrades,
   IconTune,
 } from "@/components/NavIcons";
-import { StalenessDot } from "@/components/StalenessMonitor";
+import { ReconnectNotice, StalenessDot } from "@/components/StalenessMonitor";
 import { Badge } from "@/components/ui";
 import { signOut } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
@@ -139,6 +139,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <div className="h-px rule-gold" />
       </header>
+
+      <ReconnectNotice />
 
       {/* Wide enough to use a laptop or desktop screen edge to edge; the cap only
           stops a 4K monitor stretching a table across a metre of glass. */}

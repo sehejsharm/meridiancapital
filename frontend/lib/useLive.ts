@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet } from "@/lib/client-api";
 import { singleFlight } from "@/lib/singleFlight";
 import { stableKey, statusChanged } from "@/lib/liveStatus";
+import { ReconnectBudget, type RetryState } from "@/lib/reconnectBudget";
 import type { EventRow, Snapshot, SystemStatus } from "@/lib/types";
 
 export type ConnectionState = "connecting" | "live" | "polling" | "offline";
@@ -17,9 +18,9 @@ export const POLL_MS = 1500;
 const EVENTS_EVERY = 4;
 // Reconnect quickly: every second the socket is down the desk falls back to
 // slower reads. First retry after a quarter second, then doubling, never more
-// than 5s apart, so a restarted server is picked up within 5s of coming back.
-const FIRST_RETRY_MS = 250;
-const MAX_BACKOFF_MS = 5000;
+// than 5s apart, so a restarted server is picked up within 5s of coming back;
+// past a budget of retries (a long outage) one every 30s. The direct reads go on
+// every POLL_MS whatever the budget (lib/reconnectBudget.ts).
 // A socket can die without closing (a phone back from the background, a
 // network hand-over). The server heartbeats every quiet second and says so in
 // its hello; this many heartbeats of silence means the socket is dead. A
@@ -30,11 +31,6 @@ const LEGACY_SILENCE_MS = 45_000;
 // A handshake to a server that has vanished (no refusal, just silence) can
 // hang for minutes in the browser; give up on it and try again after this.
 const HANDSHAKE_TIMEOUT_MS = 8000;
-
-function nextDelay(attempts: { current: number }): number {
-  attempts.current += 1;
-  return Math.min(FIRST_RETRY_MS * 2 ** (attempts.current - 1), MAX_BACKOFF_MS);
-}
 
 interface Message {
   type: "hello" | "snapshot" | "status" | "events" | "ping";
@@ -62,6 +58,9 @@ export interface LiveClock {
    *  and is not worth an alarm. Set on open and whenever the app comes back to
    *  the foreground. */
   settlingUntil: number;
+  /** While the socket is down: when the next reconnect is due and how much of the retry
+   *  budget is used (lib/reconnectBudget.ts). Null while the socket is open. */
+  retry: RetryState | null;
 }
 
 /** How long a fresh open, or a return from the background, may take to connect
@@ -81,11 +80,12 @@ export function useLive(): { live: Live; clock: LiveClock } {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
   const [settlingUntil, setSettlingUntil] = useState(() => Date.now() + SETTLE_MS);
+  const [retry, setRetry] = useState<RetryState | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const attemptsRef = useRef(0);
+  const budgetRef = useRef(new ReconnectBudget());
   const closedRef = useRef(false);
   const settleRef = useRef(settlingUntil);
 
@@ -171,6 +171,14 @@ export function useLive(): { live: Live; clock: LiveClock } {
     }
   }, []);
 
+  // The next reconnect, from the retry budget; its time and the budget used are shown (ReconnectNotice).
+  const connectRef = useRef<() => Promise<void>>(async () => undefined);
+  const scheduleRetry = useCallback(() => {
+    const { delay, state } = budgetRef.current.next(Date.now());
+    setRetry(state);
+    retryRef.current = setTimeout(() => void connectRef.current(), delay);
+  }, []);
+
   const connect = useCallback(async () => {
     if (closedRef.current) return;
     try {
@@ -191,7 +199,8 @@ export function useLive(): { live: Live; clock: LiveClock } {
 
       socket.onopen = () => {
         opened = true;
-        attemptsRef.current = 0;
+        budgetRef.current.opened();
+        setRetry(null);
         stopPolling();
         setConnection("live");
         setLastUpdate(Date.now());
@@ -268,16 +277,20 @@ export function useLive(): { live: Live; clock: LiveClock } {
         }
         // Keep the screen fed by direct reads, and try again soon.
         startPolling();
-        retryRef.current = setTimeout(() => void connect(), nextDelay(attemptsRef));
+        scheduleRetry();
       };
 
       socket.onclose = () => reconnect(true);
       socket.onerror = () => socket.close();
     } catch {
       startPolling();
-      retryRef.current = setTimeout(() => void connect(), nextDelay(attemptsRef));
+      scheduleRetry();
     }
-  }, [mergeEvents, setSnapshot, setStatus, settle, startPolling, stopPolling]);
+  }, [mergeEvents, setSnapshot, setStatus, settle, startPolling, stopPolling, scheduleRetry]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   // A phone suspends sockets in the background and does not always say so. On
   // return, reconnect at once instead of waiting out a backoff, and read the
@@ -293,7 +306,7 @@ export function useLive(): { live: Live; clock: LiveClock } {
       settle();
       if (!open) {
         if (retryRef.current) clearTimeout(retryRef.current);
-        attemptsRef.current = 0;
+        budgetRef.current.opened();
         const stale = socketRef.current;
         socketRef.current = null;
         stale?.close();
@@ -330,6 +343,6 @@ export function useLive(): { live: Live; clock: LiveClock } {
     () => ({ snapshot, status, events, connection, refresh }),
     [snapshot, status, events, connection, refresh],
   );
-  const clock = useMemo<LiveClock>(() => ({ lastUpdate, settlingUntil }), [lastUpdate, settlingUntil]);
+  const clock = useMemo<LiveClock>(() => ({ lastUpdate, settlingUntil, retry }), [lastUpdate, settlingUntil, retry]);
   return { live, clock };
 }

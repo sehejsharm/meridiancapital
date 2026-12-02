@@ -35,6 +35,8 @@ import { useLiveFeed } from "@/lib/LiveContext";
 import { recordedAt, useDeskSnapshot } from "@/lib/recorded";
 import type { AlgoList, EquityPoint, TradeRow } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { isTradeEvent, newestId } from "@/lib/pushed";
+import { usePushedTick } from "@/lib/usePushedTick";
 
 /**
  * The deck.
@@ -95,6 +97,8 @@ export default function DeckPage() {
   // while an engine ran — for a chart that changes a few times a day.
   const positionKey = snapshot?.position?.tsym ?? "flat";
   const [chartTick, setChartTick] = useState(0);
+  // And when the socket pushes a trade line (an entry, an exit, a fill): the list changes then, not on a clock.
+  const tradePush = usePushedTick(newestId(events, isTradeEvent), 2000);
   useEffect(() => {
     const load = async () => {
       try {
@@ -116,7 +120,7 @@ export default function DeckPage() {
       }
     };
     return pollWhileVisible(() => void load(), 30_000);
-  }, [positionKey, chartTick]);
+  }, [positionKey, chartTick, tradePush]);
 
   const control = useCallback(
     async (algoId: string, action: "start" | "stop", mode?: "paper" | "live") => {
