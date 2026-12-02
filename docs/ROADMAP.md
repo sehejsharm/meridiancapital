@@ -44,14 +44,14 @@ errors and no failed page loads were found at any width.
 
 | ID | Route(s) | Issue | Evidence | Phase |
 |---|---|---|---|---|
-| F-1 | every desk and management page, `/admin`, `/operator`, `/investor/portal` (at 820 and 390 on desk pages, all widths on entry pages) | axe `label-content-name-mismatch` (serious, WCAG 2.5.3): the header logo link's `aria-label` ("Meridian Capital — deck" / "— welcome" / "— partner portal") does not contain its visible text | `<a class="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck" href="/desk">` | 2 (WCAG) |
-| F-2 | `/`, `/investor`, `/investor/login`, `/investor/activate` | axe `color-contrast` (serious): the 9 px "Last" badge on the door cards, `text-[color:var(--plane)]` on `bg-brand` | `<span class="absolute -top-2.5 right-3 rounded-sm bg-brand … text-[9px] …">Last</span>` | 2 |
-| F-3 | `/controls` (all widths) | axe `color-contrast` (serious): "Stop everything" button, `text-critical` on `bg-critical/15` | `<button class="min-h-[44px] … bg-critical/15 … text-critical …">Stop everything</button>` | 2 |
-| F-4 | `/management` (all widths) | axe `color-contrast` (serious): change figure in a KPI at `opacity-80` | `<span class="ml-1 text-[0.85em] opacity-80">+0.75%</span>` | 2 |
-| F-5 | `/management` | axe `definition-list` (serious): a `<dl>` with children other than `dt`/`dd` groups | `<dl class="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">` | 2 |
-| F-6 | `/management/analytics` | axe `aria-required-children` (critical): the monthly-returns heatmap has `role="grid"` without `row`/`gridcell` children | `<div class="grid grid-cols-[2.25rem_repeat(12,…)…]" role="grid" aria-label="Monthly returns">` | 2 |
-| F-7 | `/management/analytics` at 390 px | axe `target-size` (serious, WCAG 2.5.8): heatmap month buttons under 24 px | `<button aria-label="Jan 2026: no return" class="flex h-7 min-w-0 …">` (12 nodes) | 2 |
-| F-8 | `/desk` (all widths) | axe `scrollable-region-focusable` (serious): the live event feed (`role="log"`, `overflow-y-auto`, max-height 300 px) cannot be reached by keyboard | `<div class="-mx-1 overflow-y-auto px-1 pb-6 …" role="log" aria-live="polite">` | 2 |
+| F-1 | every desk and management page, `/admin`, `/operator`, `/investor/portal` (at 820 and 390 on desk pages, all widths on entry pages) | axe `label-content-name-mismatch` (serious, WCAG 2.5.3): the header logo link's `aria-label` ("Meridian Capital — deck" / "— welcome" / "— partner portal") does not contain its visible text | `<a class="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck" href="/desk">` | 2 — **fixed** (Phase 2a) |
+| F-2 | `/`, `/investor`, `/investor/login`, `/investor/activate` | axe `color-contrast` (serious): the 9 px "Last" badge on the door cards, `text-[color:var(--plane)]` on `bg-brand` | `<span class="absolute -top-2.5 right-3 rounded-sm bg-brand … text-[9px] …">Last</span>` | 2 — **fixed** (Phase 2a) |
+| F-3 | `/controls` (all widths) | axe `color-contrast` (serious): "Stop everything" button, `text-critical` on `bg-critical/15` | `<button class="min-h-[44px] … bg-critical/15 … text-critical …">Stop everything</button>` | 2 — **fixed** (Phase 2a) |
+| F-4 | `/management` (all widths) | axe `color-contrast` (serious): change figure in a KPI at `opacity-80` | `<span class="ml-1 text-[0.85em] opacity-80">+0.75%</span>` | 2 — **fixed** (Phase 2a) |
+| F-5 | `/management` | axe `definition-list` (serious): a `<dl>` with children other than `dt`/`dd` groups | `<dl class="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">` | 2 — **fixed** (Phase 2a) |
+| F-6 | `/management/analytics` | axe `aria-required-children` (critical): the monthly-returns heatmap has `role="grid"` without `row`/`gridcell` children | `<div class="grid grid-cols-[2.25rem_repeat(12,…)…]" role="grid" aria-label="Monthly returns">` | 2 — **fixed** (Phase 2a) |
+| F-7 | `/management/analytics` at 390 px | axe `target-size` (serious, WCAG 2.5.8): heatmap month buttons under 24 px | `<button aria-label="Jan 2026: no return" class="flex h-7 min-w-0 …">` (12 nodes) | 2 — **fixed** (Phase 2a) |
+| F-8 | `/desk` (all widths) | axe `scrollable-region-focusable` (serious): the live event feed (`role="log"`, `overflow-y-auto`, max-height 300 px) cannot be reached by keyboard | `<div class="-mx-1 overflow-y-auto px-1 pb-6 …" role="log" aria-live="polite">` | 2 — **fixed** (Phase 2a) |
 | F-9 | all | Risk, not a bug: the check API dates its data from the day it runs and reports market state from the real clock, so a page's layout can differ between a run in market hours, after hours and at weekends. Snapshots mask figures and allow 3 % pixel drift; if CI flakes, re-record or make visual advisory (D11) | two local runs, fresh data each, after hours: identical | 0 |
 | F-10 | `/`, `/investor`, `/investor/*` vs `/controls`, `/management` | The "Last" badge and some contrast results appear only at some widths/timings (entrance animations): the baseline is per route, union over widths | record runs | 2 |
 
@@ -69,11 +69,24 @@ errors and no failed page loads were found at any width.
 
 ## Phase 2 — UI/UX
 
-- [ ] **todo** Responsive header right cluster at 390 / 820 / 1084 / 1440 px.
-- [ ] **todo** No full-screen splash on route change (today `components/Splash.tsx` plays on every page load); skeletons + SWR-style revalidation.
-- [ ] **todo** Chart last-price tag overlapping other labels.
-- [ ] **todo** WCAG 2.2 AA: fix F-1 … F-8, then keep the axe gate at zero.
-- [ ] **todo** Session UX: warn 2 minutes before expiry, "stay signed in", return to the same page after re-auth.
+- [x] **done** Responsive header at 390 / 640 / 768 / 820 / 1024 / 1084 / 1280 / 1440 px, alert bell included: the
+  right cluster never shrinks and the section rail is priority+ (what does not fit goes behind "More", Controls is
+  pinned; the checklist and "Switch algorithm" live in More on a desktop) (`components/AppShell.tsx`,
+  `lib/navPriority.ts`, `e2e/layout.spec.ts`, `tests/navPriority.test.ts`).
+- [x] **done** No splash on route change: at most once per browser session (`lib/splash.ts`, inline boot script in
+  `app/layout.tsx`); `loading.tsx` page skeletons (`components/PageSkeleton.tsx`); `useResource` shows a page's last
+  answer while it revalidates, flagged on screen (`lib/resource.ts` `startState`/`AnswerStore`, `components/Async.tsx`).
+- [x] **done** Chart labels: the trade chart's in-pane series titles and price lines covered the SELL label; removed,
+  ends padded (`components/TradePathChart.tsx`, `tests/chartLabels.test.ts`).
+- [x] **done** Mission control figures never truncate: most exact form that fits, then lakhs/crores
+  (`lib/format.ts` `moneyLadder`, `components/FitMoney.tsx`, `tests/moneyFit.test.ts`).
+- [x] **done** WCAG 2.2 AA: F-1 … F-8 fixed and the Journal's React #418 (build-time date in the prerender);
+  `e2e/known-issues.json` is empty, the axe and console gates are at zero (`tests/a11ySource.test.ts`).
+- [x] **done** Session UX: two-minute warning before the 30-minute cap on every signed-in shell and before the
+  5-minute idle limit where it applies (mission control, portal; the desk polls so cannot go idle), "Stay signed in"
+  within the cap, "Sign in again" for the cap, `?next=` return to the same page through an allow-list
+  (`components/SessionTimeout.tsx`, `lib/returnPath.ts`, `tests/returnPath.test.ts`, `e2e/session.spec.ts`).
+  Cap and idle limits unchanged.
 - [x] **done** Command palette: role-aware entries, keyboard shortcuts with a `?` overlay (`components/CommandPalette.tsx`,
   `lib/shortcuts.ts`, `lib/commands.ts`), saved views per operator on Blotter/Journal/Reports (`components/SavedViews.tsx`,
   `app/saved_views.py`, table `saved_views`).
