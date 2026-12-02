@@ -221,8 +221,21 @@ def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | N
         after = [(b[0], float(b[4])) for b in bars if entry_min < b[0] <= LAST_BAR]
         if after:
             return {"source": "Angel one-minute candles", "complete": True, "bars": after}
+    # The path stored when the trade closed (app/trade_paths.py): from the option chain the program
+    # published it can run past the exit to 15:09, which the program's own readings never do.
+    from app import trade_paths
+
+    try:
+        stored = trade_paths.minutes_for(db, trade)
+    except Exception:
+        stored = None
+    stored_after = [(m, p) for m, p in (stored or {}).get("bars", []) if entry_min < m <= LAST_BAR]
+    if stored and stored["complete"] and stored_after:
+        return {"source": stored["source"], "complete": True, "bars": stored_after}
     ticks = ticks if ticks is not None else lean_ticks(db, trade, index)
     after = [(m, p) for m, p in minute_closes(ticks) if entry_min < m <= LAST_BAR]
+    if not after and stored_after:
+        return {"source": stored["source"], "complete": False, "bars": stored_after}
     return {"source": "the program's own readings" if after else None, "complete": False, "bars": after}
 
 
@@ -464,8 +477,15 @@ def trade_detail(db, trade_id: int) -> dict | None:
     algo = db.algo(trade.get("algo_id") or "") or {}
     from app import trade_greeks
 
+    from app import trade_paths
+
+    try:
+        stored_path = trade_paths.path_or_capture(db, trade)
+    except Exception:
+        stored_path = None
     return {
         "trade": trade,
+        "path": stored_path,
         "greeks": trade_greeks.for_trade(db, trade),
         "algo_name": algo.get("name") or trade.get("algo_id"),
         "ticks": [{"ts": t["ts"], "premium": t["premium"], "peak_pct": t.get("peak_pct"),

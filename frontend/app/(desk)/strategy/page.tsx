@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { KellyReference } from "@/components/KellyReference";
 import { useIsOwner } from "@/components/OwnerAccess";
-import { ProgramConfigCard, useProgramConfigs } from "@/components/ProgramConfig";
-import { Badge, Button, Card } from "@/components/ui";
+import { Async } from "@/components/Async";
+import { ProgramConfigCard, useProgramConfigs, useProgramConfigsResource } from "@/components/ProgramConfig";
+import { Badge, Button, Card, Skeleton } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
 import type { TuningParam, TuningPayload } from "@/lib/types";
@@ -43,27 +44,37 @@ function storeFor(p: TuningParam, v: string): string {
 
 export default function StrategyPage() {
   const { refresh, status } = useLiveFeed();
-  const configs = useProgramConfigs();
+  const res = useProgramConfigsResource();
+  const configs = res.data ?? null;
   // The built-in engine is removed from the desk: this page is then only what
   // each uploaded program runs, and the built-in's form is not shown.
   if (status?.builtin_retired) {
     return (
       <div className="space-y-5">
         <p className="text-xs leading-relaxed text-ink-muted">
-          What each uploaded program is running, as it logged it at startup. A program carries its own parameters in
-          its code: to change one, edit the code and upload it again (compare versions on its page).
+          What each uploaded program is running, as it logged it at startup; a setting it did not print shows the
+          value in its uploaded code, marked &ldquo;from code&rdquo;. A program carries its own parameters in its code:
+          to change one, edit the code and upload it again (compare versions on its page).
         </p>
-        {!configs ? (
-          <div className="text-xs text-ink-muted">Loading…</div>
-        ) : configs.programs.length ? (
-          configs.programs.map((report) => (
-            <ProgramConfigCard key={report.algo_id} report={report} builtin={configs.builtin} showBuiltin={false} />
-          ))
-        ) : (
-          <div className="rounded-lg border border-hairline px-4 py-3 text-xs text-ink-muted">
-            No uploaded program yet. Upload one on the Algorithms page.
-          </div>
-        )}
+        <Async
+          resource={res}
+          what="the programs' settings"
+          isEmpty={(d) => d.programs.length === 0}
+          empty="No uploaded program yet. Upload one on the Algorithms page."
+          skeleton={
+            <div className="rounded-lg border border-hairline bg-surface p-4">
+              <Skeleton rows={8} />
+            </div>
+          }
+        >
+          {(d) =>
+            d.programs.map((report) => (
+              <div key={report.algo_id} className="mb-5 last:mb-0">
+                <ProgramConfigCard report={report} builtin={d.builtin} showBuiltin={false} />
+              </div>
+            ))
+          }
+        </Async>
         <KellyReference />
       </div>
     );

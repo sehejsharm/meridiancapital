@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { useIsOwner } from "@/components/OwnerAccess";
@@ -14,7 +14,8 @@ import { useAlgoFleet } from "@/components/management/overview";
 import { dayLabel, money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
 import { CRYSTALLIZATION_REASON, feeTermsLabel, fundPaths, readFeeBooks, readFunds, readNavRows, type FeeBook, type NavRow } from "@/lib/fund";
 import { compactMoney, feeRate, rangeStart } from "@/lib/fundMath";
-import { csvLine, downloadText, istToday, useAction, useFundData } from "@/lib/management";
+import { csvLine, downloadText, istToday, useAction, useFundData, useMgmtRole } from "@/lib/management";
+import { apiDelete } from "@/lib/client-api";
 import { sensitive } from "@/lib/presentation";
 
 type Range = "1M" | "3M" | "YTD" | "1Y" | "ALL";
@@ -22,7 +23,10 @@ type Range = "1M" | "3M" | "YTD" | "1Y" | "ALL";
 export default function FundDetailPage() {
   const params = useParams<{ id: string }>();
   const id = decodeURIComponent(String(params?.id ?? ""));
-  const owner = useIsOwner();
+  const isOwner = useIsOwner();
+  const role = useMgmtRole();
+  const owner = role ? role.can.has("books") : isOwner;
+  const router = useRouter();
   const funds = useFundData(fundPaths.funds, readFunds, 60_000);
   const [range, setRange] = useState<Range>("1Y");
   const navPath = useMemo(() => fundPaths.nav(id, rangeStart(range, istToday())), [id, range]);
@@ -59,6 +63,7 @@ export default function FundDetailPage() {
         title={fund.name}
         sub={
           <span className="mt-1 flex flex-wrap items-center gap-1.5">
+            {fund.isTest && <Chip tone="warning">TEST · not in any total</Chip>}
             <Chip tone={fund.status === "active" ? "good" : "neutral"}>{fund.status}</Chip>
             <Chip tone="brand">{feeTermsLabel(fund.terms)}</Chip>
             <Chip>hurdle {feeRate(fund.terms.hurdle)}</Chip>
@@ -73,6 +78,27 @@ export default function FundDetailPage() {
             <>
               <Button onClick={() => setSheet("edit")}>Edit terms</Button>
               <Button variant="primary" onClick={() => setSheet("crystallize")}>Crystallize</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const reason = window.prompt(`Delete ${fund.name}? It leaves every list and total; the record is kept. Give a reason:`);
+                  if (!reason || reason.trim().length < 3) return;
+                  void apiDelete(fundPaths.fund(fund.id), { reason }).then(() => router.push("/management/funds"), (e: unknown) => window.alert(e instanceof Error ? e.message : "not deleted"));
+                }}
+              >
+                Delete
+              </Button>
+              {isOwner && (
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    if (window.prompt(`Purge ${fund.name} for good? Only a test fund, or one no money moved through, can be purged. Type PURGE to confirm.`) !== "PURGE") return;
+                    void apiDelete(fundPaths.purgeFund(fund.id)).then(() => router.push("/management/funds"), (e: unknown) => window.alert(e instanceof Error ? e.message : "not purged"));
+                  }}
+                >
+                  Purge
+                </Button>
+              )}
             </>
           ) : (
             <ReadOnlyNote />

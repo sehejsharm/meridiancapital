@@ -215,6 +215,8 @@ export interface ApiErrorDay {
 }
 
 export interface ReliabilityReport {
+  /** What the real-money figures were matched against, and when (absent on an older server). */
+  reconciliation?: import("./reconciliation").ReconciliationSummary | null;
   days: number;
   since: string;
   algo_id: string | null;
@@ -269,6 +271,8 @@ export interface TradeRow {
   charges_angel?: number | null;
   net_angel?: number | null;
   reconciled?: "Angel ledger" | "Angel balance" | "recorded";
+  /** Matched per day against the Angel ledger: the session whose opening balance closed it. */
+  reconciled_on?: string | null;
   /** Money that moved outside trading around this session (a deposit or withdrawal). */
   ledger_gap?: number | null;
   /** The one category the row's mark and the header's counts read. */
@@ -303,6 +307,10 @@ export interface TradeStats {
   best: number;
   worst: number;
   avg_hold: number;
+  /** Trades whose net was exactly 0.00: neither won nor lost. */
+  breakeven?: number;
+  profit_factor?: number | null;
+  expectancy?: number | null;
   /** Closed real-money trades matched to Angel, on sessions nothing else moved the balance. */
   reconciled?: number;
   /** Trades on sessions a deposit or withdrawal moved the balance (shown "moved outside trading"). */
@@ -320,6 +328,23 @@ export interface EventRow {
   message: string;
   extra: Record<string, unknown> | null;
   algo_id?: string;
+  /** The line's structured type (backend shared/event_types.py), e.g. "order.rejected"; severity is its level. */
+  type?: string | null;
+  /** The key repeats are collapsed by; null for a line that never collapses (trades, orders, settings). */
+  fp?: string | null;
+  /** A collapsed group (`group=1`): how many lines, and the first and last of them. */
+  count?: number;
+  first_ts?: string;
+  last_ts?: string;
+  first_id?: number;
+}
+
+export interface EventPage {
+  events: EventRow[];
+  /** Pass as `before_id` for the next (older) page; null on the last. */
+  next_cursor: number | null;
+  raw?: boolean;
+  grouped?: boolean;
 }
 
 export interface EquityPoint {
@@ -643,9 +668,21 @@ export interface ReportSummary {
   /** The worst fall of cumulative trading P&L from its high, in rupees (trading only:
    *  never money taken out of the account). */
   max_drawdown_rs?: number;
-  /** That fall as a share of the balance at its high; null without an opening balance. */
+  /** That fall as a share of the equity at its high (opening capital + cumulative net); null without
+   *  an opening balance. */
   max_drawdown_pct: number | null;
-  start_balance?: number | null;
+  /** The return basis: Angel's opening balance of the period's first session, and that session. */
+  opening_capital?: number | null;
+  opening_capital_date?: string | null;
+  return_pct?: number | null;
+  return_basis?: string;
+  breakeven?: number;
+  /** The selected period and every trade since inception, the same figures side by side. */
+  period?: MetricsBlock;
+  since_inception?: MetricsBlock;
+  metric_rows?: { label: string; key: keyof MetricsBlock; kind: "money" | "pct" | "ratio" | "int" }[];
+  /** What the real-money trades were matched against, and when (null for a paper-only period). */
+  reconciliation?: import("./reconciliation").ReconciliationSummary | null;
   /** Errors and criticals the journal logged in the period — a reliability figure, not trading. */
   errors: number;
   matched_to_angel?: number;
@@ -653,7 +690,39 @@ export interface ReportSummary {
   provisional_trades?: number;
 }
 
+/** One column of the Reports page's side-by-side figures (backend app/metrics_core.py). */
+export interface MetricsBlock {
+  start: string | null;
+  end: string | null;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  net: number;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  expectancy: number | null;
+  avg_win: number | null;
+  avg_loss: number | null;
+  payoff: number | null;
+  return_pct: number | null;
+  opening_capital: number | null;
+  opening_capital_date: string | null;
+  return_basis: string;
+  max_drawdown_rs: number | null;
+  max_drawdown_pct: number | null;
+  max_drawdown_duration_days: number;
+  sharpe_per_trade: number | null;
+  sortino_per_trade: number | null;
+  sharpe_annual: number | null;
+  sortino_annual: number | null;
+  sessions: number;
+  few_sessions: boolean;
+}
+
 export interface ReportPayload {
+  /** The first session on record (the default start). */
+  inception?: string | null;
   title: string;
   algo_id: string;
   start: string;

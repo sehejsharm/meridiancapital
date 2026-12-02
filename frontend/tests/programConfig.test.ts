@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { builtinDifferences, driftSummary, effectiveValue, formatParam } from "../lib/programConfig.ts";
+import { builtinDifferences, driftSummary, effectiveValue, formatParam, runningCell } from "../lib/programConfig.ts";
 import type { ProgramConfigReport, ProgramConfigRow } from "../lib/types.ts";
 
 const row = (o: Partial<ProgramConfigRow>): ProgramConfigRow => ({
@@ -38,6 +38,17 @@ test("no take-profit reads as 'none', not as missing", () => {
 test("what the program uses: its startup log first, its code if it never started", () => {
   assert.equal(effectiveValue(row({ running: 0.3, code: 0.2 })), 0.3);
   assert.equal(effectiveValue(row({ running_known: false, running: null, code: 0.2 })), 0.2);
+});
+
+test("a parameter the program did not print shows its code's value, labelled — never 'not logged'", async () => {
+  assert.deepEqual(runningCell(row({ running_known: false, running: null, code: 0.2 })), { text: "20%", fromCode: true });
+  assert.deepEqual(runningCell(row({ running: 0.25 })), { text: "25%", fromCode: false });
+  // Logged as absent (older code without the setting) is a value: "none", not a fallback.
+  assert.deepEqual(runningCell(row({ running: null, running_known: true })), { text: "none", fromCode: false });
+  assert.deepEqual(runningCell(row({ running_known: false, code_known: false })), { text: "—", fromCode: false });
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../components/ProgramConfig.tsx", import.meta.url), "utf8");
+  assert.ok(!src.includes("not logged"), "the card never says 'not logged'");
 });
 
 test("the three values that differed from the built-in on 6 Nov are named", () => {

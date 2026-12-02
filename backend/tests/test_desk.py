@@ -266,11 +266,15 @@ def test_report_summary_maths(client, auth, seeded):
     assert s["trades"] == 4 and s["wins"] == 2 and s["losses"] == 2
     assert s["net_pnl"] == pytest.approx(1600.0)          # 2*2000 - 2*1200
     assert s["profit_factor"] == pytest.approx(4000 / 2400, rel=1e-3)
-    # Measured on trading alone: -1200, +2000, -1200, +2000 in the order they
-    # closed falls 1,200 from its high twice; 2.4% of the 50,000 it opened with.
+    # Measured on trading alone: 50,000 opening capital, then -1200, +2000, -1200, +2000 in the order
+    # they closed: 48,800 (1,200 below 50,000 = 2.4%), 50,800, 49,600 (1,200 below 50,800 = 2.36%).
     assert s["max_drawdown_rs"] == pytest.approx(1200.0)
     assert s["max_drawdown_pct"] == pytest.approx(2.4)
-    assert s["start_balance"] == pytest.approx(50000.0)
+    # The return basis is stated: Angel's opening balance of the period's first session.
+    assert (s["opening_capital"], s["opening_capital_date"]) == (50000.0, "2026-09-01")
+    assert s["return_pct"] == pytest.approx(3.2)                 # 1,600 / 50,000
+    assert "start_balance" not in s, "the 'usual balance' (median opening) denominator is gone"
+    assert s["period"]["net"] == s["net_pnl"] and s["since_inception"]["net"] == pytest.approx(1600.0)
     curve = body["pnl_curve"]
     assert [p["equity"] for p in curve] == [-1200.0, 800.0, -400.0, 1600.0]
     assert curve[-1]["equity"] == pytest.approx(s["net_pnl"]), "the curve ends at the period's trading P&L"
@@ -379,6 +383,9 @@ def test_log_summary_counts_errors(client, auth):
     from engine.clock import now_ist
 
     db = ctx().db
+    # The API's own machine check can file a critical event about the host's disk; this test is about counting.
+    with db.conn() as c:
+        c.execute("DELETE FROM events WHERE source = 'api' AND message LIKE 'machine:%'")
     db.add_event("error", "broker timeout", source="engine")
     db.add_event("critical", "kill switch", source="engine")
     db.add_event("info", "routine", source="engine")
@@ -493,10 +500,38 @@ def test_a_period_report_says_how_it_adds_up_to_every_real_money_trade(client, a
     blotter = client.get("/api/trades", headers=auth).json()["stats"]
     assert (blotter["n"], blotter["net"]) == (c["all"]["trades"], c["all"]["net"])   # the Blotter's headline
     assert c["period"]["win_rate_pct"] == pytest.approx(33.33) and c["all"]["win_rate_pct"] == pytest.approx(50.0)
-    # In order: -2,000, +500, -4,000 falls 5,500 below the starting high of 0. As a share of the usual
-    # 40,000 opening that is 13.75%; of the 8,000 transfer-morning balance it would read 68.75%.
-    assert s["start_balance"] == pytest.approx(40000.0)
+    # The period opens at Angel's 40,000 opening balance on 20 Oct (its first session); in order
+    # -2,000, +500, -4,000 takes the equity to 34,500: 5,500 below the 40,000 peak, 13.75% of it.
+    assert (s["opening_capital"], s["opening_capital_date"]) == (40000.0, "2026-10-20")
     assert s["max_drawdown_rs"] == pytest.approx(5500.0) and s["max_drawdown_pct"] == pytest.approx(13.75)
+    assert s["return_pct"] == pytest.approx(-13.75)               # -5,500 / 40,000
+    # Since inception, beside it: all six trades; no balance on record before the first one (10 Sep),
+    # so no return is claimed rather than one on a later balance.
+    i = s["since_inception"]
+    assert (i["trades"], i["net"], i["start"], i["return_pct"]) == (6, -2500.0, "2026-09-10", None)
+    assert i["return_basis"] == "no opening balance on record"
+    rec = s["reconciliation"]
+    assert rec["trades"] == 3 and rec["matched"] + rec["provisional"] + rec["fund_transfer"] == 3
+    assert [x["key"] for x in rec["sources"]] == ["angel_ledger", "money_log", "angel_trade_book"]
+
+
+def test_a_report_with_no_dates_runs_from_inception_to_today(client, auth):
+    from app.deps import ctx
+    from engine.clock import now_ist
+
+    db = ctx().db
+    for day, net in (("2026-09-10", 3000.0), ("2026-10-21", -1000.0)):
+        db.add_trade({"entry_ts": f"{day}T10:30:00", "exit_ts": f"{day}T11:30:00", "session_date": day,
+                      "mode": "live", "tsym": "NIFTY", "lots": 1, "qty": 65, "entry_prem": 150.0,
+                      "exit_prem": 160.0, "gross": net + 70, "charges": 70.0, "net": net, "algo_id": "og"})
+    body = client.get("/api/reports", headers=auth).json()
+    assert (body["start"], body["end"]) == ("2026-09-10", now_ist().date().isoformat())
+    p, i = body["summary"]["period"], body["summary"]["since_inception"]
+    assert p["trades"] == i["trades"] == 2 and p["net"] == i["net"] == 2000.0
+    assert client.get("/api/reports", params={"start": "2026-10-01"}, headers=auth).json()["summary"]["trades"] == 1
+    csv = client.get("/api/reports.csv", headers=auth).text
+    assert "SELECTED PERIOD VS SINCE INCEPTION" in csv and "RECONCILIATION" in csv
+    assert client.get("/api/reports.pdf", headers=auth).content.startswith(b"%PDF")
 
 
 def test_an_unchanged_answer_comes_back_as_304_with_no_body(client, auth):

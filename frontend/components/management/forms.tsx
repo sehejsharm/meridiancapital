@@ -18,9 +18,11 @@ import {
   type FundSummary,
   type FundTerms,
   type Investor,
+  type Letter,
   type TxnType,
 } from "@/lib/fund";
-import { istToday, useAction } from "@/lib/management";
+import { draftKey } from "@/lib/sessionPolicy";
+import { istToday, useAction, useDraftState } from "@/lib/management";
 import { sensitive } from "@/lib/presentation";
 import type { Algo } from "@/lib/types";
 
@@ -78,7 +80,10 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
   const [hwm, setHwm] = useState(t.hwm);
   const [yearEnd, setYearEnd] = useState(String(t.yearEndMonth));
   const [effective, setEffective] = useState(istToday());
+  const [isTest, setIsTest] = useState(false);
+  const [closeReason, setCloseReason] = useState("");
   const act = useAction();
+  const closing = Boolean(fund) && status === "closed" && fund?.status !== "closed";
 
   const terms: FundTerms = {
     mgmtFee: parsePct(mgmt),
@@ -94,8 +99,9 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
   const save = async () => {
     // Terms are dated on the server: an edit applies from `terms_effective`; earlier books keep the old terms.
     const body = fund
-      ? { name: name.trim(), status, terms: termsPayload(terms), terms_effective: effective }
-      : { name: name.trim(), status, inception, terms: termsPayload(terms) };
+      ? { name: name.trim(), status, terms: termsPayload(terms), terms_effective: effective,
+          ...(closing && closeReason.trim() ? { close_override_reason: closeReason.trim() } : {}) }
+      : { name: name.trim(), status, inception, terms: termsPayload(terms), is_test: isTest };
     const ok = await act.run("the fund", () => (fund ? apiPatch(fundPaths.fund(fund.id), body) : apiPost(fundPaths.funds, body)));
     if (ok !== null) onSaved();
   };
@@ -122,7 +128,16 @@ export function FundForm({ fund, onClose, onSaved }: { fund?: FundSummary; onClo
             onChange={setStatus}
             options={["active", "closed"].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))}
           />
+          {!fund && (
+            <div className="flex items-end">
+              <Toggle label="Test fund" checked={isTest} onChange={setIsTest} hint="sandbox data: badged TEST, never in AUM, NAV totals or reports" />
+            </div>
+          )}
         </div>
+        {closing && (
+          <TextInput label="Reason, if commitments are still open" value={closeReason} onChange={setCloseReason} maxLength={500}
+            hint="Closing a fund with uncalled commitments needs a reason (10+ characters); it is kept in the audit trail" />
+        )}
         <fieldset className="rounded-lg border border-hairline p-3">
           <legend className="px-1 text-[0.625rem] font-semibold uppercase tracking-[0.18em] text-brand">Terms</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -247,9 +262,10 @@ export function InvestorForm({ investor, onClose, onSaved }: { investor?: Invest
   const [address, setAddress] = useState(investor?.contactFields?.address ?? "");
   const [feeExempt, setFeeExempt] = useState(investor?.feeExempt ?? false);
   const [notes, setNotes] = useState(investor?.notes ?? "");
+  const [isTest, setIsTest] = useState(false);
   const act = useAction();
   const save = async () => {
-    const body: Record<string, unknown> = { name: name.trim(), type, status, fee_exempt: feeExempt, notes };
+    const body: Record<string, unknown> = { name: name.trim(), type, status, fee_exempt: feeExempt, notes, ...(investor ? {} : { is_test: isTest }) };
     // Contact is private: sent only when typed or changed, and never shown while presenting.
     const contact = { ...(investor?.contactFields ?? {}), email: email.trim(), phone: phone.trim(), address: address.trim() };
     const before = investor?.contactFields ?? {};
@@ -276,6 +292,10 @@ export function InvestorForm({ investor, onClose, onSaved }: { investor?: Invest
           <SelectInput label="Type" value={type} onChange={setType} options={INVESTOR_TYPES.map((t) => ({ value: t, label: t === "HUF" || t === "LLP" ? t : t[0].toUpperCase() + t.slice(1) }))} />
           <SelectInput label="Status" value={status} onChange={setStatus} options={INVESTOR_STATUSES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))} />
         </div>
+        <p className="text-2xs text-ink-muted">
+          Status moves on its own: onboarding with the first checklist item or invite, active once KYC is complete (or an override is approved) and the
+          first contribution is booked, redeemed when nothing is left. Active cannot be set before KYC is clear.
+        </p>
         <fieldset className="rounded-lg border border-hairline p-3">
           <legend className="px-1 text-[0.625rem] font-semibold uppercase tracking-[0.18em] text-brand">Contact · private</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -288,6 +308,7 @@ export function InvestorForm({ investor, onClose, onSaved }: { investor?: Invest
           <p className="mt-2 text-2xs text-ink-muted">Sealed on the server, never logged, shown to the owner only and masked while presenting.</p>
         </fieldset>
         <Toggle label="Fee exempt" checked={feeExempt} onChange={setFeeExempt} hint="The house (Meridian's own money) pays no fees" />
+        {!investor && <Toggle label="Test investor" checked={isTest} onChange={setIsTest} hint="sandbox data: only in test funds, badged TEST, never in any total" />}
         <TextArea label="Notes" value={notes} onChange={setNotes} rows={3} />
         <ErrorLine>{act.error}</ErrorLine>
         <Actions busy={act.busy} onCancel={onClose} label={investor ? "Save" : "Add investor"} disabled={!name.trim()} />
@@ -297,30 +318,47 @@ export function InvestorForm({ investor, onClose, onSaved }: { investor?: Invest
 }
 
 export function CommitmentForm({ investor, funds, onClose, onSaved }: { investor: Investor; funds: FundSummary[]; onClose: () => void; onSaved: () => void }) {
-  const [fundId, setFundId] = useState(funds[0]?.id ?? "");
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(istToday());
+  const [draft, setDraft, clear] = useDraftState(draftKey("commitment", investor.id), { fundId: funds[0]?.id ?? "", amount: "", date: istToday() });
+  const { fundId, amount, date } = draft;
+  const setFundId = (v: string) => setDraft({ fundId: v });
+  const setAmount = (v: string) => setDraft({ amount: v });
+  const setDate = (v: string) => setDraft({ date: v });
   const act = useAction();
   const value = parseAmount(amount);
+  const zero = amount.trim() !== "" && Number(amount.replace(/[,₹\s]/g, "")) === 0;
   return (
     <Sheet title={`Commitment · ${investor.name}`} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (value === null) return;
-          void act.run("the commitment", () => apiPost(fundPaths.commitments(investor.id), { fund_id: idOut(fundId), amount: value, date })).then((r) => r !== null && onSaved());
+          if (zero) {
+            act.setError(ZERO_COMMITMENT);
+            return;
+          }
+          if (value === null) {
+            act.setError("Enter the amount committed, in rupees.");
+            return;
+          }
+          void act.run("the commitment", () => apiPost(fundPaths.commitments(investor.id), { fund_id: idOut(fundId), amount: value, date })).then((r) => {
+            if (r === null) return;
+            clear();
+            onSaved();
+          });
         }}
       >
         <SelectInput label="Fund" value={fundId} onChange={setFundId} options={funds.map((f) => ({ value: f.id, label: f.name }))} />
         <TextInput label="Amount (₹)" type="number" step="0.01" min="0" value={amount} onChange={setAmount} hint={value !== null ? money(value) : "the capital promised"} />
         <TextInput label="Date" type="date" value={date} onChange={setDate} />
         <ErrorLine>{act.error}</ErrorLine>
-        <Actions busy={act.busy} onCancel={onClose} label="Record commitment" disabled={!fundId || value === null} />
+        <Actions busy={act.busy} onCancel={onClose} label="Record commitment" disabled={!fundId || amount.trim() === ""} />
       </form>
     </Sheet>
   );
 }
+
+/** The server's own words for a zero commitment (app/fund/models.py ZERO_COMMITMENT). */
+export const ZERO_COMMITMENT = "A commitment must be more than zero; to reduce one, amend or void it";
 
 const TXN_HINT: Record<TxnType, string> = {
   call: "A request for part of the commitment. No money moves yet.",
@@ -345,18 +383,23 @@ export function TxnForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [inv, setInv] = useState(investorId ?? investors[0]?.id ?? "");
-  const [fundId, setFundId] = useState(funds[0]?.id ?? "");
+  const [draft, setDraft, clearDraft] = useDraftState(draftKey("transaction", investorId ?? "any"), {
+    inv: investorId ?? investors[0]?.id ?? "", fundId: funds[0]?.id ?? "", algoId: "", amount: "", date: istToday(), note: "",
+  });
+  // The type is the button that opened the form, not the draft's.
   const [type, setType] = useState<TxnType>(initialType);
-  const [algoId, setAlgoId] = useState("");
+  const { inv, fundId, algoId, amount, date, note } = draft;
+  const setInv = (v: string) => setDraft({ inv: v });
+  const setFundId = (v: string) => setDraft({ fundId: v });
+  const setAlgoId = (v: string) => setDraft({ algoId: v });
+  const setAmount = (v: string) => setDraft({ amount: v });
+  const setDate = (v: string) => setDraft({ date: v });
+  const setNote = (v: string) => setDraft({ note: v });
   const fund = funds.find((f) => f.id === fundId);
   const accounts = fund?.algoIds ?? [];
   // A cash flow names the algorithm account it moved in; with one account it is implied.
   const needsAccount = CASH_TYPES.includes(type) && accounts.length > 1;
   const types: TxnType[] = investorId ? [...TXN_TYPES] : [...TXN_TYPES, "fee_payment"];
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(istToday());
-  const [note, setNote] = useState("");
   const act = useAction();
   const value = parseAmount(amount);
   return (
@@ -376,7 +419,11 @@ export function TxnForm({
                 note: note.trim(),
                 ...(CASH_TYPES.includes(type) && accounts.length > 1 ? { algo_id: algoId } : {}),
               }))
-            .then((r) => r !== null && onSaved());
+            .then((r) => {
+              if (r === null) return;
+              clearDraft();
+              onSaved();
+            });
         }}
       >
         <div className="grid grid-cols-2 gap-1 rounded-lg border border-hairline bg-surface-raised p-1 sm:grid-cols-3" role="radiogroup" aria-label="Type">
@@ -387,7 +434,7 @@ export function TxnForm({
               role="radio"
               aria-checked={type === t}
               onClick={() => setType(t)}
-              className={`min-h-[36px] rounded-md px-2 text-[0.625rem] font-semibold uppercase tracking-[0.1em] ${type === t ? "nav-active" : "text-ink-muted hover:text-ink"}`}
+              className={`min-h-[36px] min-w-0 whitespace-normal break-words rounded-md px-1.5 py-1 text-center text-[0.625rem] font-semibold uppercase leading-tight tracking-[0.06em] ${type === t ? "nav-active" : "text-ink-muted hover:text-ink"}`}
             >
               {t === "fee_payment" ? "Fee payment" : TXN_LABEL[t].replace("Capital ", "")}
             </button>
@@ -397,7 +444,7 @@ export function TxnForm({
         {!investorId && type !== "fee_payment" && (
           <SelectInput label="Investor" value={inv} onChange={setInv} options={investors.map((i) => ({ value: i.id, label: i.name }))} />
         )}
-        <SelectInput label="Fund" value={fundId} onChange={(v) => { setFundId(v); setAlgoId(""); }} options={funds.map((f) => ({ value: f.id, label: f.name }))} />
+        <SelectInput label="Fund" value={fundId} onChange={(v) => setDraft({ fundId: v, algoId: "" })} options={funds.map((f) => ({ value: f.id, label: f.name }))} />
         {needsAccount && (
           <SelectInput
             label="Algorithm account the money moved in"
@@ -472,41 +519,74 @@ export function InviteSheet({ investor, onClose }: { investor: Investor; onClose
 
 // ── letters ─────────────────────────────────────────────────────────────────
 
-export function LetterForm({ funds, onSaved }: { funds: FundSummary[]; onSaved: () => void }) {
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [fundId, setFundId] = useState("");
-  const [date, setDate] = useState(istToday());
+export function LetterForm({ funds, investors = [], letter, onSaved, onCancel }: {
+  funds: FundSummary[];
+  investors?: { id: string; name: string }[];
+  letter?: Letter;
+  onSaved: () => void;
+  onCancel?: () => void;
+}) {
+  const initial = {
+    title: letter?.title ?? "",
+    body: letter?.body ?? "",
+    to: letter?.investorId ? `investor:${letter.investorId}` : letter?.fundId ? `fund:${letter.fundId}` : "",
+    date: letter?.date?.slice(0, 10) ?? istToday(),
+  };
+  const [draft, setDraft, clear] = useDraftState(draftKey("letter", letter?.id ?? "new"), initial);
   const act = useAction();
+  const [kind, target] = draft.to.split(":");
+  const payload = {
+    title: draft.title.trim(),
+    body: draft.body,
+    fund_id: kind === "fund" ? idOut(target) : null,
+    investor_id: kind === "investor" ? idOut(target) : null,
+    date: draft.date,
+  };
+  const save = (submit: boolean) =>
+    void act
+      .run("the letter", async () => {
+        const out = letter
+          ? await apiPatch<{ update?: { id?: number | string } }>(fundPaths.letter(letter.id), payload)
+          : await apiPost<{ update?: { id?: number | string } }>(fundPaths.updates, payload);
+        const id = out?.update?.id ?? letter?.id;
+        if (submit && id !== undefined) await apiPost(fundPaths.letterAction(String(id), "submit"));
+        return out;
+      })
+      .then((r) => {
+        if (r === null) return;
+        clear();
+        onSaved();
+      });
   return (
     <form
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        void act
-          .run("the letter", () => apiPost(fundPaths.updates, { title: title.trim(), body, fund_id: fundId ? idOut(fundId) : null, date }))
-          .then((r) => {
-            if (r === null) return;
-            setTitle("");
-            setBody("");
-            onSaved();
-          });
+        save(true);
       }}
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-        <TextInput label="Title" value={title} onChange={setTitle} required maxLength={160} />
-        <SelectInput label="To" value={fundId} onChange={setFundId} options={[{ value: "", label: "Every investor" }, ...funds.map((f) => ({ value: f.id, label: `${f.name} investors` }))]} />
-        <TextInput label="Date" type="date" value={date} onChange={setDate} />
+        <TextInput label="Title" value={draft.title} onChange={(v) => setDraft({ title: v })} required maxLength={160} />
+        <SelectInput label="To" value={draft.to} onChange={(v) => setDraft({ to: v })} options={[
+          { value: "", label: "Every investor" },
+          ...funds.map((f) => ({ value: `fund:${f.id}`, label: `${f.name} investors` })),
+          ...investors.map((i) => ({ value: `investor:${i.id}`, label: `Only ${i.name}` })),
+        ]} />
+        <TextInput label="Date" type="date" value={draft.date} onChange={(v) => setDraft({ date: v })} />
       </div>
-      <TextArea label="Letter" value={body} onChange={setBody} rows={10} />
+      <TextArea label="Letter" value={draft.body} onChange={(v) => setDraft({ body: v })} rows={10} />
       <p className="text-2xs text-ink-muted">
-        Investors read this in their portal. Performance shown to investors or prospects falls under SEBI&apos;s disclosure and advertising
-        rules: have it checked before it goes out.
+        Investors read this in their portal once compliance approves it (someone other than the author). Performance shown to investors or
+        prospects falls under SEBI&apos;s disclosure and advertising rules: have it checked before it goes out.
       </p>
       <ErrorLine>{act.error}</ErrorLine>
-      <div className="flex justify-end">
-        <Button type="submit" variant="primary" disabled={act.busy || !title.trim() || !body.trim()}>
-          {act.busy ? "Publishing…" : "Publish letter"}
+      <div className="flex flex-wrap justify-end gap-2">
+        {onCancel && <Button onClick={onCancel} disabled={act.busy}>Cancel</Button>}
+        <Button onClick={() => save(false)} disabled={act.busy || !draft.title.trim() || !draft.body.trim()}>
+          Save draft
+        </Button>
+        <Button type="submit" variant="primary" disabled={act.busy || !draft.title.trim() || !draft.body.trim()}>
+          {act.busy ? "Saving…" : "Send for compliance approval"}
         </Button>
       </div>
     </form>

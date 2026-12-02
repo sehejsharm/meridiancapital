@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { EventFeed } from "@/components/EventFeed";
+import { ErrorState } from "@/components/Async";
+import { JournalList } from "@/components/JournalList";
 import { istToday, LogDownload } from "@/components/LogDownload";
+import { useIsOwner } from "@/components/OwnerAccess";
 import { Badge, Card, Empty, Field, Skeleton } from "@/components/ui";
 import { fetchAlgos } from "@/lib/algos";
 import { apiGet } from "@/lib/client-api";
 import { dayLabel, duration, istDateTime, money, percent, signedMoney } from "@/lib/format";
-import { useLiveFeed } from "@/lib/LiveContext";
-import type { Algo, CommandRow, EventRow } from "@/lib/types";
+import { parseJournalParams, type JournalFilters } from "@/lib/journal";
+import { errorText } from "@/lib/resource";
+import type { Algo, CommandRow } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
 /** Where the control plane files events that belong to the desk, not one algorithm. */
@@ -66,21 +69,42 @@ function saveScope(scope: string) {
 }
 
 export default function JournalPage() {
-  const { events: liveEvents } = useLiveFeed();
+  const isOwner = useIsOwner();
   const [algos, setAlgos] = useState<Algo[]>([]);
   const [scope, setScopeState] = useState<string>(ALL);
-  const [scopedEvents, setScopedEvents] = useState<EventRow[]>([]);
   // One date for the page: the day's summary and the journal list both follow
   // it. The list used to ignore the picker and scroll back through earlier days.
-  const [day, setDay] = useState<string>(istToday);
+  const [day, setDayState] = useState<string>(istToday);
   const isToday = day === istToday();
+  // The list's range: the day, or a period a link brought (Reports → "Open this period in the Journal").
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const [linked, setLinked] = useState<JournalFilters | null>(null);
+  const setDay = useCallback((d: string) => {
+    setDayState(d);
+    setRange(null);
+  }, []);
+  const from = range?.from ?? day;
+  const to = range?.to ?? day;
   // undefined: not read yet. null: read, and there is none. Only the second
   // may say "No session has been closed out yet".
   const [report, setReport] = useState<EodReport | null | undefined>(undefined);
   const [runs, setRuns] = useState<RunRow[] | undefined>(undefined);
   const [commands, setCommands] = useState<CommandRow[] | undefined>(undefined);
+  const [failed, setFailed] = useState<{ report?: string; runs?: string; commands?: string }>({});
+  const loadRef = useRef<() => void>(() => {});
 
-  useEffect(() => setScopeState(readScope()), []);
+  useEffect(() => {
+    // A link's filters win over the remembered scope.
+    const f = parseJournalParams(window.location.search);
+    setScopeState(f.algo ?? readScope());
+    if (f.from || f.to) {
+      const a = f.from ?? f.to ?? istToday();
+      const b = f.to ?? f.from ?? istToday();
+      setRange({ from: a <= b ? a : b, to: a <= b ? b : a });
+      setDayState(a <= b ? b : a);
+    }
+    setLinked({ types: f.types, severity: f.severity, q: f.q });
+  }, []);
   const setScope = useCallback((next: string) => {
     setScopeState(next);
     saveScope(next);
@@ -114,12 +138,11 @@ export default function JournalPage() {
     setReport(undefined);
     setRuns(undefined);
     setCommands(undefined);
-    setScopedEvents([]);
+    setFailed({});
     const load = async () => {
       const q = (base: string, extra = "") =>
         `${base}?${[extra, filter].filter(Boolean).join("&")}`;
-      const [evts, eod, runList, cmdList] = await Promise.allSettled([
-        apiGet<{ events: EventRow[] }>(q("/events", `limit=1000&day=${day}`)),
+      const [eod, runList, cmdList] = await Promise.allSettled([
         scope === SYSTEM
           ? Promise.resolve({ report: null })
           : apiGet<{ report: EodReport | null }>(q("/reports/eod", isToday ? "" : `date=${day}`)),
@@ -127,33 +150,32 @@ export default function JournalPage() {
         apiGet<{ commands: CommandRow[] }>(q("/commands")),
       ]);
       if (cancelled) return;
-      if (evts.status === "fulfilled") setScopedEvents(evts.value.events);
+      // A failed read is said as such (never a confident "No runs recorded" it did not read).
       if (eod.status === "fulfilled") setReport(eod.value.report);
       if (runList.status === "fulfilled") setRuns(runList.value.runs);
       if (cmdList.status === "fulfilled") setCommands(cmdList.value.commands);
+      setFailed({
+        report: eod.status === "rejected" ? errorText(eod.reason) : undefined,
+        runs: runList.status === "rejected" ? errorText(runList.reason) : undefined,
+        commands: cmdList.status === "rejected" ? errorText(cmdList.reason) : undefined,
+      });
     };
+    loadRef.current = () => void load();
     const stop = pollWhileVisible(() => void load(), 30_000);
     return () => {
       cancelled = true;
       stop();
     };
   }, [scope, filter, day, isToday]);
-
-  // The selected day's events for the scope, plus — on today — whatever arrives
-  // live between refreshes. Nothing from another day is ever listed.
-  const events = useMemo(() => {
-    const byId = new Map<number, EventRow>();
-    for (const e of scopedEvents) byId.set(e.id, e);
-    if (isToday) {
-      for (const e of liveEvents) {
-        if (!e.ts?.startsWith(day)) continue;
-        if (scope === ALL || e.algo_id === scope) byId.set(e.id, e);
-      }
-    }
-    return [...byId.values()].sort((a, b) => b.id - a.id);
-  }, [scope, scopedEvents, liveEvents, day, isToday]);
+  const retry = () => loadRef.current();
 
   const scopeName = scope === ALL ? "All strategies" : (names[scope] ?? scope);
+  // The list's filters: the scope and range the page owns, plus any type, severity or text a link brought.
+  const listFilters = useMemo<JournalFilters>(
+    () => ({ ...(linked ?? {}), algo: scope === ALL ? undefined : scope, from, to }),
+    [linked, scope, from, to],
+  );
+  const live = to >= istToday();
 
   return (
     <div className="space-y-5">
@@ -168,20 +190,31 @@ export default function JournalPage() {
       />
 
       <LogDownload algoId={scope === ALL ? undefined : scope} day={day} onDay={setDay} />
+      {range && (
+        <p className="text-2xs text-ink-muted">
+          The list shows {dayLabel(range.from)} to {dayLabel(range.to)}, from a link.{" "}
+          <button type="button" className="text-brand underline underline-offset-2" onClick={() => setRange(null)}>
+            Show {dayLabel(day)} only
+          </button>
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <EventFeed
-          events={events}
-          limit={1000}
-          title={`Journal · ${dayLabel(day)}`}
-          subtitle={`${scope === ALL ? "Every strategy" : scopeName}, newest first${isToday ? " · live" : ""}`}
-          algoNames={scope === ALL ? names : undefined}
-          emptyText={
-            scope === SYSTEM
-              ? "No desk-wide events at this level."
-              : undefined
-          }
-        />
+        {linked === null ? (
+          <Card title="Journal">
+            <Skeleton rows={8} />
+          </Card>
+        ) : (
+          <JournalList
+            key={JSON.stringify(linked)}
+            filters={listFilters}
+            live={live}
+            canReadRaw={isOwner}
+            algoNames={scope === ALL ? names : undefined}
+            title={`Journal · ${from === to ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}`}`}
+            subtitle={`${scope === ALL ? "Every strategy" : scopeName}, newest first${live ? " · live" : ""}`}
+          />
+        )}
 
         <div className="space-y-5">
           {scope !== SYSTEM && (
@@ -202,7 +235,9 @@ export default function JournalPage() {
               ) : undefined
             }
           >
-            {report === undefined ? (
+            {report === undefined && failed.report ? (
+              <ErrorState what="the end-of-day report" error={failed.report} onRetry={retry} />
+            ) : report === undefined ? (
               <Skeleton rows={6} />
             ) : !report ? (
               <Empty>{isToday ? "No session has been closed out yet." : "No session was closed out on this date."}</Empty>
@@ -240,7 +275,9 @@ export default function JournalPage() {
           {scope !== SYSTEM && (
           <>
           <Card title="Engine runs" subtitle="Every start and stop, with why">
-            {runs === undefined ? (
+            {runs === undefined && failed.runs ? (
+              <ErrorState what="the runs" error={failed.runs} onRetry={retry} />
+            ) : runs === undefined ? (
               <Skeleton rows={4} />
             ) : runs.length === 0 ? (
               <Empty>No runs recorded.</Empty>
@@ -277,7 +314,9 @@ export default function JournalPage() {
           </Card>
 
           <Card title="Control commands" subtitle="Instructions sent to the engine">
-            {commands === undefined ? (
+            {commands === undefined && failed.commands ? (
+              <ErrorState what="the commands" error={failed.commands} onRetry={retry} />
+            ) : commands === undefined ? (
               <Skeleton rows={3} />
             ) : commands.length === 0 ? (
               <Empty>No commands issued.</Empty>

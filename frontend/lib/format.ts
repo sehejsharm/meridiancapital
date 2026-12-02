@@ -117,7 +117,12 @@ export function tradeTime(ts: string | null | undefined): string {
   return dateTimeLabel(ts);
 }
 
-export function pnlClass(value: number | null | undefined): string {
-  if (value === null || value === undefined || value === 0) return "text-ink-secondary";
+/**
+ * Green, red or neutral for a signed figure. A figure that shows as zero ("0.0%", "₹0.00") is
+ * neutral, never red: `epsilon` is half the smallest step shown (0.00005 for a fraction shown to
+ * two decimals of a percent; pass 0.005 for rupees).
+ */
+export function pnlClass(value: number | null | undefined, epsilon = 0.00005): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || Math.abs(value) < epsilon) return "text-ink-secondary";
   return value > 0 ? "text-profit" : "text-loss";
 }

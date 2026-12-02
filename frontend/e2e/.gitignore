@@ -1,0 +1,4 @@
+# The signed-in cookies of a run, and its traces and failure screenshots.
+.auth/
+.output/
+.observed/

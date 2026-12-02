@@ -187,3 +187,60 @@ def test_a_fund_transfer_session_is_never_counted_as_matched(tmp_db, tmp_path):
     s = ledger.stats(list(rows.values()))
     assert (s["n"], s["reconciled"], s["fund_transfer"], s["provisional"]) == (3, 1, 2, 0)
     assert s["reconciled"] + s["fund_transfer"] + s["provisional"] == s["n"]
+
+
+def test_the_blotter_headline_uses_the_shared_definitions(tmp_db):
+    """A breakeven trade is neither a win nor a loss (the header used to count it as lost)."""
+    tmp_db.add_trade(trade("2026-10-12", 1000.0, 0.0))
+    tmp_db.add_trade(trade("2026-10-13", 0.0, 0.0, entry_ts="2026-10-13T10:30"))
+    tmp_db.add_trade(trade("2026-10-14", 0.0, 500.0, entry_ts="2026-10-14T10:30"))
+    s = ledger.stats(ledger.reconcile(tmp_db, tmp_db.trades()))
+    assert (s["n"], s["wins"], s["losses"], s["breakeven"]) == (3, 1, 1, 1)
+    assert s["win_rate"] == pytest.approx(0.3333) and s["profit_factor"] == 2.0 and s["net"] == 500.0
+
+
+def test_the_reconciliation_summary_says_what_was_matched_against_what_and_when(tmp_db, tmp_path):
+    opening(tmp_db, "2026-10-12", 45291.21)
+    opening(tmp_db, "2026-10-13", 46910.77)
+    tmp_db.add_trade(trade("2026-10-12", 1693.25, 80.0))
+    tmp_db.add_trade(trade("2026-10-13", 500.0, 70.0, entry_ts="2026-10-13T10:30"))
+    rows = ledger.reconcile(tmp_db, tmp_db.trades(), base=tmp_path)
+    assert {t["session_date"]: t.get("reconciled_on") for t in rows} == {"2026-10-12": "2026-10-13",
+                                                                          "2026-10-13": None}
+    r = ledger.reconciliation_summary(tmp_db, rows, ALGO, base=tmp_path, close_check=None)
+    assert (r["trades"], r["matched"], r["provisional"], r["fund_transfer"]) == (2, 1, 1, 0)
+    assert r["state"] == "provisional" and r["source"] == "recorded" and r["last_read_at"] is None
+    assert r["not_read_reason"] == ("Angel's ledger for 2026-10-13 is read when the next session opens; "
+                                    "the program keeps no money log to match it sooner")
+    led, log, book = r["sources"]
+    assert (led["key"], led["state"], led["scope"], led["day"], led["trades"]) == (
+        "angel_ledger", "read", "day", "2026-10-13", 1)
+    assert led["last_read_at"]
+    assert (log["state"], book["state"], book["detail"]) == ("not_read", "not_read",
+                                                             "the after-close check has not run yet")
+
+    # The after-close check: read, not asked, or failed.
+    asked = ledger.reconciliation_summary(tmp_db, rows, ALGO, base=tmp_path, close_check={
+        "day": "2026-10-13", "ran_at": "2026-10-13T15:45:00", "angel": "asked", "status": "ok", "findings": []})
+    assert asked["sources"][2]["state"] == "read" and asked["sources"][2]["last_read_at"] == "2026-10-13T15:45:00"
+    failed = ledger.reconciliation_summary(tmp_db, rows, ALGO, base=tmp_path, close_check={
+        "day": "2026-10-13", "ran_at": "x", "angel": "could not be asked: Angel did not answer within 240 seconds"})
+    assert failed["sources"][2]["state"] == "could_not_read"
+    assert failed["sources"][2]["detail"] == "Angel did not answer within 240 seconds"
+    skipped = ledger.reconciliation_summary(tmp_db, rows, ALGO, base=tmp_path, close_check={
+        "day": "2026-10-13", "ran_at": "x",
+        "angel": "not asked: a program is still running, and a second login would log it out"})
+    assert skipped["sources"][2]["state"] == "not_read" and skipped["sources"][2]["detail"].startswith("a program")
+
+    # Once the next opening is read, the newest trade is matched per day against Angel's ledger.
+    opening(tmp_db, "2026-10-14", 46910.77 + 430.0)
+    done = ledger.reconciliation_summary(tmp_db, ledger.reconcile(tmp_db, tmp_db.trades(), base=tmp_path), ALGO,
+                                         base=tmp_path, close_check=None)
+    assert (done["state"], done["source"], done["scope"], done["not_read_reason"]) == (
+        "matched", "angel_ledger", "day", None)
+    assert done["last_read_at"] is not None
+
+
+def test_no_trades_and_no_balance_yet(tmp_db, tmp_path):
+    r = ledger.reconciliation_summary(tmp_db, [], ALGO, base=tmp_path, close_check=None)
+    assert r["state"] == "no_trades" and r["sources"][0]["state"] == "not_read"

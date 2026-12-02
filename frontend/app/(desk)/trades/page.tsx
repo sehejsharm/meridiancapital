@@ -1,16 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 
 import { EquityChart, type ChartPoint } from "@/components/EquityChart";
-import { Badge, Card, Empty, StatTile } from "@/components/ui";
+import { ErrorState } from "@/components/Async";
+import { ReconciliationStatus } from "@/components/ReconciliationStatus";
+import { Badge, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { matchLine, matchOf } from "@/lib/blotter";
+import { rowMatchTitle, type ReconciliationSummary } from "@/lib/reconciliation";
 import { blotterScope } from "@/lib/reportContext";
 import { dayLabel, minutes, money, percent, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
 import type { DailyEquityPoint, TradeRow, TradeStats } from "@/lib/types";
-import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { resourceView } from "@/lib/resource";
+import { useResource } from "@/lib/useResource";
 
 /**
  * The chart's change over its range, split into what trades made and what
@@ -37,32 +40,28 @@ function balanceSplit(daily: DailyEquityPoint[], trades: TradeRow[]) {
   };
 }
 
-export default function BlotterPage() {
-  const [trades, setTrades] = useState<TradeRow[]>([]);
-  const [stats, setStats] = useState<TradeStats | null>(null);
-  const [daily, setDaily] = useState<DailyEquityPoint[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+async function loadBlotter(): Promise<{
+  trades: TradeRow[];
+  stats: TradeStats;
+  rec: ReconciliationSummary | null;
+  daily: DailyEquityPoint[];
+}> {
+  const [blotter, equity] = await Promise.all([
+    apiGet<{ trades: TradeRow[]; stats: TradeStats; reconciliation?: ReconciliationSummary }>("/trades?limit=500"),
+    apiGet<{ daily: DailyEquityPoint[] }>("/equity"),
+  ]);
+  return { trades: blotter.trades, stats: blotter.stats, rec: blotter.reconciliation ?? null, daily: equity.daily };
+}
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const [blotter, equity] = await Promise.all([
-          apiGet<{ trades: TradeRow[]; stats: TradeStats }>("/trades?limit=500"),
-          apiGet<{ daily: DailyEquityPoint[] }>("/equity"),
-        ]);
-        setTrades(blotter.trades);
-        setStats(blotter.stats);
-        setDaily(equity.daily);
-        setError(null);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "could not load the blotter");
-      } finally {
-        setLoading(false);
-      }
-    };
-    return pollWhileVisible(() => void load(), 30_000);
-  }, []);
+export default function BlotterPage() {
+  // Loading, failed, empty and ready are four different things on screen (lib/resource.ts): "No trades recorded
+  // yet" only after the server said so, a Retry when it could not be asked.
+  const res = useResource("blotter", loadBlotter, { pollMs: 30_000 });
+  const trades = res.data?.trades ?? [];
+  const stats = res.data?.stats ?? null;
+  const rec = res.data?.rec ?? null;
+  const daily = res.data?.daily ?? [];
+  const view = resourceView(res, (d) => d.trades.length === 0);
 
   const dailyPoints: ChartPoint[] = daily.map((d) => ({
     label: d.session_date,
@@ -75,6 +74,15 @@ export default function BlotterPage() {
 
   return (
     <div className="space-y-5">
+      {view === "loading" && (
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="rounded-lg border border-hairline bg-surface p-4">
+              <Skeleton rows={2} />
+            </div>
+          ))}
+        </section>
+      )}
       {stats && (
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
@@ -87,7 +95,7 @@ export default function BlotterPage() {
           <StatTile
             label="Win rate"
             value={stats.n ? percent(stats.win_rate, 1) : "—"}
-            hint={`${stats.wins} won · ${stats.losses} lost · ${stats.n} closed`}
+            hint={`${stats.wins} won · ${stats.losses} lost${stats.breakeven ? ` · ${stats.breakeven} even` : ""} · ${stats.n} closed`}
           />
           <StatTile
             label="Best / worst trade"
@@ -103,6 +111,7 @@ export default function BlotterPage() {
           <Link href="/reports" className="text-brand">Reports</Link>
         </p>
       )}
+      <ReconciliationStatus rec={rec} />
 
       <Card
         title="Angel balance at each close"
@@ -112,11 +121,17 @@ export default function BlotterPage() {
             : "Each session's closing balance: the next morning's opening ledger balance, and today's live trading balance"
         }
       >
-        <EquityChart
-          points={dailyPoints}
-          emptyMessage="Two or more completed sessions are needed to draw this."
-          xLabel={(p) => dayLabel(p.label)}
-        />
+        {view === "loading" ? (
+          <Skeleton rows={5} />
+        ) : view === "error" ? (
+          <ErrorState what="the balances" error={res.error} onRetry={res.reload} />
+        ) : (
+          <EquityChart
+            points={dailyPoints}
+            emptyMessage="Two or more completed sessions are needed to draw this."
+            xLabel={(p) => dayLabel(p.label)}
+          />
+        )}
         {split && (
           <p className="mt-3 text-2xs text-ink-muted">
             {/* The chart's change is the balance's, so it carries money paid in
@@ -147,11 +162,11 @@ export default function BlotterPage() {
           trades.length > 0 ? <Badge tone="neutral">{trades.length} records</Badge> : undefined
         }
       >
-        {error ? (
-          <Empty>{error}</Empty>
-        ) : loading ? (
-          <Empty>Loading…</Empty>
-        ) : trades.length === 0 ? (
+        {view === "error" ? (
+          <ErrorState what="the blotter" error={res.error} onRetry={res.reload} />
+        ) : view === "loading" ? (
+          <Skeleton rows={6} />
+        ) : view === "empty" ? (
           <Empty>
             No trades recorded yet. The engine takes at most one a day, and only on a qualifying
             breakout.
@@ -330,9 +345,9 @@ export default function BlotterPage() {
           </div>
             <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
               P&amp;L before charges is Angel&apos;s position book. Charges and net are Angel&apos;s own:{" "}
-              <span className="text-good">✓ Angel ledger</span> is the change in your Angel balance from that
+              <span className="text-good">✓ Angel ledger · day</span> is matched per session: the change in your Angel balance from that
               morning&apos;s opening to the next, to the paisa;{" "}
-              <span className="text-good">✓ Angel balance</span> is your trading balance right after the trade;{" "}
+              <span className="text-good">✓ Angel balance · trade</span> is matched per trade: your trading balance right after the trade;{" "}
               <span className="text-ink-secondary">provisional</span> is the program&apos;s own figure until the
               next morning&apos;s opening balance confirms it. A <span className="text-warning">~</span> marks a
               trade Angel could not be reached for at exit.
@@ -351,12 +366,7 @@ function Matched({ t, className = "" }: { t: TradeRow; className?: string }) {
     return (
       <span
         className={`flex items-center gap-1 text-2xs font-normal text-warning ${className}`}
-        title={
-          "Your Angel balance moved by more than this trade's charges can explain — a deposit or a withdrawal." +
-          (t.reconciled === "Angel balance"
-            ? " The trade's charges are Angel's own, from your trading balance right after it."
-            : " The program's figure is kept.")
-        }
+        title={rowMatchTitle(t)}
       >
         {signedMoney(t.ledger_gap ?? null)} moved outside trading
       </span>
@@ -366,20 +376,16 @@ function Matched({ t, className = "" }: { t: TradeRow; className?: string }) {
     return (
       <span
         className={`flex items-center gap-1 text-2xs font-normal text-good ${className}`}
-        title={
-          t.reconciled === "Angel ledger"
-            ? "Charges and net from the change in your Angel balance, this morning's opening to the next"
-            : "Charges and net from your Angel trading balance right after the trade"
-        }
+        title={rowMatchTitle(t)}
       >
-        ✓ {t.reconciled}
+        ✓ {t.reconciled === "Angel ledger" ? "Angel ledger · day" : "Angel balance · trade"}
       </span>
     );
   }
   return (
     <span
       className={`flex items-center gap-1 text-2xs font-normal text-ink-muted ${className}`}
-      title="The program's own figure; it is matched to Angel's ledger once the next morning's opening balance is read"
+      title={rowMatchTitle(t)}
     >
       provisional
     </span>

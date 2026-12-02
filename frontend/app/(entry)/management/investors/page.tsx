@@ -153,6 +153,7 @@ export default function InvestorsPage() {
                             {i.name}
                           </Link>
                           <span className="mt-1 flex flex-wrap items-center gap-1">
+                            {i.isTest && <Chip tone="warning">TEST</Chip>}
                             <Chip tone={STATUS_TONE[i.status] ?? "neutral"}>{i.status}</Chip>
                             {i.feeExempt && <Chip tone="brand">fee exempt</Chip>}
                             {i.status === "onboarding" && (

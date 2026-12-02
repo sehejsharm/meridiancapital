@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 
 import { useIsOwner } from "@/components/OwnerAccess";
 import { usePresentation } from "@/components/Presentation";
-import { useIstClock } from "@/lib/management";
+import { SessionTimeout } from "@/components/SessionTimeout";
+import { readSignedAt } from "@/lib/awayGuard";
+import { signOut } from "@/lib/client-api";
+import { useIstClock, useMgmtRole } from "@/lib/management";
 
 /**
  * The control center's frame inside the entry shell: a left rail on a desktop, a segmented
@@ -93,6 +96,17 @@ const NAV: { href: string; label: string; short: string; icon: ReactNode }[] = [
       </svg>
     ),
   },
+  {
+    href: "/management/roles",
+    label: "Roles and audit",
+    short: "Roles",
+    icon: (
+      <svg {...glyph} className="h-4 w-4 shrink-0">
+        <path d="M12 3.5 19 6v5.5c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6z" />
+        <path d="m9 12 2 2 4-4" />
+      </svg>
+    ),
+  },
 ];
 
 function isActive(path: string, href: string): boolean {
@@ -103,11 +117,22 @@ function isActive(path: string, href: string): boolean {
 export function ManagementFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/management";
   const owner = useIsOwner();
+  const role = useMgmtRole();
+  const access = role?.label ?? (owner ? "Owner" : "Read-only");
   const clock = useIstClock();
   const { on: presenting } = usePresentation();
+  const renew = useCallback(async () => {
+    try {
+      return (await fetch("/api/session", { method: "PUT" })).ok;
+    } catch {
+      return false;
+    }
+  }, []);
+  const endSession = useCallback(() => void signOut(), []);
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:gap-7">
+      <SessionTimeout signedInAt={readSignedAt} renew={renew} signOut={endSession} />
       {/* the rail */}
       <aside className="max-lg:hidden">
         <div className="sticky top-6 space-y-5">
@@ -145,7 +170,7 @@ export function ManagementFrame({ children }: { children: ReactNode }) {
             </div>
             <div className="flex items-center justify-between gap-2 text-[0.625rem] uppercase tracking-[0.16em] text-ink-muted">
               <span>Access</span>
-              <span className={owner ? "text-brand" : "text-ink-secondary"}>{owner ? "Owner" : "Read-only"}</span>
+              <span className={access === "Owner" ? "text-brand" : "text-ink-secondary"}>{access}</span>
             </div>
             {presenting && (
               <div className="flex items-center justify-between gap-2 text-[0.625rem] uppercase tracking-[0.16em] text-ink-muted">
@@ -165,10 +190,10 @@ export function ManagementFrame({ children }: { children: ReactNode }) {
         <div className="flex items-center justify-between gap-3 pb-3">
           <p className="text-[0.625rem] font-semibold uppercase tracking-[0.3em] text-brand">Management</p>
           <span className="font-mono text-2xs tabular-nums text-ink-muted">
-            {clock ? `${clock} IST` : ""} · {owner ? "Owner" : "Read-only"}
+            {clock ? `${clock} IST` : ""} · {access}
           </span>
         </div>
-        <ul className="grid grid-cols-3 gap-1 rounded-xl border border-hairline bg-surface-raised/60 p-1 sm:grid-cols-6">
+        <ul className="grid grid-cols-4 gap-1 rounded-xl border border-hairline bg-surface-raised/60 p-1 sm:grid-cols-7">
           {NAV.map((n) => {
             const active = isActive(path, n.href);
             return (

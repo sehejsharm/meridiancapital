@@ -30,11 +30,20 @@ def bars_day(bar: dict) -> str | None:
 
 
 def archive_today(db, chart=None) -> int:
-    """Keep today's one-minute NIFTY candles. Returns how many were stored."""
-    from app import market
+    """Keep today's one-minute NIFTY candles. Returns how many were stored.
+
+    Read from the live sources only (the recorded copy is what this writes): the program's
+    Angel candles for today, even after it has stopped, ahead of the public feed."""
+    from app import marketdata
 
     today = now_ist().date().isoformat()
-    data = chart if chart is not None else market.nifty_chart(db)
+    if chart is not None:
+        data = chart
+    else:
+        own = marketdata.ProgramFeed().index_bars(db, today)
+        own_today = [b for b in (own.bars if own else []) if bars_day(b) == today]
+        data = ({"source": "angel", "bars": own_today} if own_today
+                else marketdata.index_bars(db, today, skip=("recorded",)))
     bars = [b for b in (data.get("bars") or []) if bars_day(b) == today]
     if not bars:
         return 0
@@ -48,11 +57,12 @@ def archive_today(db, chart=None) -> int:
 
 def session(db, day: str | None, algo_id: str | None) -> dict:
     """Everything a replay of one session needs, oldest first."""
-    from app import ledger, market
+    from app import ledger, marketdata, trade_paths
 
     algo_id = algo_id or ledger.live_algo(db)
     if not algo_id:
-        return {"algo_id": None, "day": None, "sessions": [], "samples": [], "trades": [], "events": [], "bars": []}
+        return {"algo_id": None, "day": None, "sessions": [], "samples": [], "trades": [], "events": [], "bars": [],
+                "paths": {}}
     with db.conn() as c:
         traded = [r["session_date"] for r in c.execute(
             "SELECT DISTINCT session_date FROM trades WHERE algo_id = ? ORDER BY session_date DESC LIMIT 90",
@@ -62,11 +72,19 @@ def session(db, day: str | None, algo_id: str | None) -> dict:
     trades = ledger.reconcile(db, db.trades(limit=50, session_date=day, algo_id=algo_id))
     trades.sort(key=lambda t: str(t.get("entry_ts") or ""))
     events = list(reversed(db.events(limit=3000, algo_id=algo_id, day=day)))
-    archived = db.kv_get(BARS_KEY.format(day=day), None) or {}
-    bars, bars_source = archived.get("bars") or [], archived.get("source")
-    if not bars and day == now_ist().date().isoformat():
-        live = market.nifty_chart(db)
-        bars, bars_source = [b for b in live.get("bars") or [] if bars_day(b) == day], live.get("source")
+    # NIFTY through the market-data chain (app/marketdata): the program's feed, what was recorded, then
+    # the public fallback (today only, if switched on). The answer says which.
+    chart = marketdata.index_bars(db, day)
+    bars = [b for b in chart.get("bars") or [] if bars_day(b) == day]
+    paths = {}
+    for t in trades:
+        try:
+            p = trade_paths.path_or_capture(db, t)
+        except Exception:      # a path that cannot be read leaves the trade without one, not the replay
+            p = None
+        if p:
+            paths[str(t["id"])] = {k: p[k] for k in ("option", "spot", "option_source", "option_resolution",
+                                                    "option_coverage", "spot_source", "entry", "exit")}
     algo = db.algo(algo_id) or {}
     return {
         "algo_id": algo_id,
@@ -79,7 +97,12 @@ def session(db, day: str | None, algo_id: str | None) -> dict:
         "events": redact_events([{k: e.get(k) for k in ("id", "ts", "level", "source", "message")}
                                  for e in events]),
         "bars": bars,
-        "bars_source": bars_source,
+        "bars_source": chart.get("source") if bars else None,
+        "bars_label": chart.get("label") if bars else None,
+        "bars_provider": chart.get("provider") if bars else None,
+        "bars_stale": bool(chart.get("stale")) if bars else False,
+        # Each trade's stored price path (app/trade_paths.py), by trade id.
+        "paths": paths,
         "report": db.kv_get(f"report:eod:{day}:{algo_id}", None),
     }
 

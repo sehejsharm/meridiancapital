@@ -9,6 +9,8 @@
 * **Weekly summary** — after the close on the week's last trading day.
 * **Journal retention** — once a day after the session (``retention``).
 * **Machine warnings** — disk, memory or load over its threshold, once a day.
+* **Trade paths** — each closed trade's price path, stored from what was recorded
+  (``trade_paths``), past trades backfilled a batch at a time.
 
 Each job is independent: one failing is written to the journal and the others
 still run. None of them can start, stop or change an algorithm.
@@ -21,7 +23,7 @@ import os
 import time
 import urllib.request
 
-from app import backups, close_check, health, notify, retention, weekly
+from app import backups, close_check, health, journal, notify, retention, weekly
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -59,6 +61,8 @@ class Upkeep:
                           "last_error": None, "sent": 0, "failed": 0}
         self._beat_at = 0.0
         self._machine_at = 0.0
+        self._paths = None
+        self._journal_typed = False
 
     # ── what has been done today ─────────────────────────────────────────────
     def _done(self) -> dict:
@@ -200,6 +204,23 @@ class Upkeep:
             return False
         return chain_flow.record(self.db, chain)
 
+    def trade_paths(self, now) -> dict:
+        """Store each closed trade's price path (and backfill past ones) from what was recorded."""
+        from app import trade_paths
+
+        if self._paths is None:
+            self._paths = trade_paths.Keeper(self.db)
+        return self._paths.tick(time.time())
+
+    def journal_types(self, now) -> int:
+        """Give lines from before the event taxonomy their type, a batch a tick, until none is left."""
+        if self._journal_typed:
+            return 0
+        n = journal.backfill(self.db)
+        if n == 0:
+            self._journal_typed = True
+        return n
+
     # ── the clock ────────────────────────────────────────────────────────────
     def tick(self, now=None) -> None:
         now = now or now_ist()
@@ -208,7 +229,8 @@ class Upkeep:
             self._guard("heartbeat", lambda: self.beat(now))
         for name, job in (("after-close check", self.after_close), ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
-                          ("backup watch", self.backup_watch), ("option flow", self.option_flow)):
+                          ("backup watch", self.backup_watch), ("option flow", self.option_flow),
+                          ("trade paths", self.trade_paths), ("journal types", self.journal_types)):
             self._guard(name, lambda job=job: job(now))
 
     def _guard(self, name: str, job) -> None:

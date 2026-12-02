@@ -25,11 +25,12 @@ import math
 from datetime import date
 from decimal import Decimal
 
+from app import metrics_core as core
 from app.fund import accounting, models, nav
 from app.fund.models import ZERO
 
-TRADING_DAYS = 252
-ROLLING = 30
+TRADING_DAYS = core.TRADING_DAYS
+ROLLING = core.ROLLING_DAYS
 
 
 def _f(v) -> float | None:
@@ -73,39 +74,23 @@ def trading_days(series: list[dict], sessions: set[str]) -> list[dict]:
 
 
 # ── statistics ───────────────────────────────────────────────────────────────
+# The formulas are app.metrics_core's (one definition for the whole desk); this
+# module only shapes the fund's NAV-based series for them.
 def _mean(xs: list[float]) -> float:
-    return sum(xs) / len(xs) if xs else 0.0
-
-
-def _stdev(xs: list[float]) -> float | None:
-    if len(xs) < 2:
-        return None
-    m = _mean(xs)
-    return math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1))
+    return core.mean(xs) or 0.0
 
 
 def drawdown(rets: list[float], dates: list[str]) -> dict:
-    """The worst fall from a running peak, and the longest time under water: trading days
-    from a peak to the day the index first regains it (or to the end, not recovered)."""
-    w, peak, peak_i = 1.0, 1.0, -1
-    worst, worst_peak, worst_trough = 0.0, None, None
-    longest, longest_from, longest_to, recovered = 0, None, None, True
-    for i, r in enumerate(rets):
+    """The worst fall of the compounded index from a running peak, and the longest time under
+    water: trading days from a peak to the day the index first regains it (or to the end)."""
+    index, w = [], 1.0
+    for r in rets:
         w *= 1.0 + r
-        if w >= peak:
-            if i - peak_i > 1 and i - peak_i > longest:
-                longest, longest_from, longest_to = i - peak_i, (dates[peak_i] if peak_i >= 0 else None), dates[i]
-            peak, peak_i = w, i
-            continue
-        dd = w / peak - 1.0
-        if dd < worst:
-            worst, worst_peak, worst_trough = dd, (dates[peak_i] if peak_i >= 0 else None), dates[i]
-    tail = len(rets) - 1 - peak_i
-    if tail > 0 and tail > longest:
-        longest, longest_from, longest_to, recovered = tail, (dates[peak_i] if peak_i >= 0 else None), None, False
-    return {"max_drawdown": worst, "peak": worst_peak, "trough": worst_trough,
-            "duration_days": longest, "duration_from": longest_from, "duration_to": longest_to,
-            "duration_recovered": recovered}
+        index.append(w)
+    dd = core.drawdown(index, dates, start=1.0)
+    return {"max_drawdown": dd["pct"] or 0.0, "peak": dd["pct_peak"], "trough": dd["pct_trough"],
+            "duration_days": dd["duration"], "duration_from": dd["duration_from"],
+            "duration_to": dd["duration_to"], "duration_recovered": dd["recovered"]}
 
 
 def metrics(series: list[dict], tdays: list[dict], rf: float = 0.0) -> dict:
@@ -118,19 +103,15 @@ def metrics(series: list[dict], tdays: list[dict], rf: float = 0.0) -> dict:
     cal_days = (date.fromisoformat(series[-1]["date"]) - date.fromisoformat(series[0]["date"])).days + 1 \
         if series else 0
     cagr = (growth ** (365.0 / cal_days) - 1.0) if cal_days > 0 and growth > 0 else None
-    sd = _stdev(rets)
     rf_d = rf / TRADING_DAYS
-    mean = _mean(rets)
-    vol = sd * math.sqrt(TRADING_DAYS) if sd is not None else None
-    sharpe = ((mean - rf_d) / sd * math.sqrt(TRADING_DAYS)) if sd else None
-    downside = math.sqrt(_mean([min(0.0, r - rf_d) ** 2 for r in rets])) if rets else 0.0
-    sortino = ((mean - rf_d) / downside * math.sqrt(TRADING_DAYS)) if downside > 0 else None
+    vol = core.volatility(rets, TRADING_DAYS)
+    sharpe = core.sharpe(rets, rf_d, TRADING_DAYS)
+    sortino = core.sortino(rets, rf_d, TRADING_DAYS)
     dd = drawdown(rets, dates)
     calmar = (cagr / abs(dd["max_drawdown"])) if cagr is not None and dd["max_drawdown"] < 0 else None
-    wins = [p for p in pnls if p > 0]
-    losses = [p for p in pnls if p < 0]
-    active = len(wins) + len(losses)
-    gain, loss = sum(wins, ZERO), sum(losses, ZERO)
+    # Per trading day with a non-zero P&L (a day without a trade is neither a win nor a loss).
+    traded = [p for p in pnls if p]
+    active = len(traded)
     best = max(tdays, key=lambda t: t["return"]) if tdays else None
     worst = min(tdays, key=lambda t: t["return"]) if tdays else None
     return {
@@ -141,9 +122,9 @@ def metrics(series: list[dict], tdays: list[dict], rf: float = 0.0) -> dict:
         "max_drawdown": _r(dd["max_drawdown"]), "max_drawdown_peak": dd["peak"], "max_drawdown_trough": dd["trough"],
         "max_drawdown_duration_days": dd["duration_days"], "max_drawdown_duration_from": dd["duration_from"],
         "max_drawdown_duration_to": dd["duration_to"], "max_drawdown_recovered": dd["duration_recovered"],
-        "win_rate": _r(len(wins) / active) if active else None,
-        "profit_factor": _r(float(gain / -loss), 4) if loss else None,
-        "expectancy": _f(sum(wins + losses, ZERO) / active) if active else None,
+        "win_rate": _r(core.win_rate(traded)) if active else None,
+        "profit_factor": _r(core.profit_factor(traded), 4),
+        "expectancy": _f(sum(traded, ZERO) / active) if active else None,
         "expectancy_return": _r(_mean([t["return"] for t in tdays if t["pnl"]])) if active else None,
         "best_day": {"date": best["date"], "return": _r(best["return"]), "pnl": _f(best["pnl"])} if best else None,
         "worst_day": {"date": worst["date"], "return": _r(worst["return"]), "pnl": _f(worst["pnl"])} if worst else None,
@@ -161,14 +142,10 @@ def monthly(series: list[dict]) -> list[dict]:
 
 def rolling(tdays: list[dict], window: int = ROLLING) -> list[dict]:
     out = []
-    for k in range(window - 1, len(tdays)):
-        w = [t["return"] for t in tdays[k - window + 1:k + 1]]
-        g = 1.0
-        for r in w:
-            g *= 1.0 + r
-        sd = _stdev(w)
-        out.append({"date": tdays[k]["date"], "return": _r(g - 1.0),
-                    "volatility": _r(sd * math.sqrt(TRADING_DAYS)) if sd is not None else None})
+    rets = [t["return"] for t in tdays]
+    for row in core.rolling(rets, [t["date"] for t in tdays], window):
+        out.append({"date": row["date"], "return": row["return"], "volatility": row["volatility"],
+                    "sharpe": row["sharpe"], "sortino": row["sortino"]})
     return out
 
 
@@ -242,7 +219,7 @@ def analyse(db, scope: str, start: str | None = None, end: str | None = None, rf
     algos_in: list[str]
     if scope == "firm" or scope.startswith("fund:"):
         if scope == "firm":
-            fund_ids = [f["id"] for f in models.list_funds(db)]
+            fund_ids = [f["id"] for f in models.list_funds(db, include_test=False)]
         else:
             try:
                 fid = int(scope.split(":", 1)[1])

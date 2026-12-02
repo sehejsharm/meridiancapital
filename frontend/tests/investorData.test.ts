@@ -36,7 +36,12 @@ test("rupees to the paisa in Indian grouping, or in lakhs and crores", () => {
   assert.equal(inr(-2500), "−₹2,500.00");
   assert.equal(inr(1234567.89, "lakh"), "₹12.35 L");
   assert.equal(inr(123456789, "crore"), "₹12.35 Cr");
-  assert.equal(inr(-5e6, "crore"), "−₹0.50 Cr");
+  assert.equal(inr(-5e6, "crore"), "−₹50.00 L", "below a crore, lakhs");
+  assert.equal(inr(999.95, "crore"), "₹999.95", "never ₹0.00 Cr");
+  assert.equal(inr(999.95, "lakh"), "₹999.95");
+  assert.equal(inr(150000, "crore"), "₹1.50 L");
+  assert.equal(inr(1e7, "crore"), "₹1.00 Cr");
+  assert.equal(inr(25e7, "lakh"), "₹2,500.00 L");
   assert.equal(inr(null), "—");
   assert.equal(inr(Number.NaN), "—");
   assert.equal(inr(250000000000), "₹2,50,00,00,00,000.00");

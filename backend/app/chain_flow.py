@@ -22,13 +22,28 @@ Display only. It reads the chain the desk already has and decides nothing.
 
 from __future__ import annotations
 
+import os
 import threading
 from datetime import date, timedelta
 
 K_FLOW = "market:chain:flow:{day}"   # one blob a day, before the chain_minutes table (still read)
 MAX_MINUTES = 400          # a whole session of one-minute snapshots
 WINDOW_MIN = 15            # positioning is read over this many minutes
-KEEP_DAYS = 10             # minutes older than this are dropped when a new day starts
+KEEP_DAYS = 30             # minutes older than this are dropped when a new day starts (about 0.8 MB a day)
+KEEP_DAYS_ENV = "MERIDIAN_CHAIN_KEEP_DAYS"
+MIN_KEEP_DAYS, MAX_KEEP_DAYS = 2, 3650
+
+
+def keep_days() -> int:
+    """How many days of chain minutes are kept: ``MERIDIAN_CHAIN_KEEP_DAYS`` (default 30, at least 2).
+
+    Each trade's own price path is stored when it closes (app/trade_paths.py), so this only
+    decides how far back the whole chain can be studied."""
+    try:
+        n = int(os.environ.get(KEEP_DAYS_ENV, KEEP_DAYS))
+    except ValueError:
+        n = KEEP_DAYS
+    return max(MIN_KEEP_DAYS, min(MAX_KEEP_DAYS, n))
 
 _lock = threading.Lock()
 # Per database: the last minute stored (day, hhmm, snapshot), so a chain that has not moved
@@ -50,7 +65,8 @@ def record(db, chain: dict | None) -> bool:
 
     One small row per minute: the day's snapshots used to live in one blob that was read,
     extended and rewritten whole up to four times a minute (over half a megabyte by the close)
-    and never deleted.
+    and never deleted. Each contract keeps its trading symbol (from Dec 2026) and the minute
+    keeps NIFTY's level under ``_spot``, so a trade's path can be read back from the chain.
     """
     if not chain or not chain.get("ts") or not chain.get("rows"):
         return False
@@ -63,9 +79,12 @@ def record(db, chain: dict | None) -> bool:
             tok = q.get("token")
             if not tok or q.get("ltp") is None:
                 continue
-            snap[str(tok)] = [q.get("ltp"), q.get("volume"), q.get("oi"), row.get("strike"), side.upper()]
+            snap[str(tok)] = [q.get("ltp"), q.get("volume"), q.get("oi"), row.get("strike"), side.upper(),
+                              q.get("tsym")]
     if not snap:
         return False
+    if chain.get("spot") is not None:
+        snap["_spot"] = [chain.get("spot")]
     k = _db_key(db)
     with _lock:
         last = _last.get(k)
@@ -73,7 +92,7 @@ def record(db, chain: dict | None) -> bool:
             found = db.chain_minute_last(day)
             if found is None:                  # the day's first minute: drop the old days
                 try:
-                    cutoff = (date.fromisoformat(day) - timedelta(days=KEEP_DAYS)).isoformat()
+                    cutoff = (date.fromisoformat(day) - timedelta(days=keep_days())).isoformat()
                     db.chain_minutes_prune(cutoff)
                 except ValueError:
                     pass
@@ -170,6 +189,8 @@ def _day_data(db, day: str) -> dict | None:
     for hhmm, snap in rows[-MAX_MINUTES:]:
         m = {}
         for tok, v in snap.items():
+            if tok.startswith("_"):            # the minute's own fields (NIFTY's level), not a contract
+                continue
             m[tok] = v[:3]
             meta[tok] = v[3:5]
         minutes.append([hhmm, m])

@@ -60,6 +60,7 @@ export default function FundsPage() {
                       <Link href={`/management/funds/${encodeURIComponent(f.id)}`} className="block min-w-0">
                         <span className="block truncate font-semibold text-ink hover:text-brand">{f.name}</span>
                         <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[0.625rem] text-ink-muted">
+                          {f.isTest && <Chip tone="warning">TEST</Chip>}
                           <Chip tone={f.status === "active" ? "good" : "neutral"}>{f.status}</Chip>
                           {f.inception && <span>since {dayLabel(f.inception)}</span>}
                         </span>

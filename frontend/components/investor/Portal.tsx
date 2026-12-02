@@ -6,6 +6,7 @@ import { Logo } from "@/components/Logo";
 import { Heatmap } from "@/components/investor/Heatmap";
 import { CountUp, Reveal } from "@/components/investor/Motion";
 import { SessionClock, usePortal } from "@/components/investor/PortalShell";
+import { SecuritySelf } from "@/components/investor/SecuritySelf";
 import { ValueChart } from "@/components/investor/ValueChart";
 import { investorSignOut, notReady, portalGet } from "@/lib/investor/client";
 import {
@@ -18,7 +19,9 @@ import {
   type Txn,
   greeting,
   growthIndex,
+  dayOneFees,
   monthlyReturns,
+  onboardingProgress,
   paragraphs,
   periodReturns,
   readAccounts,
@@ -173,7 +176,7 @@ export function Portal() {
         <ActivityCard load={txns} filter={inFund} unit={unit} />
       </div>
 
-      <FeesCard account={account} unit={unit} />
+      <FeesCard account={account} unit={unit} days={points.length} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 sm:gap-8">
         <StatementsCard load={statements} filter={inFund} />
@@ -354,8 +357,9 @@ function ActivityCard({ load: state, filter, unit }: { load: Load<Txn[]>; filter
 }
 
 // ── fees and the high-water mark ────────────────────────────────────────────
-function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
+function FeesCard({ account, unit, days }: { account: Account; unit: MoneyUnit; days: number }) {
   const t = account.terms;
+  const first = dayOneFees(days, account.mgmtFees, account.perfFees);
   const total = (account.mgmtFees ?? 0) + (account.perfFees ?? 0);
   const anyFee = account.mgmtFees !== null || account.perfFees !== null;
   const threshold = account.hwm !== null ? account.hwm * (1 + t.hurdlePct / 100) : null;
@@ -367,11 +371,12 @@ function FeesCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
       <Heading eyebrow="Fees" title={t.known ? `${trimPct(t.mgmtPct)} and ${trimPct(t.perfPct)}, with a high-water mark` : "Management and performance fees, with a high-water mark"} />
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:gap-8">
         <dl className="space-y-4 lg:col-span-1">
-          <FeeRow label="Management fees paid" value={inr(account.mgmtFees, unit)} />
+          {first.note && <p className="rounded-lg border border-brand/30 bg-brand-dim px-3 py-2 text-xs leading-relaxed text-ink-secondary">{first.note}</p>}
+          <FeeRow label={first.dayOne ? "Management fee accrued today" : "Management fees paid"} value={inr(account.mgmtFees, unit)} />
           <FeeRow label="Performance fees paid" value={inr(account.perfFees, unit)} />
           {account.perfAccrued !== null && <FeeRow label="Performance fee accrued, not yet charged" value={inr(account.perfAccrued, unit)} muted />}
           <div className="h-px rule-gold opacity-50" aria-hidden="true" />
-          <FeeRow label="Total fees paid" value={anyFee ? inr(total, unit) : "—"} strong />
+          <FeeRow label={first.dayOne ? "Total fees so far" : "Total fees paid"} value={anyFee ? inr(total, unit) : "—"} strong />
         </dl>
 
         <div className="rounded-xl border border-hairline bg-plane/40 p-5 lg:col-span-1">
@@ -567,23 +572,16 @@ function DocumentsCard({ me }: { me: Load<Me> }) {
         {(m) => {
           const items = m.checklist;
           if (!items.length) {
-            const done = (m.status ?? "").toLowerCase() === "active";
+            // No checklist from the server: never claim onboarding is complete.
             return (
               <div className="flex items-start gap-4">
-                <span className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-sm ${done ? "border-profit/40 bg-profit/10 text-profit" : "border-brand/40 bg-brand-dim text-brand"}`} aria-hidden="true">
-                  {done ? "✓" : "…"}
-                </span>
-                <p className="text-sm leading-relaxed text-ink-secondary">
-                  {done
-                    ? "Your onboarding is complete. Meridian holds your signed documents; ask your relationship manager whenever you would like copies."
-                    : "Your onboarding is in progress. Your relationship manager will guide you through any documents still needed."}
-                </p>
+                <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-brand/40 bg-brand-dim text-sm text-brand" aria-hidden="true">…</span>
+                <p className="text-sm leading-relaxed text-ink-secondary">Your onboarding checklist is not available just now. Your relationship manager can confirm which documents Meridian still needs.</p>
               </div>
             );
           }
-          const needed = items.filter((c) => c.status !== "not_applicable");
-          const done = needed.filter((c) => c.status === "complete").length;
-          const share = needed.length ? done / needed.length : 1;
+          const p = onboardingProgress(items);
+          const share = p.total ? p.settled / p.total : 0;
           const R = 30;
           const L = 2 * Math.PI * R;
           return (
@@ -593,13 +591,28 @@ function DocumentsCard({ me }: { me: Load<Me> }) {
                   <circle cx="40" cy="40" r={R} fill="none" stroke="var(--gridline)" strokeWidth="6" />
                   <circle cx="40" cy="40" r={R} fill="none" stroke="var(--brand)" strokeWidth="6" strokeLinecap="round" strokeDasharray={L} strokeDashoffset={L * (1 - share)} className="inv-ring" />
                 </svg>
-                <div>
-                  <p className="text-2xl font-light text-ink tnum">
-                    {done} <span className="text-base text-ink-muted">of {needed.length}</span>
+                <div className="min-w-0">
+                  <p className="text-2xl font-light text-ink tnum" data-testid="onboarding-count">
+                    {p.settled}/{p.total} <span className="text-base text-ink-muted">complete</span>
                   </p>
-                  <p className="text-xs text-ink-secondary">{done === needed.length ? "Everything is in place. Thank you." : "items complete. Your relationship manager will help with the rest."}</p>
+                  <p className="text-xs text-ink-secondary">
+                    {p.complete ? "Your onboarding is complete. Thank you." : `${p.pending.length} ${p.pending.length === 1 ? "item is" : "items are"} still needed. Your relationship manager will help with each one.`}
+                  </p>
                 </div>
               </div>
+              {!p.complete && (
+                <div className="mb-4 rounded-xl border border-warning/30 bg-warning/5 p-3">
+                  <p className="mb-2 text-2xs font-semibold uppercase tracking-[0.12em] text-warning">Still needed</p>
+                  <ul className="space-y-1.5">
+                    {p.pending.map((c) => (
+                      <li key={c.key} className="text-sm text-ink">
+                        {c.plain ?? c.label}
+                        {c.status === "in_review" && <span className="ml-2 text-2xs text-ink-muted">(with us for review)</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <ul className="divide-y divide-hairline">
                 {items.map((c) => (
                   <li key={c.key} className="flex items-center justify-between gap-3 py-2.5">
@@ -642,15 +655,16 @@ function SecurityCard({ me }: { me: Me | null }) {
           {signedTime ? ` · signed in at ${signedTime}` : ""}
         </p>
         <p className="mt-2 text-xs text-ink-secondary">
-          Signs out automatically in <span className="text-ink tnum"><SessionClock signedInAt={signedInAt} /></span>, when you close the browser, or
-          after 30 seconds away from the page.
+          Signs out automatically in <span className="text-ink tnum"><SessionClock signedInAt={signedInAt} /></span>, after 5 minutes without use, when you
+          close the browser, or after 30 seconds away from the page. You are warned two minutes before.
         </p>
       </div>
       <ul className="mt-5 space-y-1.5 text-xs leading-relaxed text-ink-muted">
         <li>· Two-step sign-in with your authenticator app protects every visit.</li>
         <li>· Meridian will never ask for your password or a code by email, message or phone.</li>
-        <li>· To reset your password or authenticator, contact your relationship manager.</li>
+        <li>· Lost your phone? Ask for an authenticator reset below or from the sign-in page; Meridian confirms it with you first.</li>
       </ul>
+      <SecuritySelf username={me?.username ?? null} />
       <button
         type="button"
         onClick={() => void investorSignOut()}

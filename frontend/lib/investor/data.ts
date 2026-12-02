@@ -364,7 +364,7 @@ export function paragraphs(body: string): string[] {
 }
 
 export type CheckStatus = "complete" | "pending" | "in_review" | "not_applicable";
-export type Check = { key: string; label: string; status: CheckStatus; date: string | null };
+export type Check = { key: string; label: string; status: CheckStatus; date: string | null; plain: string | null };
 
 /** The onboarding checklist of docs/FUND_ACCOUNTING.md, in its order. */
 export const CHECKLIST: [string, string][] = [
@@ -413,7 +413,7 @@ function readStatus(v: unknown): CheckStatus {
 
 /** The checklist from `/me` (a list or a map), in the documented order; unknown items keep their own label. */
 export function readChecklist(v: unknown): Check[] {
-  const entries: { key: string; label: string; status: CheckStatus; date: string | null }[] = [];
+  const entries: Check[] = [];
   const asMap = obj(v);
   const rows = Array.isArray(v) ? list(v) : asMap && !Array.isArray(asMap.items) ? null : list(v, "items");
   if (rows) {
@@ -422,14 +422,14 @@ export function readChecklist(v: unknown): Check[] {
       if (!name) continue;
       const key = knownKey(name) ?? slug(name);
       const label = CHECKLIST.find(([k]) => k === key)?.[1] ?? str(first(r, "label", "item", "name")) ?? name;
-      entries.push({ key, label, status: readStatus(first(r, "status", "done", "complete")), date: isoDate(first(r, "date", "completed_at", "updated")) });
+      entries.push({ key, label, status: readStatus(first(r, "status", "done", "complete")), date: isoDate(first(r, "date", "completed_at", "updated")), plain: str(first(r, "plain", "description")) });
     }
   } else if (asMap) {
     for (const [name, val] of Object.entries(asMap)) {
       const o = obj(val);
       const key = knownKey(name) ?? slug(name);
       const label = CHECKLIST.find(([k]) => k === key)?.[1] ?? name.replace(/_/g, " ");
-      entries.push({ key, label, status: readStatus(o ? first(o, "status", "done", "complete") : val), date: o ? isoDate(first(o, "date", "completed_at")) : null });
+      entries.push({ key, label, status: readStatus(o ? first(o, "status", "done", "complete") : val), date: o ? isoDate(first(o, "date", "completed_at")) : null, plain: o ? str(first(o, "plain", "description")) : null });
     }
   }
   const order = (k: string) => {
@@ -441,6 +441,17 @@ export function readChecklist(v: unknown): Check[] {
 
 export type Me = { name: string; username: string | null; type: string | null; status: string | null; since: string | null; checklist: Check[] };
 
+/**
+ * The Documents card's figures from the real checklist: an item counts once it is complete or
+ * marked not needed. `complete` is true only when the server sent the checklist and every item
+ * is settled: the portal never says "complete" on the strength of the investor's status alone.
+ */
+export function onboardingProgress(items: Check[]): { settled: number; total: number; complete: boolean; pending: Check[] } {
+  const settled = items.filter((c) => c.status === "complete" || c.status === "not_applicable").length;
+  const pending = items.filter((c) => c.status === "pending" || c.status === "in_review");
+  return { settled, total: items.length, complete: items.length > 0 && pending.length === 0, pending };
+}
+
 export function readMe(v: unknown): Me {
   const r = obj(v) ?? {};
   const inv = obj(first(r, "investor")) ?? r;
@@ -451,6 +462,24 @@ export function readMe(v: unknown): Me {
     status: str(first(inv, "status")),
     since: isoDate(first(inv, "since", "created", "onboarded")),
     checklist: readChecklist(first(inv, "onboarding", "checklist", "onboarding_checklist") ?? first(r, "onboarding", "checklist")),
+  };
+}
+
+/**
+ * Fees on the first day in the fund are a single day's management-fee accrual: shown as such,
+ * never as "fees paid" next to a return that looks like a loss. `days` is the number of days
+ * the account has been booked (its daily rows).
+ */
+export function dayOneFees(days: number, mgmtFees: number | null, perfFees: number | null): { dayOne: boolean; note: string | null } {
+  if (days > 1) return { dayOne: false, note: null };
+  const perf = perfFees ?? 0;
+  const mgmt = mgmtFees ?? 0;
+  if (perf > 0.005) return { dayOne: false, note: null };
+  return {
+    dayOne: true,
+    note: mgmt > 0.005
+      ? "This is your first day in the fund: the management fee so far is one day's accrual, and no performance fee has been charged."
+      : "This is your first day in the fund: no fees have been charged yet. The management fee accrues a little each day from today.",
   };
 }
 

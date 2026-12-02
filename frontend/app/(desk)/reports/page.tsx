@@ -3,21 +3,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { LazyMarkedChart } from "@/components/LazyMarkedChart";
+import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { TaxPnl } from "@/components/TaxPnl";
 import { TearSheetCard } from "@/components/TearSheetCard";
-import { Badge, Button, Card, Empty, StatTile } from "@/components/ui";
+import { ErrorState } from "@/components/Async";
+import { Badge, Button, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
+import { basisNote, metricCell, spanLabel } from "@/lib/metricsTable";
 import { contextNote, contextRows } from "@/lib/reportContext";
 import { fetchAlgos } from "@/lib/algos";
-import { dayLabel, istDateTime, istTime, money, pnlClass, qty, signedMoney } from "@/lib/format";
+import { dayLabel, istDateTime, money, pnlClass, qty, signedMoney } from "@/lib/format";
+import { journalHref } from "@/lib/journal";
 import { sensitive } from "@/lib/presentation";
 import type { AlgoList, ReportPayload } from "@/lib/types";
-
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
 
 /**
  * Results.
@@ -30,8 +28,10 @@ function isoDaysAgo(days: number): string {
 export default function ReportsPage() {
   const [algos, setAlgos] = useState<AlgoList | null>(null);
   const [algoId, setAlgoId] = useState<string>("");
-  const [start, setStart] = useState(isoDaysAgo(30));
-  const [end, setEnd] = useState(isoDaysAgo(0));
+  // Empty = from inception (the first trade or balance on record) to today: the server
+  // resolves them, and the page fills the boxes from its answer.
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
   const [report, setReport] = useState<ReportPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +41,9 @@ export default function ReportsPage() {
   }, []);
 
   const query = useMemo(() => {
-    const p = new URLSearchParams({ start, end });
+    const p = new URLSearchParams();
+    if (start) p.set("start", start);
+    if (end) p.set("end", end);
     if (algoId) p.set("algo_id", algoId);
     return p.toString();
   }, [start, end, algoId]);
@@ -50,14 +52,17 @@ export default function ReportsPage() {
     setBusy(true);
     setError(null);
     try {
-      setReport(await apiGet<ReportPayload>(`/reports?${query}`));
+      const r = await apiGet<ReportPayload>(`/reports${query ? `?${query}` : ""}`);
+      setReport(r);
+      if (!start) setStart(r.start);
+      if (!end) setEnd(r.end);
     } catch (e) {
       setError(e instanceof Error ? e.message : "could not build the report");
       setReport(null);
     } finally {
       setBusy(false);
     }
-  }, [query]);
+  }, [query, start, end]);
 
   useEffect(() => {
     void run();
@@ -104,9 +109,18 @@ export default function ReportsPage() {
               className="rounded-md border border-hairline bg-surface-raised px-3 py-2 text-xs text-ink outline-none focus:border-brand"
             />
           </label>
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <Button variant="primary" onClick={run} disabled={busy}>
               {busy ? "Building…" : "Run"}
+            </Button>
+            <Button
+              onClick={() => {
+                setStart(report?.inception ?? "");
+                setEnd("");
+              }}
+              disabled={busy}
+            >
+              From inception
             </Button>
           </div>
         </div>
@@ -128,11 +142,8 @@ export default function ReportsPage() {
         </div>
       </Card>
 
-      {error && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
-          {error}
-        </div>
-      )}
+      {error && <ErrorState what="the report" error={error} onRetry={() => void run()} />}
+      {!error && !report && busy && <Skeleton rows={8} />}
 
       {s && (
         <>
@@ -157,11 +168,49 @@ export default function ReportsPage() {
             <StatTile
               label="Max drawdown, trading"
               value={s.max_drawdown_rs != null ? signedMoney(-s.max_drawdown_rs) : "—"}
-              hint={s.max_drawdown_pct != null && s.start_balance
-                ? `fall from the period's best point · ${s.max_drawdown_pct.toFixed(2)}% of the usual ${money(s.start_balance)} balance`
-                : "fall from the period's best point"}
+              hint={s.max_drawdown_pct != null && s.opening_capital
+                ? `${s.max_drawdown_pct.toFixed(2)}% below the peak · equity = ${money(s.opening_capital)} opening capital + trading P&L`
+                : "fall from the period's best point · no opening balance on record for a %"}
             />
           </div>
+
+          {s.period && s.since_inception && (
+            <Card
+              title="Selected period and since inception"
+              subtitle="The same definitions in both columns (one metrics module on the server; the CSV and PDF print this table)"
+            >
+              <table className="w-full table-fixed text-xs">
+                <thead>
+                  <tr className="border-b border-hairline text-left text-2xs uppercase tracking-[0.12em] text-ink-muted">
+                    <th className="w-2/5 py-2 pr-3 font-medium">Figure</th>
+                    <th className="py-2 pr-3 text-right font-medium">
+                      Selected period
+                      <span className="block font-normal normal-case tracking-normal">{spanLabel(s.period.start, s.period.end)}</span>
+                    </th>
+                    <th className="py-2 text-right font-medium">
+                      Since inception
+                      <span className="block font-normal normal-case tracking-normal">{spanLabel(s.since_inception.start, s.since_inception.end)}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline">
+                  {(s.metric_rows ?? []).map((m) => (
+                    <tr key={m.key}>
+                      <td className="py-1.5 pr-3 text-ink-secondary">{m.label}</td>
+                      <td className="py-1.5 pr-3 text-right tabular-nums text-ink">{metricCell(s.period?.[m.key], m.kind)}</td>
+                      <td className="py-1.5 text-right tabular-nums text-ink">{metricCell(s.since_inception?.[m.key], m.kind)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
+                Selected period: {basisNote(s.period)} Since inception: {basisNote(s.since_inception)} Drawdown is opening
+                capital plus trading P&amp;L, trade by trade, so money paid in or taken out is never a loss; % is of the
+                peak it fell from. Sharpe and Sortino a year are on daily returns (each session&apos;s net over its opening
+                balance, 252 sessions, risk-free 0%){s.period.few_sessions ? ` — ${s.period.sessions} sessions in the period, too few to mean much` : ""}.
+              </p>
+            </Card>
+          )}
 
           {s.context && (
             <Card title="How this matches the Blotter" subtitle={contextNote(s.context) ?? "These dates cover every real-money trade, so the figures are the Blotter's."}>
@@ -183,22 +232,14 @@ export default function ReportsPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {s.scope === "real money" && (
-              <StatTile
-                label="Reconciled to Angel"
-                value={`${s.matched_to_angel ?? 0} of ${s.trades}`}
-                hint={[
-                  s.fund_transfer_trades ? `${s.fund_transfer_trades} on fund-transfer days` : null,
-                  s.provisional_trades ? `${s.provisional_trades} provisional` : null,
-                ].filter(Boolean).join(" · ") || "every trade matched"}
-              />
-            )}
             <StatTile
               label="Reliability: errors logged"
               value={String(s.errors)}
               hint="Errors and criticals in the journal over this period — see Reliability for the trend"
             />
           </div>
+
+          {s.scope === "real money" && <ReconciliationStatus rec={s.reconciliation} title="Reconciliation with Angel, this period" />}
 
           <Card title="Trading P&L over the period" subtitle="After charges, added up trade by trade, with every entry and exit marked">
             <LazyMarkedChart equity={report.pnl_curve ?? report.equity} trades={report.trades} height={300} />
@@ -284,26 +325,14 @@ export default function ReportsPage() {
             )}
           </Card>
 
-          <Card
-            title="Event log"
-            subtitle={
-              (report.events_total ?? report.events.length) > report.events.length
-                ? `Newest ${report.events.length} of ${(report.events_total ?? 0).toLocaleString("en-IN")} entries — the download has them all`
-                : `${report.events.length} entries, newest first`
-            }
-          >
-            {!report.events.length ? (
-              <Empty>No events in this window.</Empty>
-            ) : (
-              <ul className="max-h-96 divide-y divide-hairline overflow-y-auto">
-                {report.events.slice(0, 300).map((e) => (
-                  <li key={e.id} className="flex gap-3 py-2">
-                    <span className="shrink-0 tabular-nums text-2xs text-ink-muted">{istTime(e.ts)}</span>
-                    <span className="min-w-0 flex-1 text-2xs text-ink-secondary">{e.message}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+          {/* The period's log lives on the Journal (filters, collapsed repeats, paging), not embedded here. */}
+          <Card title="Event log" subtitle={`${(report.events_total ?? report.events.length).toLocaleString("en-IN")} entries in this period`}>
+            <a
+              href={journalHref({ from: report.start, to: report.end, algo: algoId || undefined })}
+              className="text-xs text-brand underline underline-offset-2"
+            >
+              Open this period in the Journal
+            </a>
           </Card>
 
           <p className="text-2xs text-ink-muted">

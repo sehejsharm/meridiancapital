@@ -77,7 +77,7 @@ export function Readout({
 /** A signed P&L in rupees with its return beside it, coloured by sign. */
 export function PnlPair({ pnl, ret, compact = false }: { pnl: number | null; ret: number | null; compact?: boolean }) {
   return (
-    <span className={`tabular-nums ${pnlClass(pnl ?? ret)}`}>
+    <span className={`tabular-nums ${pnl !== null && Math.abs(pnl) >= 0.005 ? pnlClass(pnl, 0.005) : pnlClass(ret)}`}>
       {(pnl !== null || ret === null) && signedMoney(pnl)}
       {ret !== null && (
         <span className={pnl === null ? "" : `${compact ? "ml-1" : "ml-1.5"} text-[0.85em] opacity-80`}>{signedPercent(ret, 2)}</span>

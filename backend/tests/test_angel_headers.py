@@ -46,11 +46,13 @@ def test_a_failed_call_log_line_loses_its_token_and_key():
     out = redact(FAILED_CALL)
     assert "eyJ" not in out and "sig-_x" not in out
     assert "AbCd1234" not in out
-    assert "'Authorization': 'Bearer [redacted]'" in out
-    assert "'X-PrivateKey': '[redacted]'" in out
+    assert "'Authorization': '•••'" in out
+    assert "'X-PrivateKey': '•••'" in out
+    # The machine's addresses go too (the owner's rule from Phase 1: no IP or MAC in the journal).
+    assert PLACEHOLDER not in out and "127.0.0.1" not in out and "02:00:17:04:19:10" not in out
     # Everything else an operator needs to read the failure survives.
-    assert "getLtpData" in out and "'X-ClientPublicIP': '106.193.147.98'" in out
-    assert "'X-UserType': 'USER'" in out
+    assert "getLtpData" in out and "'X-ClientPublicIP': '•••'" in out
+    assert "'X-UserType': 'USER'" in out and "'X-SourceID': 'WEB'" in out
 
 
 def test_json_style_session_fields_are_masked():

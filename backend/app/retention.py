@@ -18,6 +18,8 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 
+from shared.redact import redact, redact_extra
+
 DEFAULT_KEEP_DAYS = 365
 MIN_KEEP_DAYS = 90        # a typo in the setting must not empty the journal
 BATCH = 5000
@@ -37,10 +39,16 @@ def archive_dir(db) -> Path:
 
 
 def _append(path: Path, rows: list[dict]) -> None:
-    """Append rows to a gzip file (a new gzip member each time; readers see one stream)."""
+    """Append rows to a gzip file (a new gzip member each time; readers see one stream).
+
+    Each line is redacted on the way out (shared/redact.py): a line stored before the writer redacted would
+    otherwise carry a credential or an address into a file that outlives the database's own pruning."""
     with open(path, "ab") as raw:
         with gzip.GzipFile(fileobj=raw, mode="ab") as gz:
             for r in rows:
+                r = {**r, "message": redact(r.get("message"))} if "message" in r else dict(r)
+                if r.get("extra"):
+                    r["extra"] = redact_extra(r["extra"])
                 gz.write((json.dumps(r, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
         raw.flush()
         os.fsync(raw.fileno())

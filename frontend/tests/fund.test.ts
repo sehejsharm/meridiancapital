@@ -9,14 +9,17 @@ import {
   checklistProgress,
   feeTermsLabel,
   isBooksMissing,
+  liveTotal,
   num,
   readAlert,
   readChecklist,
   readFund,
   readInvestor,
+  readLetters,
   readNavRows,
   readOverview,
   readTerms,
+  readTxns,
   sortAlerts,
   statementPeriods,
   termsPayload,
@@ -167,13 +170,32 @@ test("an investor without top-level totals adds up its capital accounts", () => 
 
 test("the capital timeline runs oldest first with net invested", () => {
   const txns: Txn[] = [
-    { id: "2", investorId: "i", investorName: null, fundId: "f", type: "contribution", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false },
-    { id: "3", investorId: "i", investorName: null, fundId: "f", type: "redemption", amount: 100, date: "2026-06-01", note: "", algoId: null, voided: false },
-    { id: "1", investorId: "i", investorName: null, fundId: "f", type: "call", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false },
+    { id: "2", investorId: "i", investorName: null, fundId: "f", type: "contribution", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false, voidReason: null, voidedBy: null },
+    { id: "3", investorId: "i", investorName: null, fundId: "f", type: "redemption", amount: 100, date: "2026-06-01", note: "", algoId: null, voided: false, voidReason: null, voidedBy: null },
+    { id: "1", investorId: "i", investorName: null, fundId: "f", type: "call", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false, voidReason: null, voidedBy: null },
   ];
-  const tl = capitalTimeline(txns, [{ fundId: "f", amount: 1000, date: "2026-01-15" }]);
-  assert.deepEqual(tl.map((e) => e.type), ["commitment", "call", "contribution", "redemption"]);
+  const tl = capitalTimeline(txns, [{ id: "c1", fundId: "f", amount: 1000, date: "2026-01-15", voided: false, voidReason: null },
+    { id: "c2", fundId: "f", amount: 9000, date: "2026-01-16", voided: true, voidReason: "withdrawn" }]);
+  assert.deepEqual(tl.map((e) => e.type), ["commitment", "call", "contribution", "redemption"], "a voided commitment is left out");
   assert.deepEqual(tl.map((e) => e.netInvested), [0, 0, 600, 500]);
+});
+
+test("voided transactions are read with their reason and count for nothing", () => {
+  const txns = readTxns({ transactions: [
+    { id: 1, type: "contribution", amount: 500, date: "2026-02-01", voided: false },
+    { id: 2, type: "contribution", amount: 700, date: "2026-02-02", voided: true, void_reason: "booked twice", voided_by: "owner" },
+  ] });
+  assert.equal(txns.find((t) => t.id === "2")?.voidReason, "booked twice");
+  assert.equal(liveTotal(txns, "contribution"), 500);
+});
+
+test("letters carry their approval status; older ones read as published", () => {
+  const ls = readLetters({ updates: [{ id: 1, title: "a", body: "b", date: "2026-01-01" }, { id: 2, title: "c", body: "d", date: "2026-01-02", status: "pending_approval", investor_id: 7, created_by: "ana" }] });
+  assert.equal(ls.find((l) => l.id === "1")?.status, "published");
+  const p = ls.find((l) => l.id === "2");
+  assert.equal(p?.status, "pending_approval");
+  assert.equal(p?.investorId, "7");
+  assert.equal(p?.author, "ana");
 });
 
 test("NAV rows sort by date and read percent returns as fractions", () => {
@@ -252,6 +274,7 @@ test("compact rupees for axes, in lakh and crore", () => {
   assert.equal(compactMoney(3_21_00_000), "₹3.21 Cr");
   assert.equal(compactMoney(-85_200), "−₹85.2 K");
   assert.equal(compactMoney(420, true), "+₹420");
+  assert.equal(compactMoney(999.95), "₹999.95", "never rounds up into the next unit");
   assert.equal(compactMoney(null), "—");
 });
 

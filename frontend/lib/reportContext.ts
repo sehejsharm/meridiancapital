@@ -32,5 +32,5 @@ export function contextNote(c: ReportContext): string | null {
 /** The Blotter's line saying what its headline covers. */
 export function blotterScope(n: number, first: string | null): string {
   if (!n) return "No real-money trade yet.";
-  return `These figures count all ${n} real-money trade${n === 1 ? "" : "s"}${first ? ` since ${dayLabel(first)}` : ""}. Reports counts only the dates you choose (the last month unless you change them), so its figures differ; it shows how the two add up.`;
+  return `These figures count all ${n} real-money trade${n === 1 ? "" : "s"}${first ? ` since ${dayLabel(first)}` : ""}. Reports starts from inception too and shows the dates you choose beside it, with how the two add up.`;
 }

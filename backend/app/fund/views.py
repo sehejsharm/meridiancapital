@@ -76,7 +76,7 @@ def fee_summary(db, b: accounting.Books) -> dict:
     month, year = last[:7] + "-01", last[:4] + "-01-01"
     txs = models.transactions(db, fund_id=b.fund["id"])
     paid_out = sum((t["amount"] for t in txs if t["type"] == "fee_payment"), ZERO)
-    names = {i["id"]: i["name"] for i in models.list_investors(db)}
+    names = {i["id"]: i["name"] for i in models.list_investors(db, include_deleted=True)}
     crystallized = [e for e in b.events]
     return {
         "management": {"collected_itd": f2(_sum_rows(b, "mgmt_fee")), "collected_mtd": f2(_sum_rows(b, "mgmt_fee", month)),
@@ -115,6 +115,7 @@ def fund_summary(db, fund: dict) -> dict:
     last = b.rows[-1] if b.rows else None
     return {
         "id": fund["id"], "name": fund["name"], "status": fund["status"], "inception": fund["inception"],
+        "is_test": bool(fund.get("is_test")), "close_reason": fund.get("close_reason"),
         "terms": fund["terms"], "algos": [a["algo_id"] for a in fund["algos"]],
         "nav": f2(last["nav"]) if last else 0.0, "as_of": last["date"] if last else None,
         "investor_capital": f2(last["investor_capital"]) if last else 0.0,
@@ -266,7 +267,7 @@ def alerts(db, funds: list[dict], books: dict[int, accounting.Books]) -> list[di
                                                                   f"met ({f2(running - paid):,.2f} outstanding)"})
                     break
     soon = (date.fromisoformat(today) + timedelta(days=KYC_WARN_DAYS)).isoformat()
-    for inv in models.list_investors(db):
+    for inv in models.list_investors(db, include_test=False):
         for item in inv["onboarding"]:
             exp = item.get("expires")
             if exp and exp <= soon:
@@ -278,7 +279,9 @@ def alerts(db, funds: list[dict], books: dict[int, accounting.Books]) -> list[di
 
 
 def overview(db) -> dict:
-    funds = models.list_funds(db)
+    """The firm's figures. Test funds (and so test investors, who can only be in test funds) and
+    deleted records are left out of every total."""
+    funds = models.list_funds(db, include_test=False)
     books = {f["id"]: accounting.build(db, f["id"]) for f in funds}
     summaries = [fund_summary(db, f) for f in funds]
     firm_value: dict[str, Decimal] = {}
@@ -313,9 +316,17 @@ def overview(db) -> dict:
                 fee_tot[k] = round(fee_tot[k] + v, 2)
     in_fund = {a["algo_id"]: f["id"] for f in funds for a in f["algos"]}
     algo_rows = [_algo_summary(db, a["id"], in_fund.get(a["id"])) for a in db.algos()]
+    exempt = {i["id"] for i in models.list_investors(db, include_test=False) if i["fee_exempt"]}
+    house = sum((a.capital for b in books.values() for iid, a in b.totals.items() if iid in exempt), ZERO)
+    proprietary = [r for r in algo_rows if r["fund_id"] is None]
     firm = {
         "aum": round(sum(s["nav"] for s in summaries), 2),
         "investor_capital": round(sum(s["investor_capital"] for s in summaries), 2),
+        # The fee-exempt house account's share of that capital (Meridian's own money in its funds).
+        "house_capital": f2(house),
+        # Algorithms in no fund trade the firm's own money: never part of AUM.
+        "proprietary_capital": round(sum(r["equity"] or 0.0 for r in proprietary), 2),
+        "proprietary_algos": len(proprietary),
         "committed": round(sum(s["committed"] for s in summaries), 2),
         "called": round(sum(s["called"] for s in summaries), 2),
         "uncalled": round(sum(s["uncalled"] for s in summaries), 2),

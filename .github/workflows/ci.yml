@@ -151,7 +151,7 @@ jobs:
         run: |
           pip install -q -r backend/requirements.txt
           cd frontend && npm ci
-          npm install --no-save playwright@1.56.1
+          # The Playwright in package.json (devDependencies), so this and the e2e job use one browser build.
           npx playwright install --with-deps chromium
       - name: Build the dashboard
         working-directory: frontend
@@ -174,3 +174,58 @@ jobs:
           MERIDIAN_API_URL: http://127.0.0.1:8090
           # Test-only value shared by the throwaway API, the dashboard and the check script.
           MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
+
+  e2e:
+    name: End-to-end — every route at 3 widths, axe, visual, security headers
+    # Pinned like the site job: the snapshots in frontend/e2e/__screenshots__ were made
+    # on Ubuntu 24.04 with this Playwright's Chromium, and a newer image draws differently.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        run: |
+          pip install -q -r ../backend/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Build the dashboard
+        run: npx next build
+        env:
+          MERIDIAN_API_URL: http://127.0.0.1:8090
+      # playwright.config.ts starts the throwaway check API (made-up data, no broker) and
+      # the built dashboard itself. A new axe violation, console error, visual change or
+      # missing security header fails; the known ones are listed in e2e/known-issues.json.
+      # A visual change that is intended: `npm run e2e:update` on Linux (frontend/e2e/README.md).
+      - name: Run the suite
+        run: npx playwright test --trace off
+        env:
+          CI: "1"
+          E2E_PYTHON: python
+          MERIDIAN_API_URL: http://127.0.0.1:8090
+          # Test-only value shared by the throwaway API, the dashboard and the suite.
+          MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-e2e-relay-only
+      # The failing pages' screenshots and visual diffs (no cookies: e2e/.auth is not uploaded).
+      - name: Keep the diffs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-diffs
+          path: frontend/e2e/.output/
+          # The folder's name starts with a dot: without this the action skips it.
+          include-hidden-files: true
+          retention-days: 7

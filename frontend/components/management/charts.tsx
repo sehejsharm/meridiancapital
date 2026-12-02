@@ -112,9 +112,21 @@ export function TimeChart({
   }, [series, n, height, includeZero, mode]);
 
   if (!geo) {
+    // One recorded day is not "no days": say what there is, and that a line needs two.
+    const firstValues = n >= 1 ? series.map((s) => ({ name: s.name, v: s.values[0] })).filter((x) => x.v !== null && x.v !== undefined && Number.isFinite(x.v)) : [];
     return (
-      <div className="flex items-center justify-center rounded-lg border border-dashed border-hairline text-xs text-ink-muted" style={{ height }}>
-        {empty}
+      <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-hairline px-4 text-center text-xs text-ink-muted" style={{ height }}>
+        {n >= 1 && firstValues.length ? (
+          <>
+            <span className="text-ink-secondary">
+              {n === 1 ? "One day recorded" : `${n} days recorded`} · {dates[0]}
+              {firstValues.map((x) => ` · ${x.name}: ${tip(x.v as number)}`).join("")}
+            </span>
+            <span>The chart draws from the second recorded day.</span>
+          </>
+        ) : (
+          empty
+        )}
       </div>
     );
   }

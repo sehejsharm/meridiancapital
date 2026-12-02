@@ -1,0 +1,26 @@
+/*
+ * Applied only while a visual snapshot is taken (playwright.config.ts, routes.spec.ts).
+ * The dashboard uses the system font (system-ui), which differs from one Linux
+ * image to the next; Liberation ships with Playwright's own dependencies
+ * (`npx playwright install --with-deps`), so the snapshots made here and in CI
+ * draw the same letters.
+ */
+*,
+*::before,
+*::after {
+  font-family: "Liberation Sans", Arial, sans-serif !important;
+  caret-color: transparent !important;
+}
+code,
+pre,
+kbd,
+samp,
+.font-mono,
+.tabular-nums {
+  font-family: "Liberation Mono", monospace !important;
+}
+/* Fixed overlays that are not part of a page's layout. */
+.watermark,
+[data-testid="splash"] {
+  display: none !important;
+}
