@@ -10,7 +10,7 @@ import { PinPad } from "@/components/PinPad";
 import { Button } from "@/components/ui";
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
 import { RELAY_MISMATCH_MESSAGE, signInDetail } from "@/lib/relayError";
-import { safeNext } from "@/lib/request-guard";
+import { allowedReturn } from "@/lib/returnPath";
 import { playSplash } from "@/lib/splash";
 import {
   describeWebAuthnError,
@@ -74,9 +74,8 @@ function LoginForm() {
   const goOn = useCallback(() => {
     // Only ever a path on this site: "?next=//elsewhere.example" must not send a
     // freshly signed-in operator off to someone else's page.
-    const asked = params.get("next");
-    const safe = asked ? safeNext(asked) : AFTER_SIGN_IN;
-    const next = safe === "/" ? AFTER_SIGN_IN : safe;
+    // And only one of the desk's own pages (lib/returnPath.ts): the page a session ended on.
+    const next = allowedReturn(params.get("next"), "desk") ?? AFTER_SIGN_IN;
     markTabSignedIn();
     // The mark plays over the move, and the desk loads underneath it.
     playSplash();

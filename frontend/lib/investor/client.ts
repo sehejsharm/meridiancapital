@@ -7,6 +7,12 @@
  */
 
 import { clearInvestorMarks } from "./guard";
+import { signInUrl } from "../returnPath";
+
+/** The portal and its open section, which a sign-in may return to (lib/returnPath.ts). */
+function portalHere(): string {
+  return `${window.location.pathname}${window.location.hash}`;
+}
 
 export class PortalError extends Error {
   status: number;
@@ -25,7 +31,7 @@ export async function portalGet(path: string): Promise<unknown> {
   const res = await fetch(`/api/investor-proxy${path}`, { cache: "no-store", credentials: "same-origin" });
   if (res.status === 401) {
     clearInvestorMarks();
-    window.location.replace("/investor/login?expired=1");
+    window.location.replace(signInUrl("investor", portalHere(), { expired: "1" }));
     throw new PortalError(401, "signed out");
   }
   if (!res.ok) {
@@ -61,11 +67,13 @@ let leaving = false;
 export async function investorSignOut(reason: "signedout" | "expired" | "away" = "signedout"): Promise<void> {
   if (leaving) return;
   leaving = true;
+  // A session that ended by itself comes back to the same section after signing in again.
+  const target = reason === "signedout" ? `/investor/login?${reason}=1` : signInUrl("investor", portalHere(), { [reason]: "1" });
   clearInvestorMarks();
   try {
     await fetch("/api/investor/session", { method: "DELETE", credentials: "same-origin", keepalive: true });
   } catch {
     /* the cookie's own seal still ends it */
   }
-  window.location.replace(`/investor/login?${reason}=1`);
+  window.location.replace(target);
 }

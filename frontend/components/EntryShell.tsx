@@ -1,13 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { SessionGuard } from "@/components/SessionGuard";
+import { SessionTimeout } from "@/components/SessionTimeout";
+import { readSignedAt } from "@/lib/awayGuard";
 
 import { Wordmark } from "@/components/Logo";
 import { IconSignOut } from "@/components/NavIcons";
 import { PresentationProvider, PresentToggle } from "@/components/Presentation";
-import { signOut } from "@/lib/client-api";
+import { renewSession, signOut } from "@/lib/client-api";
+
+/** A session that ran out: sign in again and come back to this page (lib/returnPath.ts). */
+const endSession = () => void signOut({ returnHere: true });
 
 /**
  * The frame for the signed-in pages outside the desk: the algorithm picker
@@ -15,9 +21,13 @@ import { signOut } from "@/lib/client-api";
  * the desk, without the desk's navigation.
  */
 export function EntryShell({ children }: { children: ReactNode }) {
+  // Mission control signs out after 5 minutes with no use (its existing rule) and warns before it;
+  // the picker and admin only have the 30-minute cap, warned about the same way.
+  const management = (usePathname() ?? "").startsWith("/management");
   return (
     <PresentationProvider>
       <SessionGuard />
+      <SessionTimeout signedInAt={readSignedAt} renew={renewSession} signOut={endSession} watchIdle={management} />
       <div className="min-h-screen">
         <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
         <header className="pt-safe relative z-10 border-b border-hairline bg-surface/80 backdrop-blur">

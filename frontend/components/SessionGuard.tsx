@@ -13,7 +13,8 @@ export function SessionGuard() {
       if (done) return;
       done = true;
       clearTabMark();
-      void signOut();
+      // Signing in again returns to this page (lib/returnPath.ts).
+      void signOut({ returnHere: true });
     };
     const check = () => {
       let tabMarked: boolean;

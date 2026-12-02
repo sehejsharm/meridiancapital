@@ -27,12 +27,14 @@ import {
 } from "@/components/NavIcons";
 import { StalenessDot } from "@/components/StalenessMonitor";
 import { Badge } from "@/components/ui";
-import { signOut } from "@/lib/client-api";
+import { renewSession, signOut } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istTime } from "@/lib/format";
 import { useLinkView } from "@/lib/link";
 import { railMore, sameSet } from "@/lib/navPriority";
 import { SessionGuard } from "@/components/SessionGuard";
+import { SessionTimeout } from "@/components/SessionTimeout";
+import { readSignedAt } from "@/lib/awayGuard";
 
 const NAV = [
   { href: "/desk", label: "Deck", short: "Deck", Icon: IconDeck },
@@ -65,6 +67,9 @@ function isActive(pathname: string, href: string): boolean {
   return href === "/desk" ? pathname === "/desk" : pathname.startsWith(href);
 }
 
+/** A session that ran out: sign in again and come back to this page (lib/returnPath.ts). */
+const endSession = () => void signOut({ returnHere: true });
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { snapshot, status } = useLiveFeed();
@@ -81,6 +86,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
       <PhoneKeeper />
       <SessionGuard />
+      {/* Two minutes before the 30-minute cap; signing in again comes back to this page. */}
+      <SessionTimeout signedInAt={readSignedAt} renew={renewSession} signOut={endSession} watchIdle={false} />
 
       {/* Real money is the one state worth interrupting the layout for. */}
       <a
