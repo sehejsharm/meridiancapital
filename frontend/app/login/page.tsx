@@ -74,12 +74,13 @@ function LoginForm() {
     }
   }, []);
 
-  const goOn = useCallback(() => {
+  const goOn = useCallback((totpSetup = false) => {
     // Only ever a path on this site: "?next=//elsewhere.example" must not send a
     // freshly signed-in operator off to someone else's page.
     const asked = params.get("next");
     const safe = asked ? safeNext(asked) : AFTER_SIGN_IN;
-    const next = safe === "/" ? AFTER_SIGN_IN : safe;
+    // The owner requires an authenticator for this account and it has none: set it up first.
+    const next = totpSetup ? "/admin" : safe === "/" ? AFTER_SIGN_IN : safe;
     markTabSignedIn();
     // The mark plays over the move, and the desk loads underneath it.
     playSplash();
@@ -220,7 +221,8 @@ function LoginForm() {
           if (mode === "keypad") setSecret("");
           return;
         }
-        goOn();
+        const done = (await res.json().catch(() => ({}))) as { totp_setup?: boolean };
+        goOn(done.totp_setup === true);
       } catch {
         setError("could not reach the control plane");
         if (mode === "keypad") setSecret("");
