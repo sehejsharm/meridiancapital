@@ -39,6 +39,10 @@ async def acknowledge(body: AckRequest, request: Request, principal: Principal =
     c = ctx()
     reliability.acknowledge(c.db, body.key)
     reliability.clear_cache()
+    # The alert centre shows who took it off the banner, and when (app/alert_centre.py).
+    from app import alert_centre
+
+    alert_centre.record_banner_ack(c.db, body.key, principal.subject)
     c.db.audit(principal.subject, "reliability.ack", body.key, client_ip(request))
     return {"ok": True, "alerts": reliability.banner_alerts(c.db)}
 

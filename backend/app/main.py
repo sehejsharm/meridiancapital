@@ -23,8 +23,8 @@ from app.deps import build_context, ctx
 from app.notify import Notifier
 from app.program_output import ProgramOutput
 from app.replay import Archiver
-from app.routers import (algos, auth, control, data, desk, fund, history, investor, operators, push, reliability,
-                         tuning, ws)
+from app.routers import (algos, auth, control, data, desk, desk_tools, fund, history, investor, operators, push,
+                         reliability, tuning, ws)
 from app.security import relay_ok
 from app.supervisor import StagingOnly
 from app.upkeep import Upkeep
@@ -207,6 +207,8 @@ app.include_router(desk.router)
 app.include_router(history.router)
 app.include_router(reliability.router)
 app.include_router(push.router)
+# Saved views, trade reviews, the alert centre, the pre-market checklist and planner: annotations only.
+app.include_router(desk_tools.router)
 # Fund accounting (docs/FUND_ACCOUNTING.md): the control center's books and the investor portal.
 app.include_router(fund.router)
 app.include_router(investor.router)
