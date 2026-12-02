@@ -96,12 +96,13 @@ errors and no failed page loads were found at any width.
 
 ## Phase 5 — Reliability
 
-- [ ] **in progress** Off-site encrypted backups and monthly restore test exist (`backup.sh`, `restore-test.sh`, timers) — **todo** restore-test automation reporting to the alert channel, documented RPO.
-- [ ] **in progress** Uptime: outside heartbeat exists (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`) — **todo** alerts with ack/escalation, public status page.
-- [ ] **in progress** Market-hours deploy freeze exists in `install.sh` (`market-hours.sh`) — **todo** zero-downtime restart with an engine-adoption test.
-- [ ] **todo** WebSocket-first data, a shared cache, a visible backoff budget.
-- [ ] **needs-owner-decision** Postgres + PITR: ADR, dry-run migration, RPO/RTO (D8).
-- [ ] **todo** Structured logs, OpenTelemetry, error tracking, an SLO dashboard.
+- [x] **done** Off-site encrypted backups and monthly restore test (`backup.sh`, `restore-test.sh`, timers); every new restore-test result goes to the alert channel with pass/fail and its duration (`app/upkeep.py` `restore_report`, `app/backups.py`, `tests/test_restore_report.py`); today's RPO (≤ 24 h, unbounded on VM loss without an off-machine target) and RTO in `docs/RUNBOOK.md` §5. **OWNER**: RPO/RTO targets (D8).
+- [x] **done** Alerts with acknowledgement and escalation: critical alerts stay open, are reminded every 15 min, escalated at the second reminder to a second channel if set, stop on ack / cap / 12 h (`app/escalation.py`, `/api/reliability/ack`, `/api/reliability/alerts`, `tests/test_escalation.py`); minimal UI on the Reliability page. Outside heartbeat as before (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`).
+- [x] **done** Public status page: `/status` and `/api/public-status` on the dashboard, `/api/public/status` on the VM; up/degraded/down only, cached 15 s, 30/min per caller (`app/public_status.py`, `lib/publicStatus.ts`, `tests/test_public_status.py`, `tests/publicStatus.test.ts`, RUNBOOK §16).
+- [ ] **needs-owner-decision** Zero-downtime restart: design and engine-adoption test plan in `docs/adr/zero-downtime-restart.md` (recommendation A now, C later). Market-hours deploy freeze stays (`install.sh`, `market-hours.sh`). No supervisor change made.
+- [x] **done** WebSocket-first data: the deck re-reads trades on a pushed trade line, the journal on any pushed line with a slower backstop poll while the socket is live (`lib/pushed.ts`, `lib/usePushedTick.ts`); one GET per URL in flight (`lib/inflight.ts`); visible reconnect budget "next try in Ns · k of 20 retries used" (`lib/reconnectBudget.ts`, `ReconnectNotice`); POLL_MS 1500 / POLL_STALE_MS 5000 unchanged (`tests/liveTransport.test.ts`, `tests/pushed.test.ts`).
+- [ ] **needs-owner-decision** Postgres + PITR: ADR with options, RPO/RTO and a dry-run migration plan in `docs/adr/postgres-pitr.md` (D8). Nothing migrated.
+- [x] **done** Structured JSON access logs with request ids (`app/telemetry.py`, redaction via `shared/redact.py`), OpenTelemetry-ready no-op tracing hooks (`app/tracing.py`), error sink to the service log and journal (`app/errors.py`), SLO section on the Reliability page from `/api/reliability/slo` (`components/SloCard.tsx`, `tests/test_observability.py`, `tests/slo.test.ts`).
 
 ## Phase 6 — Portals
 
