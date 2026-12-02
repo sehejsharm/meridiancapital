@@ -1,6 +1,6 @@
 # 0001. Execution gateway / OMS and pre-trade risk engine
 
-- **Status:** Proposed
+- **Status:** Accepted — the owner approved the design on 2 Dec 2026. Nothing is cut over: each cutover step in this record still needs the owner's go-ahead when it comes up.
 - **Date:** 2026-12-02
 - **Owner decision:** D3 (the design, and every step of the cutover)
 - **Prototype:** `backend/oms/` (paper only, not imported by anything live), tests `backend/tests/test_oms_*.py`

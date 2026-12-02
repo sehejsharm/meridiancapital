@@ -1,6 +1,6 @@
 # 0004. Secrets out of strategy files
 
-- **Status:** Proposed
+- **Status:** Accepted — the owner approved the design on 2 Dec 2026. Nothing is cut over: each cutover step in this record still needs the owner's go-ahead when it comes up.
 - **Date:** 2026-12-02
 - **Owner decision:** D5 (store, rotation cadence; needs a new program version)
 - **Prototype:** none. This record contains no credential, host or account detail.

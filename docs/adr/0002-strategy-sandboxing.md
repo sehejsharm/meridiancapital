@@ -1,6 +1,6 @@
 # 0002. Strategy sandboxing in containers
 
-- **Status:** Proposed
+- **Status:** Accepted — the owner approved the design on 2 Dec 2026. Nothing is cut over: each cutover step in this record still needs the owner's go-ahead when it comes up.
 - **Date:** 2026-12-02
 - **Owner decision:** D12 (runtime choice and cutover)
 - **Prototype:** `backend/sandbox/` (toy strategy only), tests `backend/tests/test_sandbox_static.py`

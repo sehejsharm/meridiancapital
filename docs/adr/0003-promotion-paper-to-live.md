@@ -1,6 +1,6 @@
 # 0003. Promotion workflow, paper to live
 
-- **Status:** Proposed
+- **Status:** Accepted — the owner approved the design on 2 Dec 2026. Nothing is cut over: each cutover step in this record still needs the owner's go-ahead when it comes up.
 - **Date:** 2026-12-02
 - **Owner decision:** D4 (N, the metrics, who checks), with D6 (who holds which role)
 - **Prototype:** none yet. Today `app/paper_first.py` counts full paper sessions per version.

@@ -15,16 +15,16 @@ Statuses as of the `platform` branch on 1 Dec 2026 (Phase 0, Phase 1 and Phase 6
 |---|---|---|
 | D1 | Reports now default to inception (ITD) with period and ITD side by side: confirm the canonical return definition in `metrics_core.py` (time-weighted vs money-weighted, gross vs net of fees) | 1 |
 | D2 | Market-data vendor: Angel feed as primary, which vendor in the second slot, cost | 1 |
-| D3 | Execution gateway / OMS + risk engine design (ADR) and the cutover plan from programs placing their own orders | 3 |
-| D4 | Promotion gates paper → live: how many paper sessions (N), which metrics, who is the checker in maker-checker | 3 |
-| D5 | Secrets out of strategy files: vault/KMS choice and rotation cadence; this changes how the uploaded program logs in, so it needs a new program version and the full equivalence process | 3 |
-| D6 | Role set and who holds each role (Owner/Admin/Trader/Risk/Ops/Investor/Auditor; management Owner/Fund admin/Compliance/Read-only/Auditor) | 4, 6 |
-| D7 | Audit-log retention period and SIEM target (with counsel: docs/COMPLIANCE.md) | 4 |
-| D8 | Postgres + PITR migration: go/no-go, hosting, RPO/RTO targets | 5 |
+| D3 | Execution gateway / OMS + risk engine design (ADR) and the cutover plan from programs placing their own orders — **decided 2 Dec 2026: design accepted (ADR 0001); each cutover step still needs the owner's go-ahead** | 3 |
+| D4 | Promotion gates paper → live: how many paper sessions (N), which metrics, who is the checker in maker-checker — **decided 2 Dec 2026: design accepted (ADR 0003), report-only first** | 3 |
+| D5 | Secrets out of strategy files: vault/KMS choice and rotation cadence; this changes how the uploaded program logs in, so it needs a new program version and the full equivalence process — **decided 2 Dec 2026: design accepted (ADR 0004); the program change still needs its own go-ahead and the equivalence process** | 3 |
+| D6 | Role set and who holds each role — **decided 2 Dec 2026: both founders (Sehej, the owner account, and Raghav) hold full powers; Raghav's account gets the Founder role (Admin → Operators). Authenticator codes not required for now** | 4, 6 |
+| D7 | Audit-log retention period and SIEM target (with counsel: docs/COMPLIANCE.md) — **decided 2 Dec 2026: kept at least 12 months (the minimum the setting allows; the default keeps everything)**; SIEM open | 4 |
+| D8 | Postgres + PITR migration: go/no-go, hosting, RPO/RTO targets — **decided 2 Dec 2026: RPO about 1 hour via hourly backups 09:00–16:00 IST on weekdays (meridian-backup-hourly.timer); Postgres not now** | 5 |
 | D9 | KYC gate override policy: who may override, second approver | 6 |
 | D10 | Letters: compliance approval step required before publishing? | 6 |
 | D11 | Whether visual snapshots stay a hard CI gate or become advisory if they prove flaky across market hours (see F-9) | 0 |
-| D12 | Strategy sandbox runtime (containers vs systemd hardening), measured limits, and the cutover from plain processes (ADR 0002) | 3 |
+| D12 | Strategy sandbox runtime (containers vs systemd hardening), measured limits, and the cutover from plain processes (ADR 0002) — **decided 2 Dec 2026: design accepted; cutover needs the owner's go-ahead** | 3 |
 
 ## Phase 0 — Baseline
 
