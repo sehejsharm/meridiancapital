@@ -3,6 +3,9 @@
     "admin": [
       "label-content-name-mismatch"
     ],
+    "alerts": [
+      "label-content-name-mismatch"
+    ],
     "algo": [
       "label-content-name-mismatch"
     ],
@@ -67,6 +70,9 @@
       "label-content-name-mismatch"
     ],
     "operator": [
+      "label-content-name-mismatch"
+    ],
+    "plan": [
       "label-content-name-mismatch"
     ],
     "reliability": [

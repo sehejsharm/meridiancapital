@@ -145,7 +145,7 @@ export function WeekAhead() {
       action={
         <div className="flex gap-1">
           <button type="button" onClick={() => setStart(addDays(start, -7))} aria-label="Previous week" className="rounded-md border border-hairline px-2 py-1 text-2xs text-ink-secondary hover:text-ink">←</button>
-          <button type="button" onClick={() => setStart(istDay())} className="rounded-md border border-hairline px-2 py-1 text-2xs uppercase tracking-[0.1em] text-ink-secondary hover:text-ink">Today</button>
+          <button type="button" onClick={() => setStart(istDay())} className="whitespace-nowrap rounded-md border border-hairline px-2 py-1 text-2xs uppercase tracking-[0.1em] text-ink-secondary hover:text-ink">Today</button>
           <button type="button" onClick={() => setStart(addDays(start, 7))} aria-label="Next week" className="rounded-md border border-hairline px-2 py-1 text-2xs text-ink-secondary hover:text-ink">→</button>
         </div>
       }
