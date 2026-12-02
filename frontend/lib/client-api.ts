@@ -2,7 +2,11 @@
 
 /** Browser-side calls. Everything goes through the Next relay, never direct. */
 
+import { csrfHeaders } from "./csrfClient";
 import { EtagCache } from "./etagCache";
+import { keptAnswers } from "./resource";
+import { signInUrl } from "./returnPath";
+import { InFlight } from "./inflight";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
 
@@ -17,14 +21,19 @@ export class ClientApiError extends Error {
 
 // Last answer per GET URL with its ETag: an unchanged poll costs a 304 and returns the same object.
 const answers = new EtagCache();
+// One GET per URL in flight: two panels reading the same endpoint at once share one request (lib/inflight.ts).
+const reads = new InFlight();
 
 async function request<T>(path: string, init?: RequestInit, steppedUp = false): Promise<T> {
   const isGet = !init?.method || init.method === "GET";
   const etag = isGet ? answers.etag(path) : undefined;
+  const given = init?.headers as Record<string, string> | undefined;
+  // A change carries this session's CSRF token (lib/csrf.ts); a read carries its ETag.
+  const headers = isGet ? (etag ? { ...given, "If-None-Match": etag } : given) : { ...given, ...csrfHeaders() };
   const res = await fetch(path, {
     cache: "no-store",
     ...init,
-    ...(etag ? { headers: { ...(init?.headers as Record<string, string> | undefined), "If-None-Match": etag } } : {}),
+    ...(headers ? { headers } : {}),
   });
   if (res.status === 304 && isGet) {
     // Read the (empty) body so the request completes instead of showing as cancelled.
@@ -43,7 +52,8 @@ async function request<T>(path: string, init?: RequestInit, steppedUp = false): 
     } catch {
       /* non-JSON error body */
     }
-    if (res.status === 401) window.location.href = "/login";
+    // The session ended (30 minutes, or idle): sign in again and come back to this page.
+    if (res.status === 401) window.location.href = signInUrl("desk", here());
     // Code, real money and risk settings want the owner's password within five minutes:
     // ask for it, then make the same call once more (lib/stepUp.ts).
     if (!steppedUp && isStepUp(res.status, detail) && (await requestStepUp())) {
@@ -69,7 +79,8 @@ function relayUrl(path: string): string {
 }
 
 export function apiGet<T>(path: string): Promise<T> {
-  return request<T>(relayUrl(path));
+  const url = relayUrl(path);
+  return reads.run(url, () => request<T>(url));
 }
 
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {
@@ -95,10 +106,30 @@ export function apiDelete<T>(path: string, body?: unknown): Promise<T> {
     : { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
-export async function signOut(): Promise<void> {
+/** Renews the desk's session within its 30-minute cap ("Stay signed in"). */
+export async function renewSession(): Promise<boolean> {
+  try {
+    return (await fetch("/api/session", { method: "PUT" })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** This page, as a path with its query (what a sign-in may return to: lib/returnPath.ts). */
+function here(): string {
+  return `${window.location.pathname}${window.location.search}`;
+}
+
+/**
+ * Ends the session. `returnHere` (a session that ran out, or a tab that was away) sends the sign-in
+ * page back to this page afterwards; a deliberate "Sign out" does not.
+ */
+export async function signOut(opts: { returnHere?: boolean } = {}): Promise<void> {
+  const target = opts.returnHere ? signInUrl("desk", here()) : "/login";
   answers.clear();
+  keptAnswers.clear();
   // Leaving presentation mode takes the password: signing out and in again is one way to give it.
   storePresenting(false);
   await fetch("/api/session", { method: "DELETE" });
-  window.location.href = "/login";
+  window.location.href = target;
 }

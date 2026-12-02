@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
-import { initialResource, rejected, resolved, type ResourceState } from "@/lib/resource";
+import { initialResource, keptAnswers, rejected, resolved, startState, type ResourceState } from "@/lib/resource";
 
 export interface Resource<T> extends ResourceState<T> {
   /** Read again now (the Retry button). */
@@ -25,7 +25,9 @@ export function useResource<T>(
   fetcher: () => Promise<T>,
   opts: { pollMs?: number } = {},
 ): Resource<T> {
-  const [state, setState] = useState<ResourceState<T>>(initialResource);
+  // A page visited before in this session starts from its last answer, flagged as revalidating, and
+  // reads again at once (stale-while-revalidate); a first visit starts from a skeleton.
+  const [state, setState] = useState<ResourceState<T>>(() => (key === null ? initialResource<T>() : startState<T>(keptAnswers.get(key), Date.now())));
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
   const seq = useRef(0);
@@ -37,7 +39,10 @@ export function useResource<T>(
     fetcherRef
       .current()
       .then((data) => {
-        if (mine === seq.current) setState((prev) => resolved(prev, data, Date.now()));
+        if (mine !== seq.current) return;
+        const now = Date.now();
+        keptAnswers.set(key, data, now);
+        setState((prev) => resolved(prev, data, now));
       })
       .catch((err: unknown) => {
         if (mine === seq.current) setState((prev) => rejected(prev, err));
@@ -45,7 +50,7 @@ export function useResource<T>(
   }, [key]);
 
   useEffect(() => {
-    setState(initialResource());
+    setState(key === null ? initialResource<T>() : startState<T>(keptAnswers.get(key), Date.now()));
     if (key === null) return;
     if (pollMs) {
       const stop = pollWhileVisible(run, pollMs);

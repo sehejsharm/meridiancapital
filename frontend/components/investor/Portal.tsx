@@ -32,6 +32,7 @@ import {
   readTransactions,
 } from "@/lib/investor/data";
 import { type MoneyUnit, dateLabel, inr, pct, periodLabel, shareLabel, signedInr, signedPct, toneClass } from "@/lib/investor/format";
+import { PLAIN } from "@/lib/investor/plainWords";
 import { deviceLabel } from "@/lib/request-guard";
 
 type Load<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "missing" } | { state: "error"; message: string };
@@ -126,9 +127,12 @@ export function Portal() {
           </h1>
         </div>
         {asOf && (
-          <span className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface/70 px-3 py-1 text-2xs uppercase tracking-[0.16em] text-ink-muted">
+          <span
+            title={`${PLAIN.nav.hint} (${PLAIN.nav.term})`}
+            className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface/70 px-3 py-1 text-2xs uppercase tracking-[0.16em] text-ink-muted"
+          >
             <span className="h-1.5 w-1.5 rounded-full bg-profit" aria-hidden="true" />
-            NAV as of {dateLabel(asOf)}
+            {PLAIN.nav.label} {dateLabel(asOf)}
           </span>
         )}
       </div>
@@ -267,15 +271,18 @@ function CapitalCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
   const c = account.committed ?? 0;
   const calledPct = c > 0 && account.called !== null ? Math.min(100, (account.called / c) * 100) : null;
   const contribPct = c > 0 && account.contributed !== null ? Math.min(100, (account.contributed / c) * 100) : null;
+  // Plain words first, the statement's term in brackets, and what it means underneath (lib/investor/plainWords.ts).
   const rows: [string, number | null, string?][] = [
-    ["Committed", account.committed, "The capital you have promised to the fund."],
-    ["Called", account.called, calledPct !== null ? `${pct(calledPct, 1)} of your commitment requested so far.` : undefined],
-    ["Contributed", account.contributed, "Received by the fund."],
-    ["Uncalled", account.uncalled, "Still to be requested."],
-    ["Distributed", account.distributed, account.redeemed ? `Returned to you, of which ${inr(account.redeemed, unit)} redeemed at your request.` : "Returned to you."],
+    [`${PLAIN.committed.label} (${PLAIN.committed.term.toLowerCase()})`, account.committed, PLAIN.committed.hint],
+    [`${PLAIN.called.label} (${PLAIN.called.term.toLowerCase()})`, account.called,
+      calledPct !== null ? `${PLAIN.called.hint} That is ${pct(calledPct, 1)} of what you promised.` : PLAIN.called.hint],
+    [`${PLAIN.contributed.label} (${PLAIN.contributed.term.toLowerCase()})`, account.contributed, PLAIN.contributed.hint],
+    [`${PLAIN.uncalled.label} (${PLAIN.uncalled.term.toLowerCase()})`, account.uncalled, PLAIN.uncalled.hint],
+    [`${PLAIN.distributed.label} (${PLAIN.distributed.term.toLowerCase()})`, account.distributed,
+      account.redeemed ? `${PLAIN.distributed.hint} Of it, ${inr(account.redeemed, unit)} was paid out because you asked to withdraw.` : PLAIN.distributed.hint],
   ];
   return (
-    <Panel eyebrow="Capital account" title="Commitment and contributions">
+    <Panel eyebrow="Your money in the fund" title="What you promised, and what you have paid in">
       {calledPct !== null && (
         <div className="mb-6">
           <div className="relative h-2.5 overflow-hidden rounded-full bg-surface-raised" aria-hidden="true">
@@ -284,13 +291,13 @@ function CapitalCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
           </div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] uppercase tracking-[0.14em] text-ink-muted">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-brand-bright" /> Contributed
+              <span className="h-2 w-2 rounded-full bg-brand-bright" /> {PLAIN.contributed.label}
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-brand/30" /> Called
+              <span className="h-2 w-2 rounded-full bg-brand/30" /> {PLAIN.called.label}
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-surface-raised ring-1 ring-hairline" /> Uncalled
+              <span className="h-2 w-2 rounded-full bg-surface-raised ring-1 ring-hairline" /> {PLAIN.uncalled.label}
             </span>
           </div>
         </div>
@@ -368,20 +375,23 @@ function FeesCard({ account, unit, days }: { account: Account; unit: MoneyUnit; 
   const ratio = threshold && account.value !== null ? Math.max(0, Math.min(1.25, account.value / threshold)) : null;
   return (
     <Reveal as="section" id="fees" className="inv-panel scroll-mt-28 rounded-2xl border border-hairline p-5 sm:p-8">
-      <Heading eyebrow="Fees" title={t.known ? `${trimPct(t.mgmtPct)} and ${trimPct(t.perfPct)}, with a high-water mark` : "Management and performance fees, with a high-water mark"} />
+      <Heading eyebrow="Fees" title={t.known ? `${trimPct(t.mgmtPct)} and ${trimPct(t.perfPct)}, charged only on new gains` : "Management and performance fees, charged only on new gains"} />
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:gap-8">
         <dl className="space-y-4 lg:col-span-1">
           {first.note && <p className="rounded-lg border border-brand/30 bg-brand-dim px-3 py-2 text-xs leading-relaxed text-ink-secondary">{first.note}</p>}
-          <FeeRow label={first.dayOne ? "Management fee accrued today" : "Management fees paid"} value={inr(account.mgmtFees, unit)} />
+          <FeeRow label={first.dayOne ? "Management fee built up today" : "Management fees paid"} value={inr(account.mgmtFees, unit)} />
           <FeeRow label="Performance fees paid" value={inr(account.perfFees, unit)} />
-          {account.perfAccrued !== null && <FeeRow label="Performance fee accrued, not yet charged" value={inr(account.perfAccrued, unit)} muted />}
+          {account.perfAccrued !== null && <FeeRow label={`Performance fee ${PLAIN.accrued.label.toLowerCase()}`} value={inr(account.perfAccrued, unit)} muted />}
           <div className="h-px rule-gold opacity-50" aria-hidden="true" />
           <FeeRow label={first.dayOne ? "Total fees so far" : "Total fees paid"} value={anyFee ? inr(total, unit) : "—"} strong />
         </dl>
 
         <div className="rounded-xl border border-hairline bg-plane/40 p-5 lg:col-span-1">
-          <p className="text-[10px] uppercase tracking-[0.18em] text-ink-muted">High-water mark</p>
+          <p className="text-[10px] uppercase tracking-[0.18em] text-ink-muted">{PLAIN.hwm.label}</p>
           <p className="mt-1.5 text-2xl font-light text-ink tnum">{inr(account.hwm, unit)}</p>
+          <p className="mt-1 text-2xs leading-relaxed text-ink-muted">
+            What this means: {PLAIN.hwm.hint} Statements call it the {PLAIN.hwm.term.toLowerCase()}.
+          </p>
           {ratio !== null && (
             <div className="mt-4">
               <div className="relative h-2 rounded-full bg-surface-raised" aria-hidden="true">
@@ -390,12 +400,12 @@ function FeesCard({ account, unit, days }: { account: Account; unit: MoneyUnit; 
               </div>
               <p className={`mt-3 text-xs leading-relaxed ${above ? "text-profit" : "text-ink-secondary"}`}>
                 {above
-                  ? `Above your high-water mark by ${inr(gap, unit)}. A performance fee accrues on gains beyond the mark.`
-                  : `Below your high-water mark by ${inr(gap === null ? null : Math.abs(gap), unit)}. No performance fee is charged until your account recovers past it.`}
+                  ? `Above your fee threshold by ${inr(gap, unit)}. A performance fee builds up only on gains above it.`
+                  : `Below your fee threshold by ${inr(gap === null ? null : Math.abs(gap), unit)}. No performance fee is charged until your account recovers past it.`}
               </p>
             </div>
           )}
-          {account.hwm === null && <p className="mt-3 text-xs text-ink-muted">Your high-water mark appears with your first statement.</p>}
+          {account.hwm === null && <p className="mt-3 text-xs text-ink-muted">Your fee threshold appears with your first statement.</p>}
         </div>
 
         <details className="group rounded-xl border border-hairline bg-plane/40 p-5 lg:col-span-1" open>
@@ -413,18 +423,18 @@ function FeesCard({ account, unit, days }: { account: Account; unit: MoneyUnit; 
               </p>
             )}
             <p>
-              <span className="text-ink">Management fee — {trimPct(t.mgmtPct)} a year</span> of your {t.basis === "committed" ? "commitment" : "capital"}, accrued a little each day (
+              <span className="text-ink">Management fee — {trimPct(t.mgmtPct)} a year</span> of {t.basis === "committed" ? "what you promised the fund" : "your account's value"}, built up a little each day (
               {trimPct(t.mgmtPct)} ÷ 365) and deducted from your account.
             </p>
             <p>
-              <span className="text-ink">Performance fee — {trimPct(t.perfPct)} of profits</span> above your high-water mark
-              {t.hurdlePct > 0 ? ` plus a ${trimPct(t.hurdlePct)} hurdle` : ""}. The mark starts at your first contribution, rises with each
-              contribution and falls in proportion to any withdrawal.
+              <span className="text-ink">Performance fee — {trimPct(t.perfPct)} of profits</span> above your fee threshold
+              {t.hurdlePct > 0 ? `, once your gain beats a ${trimPct(t.hurdlePct)} minimum return (the hurdle)` : ""}. The threshold starts at your
+              first payment in, rises with each payment in and falls in proportion to any withdrawal.
             </p>
             <p>
-              After a fee is charged — {t.crystallization === "quarterly" ? "each quarter" : `once a year, at the end of ${MONTH_NAMES[t.yearEndMonth - 1]}`}, and on a
-              redemption — the mark resets
-              to your account&apos;s value after fees. <span className="text-ink">You never pay a performance fee twice on the same gain</span>, and
+              The performance fee is settled (statements say &ldquo;{PLAIN.crystallization.term.toLowerCase()}&rdquo;){" "}
+              {t.crystallization === "quarterly" ? "each quarter" : `once a year, at the end of ${MONTH_NAMES[t.yearEndMonth - 1]}`}, and when you
+              withdraw. Then the threshold moves up to your account&apos;s value after fees. <span className="text-ink">You never pay a performance fee twice on the same gain</span>, and
               after a loss nothing is charged until it has been made back.
             </p>
           </div>
@@ -690,8 +700,9 @@ function Footnote({ asOf }: { asOf: string | null }) {
     <Reveal>
       <footer className="mx-auto max-w-3xl pt-4 text-center text-[11px] leading-relaxed text-ink-muted">
         <div className="mx-auto mb-5 h-px w-24 rule-gold" aria-hidden="true" />
-        All figures are in Indian rupees and net of management and performance fees, as of the last NAV date
-        {asOf ? ` (${dateLabel(asOf)})` : ""}. Returns are time-weighted, so contributions and withdrawals do not count as performance.
+        All figures are in Indian rupees and net of management and performance fees, as of the last day the fund was valued
+        {asOf ? ` (${dateLabel(asOf)})` : ""}. Returns are measured so that money you add or take out does not count as a gain or a loss
+        (time-weighted).
         Past performance does not guarantee future results. Your statements are the official record: if a figure here ever differs
         from a statement, the statement prevails.
       </footer>

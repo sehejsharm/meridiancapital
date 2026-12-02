@@ -46,6 +46,16 @@ from app import health, research  # noqa: E402
 # A fixed, healthy machine, so the pages (the desk's health strip, the journal, Reliability)
 # look the same on a crowded laptop, this container and a CI runner. The real readings and
 # their warnings are covered by the backend tests (tests/test_upkeep.py).
+# The metrics page's market comparison reads Yahoo's daily index series directly: refuse it here too,
+# so a runner that can reach Yahoo and one that cannot draw the same page.
+from app import desk_metrics  # noqa: E402
+
+
+def _no_outside_calls(url: str) -> bytes:
+    raise OSError("the site check makes no outside calls")
+
+
+desk_metrics._fetch = _no_outside_calls
 _Usage = namedtuple("_Usage", "total used free")
 health._load = lambda: [0.25, 0.25, 0.25]
 health._rss_mb = lambda: 180.0

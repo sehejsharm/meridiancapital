@@ -8,6 +8,7 @@ import { AuthCard, CodeField, GoldButton, Notice, PasswordField, TextField } fro
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
 import { sessionPost } from "@/lib/investor/client";
 import { markInvestorSignedIn } from "@/lib/investor/guard";
+import { INVESTOR_RETURN_PATH, allowedReturn } from "@/lib/returnPath";
 import { normalizeRecoveryCode, normalizeUsername, validTotp, validUsername } from "@/lib/investor/validate";
 
 const ARRIVALS: Record<string, string> = {
@@ -53,7 +54,8 @@ export function LoginForm() {
     if (res.ok) {
       markInvestorSignedIn();
       setPassword("");
-      window.location.replace("/investor/portal");
+      // Back to where the session ended (an allow-listed portal section only), else the portal.
+      window.location.replace(allowedReturn(params.get("next"), "investor") ?? INVESTOR_RETURN_PATH);
       return;
     }
     setBusy(false);

@@ -23,10 +23,13 @@ export function Logo({
   size = 40,
   className = "",
   withFrame = true,
+  decorative = false,
 }: {
   size?: number;
   className?: string;
   withFrame?: boolean;
+  /** Hidden from assistive technology: something next to it already says the name. */
+  decorative?: boolean;
 }) {
   // Below ~48px the hairline rays collapse into mush, so the small mark keeps only
   // the parts that still read: the medallion ring and the rose.
@@ -48,8 +51,9 @@ export function Logo({
       height={size}
       viewBox="0 0 200 200"
       className={className}
-      role="img"
-      aria-label="Meridian Capital"
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : "Meridian Capital"}
+      aria-hidden={decorative ? true : undefined}
       fill="none"
     >
       {withFrame && (
@@ -97,14 +101,22 @@ export function Logo({
   );
 }
 
-export function Wordmark({ size = 34, textClassName = "" }: { size?: number; textClassName?: string }) {
+/**
+ * The mark and the name. Inside a link, pass `label` (the link's whole name, e.g. "Meridian Capital,
+ * deck"): the drawing and the letters are then hidden from assistive technology and the name is read
+ * once, from text that starts with the visible words (WCAG 2.5.3: the old aria-label on the link did
+ * not contain "MERIDIAN CAPITAL" as axe reads it, because the mark's own "Meridian Capital" came first).
+ * The text stays in the name even where a breakpoint hides the letters.
+ */
+export function Wordmark({ size = 34, textClassName = "", label }: { size?: number; textClassName?: string; label?: string }) {
   return (
     <div className="flex items-center gap-3">
-      <Logo size={size} className="logo-glow shrink-0 text-brand" />
-      <div className={`leading-none ${textClassName}`}>
+      <Logo size={size} className="logo-glow shrink-0 text-brand" decorative={Boolean(label)} />
+      <div className={`leading-none ${textClassName}`} aria-hidden={label ? true : undefined}>
         <div className="text-[15px] font-semibold tracking-[0.22em] text-ink">MERIDIAN</div>
         <div className="text-gold mt-1 text-2xs font-medium tracking-[0.42em]">CAPITAL</div>
       </div>
+      {label && <span className="sr-only">{label}</span>}
     </div>
   );
 }

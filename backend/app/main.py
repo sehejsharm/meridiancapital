@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 
@@ -17,14 +19,14 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import crypto_store, webpush
+from app import crypto_store, edge_limit, errors, escalation, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.notify import Notifier
 from app.program_output import ProgramOutput
 from app.replay import Archiver
-from app.routers import (algos, auth, control, data, desk, fund, history, investor, operators, push, reliability,
-                         tuning, ws)
+from app.routers import (algos, auth, control, data, desk, desk_tools, fund, history, investor, operators, public,
+                         push, reliability, tuning, ws)
 from app.security import relay_ok
 from app.supervisor import StagingOnly
 from app.upkeep import Upkeep
@@ -33,6 +35,30 @@ from engine.config import BANNER, BUILD_VERSION
 
 log = logging.getLogger("meridian.api")
 API_VERSION = "1.0.0"
+
+
+def _structured_logging() -> None:
+    """The access log and the error sink write bare JSON lines to stdout (the systemd journal).
+
+    uvicorn configures only its own loggers, so without a handler of their own these lines would be
+    dropped (access, INFO) or printed bare by Python's last-resort handler (errors). MERIDIAN_ACCESS_LOG=0
+    turns the per-request lines off; errors are always written."""
+    import os
+    import sys
+
+    for name, level in (("meridian.access", logging.INFO), ("meridian.errors", logging.ERROR)):
+        lg = logging.getLogger(name)
+        if not lg.handlers:
+            h = logging.StreamHandler(sys.stdout)
+            h.setFormatter(logging.Formatter("%(message)s"))
+            lg.addHandler(h)
+        lg.setLevel(level)
+        lg.propagate = False
+    if os.environ.get("MERIDIAN_ACCESS_LOG", "1").strip() == "0":
+        logging.getLogger("meridian.access").disabled = True
+
+
+_structured_logging()
 
 
 @contextlib.asynccontextmanager
@@ -64,6 +90,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     programs_out = ProgramOutput(c.db, c.fleet)
     await programs_out.start()
     webpush.attach(c.db, (settings.cors_origins or [""])[0])   # phone notifications, beside Telegram
+    escalation.attach(c.db)    # critical alerts stay open until acknowledged (reminders, then escalation)
     notifier = Notifier(c.db, fleet=c.fleet)
     await notifier.start()
     archiver = Archiver(c.db)
@@ -80,6 +107,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await c.upkeep.stop()
         await archiver.stop()
         await notifier.stop()
+        escalation.attach(None)
         webpush.attach(None)
         await programs_out.stop()
         await c.sched.stop()
@@ -151,6 +179,16 @@ def relay_secret_missing_note() -> str:
 
 
 @app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    """Token buckets per address and account on sign-in and on changes (app/edge_limit.py).
+    Runs inside the relay lock, so only the dashboard's relay is ever counted."""
+    refused = edge_limit.check(request)
+    if refused is not None:
+        return refused
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def relay_lock(request: Request, call_next):
     """The API answers only the dashboard's relay.
 
@@ -186,18 +224,71 @@ async def security_headers(request: Request, call_next):
     response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
     if elapsed_ms >= SLOW_REQUEST_MS:
         log.warning("slow request %s %s %.0f ms", request.method, request.url.path, elapsed_ms)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
-    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    for name, value in SECURITY_HEADERS.items():
+        response.headers[name] = value
+    # One id per request in the answer and the service log, so a WAF or proxy log line can be
+    # matched to this API's own. A sane id from upstream (Caddy, the relay) is kept.
+    rid = getattr(request.state, "request_id", None) or request.headers.get("x-request-id", "")
+    response.headers["X-Request-ID"] = rid if _REQUEST_ID.match(rid) else secrets.token_hex(8)
     return response
+
+
+def _route_of(scope) -> str:
+    """The matched route's template (``/api/algos/{algo_id}``), never the raw path: no id or query in a log."""
+    route = scope.get("route")
+    path = getattr(route, "path", None)
+    return str(path) if path else "unmatched"
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    """One JSON access-log line per request (app/telemetry.py), the request id echoed as X-Request-ID,
+    the request counted for the SLO figures, and a tracing span when tracing is configured (app/tracing.py)."""
+    rid = telemetry.request_id(request.headers.get("x-request-id"))
+    request.state.request_id = rid
+    started = time.perf_counter()
+    status = 500
+    with tracing.span("http.request", **{"http.method": request.method, "meridian.request_id": rid}) as sp:
+        try:
+            response = await call_next(request)
+            status = response.status_code
+        finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            route = _route_of(request.scope)
+            group = telemetry.group_of(route)
+            telemetry.metrics.record(group, status, elapsed_ms)
+            telemetry.access_log.info(telemetry.log_line(
+                level="info", event="request", request_id=rid, method=request.method, route=route, group=group,
+                status=status, duration_ms=round(elapsed_ms, 1),
+                principal=getattr(request.state, "principal_kind", "none")))
+            tracing.set_attribute(sp, "http.route", route)
+            tracing.set_attribute(sp, "http.status_code", status)
+    response.headers["X-Request-ID"] = rid
+    return response
+
+
+# Every answer, including refusals: a JSON API that is never framed, sniffed, cached, indexed,
+# embedded cross-origin, or given browser features. HSTS is safe here: the API is only ever
+# served over TLS by Caddy (and a local call ignores it).
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "X-Robots-Tag": "noindex, nofollow",
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()",
+    "X-Permitted-Cross-Domain-Policies": "none",
+}
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 
 
 app.include_router(auth.router)
 app.include_router(operators.router)
+app.include_router(operators.roles_router)
 app.include_router(data.router)
 app.include_router(control.router)
 app.include_router(tuning.router)
@@ -207,10 +298,14 @@ app.include_router(desk.router)
 app.include_router(history.router)
 app.include_router(reliability.router)
 app.include_router(push.router)
+# Saved views, trade reviews, the alert centre, the pre-market checklist and planner: annotations only.
+app.include_router(desk_tools.router)
 # Fund accounting (docs/FUND_ACCOUNTING.md): the control center's books and the investor portal.
 app.include_router(fund.router)
 app.include_router(investor.router)
 app.include_router(ws.router)
+# Coarse up/degraded/down for the public status page; no session needed (app/public_status.py).
+app.include_router(public.router)
 
 
 def _local_or_relay(request: Request) -> bool:
@@ -250,7 +345,12 @@ async def staging_only(_request: Request, exc: StagingOnly) -> JSONResponse:
 
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception) -> JSONResponse:
-    log.exception("unhandled error on %s", request.url.path)
+    """The error sink (app/errors.py): a redacted JSON line in the service log, and a journal line per
+    fingerprint at most once a minute. The caller gets the request id to quote, nothing else."""
+    rid = getattr(request.state, "request_id", None) or telemetry.request_id(None)
+    db = None
     with contextlib.suppress(Exception):
-        ctx().db.add_event("error", f"API error on {request.url.path}: {exc}", source="api")
-    return JSONResponse(status_code=500, content={"detail": "internal error"})
+        db = ctx().db
+    errors.capture(db, exc, _route_of(request.scope), rid)
+    return JSONResponse(status_code=500, content={"detail": "internal error", "request_id": rid},
+                        headers={"X-Request-ID": rid})

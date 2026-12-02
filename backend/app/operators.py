@@ -156,11 +156,24 @@ def get(db, name: str) -> dict | None:
     return _row(db, name)
 
 
+def desk_role(row: dict | None) -> str:
+    """An operator account's desk role (app/rbac.py). Accounts from before roles store
+    "operator", which reads as Trader: exactly the access they had."""
+    from app import rbac
+
+    return rbac.normalize(row.get("role") if row else None)
+
+
 def public(row: dict) -> dict:
+    from app import rbac
+
+    role = desk_role(row)
     return {
         "name": row["name"],
         "display_name": row["display_name"],
-        "role": row["role"],
+        "role": role,
+        "role_label": rbac.ROLE_LABEL[role],
+        "account": OPERATOR,
         "disabled": bool(row["disabled"]),
         "created_at": row["created_ts"],
         "last_login": row["last_login"],
@@ -172,10 +185,22 @@ def listing(db) -> list[dict]:
     with db.conn() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM operators ORDER BY created_ts")]
     owner = {
-        "name": settings.operator, "display_name": owner_display(db), "role": OWNER,
-        "disabled": False, "created_at": None, "last_login": None,
+        "name": settings.operator, "display_name": owner_display(db), "role": OWNER, "role_label": "Owner",
+        "account": OWNER, "disabled": False, "created_at": None, "last_login": None,
     }
     return [owner] + [public(r) for r in rows]
+
+
+def listing_with_security(db) -> list[dict]:
+    """The accounts screen: each account with its authenticator state (never a secret)."""
+    from app import totp
+
+    states = totp.states(db)
+    out = []
+    for a in listing(db):
+        st = states.get(a["name"].lower(), {})
+        out.append({**a, "totp_enabled": bool(st.get("enabled")), "totp_required": bool(st.get("required"))})
+    return out
 
 
 def display_name(db, name: str) -> str:
@@ -198,19 +223,27 @@ def display_names(db) -> dict[str, str]:
 def session_problem(db, payload: dict) -> str | None:
     """Why an operator's otherwise valid token no longer opens the desk. Owner
     tokens (no role claim, or role owner) are never looked at."""
+    return session_state(db, payload)[0]
+
+
+def session_state(db, payload: dict) -> tuple[str | None, str, bool]:
+    """(why the token no longer opens the desk or None, the account's desk role, whether the
+    session may only enrol an authenticator). One indexed lookup for an operator."""
     role = payload.get("role") or OWNER
     if role == OWNER:
-        return owner_session_problem(db, payload)
+        return owner_session_problem(db, payload), OWNER, False
     if role != OPERATOR:
-        return "sign in again"
+        return "sign in again", OWNER, False
     row = get(db, str(payload.get("sub") or ""))
     if row is None:
-        return "this operator account no longer exists — sign in again"
+        return "this operator account no longer exists — sign in again", OWNER, False
     if row["disabled"]:
-        return "this operator account is disabled"
+        return "this operator account is disabled", OWNER, False
     if not secrets.compare_digest(str(payload.get("osid") or ""), row["session_id"]):
-        return "this operator's password was reset — sign in again"
-    return None
+        return "this operator's password was reset — sign in again", OWNER, False
+    from app import totp
+
+    return None, desk_role(row), totp.restricted(db, row["name"])
 
 
 # ── validation ───────────────────────────────────────────────────────────────
@@ -243,10 +276,15 @@ def check_password(password: str) -> str:
 
 
 # ── writes (owner only; the router enforces that) ────────────────────────────
-def create(db, name: str, password: str, display: str | None, by: str) -> dict:
+def create(db, name: str, password: str, display: str | None, by: str, role: str | None = None) -> dict:
+    from app import rbac
+
     name = clean_name(name)
     shown = clean_display(display, name)
     check_password(password)
+    role = (role or rbac.DEFAULT_NEW_OPERATOR).strip().lower()
+    if role not in rbac.ASSIGNABLE:
+        raise OperatorError("a role is one of " + ", ".join(rbac.ROLE_LABEL[r] for r in rbac.ASSIGNABLE))
     if get(db, name):
         raise OperatorError("that name is taken")
     digest = hash_password(password)
@@ -255,7 +293,7 @@ def create(db, name: str, password: str, display: str | None, by: str) -> dict:
             c.execute(
                 """INSERT INTO operators(name, display_name, role, password_hash, session_id, disabled,
                                          created_ts, created_by) VALUES(?,?,?,?,?,0,?,?)""",
-                (name, shown, OPERATOR, digest, secrets.token_hex(16), time.time(), by),
+                (name, shown, role, digest, secrets.token_hex(16), time.time(), by),
             )
         except Exception as exc:  # the UNIQUE constraint, under a race
             raise OperatorError("that name is taken") from exc
@@ -290,11 +328,34 @@ def set_disabled(db, name: str, disabled: bool) -> dict:
 
 
 def delete(db, name: str) -> dict:
+    from app import totp
+
     row = _require(db, name)
     with db.conn() as c:
         c.execute("DELETE FROM operators WHERE name=?", (row["name"],))
         c.execute("DELETE FROM operator_device_claims WHERE operator=?", (row["name"],))
+    totp.forget(db, row["name"])
     return public(row)
+
+
+def set_role(db, name: str, role: str) -> tuple[dict, str]:
+    """A new desk role for an operator account; returns (the account, its role before).
+    Read on every request, so it applies at once; the account's sessions carry on."""
+    from app import rbac
+
+    row = _require(db, name)
+    role = (role or "").strip().lower()
+    if role not in rbac.ASSIGNABLE:
+        raise OperatorError("a role is one of " + ", ".join(rbac.ROLE_LABEL[r] for r in rbac.ASSIGNABLE))
+    before = desk_role(row)
+    with db.conn() as c:
+        c.execute("UPDATE operators SET role=? WHERE name=?", (role, row["name"]))
+    return public(_row(db, row["name"])), before
+
+
+def require_account(db, name: str) -> dict:
+    """An operator account by name (case-insensitive), or LookupError/OperatorError."""
+    return _require(db, name)
 
 
 def set_display(db, name: str, display: str) -> str:

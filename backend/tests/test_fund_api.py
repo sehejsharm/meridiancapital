@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from app import crypto_store
 from app.security import hash_password
-from tests.auth_helpers import approve, device_headers
+from tests.auth_helpers import approve, device_headers, owner_name
 
 OWNER_PIN = "owner-fund-pin-5151"
 OP_PW = "operator-fund-777"
@@ -68,7 +68,7 @@ def _bearer(r) -> dict:
 def _login(client, body: dict, device: str | None = None):
     kw = {"device": device} if device else {}
     approve(**kw)
-    return client.post("/api/auth/login", json=body, headers=device_headers(**kw))
+    return client.post("/api/auth/login", json={"operator": owner_name(), **body}, headers=device_headers(**kw))
 
 
 @pytest.fixture

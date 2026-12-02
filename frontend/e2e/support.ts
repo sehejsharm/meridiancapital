@@ -28,6 +28,8 @@ export function relayToken(nowMs = Date.now()): string {
 // The check API's demo partner and device (backend/scripts/site_check_server.py; made up, local only).
 export const DEMO_DEVICE = "site-check-device-" + "c".repeat(32);
 export const DEMO_DESK_PASSWORD = "site-check";
+// The check API's owner account (backend MERIDIAN_OPERATOR default): a sign-in names its account.
+export const DEMO_DESK_OPERATOR = process.env.MERIDIAN_OPERATOR || "sehej";
 export const DEMO_PARTNER = { username: "demo.investor", password: "site-check-investor" };
 export const DEMO_TOTP_SECRET = "MERIDIANSITECHECKDEMOTOTP234567A";
 
@@ -76,6 +78,7 @@ export const ROUTES: Route[] = [
   { name: "investor-portal", path: fixed("/investor/portal"), audience: "partner" },
   { name: "login", path: fixed("/login"), audience: "public" },
   { name: "offline", path: fixed("/offline"), audience: "public" },
+  { name: "status", path: fixed("/status"), audience: "public" },
   { name: "operator", path: fixed("/operator"), audience: "desk" },
   { name: "admin", path: fixed("/admin"), audience: "desk" },
   { name: "management", path: fixed("/management"), audience: "desk" },
@@ -104,4 +107,6 @@ export const ROUTES: Route[] = [
   { name: "strategy", path: fixed("/strategy"), audience: "desk" },
   { name: "controls", path: fixed("/controls"), audience: "desk" },
   { name: "today", path: fixed("/today"), audience: "desk" },
+  { name: "alerts", path: fixed("/alerts"), audience: "desk" },
+  { name: "plan", path: fixed("/plan"), audience: "desk" },
 ];

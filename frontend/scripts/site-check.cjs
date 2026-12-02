@@ -36,14 +36,15 @@ const BASE = "http://127.0.0.1:3100";
 const API = "http://127.0.0.1:8090";
 const tradeId = process.argv[2] || "1";
 const PAGES = ["/", "/investor", "/investor/login", "/investor/activate", "/operator", "/management", "/admin", "/desk", "/metrics", "/today", "/algos", "/algos/check", "/trades", `/trades/${tradeId}`, "/reports", "/analytics", "/journal",
-  "/replay", "/reliability", "/strategy", "/controls", "/offline"];
+  "/replay", "/reliability", "/strategy", "/controls", "/alerts", "/plan", "/offline"];
 const WIDTHS = [[390, 844], [1366, 900]];
 
 (async () => {
   // From the device the check API approved up front (backend/scripts/site_check_server.py).
   const login = await fetch(`${API}/api/auth/login`, { method: "POST",
     headers: { "Content-Type": "application/json", "X-Meridian-Device": "site-check-device-" + "c".repeat(32), "X-Meridian-Relay": relayToken() },
-    body: JSON.stringify({ password: "site-check" }) });
+    // The check API's owner (its MERIDIAN_OPERATOR default): a sign-in names its account.
+    body: JSON.stringify({ operator: process.env.MERIDIAN_OPERATOR || "sehej", password: "site-check" }) });
   if (!login.ok) { console.error("sign-in to the check API failed:", login.status); process.exit(1); }
   const { token: raw } = await login.json();
   // The dashboard only accepts its own sealed session cookie (lib/session-cookie.ts).

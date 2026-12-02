@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from engine.clock import now_ist
-from shared import event_types
+from shared import audit_chain, event_types
 from shared.redact import redact_extra, safe_redact
 
 _SCHEMA = """
@@ -261,6 +261,14 @@ _ADDED_COLUMNS = (
     # NULL on rows from before; app/journal.py fills them in, a batch at a time.
     ("events", "type", "TEXT"),
     ("events", "fp", "TEXT"),
+    # The audit log's hash chain (shared/audit_chain.py): NULL until sealed.
+    ("audit_log", "prev_hash", "TEXT"),
+    ("audit_log", "hash", "TEXT"),
+    # A pending sign-in request: who typed the password, from which browser and where
+    # (app/devices.py). Location only from the hosting platform's own headers.
+    ("devices", "user_agent", "TEXT"),
+    ("devices", "geo", "TEXT"),
+    ("devices", "requested_by", "TEXT"),
 )
 
 
@@ -308,6 +316,9 @@ class Database:
             with _connect(self.path) as conn:
                 conn.executescript(_SCHEMA)
                 _migrate(conn)
+                # The audit log's chain: triggers, and sealing rows from before it (once; then a no-op).
+                audit_chain.ensure(conn)
+                audit_chain.backfill(conn)
             _initialised.add(key)
 
     @contextmanager
@@ -1076,11 +1087,10 @@ class Database:
                 )
 
     def audit(self, actor: str, action: str, detail: str = "", ip: str = "", algo_id: str | None = None) -> None:
+        """Append one entry to the hash-chained, append-only audit log (shared/audit_chain.py)."""
         with self.conn() as c:
-            c.execute(
-                "INSERT INTO audit_log(ts, actor, action, detail, ip, algo_id) VALUES(?,?,?,?,?,?)",
-                (now_ist().isoformat(timespec="seconds"), actor, action, detail[:500], ip, algo_id),
-            )
+            audit_chain.append(c, now_ist().isoformat(timespec="seconds"), actor, action, (detail or "")[:500],
+                               ip, algo_id)
 
     def audit_tail(self, limit: int = 100) -> list[dict]:
         with self.conn() as c:

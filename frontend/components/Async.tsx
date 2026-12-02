@@ -36,6 +36,11 @@ export function Async<T>({
   return (
     <>
       {children(resource.data as T)}
+      {resource.revalidating && !resource.error && (
+        <p role="status" className="mt-2 text-2xs text-ink-muted">
+          Showing the answer from {new Date(resource.at ?? Date.now()).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" })} IST while it updates…
+        </p>
+      )}
       {isStale(resource) && (
         <p role="status" className="mt-2 text-2xs text-warning">
           Could not refresh {what} ({resource.error}); showing the last answer.{" "}

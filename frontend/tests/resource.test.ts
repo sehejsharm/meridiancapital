@@ -6,6 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  AnswerStore,
+  KEEP_MS,
   errorText,
   initialResource,
   isEmptyValue,
@@ -13,6 +15,7 @@ import {
   rejected,
   resolved,
   resourceView,
+  startState,
 } from "../lib/resource.ts";
 
 test("before any answer the view is loading, never empty", () => {
@@ -56,4 +59,40 @@ test("what counts as empty", () => {
   assert.equal(isEmptyValue(false), false);
   assert.equal(errorText("x"), "x");
   assert.equal(errorText(undefined), "could not read this from the server");
+});
+
+// ── stale-while-revalidate across route changes ─────────────────────────────
+
+test("a page visited before starts from its last answer, flagged as revalidating", () => {
+  const store = new AnswerStore();
+  store.set("trades", { trades: [1] }, 1_000);
+  const s = startState<{ trades: number[] }>(store.get("trades"), 1_000 + 30_000);
+  assert.deepEqual(s.data, { trades: [1] });
+  assert.equal(s.loading, false);
+  assert.equal(s.revalidating, true);
+  assert.equal(resourceView(s), "ready");
+  // the fresh read clears the flag
+  assert.equal(resolved(s, { trades: [2] }, 40_000).revalidating, undefined);
+  // a failed fresh read keeps the data, shows it as stale, and stops saying "updating"
+  const failed = rejected(s, new Error("down"));
+  assert.equal(failed.revalidating, false);
+  assert.equal(isStale(failed), true);
+});
+
+test("never another key's answer, nothing too old, nothing from the future", () => {
+  const store = new AnswerStore();
+  store.set("trades?day=1", [1], 1_000);
+  assert.equal(resourceView(startState(store.get("trades?day=2"), 2_000)), "loading");
+  assert.equal(resourceView(startState(store.get("trades?day=1"), 1_000 + KEEP_MS + 1)), "loading");
+  assert.equal(resourceView(startState(store.get("trades?day=1"), 500)), "loading");
+});
+
+test("the store is bounded and can be cleared (sign-out)", () => {
+  const store = new AnswerStore(3);
+  for (let i = 0; i < 5; i++) store.set(`k${i}`, i, i);
+  assert.equal(store.size, 3);
+  assert.equal(store.get("k0"), undefined);
+  assert.deepEqual(store.get("k4"), { data: 4, at: 4 });
+  store.clear();
+  assert.equal(store.size, 0);
 });

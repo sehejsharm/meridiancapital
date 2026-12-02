@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { CARDINALS, DIAGONALS, RAY_COUNT, polar, spike } from "@/components/Logo";
-import { SPLASH_EVENT, SPLASH_MS } from "@/lib/splash";
+import { SPLASH_EVENT, SPLASH_MS, markSplashSeen, splashSeen } from "@/lib/splash";
 
 const RAYS = Array.from({ length: RAY_COUNT }, (_, i) => (360 / RAY_COUNT) * i).filter((a) => a % 45 !== 0);
 const RINGS = [
@@ -17,8 +17,9 @@ const RAY_LENGTH = 50;
 const FADE_MS = 250;
 
 /**
- * The animated mark shown on sign-in, on every page load, and when the logo
- * is tapped.
+ * The animated mark, at most once per browser session (lib/splash.ts): on the
+ * tab's first page load, or on sign-in if it has not played yet; never on a
+ * route change.
  *
  * Over three seconds the rings draw themselves, the rays sweep in clockwise
  * and keep drifting round, the rose spins into place and settles, the centre
@@ -38,8 +39,19 @@ export function Splash() {
   const [run, setRun] = useState(1);
   const [shown, setShown] = useState(!ownEntrance);
 
+  // The first load of this tab plays it (the server's HTML carries it, so it starts with the first
+  // paint); any later load in the same tab drops it at once (the inline script in the root layout
+  // has already hidden it before paint).
+  useEffect(() => {
+    if (ownEntrance) return;
+    if (splashSeen()) setShown(false);
+    else markSplashSeen();
+    // Only the first render's route matters: a route change never plays it.
+  }, []);
+
   useEffect(() => {
     const play = () => {
+      markSplashSeen();
       setRun((n) => n + 1);
       setShown(true);
     };
@@ -57,7 +69,7 @@ export function Splash() {
   if (!shown) return null;
 
   return (
-    <div key={run} className="splash" aria-hidden="true" data-testid="splash">
+    <div key={run} className="splash" aria-hidden="true" data-testid="splash" data-boot={run === 1 ? "" : undefined}>
       <div className="pointer-events-none absolute inset-0 plane-grid" />
       <div className="relative flex flex-col items-center">
         <div className="splash-glow" />

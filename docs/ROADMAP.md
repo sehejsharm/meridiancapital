@@ -24,6 +24,7 @@ Statuses as of the `platform` branch on 1 Dec 2026 (Phase 0, Phase 1 and Phase 6
 | D9 | KYC gate override policy: who may override, second approver | 6 |
 | D10 | Letters: compliance approval step required before publishing? | 6 |
 | D11 | Whether visual snapshots stay a hard CI gate or become advisory if they prove flaky across market hours (see F-9) | 0 |
+| D12 | Strategy sandbox runtime (containers vs systemd hardening), measured limits, and the cutover from plain processes (ADR 0002) | 3 |
 
 ## Phase 0 — Baseline
 
@@ -43,14 +44,14 @@ errors and no failed page loads were found at any width.
 
 | ID | Route(s) | Issue | Evidence | Phase |
 |---|---|---|---|---|
-| F-1 | every desk and management page, `/admin`, `/operator`, `/investor/portal` (at 820 and 390 on desk pages, all widths on entry pages) | axe `label-content-name-mismatch` (serious, WCAG 2.5.3): the header logo link's `aria-label` ("Meridian Capital — deck" / "— welcome" / "— partner portal") does not contain its visible text | `<a class="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck" href="/desk">` | 2 (WCAG) |
-| F-2 | `/`, `/investor`, `/investor/login`, `/investor/activate` | axe `color-contrast` (serious): the 9 px "Last" badge on the door cards, `text-[color:var(--plane)]` on `bg-brand` | `<span class="absolute -top-2.5 right-3 rounded-sm bg-brand … text-[9px] …">Last</span>` | 2 |
-| F-3 | `/controls` (all widths) | axe `color-contrast` (serious): "Stop everything" button, `text-critical` on `bg-critical/15` | `<button class="min-h-[44px] … bg-critical/15 … text-critical …">Stop everything</button>` | 2 |
-| F-4 | `/management` (all widths) | axe `color-contrast` (serious): change figure in a KPI at `opacity-80` | `<span class="ml-1 text-[0.85em] opacity-80">+0.75%</span>` | 2 |
-| F-5 | `/management` | axe `definition-list` (serious): a `<dl>` with children other than `dt`/`dd` groups | `<dl class="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">` | 2 |
-| F-6 | `/management/analytics` | axe `aria-required-children` (critical): the monthly-returns heatmap has `role="grid"` without `row`/`gridcell` children | `<div class="grid grid-cols-[2.25rem_repeat(12,…)…]" role="grid" aria-label="Monthly returns">` | 2 |
-| F-7 | `/management/analytics` at 390 px | axe `target-size` (serious, WCAG 2.5.8): heatmap month buttons under 24 px | `<button aria-label="Jan 2026: no return" class="flex h-7 min-w-0 …">` (12 nodes) | 2 |
-| F-8 | `/desk` (all widths) | axe `scrollable-region-focusable` (serious): the live event feed (`role="log"`, `overflow-y-auto`, max-height 300 px) cannot be reached by keyboard | `<div class="-mx-1 overflow-y-auto px-1 pb-6 …" role="log" aria-live="polite">` | 2 |
+| F-1 | every desk and management page, `/admin`, `/operator`, `/investor/portal` (at 820 and 390 on desk pages, all widths on entry pages) | axe `label-content-name-mismatch` (serious, WCAG 2.5.3): the header logo link's `aria-label` ("Meridian Capital — deck" / "— welcome" / "— partner portal") does not contain its visible text | `<a class="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — deck" href="/desk">` | 2 — **fixed** (Phase 2a) |
+| F-2 | `/`, `/investor`, `/investor/login`, `/investor/activate` | axe `color-contrast` (serious): the 9 px "Last" badge on the door cards, `text-[color:var(--plane)]` on `bg-brand` | `<span class="absolute -top-2.5 right-3 rounded-sm bg-brand … text-[9px] …">Last</span>` | 2 — **fixed** (Phase 2a) |
+| F-3 | `/controls` (all widths) | axe `color-contrast` (serious): "Stop everything" button, `text-critical` on `bg-critical/15` | `<button class="min-h-[44px] … bg-critical/15 … text-critical …">Stop everything</button>` | 2 — **fixed** (Phase 2a) |
+| F-4 | `/management` (all widths) | axe `color-contrast` (serious): change figure in a KPI at `opacity-80` | `<span class="ml-1 text-[0.85em] opacity-80">+0.75%</span>` | 2 — **fixed** (Phase 2a) |
+| F-5 | `/management` | axe `definition-list` (serious): a `<dl>` with children other than `dt`/`dd` groups | `<dl class="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">` | 2 — **fixed** (Phase 2a) |
+| F-6 | `/management/analytics` | axe `aria-required-children` (critical): the monthly-returns heatmap has `role="grid"` without `row`/`gridcell` children | `<div class="grid grid-cols-[2.25rem_repeat(12,…)…]" role="grid" aria-label="Monthly returns">` | 2 — **fixed** (Phase 2a) |
+| F-7 | `/management/analytics` at 390 px | axe `target-size` (serious, WCAG 2.5.8): heatmap month buttons under 24 px | `<button aria-label="Jan 2026: no return" class="flex h-7 min-w-0 …">` (12 nodes) | 2 — **fixed** (Phase 2a) |
+| F-8 | `/desk` (all widths) | axe `scrollable-region-focusable` (serious): the live event feed (`role="log"`, `overflow-y-auto`, max-height 300 px) cannot be reached by keyboard | `<div class="-mx-1 overflow-y-auto px-1 pb-6 …" role="log" aria-live="polite">` | 2 — **fixed** (Phase 2a) |
 | F-9 | all | Risk, not a bug: the check API dates its data from the day it runs and reports market state from the real clock, so a page's layout can differ between a run in market hours, after hours and at weekends. Snapshots mask figures and allow 3 % pixel drift; if CI flakes, re-record or make visual advisory (D11) | two local runs, fresh data each, after hours: identical | 0 |
 | F-10 | `/`, `/investor`, `/investor/*` vs `/controls`, `/management` | The "Last" badge and some contrast results appear only at some widths/timings (entrance animations): the baseline is per route, union over widths | record runs | 2 |
 
@@ -68,40 +69,60 @@ errors and no failed page loads were found at any width.
 
 ## Phase 2 — UI/UX
 
-- [ ] **todo** Responsive header right cluster at 390 / 820 / 1084 / 1440 px.
-- [ ] **todo** No full-screen splash on route change (today `components/Splash.tsx` plays on every page load); skeletons + SWR-style revalidation.
-- [ ] **todo** Chart last-price tag overlapping other labels.
-- [ ] **todo** WCAG 2.2 AA: fix F-1 … F-8, then keep the axe gate at zero.
-- [ ] **todo** Session UX: warn 2 minutes before expiry, "stay signed in", return to the same page after re-auth.
-- [ ] **in progress** Command palette (`components/CommandPalette.tsx`, exists) — **todo** keyboard shortcuts, saved views.
-- [ ] **todo** Trade notes and tags; post-trade review.
-- [ ] **todo** Alert centre with acknowledgement (ack exists for reliability alerts: `/reliability/ack`).
-- [ ] **todo** Plain-language labels on the investor side.
-- [ ] **todo** Pre-market checklist and week-ahead planner.
+- [x] **done** Responsive header at 390 / 640 / 768 / 820 / 1024 / 1084 / 1280 / 1440 px, alert bell included: the
+  right cluster never shrinks and the section rail is priority+ (what does not fit goes behind "More", Controls is
+  pinned; the checklist and "Switch algorithm" live in More on a desktop) (`components/AppShell.tsx`,
+  `lib/navPriority.ts`, `e2e/layout.spec.ts`, `tests/navPriority.test.ts`).
+- [x] **done** No splash on route change: at most once per browser session (`lib/splash.ts`, inline boot script in
+  `app/layout.tsx`); `loading.tsx` page skeletons (`components/PageSkeleton.tsx`); `useResource` shows a page's last
+  answer while it revalidates, flagged on screen (`lib/resource.ts` `startState`/`AnswerStore`, `components/Async.tsx`).
+- [x] **done** Chart labels: the trade chart's in-pane series titles and price lines covered the SELL label; removed,
+  ends padded (`components/TradePathChart.tsx`, `tests/chartLabels.test.ts`).
+- [x] **done** Mission control figures never truncate: most exact form that fits, then lakhs/crores
+  (`lib/format.ts` `moneyLadder`, `components/FitMoney.tsx`, `tests/moneyFit.test.ts`).
+- [x] **done** WCAG 2.2 AA: F-1 … F-8 fixed and the Journal's React #418 (build-time date in the prerender);
+  `e2e/known-issues.json` is empty, the axe and console gates are at zero (`tests/a11ySource.test.ts`).
+- [x] **done** Session UX: two-minute warning before the 30-minute cap on every signed-in shell and before the
+  5-minute idle limit where it applies (mission control, portal; the desk polls so cannot go idle), "Stay signed in"
+  within the cap, "Sign in again" for the cap, `?next=` return to the same page through an allow-list
+  (`components/SessionTimeout.tsx`, `lib/returnPath.ts`, `tests/returnPath.test.ts`, `e2e/session.spec.ts`).
+  Cap and idle limits unchanged.
+- [x] **done** Command palette: role-aware entries, keyboard shortcuts with a `?` overlay (`components/CommandPalette.tsx`,
+  `lib/shortcuts.ts`, `lib/commands.ts`), saved views per operator on Blotter/Journal/Reports (`components/SavedViews.tsx`,
+  `app/saved_views.py`, table `saved_views`).
+- [x] **done** Trade notes and tags; post-trade review: trade page and Blotter, author or owner edits, every version kept
+  and audited, Blotter tag filter (`components/TradeReview.tsx`, `lib/blotterFilter.ts`, `app/trade_reviews.py`).
+- [x] **done** Alert centre with acknowledgement (who/when/note), filters and the header badge (`app/(desk)/alerts`,
+  `components/AlertBadge.tsx`, `app/alert_centre.py`, table `alert_acks`). Ack never silences a kill switch.
+- [x] **done** Plain-language labels on the investor side, figures unchanged (`lib/investor/plainWords.ts`,
+  `components/investor/Portal.tsx`).
+- [x] **done** Pre-market checklist and week-ahead planner (`app/(desk)/plan`, `components/PreMarket.tsx`,
+  `app/premarket.py`; tables `premarket_checks`, `planner_notes`). Read-only with respect to trading.
 
 ## Phase 3 — Safety (design first; **OWNER** approves every cutover)
 
-- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3).
-- [ ] **todo** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits).
-- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4).
-- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5).
+- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3) — ADR proposed (`docs/adr/0001-execution-gateway-oms-risk.md`); paper-only prototype `backend/oms/` (state machine, idempotent `oms_*` store, risk engine with no default limits, paper broker filling only at recorded real prices, recorded-day replay), not imported by anything live (`tests/test_oms_*.py`).
+- [ ] **needs-owner-decision** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits) (D12) — ADR proposed (`docs/adr/0002-strategy-sandboxing.md`); prototype `backend/sandbox/` runs a toy strategy, `isolation_test.sh` proves each limit (Docker), static checks in `tests/test_sandbox_static.py`.
+- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4) — ADR proposed (`docs/adr/0003-promotion-paper-to-live.md`).
+- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5) — ADR proposed (`docs/adr/0004-secrets-out-of-strategy-files.md`).
 
 ## Phase 4 — Security and governance
 
-- [ ] **needs-owner-decision** RBAC Owner/Admin/Trader/Risk/Ops/Investor/Auditor, enforced server-side with tests; users/roles screen (D6).
-- [ ] **in progress** Passkeys exist for the desk (`passkeys.py`), device approval exists (`devices.py`) — **todo** TOTP for operators, pending sign-in requests with IP/geo/ASN + expiry + alert, remove "Owner if blank".
-- [ ] **todo** Hash-chained, append-only audit log; CSV/SIEM export; retention (**flag for compliance**, D7).
-- [ ] **in progress** Lockout exists for operators and partners — **todo** rate limiting at the edge, CSRF tokens beyond the same-origin check, WAF-ready headers.
-- [ ] **in progress** Dependency audit in CI (`pip-audit`, `npm audit`) — **todo** SBOM and secret scanning in CI.
+- [x] **done** (role assignment **needs-owner-decision**, D6) Desk RBAC: Owner / Admin / Trader / Risk / Ops / Auditor (Investor is the separate portal), one permission per route enforced in `require_auth` (`backend/app/rbac.py`), fail closed for an unmapped route; `tests/test_rbac.py` walks every route for every role. Existing operators read as Trader: exactly their old access. Only the owner changes roles (step-up, audited). Users/roles screen: Admin → Operators.
+- [x] **done** TOTP for desk accounts (`backend/app/totp.py`): optional, owner can require it per operator (that session may only enrol), QR enrolment, hashed recovery codes, per-account throttle, secrets sealed with `crypto_store`. Pending sign-in requests show who, IP, browser, location from the host's own headers only (no geo/ASN lookup), expiry, and alert the owner (`devices.py`, `routers/auth.py`). The "Owner if blank" fallback is gone: a blank name is refused (`tests/test_operators.py`).
+- [x] **done** (retention and SIEM **flag for compliance**, D7) Hash-chained, append-only audit log (`backend/shared/audit_chain.py`): triggers, `GET /api/audit/verify`, `scripts/verify_audit.py`, CSV export `GET /api/audit.csv` (owner, auditor), retention off by default (keep everything; minimum a year when set).
+- [x] **done** Rate limiting at the API edge (`backend/app/edge_limit.py`, `MERIDIAN_RATE_AUTH` / `MERIDIAN_RATE_WRITE`; trading controls never limited), session-bound CSRF token checked by the relay and the API (`frontend/lib/csrf.ts`, `security.csrf_check`, `MERIDIAN_CSRF_REQUIRED`), WAF-ready API headers (HSTS, Permissions-Policy, COOP, X-Request-ID).
+- [x] **done** Secret scanning of the tree and the whole history (`backend/scripts/secret_scan.py`) and CycloneDX SBOMs (pip, npm) as CI artifacts (`security` job); `pip-audit` / `npm audit` unchanged.
 
 ## Phase 5 — Reliability
 
-- [ ] **in progress** Off-site encrypted backups and monthly restore test exist (`backup.sh`, `restore-test.sh`, timers) — **todo** restore-test automation reporting to the alert channel, documented RPO.
-- [ ] **in progress** Uptime: outside heartbeat exists (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`) — **todo** alerts with ack/escalation, public status page.
-- [ ] **in progress** Market-hours deploy freeze exists in `install.sh` (`market-hours.sh`) — **todo** zero-downtime restart with an engine-adoption test.
-- [ ] **todo** WebSocket-first data, a shared cache, a visible backoff budget.
-- [ ] **needs-owner-decision** Postgres + PITR: ADR, dry-run migration, RPO/RTO (D8).
-- [ ] **todo** Structured logs, OpenTelemetry, error tracking, an SLO dashboard.
+- [x] **done** Off-site encrypted backups and monthly restore test (`backup.sh`, `restore-test.sh`, timers); every new restore-test result goes to the alert channel with pass/fail and its duration (`app/upkeep.py` `restore_report`, `app/backups.py`, `tests/test_restore_report.py`); today's RPO (≤ 24 h, unbounded on VM loss without an off-machine target) and RTO in `docs/RUNBOOK.md` §5. **OWNER**: RPO/RTO targets (D8).
+- [x] **done** Alerts with acknowledgement and escalation: critical alerts stay open, are reminded every 15 min, escalated at the second reminder to a second channel if set, stop on ack / cap / 12 h (`app/escalation.py`, `/api/reliability/ack`, `/api/reliability/alerts`, `tests/test_escalation.py`); minimal UI on the Reliability page. Outside heartbeat as before (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`).
+- [x] **done** Public status page: `/status` and `/api/public-status` on the dashboard, `/api/public/status` on the VM; up/degraded/down only, cached 15 s, 30/min per caller (`app/public_status.py`, `lib/publicStatus.ts`, `tests/test_public_status.py`, `tests/publicStatus.test.ts`, RUNBOOK §16).
+- [ ] **needs-owner-decision** Zero-downtime restart: design and engine-adoption test plan in `docs/adr/zero-downtime-restart.md` (recommendation A now, C later). Market-hours deploy freeze stays (`install.sh`, `market-hours.sh`). No supervisor change made.
+- [x] **done** WebSocket-first data: the deck re-reads trades on a pushed trade line, the journal on any pushed line with a slower backstop poll while the socket is live (`lib/pushed.ts`, `lib/usePushedTick.ts`); one GET per URL in flight (`lib/inflight.ts`); visible reconnect budget "next try in Ns · k of 20 retries used" (`lib/reconnectBudget.ts`, `ReconnectNotice`); POLL_MS 1500 / POLL_STALE_MS 5000 unchanged (`tests/liveTransport.test.ts`, `tests/pushed.test.ts`).
+- [ ] **needs-owner-decision** Postgres + PITR: ADR with options, RPO/RTO and a dry-run migration plan in `docs/adr/postgres-pitr.md` (D8). Nothing migrated.
+- [x] **done** Structured JSON access logs with request ids (`app/telemetry.py`, redaction via `shared/redact.py`), OpenTelemetry-ready no-op tracing hooks (`app/tracing.py`), error sink to the service log and journal (`app/errors.py`), SLO section on the Reliability page from `/api/reliability/slo` (`components/SloCard.tsx`, `tests/test_observability.py`, `tests/slo.test.ts`).
 
 ## Phase 6 — Portals
 

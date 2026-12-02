@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from app import crypto_store
 from app.security import hash_password
-from tests.auth_helpers import approve, device_headers
+from tests.auth_helpers import approve, device_headers, owner_name
 
 OWNER_PIN = "owner-fortress-pin-9191"
 OP_PW = "operator-pass-777"
@@ -72,7 +72,7 @@ def _bearer(r) -> dict:
 def _login(client, body: dict, device: str | None = None):
     kw = {"device": device} if device else {}
     approve(**kw)
-    return client.post("/api/auth/login", json=body, headers=device_headers(**kw))
+    return client.post("/api/auth/login", json={"operator": owner_name(), **body}, headers=device_headers(**kw))
 
 
 @pytest.fixture
@@ -266,7 +266,7 @@ def test_a_deleted_operators_pending_device_never_becomes_the_owners(client, own
 
 def test_the_owners_own_pending_device_still_gets_its_session(client):
     secret = "owner-new-phone-" + "p" * 40
-    pending = client.post("/api/auth/login", json={"password": OWNER_PIN}, headers=device_headers(secret))
+    pending = client.post("/api/auth/login", json={"operator": owner_name(), "password": OWNER_PIN}, headers=device_headers(secret))
     assert pending.status_code == 403 and pending.json().get("pending")
     from app import devices
     from app.deps import ctx

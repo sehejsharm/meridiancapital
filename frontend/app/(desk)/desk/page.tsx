@@ -10,6 +10,7 @@ import { ExitPlanCard } from "@/components/ExitPlan";
 import { HealthStrip } from "@/components/HealthStrip";
 import { HolidayNotice } from "@/components/HolidayNotice";
 import { NoTradeNotice } from "@/components/NoTradeNotice";
+import { PreMarketSummary } from "@/components/PreMarket";
 import { LiveTape } from "@/components/LiveTape";
 import { LazyMarkedChart } from "@/components/LazyMarkedChart";
 import { NewsPanel } from "@/components/NewsPanel";
@@ -35,6 +36,8 @@ import { useLiveFeed } from "@/lib/LiveContext";
 import { recordedAt, useDeskSnapshot } from "@/lib/recorded";
 import type { AlgoList, EquityPoint, TradeRow } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { isTradeEvent, newestId } from "@/lib/pushed";
+import { usePushedTick } from "@/lib/usePushedTick";
 
 /**
  * The deck.
@@ -95,6 +98,8 @@ export default function DeckPage() {
   // while an engine ran — for a chart that changes a few times a day.
   const positionKey = snapshot?.position?.tsym ?? "flat";
   const [chartTick, setChartTick] = useState(0);
+  // And when the socket pushes a trade line (an entry, an exit, a fill): the list changes then, not on a clock.
+  const tradePush = usePushedTick(newestId(events, isTradeEvent), 2000);
   useEffect(() => {
     const load = async () => {
       try {
@@ -116,7 +121,7 @@ export default function DeckPage() {
       }
     };
     return pollWhileVisible(() => void load(), 30_000);
-  }, [positionKey, chartTick]);
+  }, [positionKey, chartTick, tradePush]);
 
   const control = useCallback(
     async (algoId: string, action: "start" | "stop", mode?: "paper" | "live") => {
@@ -168,6 +173,7 @@ export default function DeckPage() {
 
       <HolidayNotice />
       <NoTradeNotice />
+      <PreMarketSummary />
       <Link href="/today" className="block rounded-md border border-hairline bg-surface px-4 py-3 text-xs font-semibold uppercase tracking-[0.1em] text-brand sm:hidden">
         Today on one screen →
       </Link>

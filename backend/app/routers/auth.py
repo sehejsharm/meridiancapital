@@ -21,12 +21,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app import devices, operators, passkeys
+from app import devices, operators, passkeys, totp
 from app.config import settings
 from app.deps import ctx
 from app.security import (
     MAX_SESSION_SEC,
     Principal,
+    client_agent,
+    client_geo,
     client_ip,
     issue_token,
     login_throttle,
@@ -47,9 +49,12 @@ LABEL_HEADER = "x-meridian-device-label"
 
 
 class LoginRequest(BaseModel):
-    # Omitted, or the owner's name: the owner's PIN, exactly as before named operators.
+    # Who is signing in: the owner's name or an operator's. Required: a blank name is
+    # refused, never read as the owner (it used to be).
     operator: str | None = Field(default=None, max_length=64)
     password: str = Field(min_length=1, max_length=512)
+    # The authenticator's current code (or a recovery code), for an account that has one.
+    totp: str | None = Field(default=None, max_length=20)
 
 
 class VerifyRequest(BaseModel):
@@ -60,6 +65,9 @@ class TokenResponse(BaseModel):
     token: str
     expires_in: int
     operator: str
+    # The owner requires an authenticator for this account and it has none yet: the
+    # session can only set one up (app/totp.py).
+    totp_setup: bool = False
 
 
 def _device_secret(request: Request) -> str:
@@ -83,7 +91,9 @@ def _session(device_id: str, auth_time: int | None = None, subject: str | None =
 
 
 def _operator_session(device_id: str, row: dict) -> TokenResponse:
-    return _session(device_id, subject=row["name"], claims={"role": operators.OPERATOR, "osid": row["session_id"]})
+    out = _session(device_id, subject=row["name"], claims={"role": operators.OPERATOR, "osid": row["session_id"]})
+    out.totp_setup = totp.restricted(ctx().db, row["name"])
+    return out
 
 
 def _alert(title: str, text: str, level: str = "warn") -> None:
@@ -115,26 +125,42 @@ def _pending_response(device: dict, code: str) -> JSONResponse:
 
 
 def _ask_for_approval(request: Request, secret: str, how: str, who: str | None = None) -> JSONResponse:
-    """The right PIN on a device nobody approved: a code for its screen, and a
-    message to the operators. ``who`` is the operator who signed in (None: the
-    owner); the session the device claims once approved is theirs."""
+    """The right PIN on a device nobody approved: a pending sign-in request (a code for
+    its screen, who, from where, until when) and a message to the owner. ``who`` is the
+    operator who signed in (None: the owner); the session the device claims once
+    approved is theirs."""
     db = ctx().db
     ip = client_ip(request)
     label = _device_label(request)
+    account = who or settings.operator
+    geo = client_geo(request)
     try:
-        device, code = devices.request_approval(db, secret, label, ip)
+        device, code = devices.request_approval(db, secret, label, ip, agent=client_agent(request), geo=geo,
+                                                who=account)
     except devices.DeviceError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     # Recorded either way: a device whose claim names nobody gets no session at all.
     operators.remember_claim(db, device["id"], who or operators.OWNER_CLAIM)
-    db.audit(who or settings.operator, "device.pending", f"{device['label']} ({how}) — waiting for approval", ip)
-    db.add_event("warn", f"a new device asks to sign in: {device['label']} from {ip} — it entered the right {how}; "
-                         f"approve it in Controls with the code shown on it", source="api")
+    where = f"{ip}, {geo}" if geo else ip
+    minutes = devices.CODE_TTL_MS // 60000
+    db.audit(account, "device.pending", f"{device['label']} from {where} ({how}) — waiting for approval", ip)
+    db.add_event("warn", f"a new device asks to sign in as {account}: {device['label']} from {where} — it entered the "
+                         f"right {how}; approve it in Controls with the code shown on it (within {minutes} min)",
+                 source="api")
     if devices.alert_gate.allow(device["id"]):
         _alert("Device asks to sign in",
-               f"{device['label']} from {ip} entered the right {how}. To let it in, open Controls on a signed-in "
-               f"device and type the code shown on it. If this was not you, change the PIN now.")
+               f"{account} on {device['label']} from {where} entered the right {how}. The request expires in "
+               f"{minutes} minutes. To let it in, open Controls, Devices on a signed-in device and type the code "
+               f"shown on it, or deny it there. If this was not you, change the {how} now.")
     return _pending_response(device, code)
+
+
+def _totp_needed() -> JSONResponse:
+    """The password was right and the account has an authenticator: ask for its code.
+    Not counted as a failure; the code itself is limited per account (app/totp.py)."""
+    return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={
+        "detail": "enter the code from your authenticator app", "totp_required": True,
+    }, headers={"Cache-Control": "no-store"})
 
 
 # ── sign-in ──────────────────────────────────────────────────────────────────
@@ -160,8 +186,11 @@ async def login(body: LoginRequest, request: Request):
                 detail=f"sign-in from new devices is paused after too many wrong PINs; retry in {paused // 60 + 1} min",
             )
     named = (body.operator or "").strip()
-    row = None if not named or operators.is_owner_name(named) else operators.get(db, named)
-    as_operator = bool(named) and not operators.is_owner_name(named)
+    if not named:
+        # A blank name used to mean the owner. It no longer means anyone.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="enter your sign-in name")
+    as_operator = not operators.is_owner_name(named)
+    row = operators.get(db, named) if as_operator else None
     if as_operator:
         # An unknown or disabled name is checked against a hash nobody can match:
         # the same work and the same answer as a wrong password, so the sign-in
@@ -187,6 +216,22 @@ async def login(body: LoginRequest, request: Request):
             _alert("Sign-in paused", "Too many wrong PINs from devices that are not approved. PIN sign-in from new "
                                      "devices is paused for an hour; approved devices still get in.", "critical")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
+    account = row["name"] if as_operator else settings.operator
+    if totp.state(db, account)["enabled"]:
+        code = (body.totp or "").strip()
+        if not code:
+            return _totp_needed()
+        used = totp.check(db, account, code)
+        if used is None:
+            login_throttle.fail(key)
+            db.audit(account, "login.failed",
+                     "wrong authenticator code" + ("" if trusted else " from a device not approved"), ip)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid authenticator code")
+        if used == "recovery":
+            left = totp.recovery_left(db, account)
+            db.audit(account, "totp.recovery_used", f"{left} recovery code(s) left", ip)
+            _alert("Recovery code used", f"{account} signed in with a recovery code instead of the authenticator "
+                                         f"({left} left). If this was not them, disable the account now.")
     login_throttle.succeed(key)
     if not trusted:
         return _ask_for_approval(request, secret, "password" if as_operator else "PIN",
@@ -513,3 +558,91 @@ async def delete_passkey(
     ctx().db.delete_passkey(credential_id)
     ctx().db.audit(principal.subject, "passkey.delete", credential_id[:16], client_ip(request))
     return {"ok": True, "passkeys": ctx().db.passkeys()}
+
+
+# ── authenticator (TOTP) for one's own account ───────────────────────────────
+class TotpCode(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class TotpRemove(BaseModel):
+    password: str = Field(min_length=1, max_length=512)
+    code: str = Field(min_length=6, max_length=20)
+
+
+def _own_hash(principal: Principal) -> str:
+    db = ctx().db
+    if principal.is_owner:
+        return operators.owner_hash(db)
+    row = operators.get(db, principal.subject)
+    return row["password_hash"] if row else operators.dummy_hash()
+
+
+@router.get("/totp")
+async def totp_state(principal: Principal = Depends(require_auth)) -> dict:
+    return {**totp.state(ctx().db, principal.subject), "restricted": principal.restricted}
+
+
+@router.post("/totp/enroll")
+async def totp_enroll(request: Request, principal: Principal = Depends(require_auth)) -> dict:
+    """A new secret for this account's authenticator app, shown once. Asks for the password
+    within five minutes (a session left open must not be able to tie the account to a
+    stranger's phone); a session that just signed in has given it."""
+    step_up(principal)
+    try:
+        out = totp.start(ctx().db, principal.subject)
+    except totp.TotpError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    ctx().db.audit(principal.subject, "totp.enrol_started", "", client_ip(request))
+    return out
+
+
+@router.post("/totp/confirm")
+async def totp_confirm(body: TotpCode, request: Request, principal: Principal = Depends(require_auth)) -> dict:
+    db = ctx().db
+    try:
+        codes = totp.confirm(db, principal.subject, body.code)
+    except totp.TotpError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    db.audit(principal.subject, "totp.enabled", "authenticator set up; recovery codes issued", client_ip(request))
+    _alert("Authenticator set up", f"{principal.subject} set up an authenticator app for signing in to the desk. "
+                                   f"If this was not them, disable the account now.", "info")
+    return {"ok": True, "recovery_codes": codes, **totp.state(db, principal.subject)}
+
+
+@router.post("/totp/recovery-codes")
+async def totp_new_recovery_codes(body: TotpCode, request: Request,
+                                  principal: Principal = Depends(require_auth)) -> dict:
+    """A fresh set of ten (the old set stops working), with a current code from the app."""
+    db = ctx().db
+    step_up(principal)
+    if totp.check(db, principal.subject, body.code) != "totp":
+        db.audit(principal.subject, "totp.check_failed", "new recovery codes refused", client_ip(request))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="that authenticator code is not right")
+    codes = totp.new_recovery_codes(db, principal.subject)
+    db.audit(principal.subject, "totp.recovery_codes", "a new set issued; the old set no longer works",
+             client_ip(request))
+    return {"ok": True, "recovery_codes": codes}
+
+
+@router.delete("/totp")
+async def totp_remove_own(body: TotpRemove, request: Request, principal: Principal = Depends(require_auth)) -> dict:
+    """Turn one's own authenticator off: the password and a current code. Not while the
+    owner requires one for this account (the owner can reset it instead)."""
+    db = ctx().db
+    st = totp.state(db, principal.subject)
+    if st["required"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="the owner requires an authenticator for this account — ask the owner to reset it")
+    key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
+    login_throttle.check(key)
+    ok = await asyncio.to_thread(verify_password, body.password, _own_hash(principal))
+    if not ok or totp.check(db, principal.subject, body.code) is None:
+        login_throttle.fail(key)
+        db.audit(principal.subject, "totp.check_failed", "removing the authenticator refused", client_ip(request))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="the password or the code is not right")
+    login_throttle.succeed(key)
+    totp.remove(db, principal.subject)
+    db.audit(principal.subject, "totp.removed", "own authenticator turned off", client_ip(request))
+    _alert("Authenticator removed", f"{principal.subject} turned off the authenticator for signing in to the desk.")
+    return {"ok": True, **totp.state(db, principal.subject)}
