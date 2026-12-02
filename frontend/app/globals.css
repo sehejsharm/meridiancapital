@@ -284,6 +284,11 @@ body {
      0–3000ms     the glow breathes, and a hairline fills like a progress bar
      2200–2900ms  a gleam passes across the name
      3000–3250ms  the whole thing fades and stops taking clicks */
+/* A later load in the same tab: the inline script in the root layout marked <html> before the
+   first paint, so the overlay the server rendered never shows (lib/splash.ts). */
+html[data-splash-seen] .splash[data-boot] {
+  display: none;
+}
 .splash {
   position: fixed;
   inset: 0;

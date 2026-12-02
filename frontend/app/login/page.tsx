@@ -255,7 +255,7 @@ function LoginForm() {
   return (
     <div className="w-full max-w-sm">
       <div className="flex flex-col items-center text-center">
-        <button type="button" onClick={playSplash} aria-label="Meridian Capital" className="rounded-md">
+        <button type="button" onClick={() => playSplash(true)} aria-label="Meridian Capital" className="rounded-md">
           <Logo size={80} className="text-brand" />
         </button>
         <h1 className="mt-4 text-lg font-semibold tracking-[0.22em] text-ink">MERIDIAN</h1>

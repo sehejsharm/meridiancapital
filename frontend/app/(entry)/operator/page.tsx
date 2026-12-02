@@ -13,7 +13,6 @@ import { fetchAlgos } from "@/lib/algos";
 import type { Me } from "@/lib/audit";
 import { apiPatch } from "@/lib/client-api";
 import { sensitive } from "@/lib/presentation";
-import { playSplash } from "@/lib/splash";
 import type { Algo } from "@/lib/types";
 
 /**
@@ -54,7 +53,7 @@ export default function OperatorPage() {
     (id: string) => {
       pickAlgo(id);
       setPicked(id);
-      playSplash();
+      // No splash on a route change (lib/splash.ts): the desk shows its skeletons while it loads.
       router.push("/desk");
     },
     [router],

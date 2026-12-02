@@ -30,7 +30,6 @@ import { alignSeries, compactMoney, drawdownSeries, equityIndex, meterSegments, 
 import { istToday, usePolled } from "@/lib/management";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { sensitive } from "@/lib/presentation";
-import { playSplash } from "@/lib/splash";
 import type { Algo, HealthDetail, SystemStatus, TickerPayload } from "@/lib/types";
 
 // ── system strip ────────────────────────────────────────────────────────────
@@ -468,7 +467,6 @@ export function AlgoTiles({ summaries, funds, index, books = true }: { summaries
                   type="button"
                   onClick={() => {
                     pickAlgo(id);
-                    playSplash();
                     router.push("/desk");
                   }}
                   className="group block h-full w-full rounded-lg border border-hairline bg-surface-raised/50 p-3.5 text-left transition-colors hover:border-brand/50"

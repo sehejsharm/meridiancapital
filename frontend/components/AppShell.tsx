@@ -32,7 +32,6 @@ import { useLiveFeed } from "@/lib/LiveContext";
 import { istTime } from "@/lib/format";
 import { useLinkView } from "@/lib/link";
 import { SessionGuard } from "@/components/SessionGuard";
-import { playSplash } from "@/lib/splash";
 
 const NAV = [
   { href: "/desk", label: "Deck", short: "Deck", Icon: IconDeck },
@@ -102,7 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <header className="header-glass pt-safe sticky top-0 z-30 border-b border-hairline">
         <div className="mx-auto flex max-w-[2200px] items-center gap-3 px-4 py-3 sm:px-6 xl:px-8">
-          <Link href="/desk" onClick={playSplash} className="-my-1.5 shrink-0 py-1.5">
+          <Link href="/desk" className="-my-1.5 shrink-0 py-1.5">
             {/* Below 1536 px the full rail, the name and a "1 on real money" badge
                 do not all fit (1366 and 1440 laptops overflowed): the mark alone
                 stands for the name there. */}
