@@ -55,7 +55,28 @@ overrides that; use it only when the alternative is worse.
 4. `sudo systemctl start meridian-api` and check the blotter's last trade.
 
 `sudo bash backend/deploy/restore-test.sh` proves a backup can be restored without
-touching the live database; it runs by itself on the 1st of each month.
+touching the live database; it runs by itself on the 1st of each month. Every new result,
+pass or fail, is sent to the alert channel within a minute (title "Restore test passed" or
+"RESTORE TEST FAILED", with how long the restore took and which copy it used), and the
+Reliability page shows it. A failed or missing test is also alerted once a day from 09:00.
+
+### Recovery point and recovery time (RPO / RTO)
+
+What the system delivers **today**, from the schedule in `backend/deploy/` (targets are
+owner decision D8, see `docs/adr/postgres-pitr.md`):
+
+| | Today | Why |
+|---|---|---|
+| **RPO** (data that can be lost) | **up to 24 hours**: everything written since the last nightly backup at 22:30 IST. In practice, a failure during a session loses that session's trades, journal and audit lines (the previous evening's backup is the newest copy). | `meridian-backup.timer` runs once a day (17:00 UTC). SQLite has no continuous log shipping. |
+| **RPO if the VM itself is lost** | the same 24 hours **only if** `MERIDIAN_BACKUP_URL` or `MERIDIAN_BACKUP_REMOTE` *and* `MERIDIAN_BACKUP_PASSPHRASE` are set; otherwise **everything** (every copy is on the lost disk). The Reliability page says which. | `backup.sh` never sends an unencrypted copy off the machine. |
+| **RTO, same VM** (bad database, disk intact) | minutes: the restore test's measured `duration_sec` plus an API restart (section 5). | |
+| **RTO, new VM** | not measured yet; budget an evening (`migrate.sh`, `docs/DEPLOYMENT.md` → "Moving to a new VM"). The reserved IP and Angel's whitelist decide most of it. | |
+
+Positions and orders are never lost with the database: they live at Angel. What is lost is
+the desk's own record (trades, journal, audit, uploaded program versions since the backup),
+which the after-close check and Angel's trade book can be used to re-check. A shorter RPO
+needs either more frequent backups (cheap: a second timer) or continuous WAL shipping /
+Postgres with PITR; the options and their costs are in `docs/adr/postgres-pitr.md`.
 
 ## 6. The monthly drill (on paper, ten minutes)
 

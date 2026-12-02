@@ -9,6 +9,9 @@
 * **Weekly summary** — after the close on the week's last trading day.
 * **Journal retention** — once a day after the session (``retention``).
 * **Machine warnings** — disk, memory or load over its threshold, once a day.
+* **Restore-test report** — each new monthly restore-test result (pass or fail, with
+  how long the restore took) goes to the alert channel within a tick of the script
+  writing it (``backups.restore_report``).
 * **Trade paths** — each closed trade's price path, stored from what was recorded
   (``trade_paths``), past trades backfilled a batch at a time.
 
@@ -33,6 +36,7 @@ HEARTBEAT_TIMEOUT_SEC = 8.0
 RETENTION_AFTER = (16, 0)
 MACHINE_EVERY_SEC = 600.0
 K_DONE = "upkeep:done"
+K_RESTORE_REPORTED = "upkeep:restore_reported"
 
 
 def heartbeat_url() -> str:
@@ -195,6 +199,23 @@ class Upkeep:
                     "critical" if critical else "warn")
         return problems
 
+    def restore_report(self, now) -> dict | None:
+        """Send each new restore-test result once: pass (info) or fail (critical), with its duration."""
+        found = backups.unreported_restore(self.db, self.db.kv_get(K_RESTORE_REPORTED, None))
+        if not found:
+            return None
+        self.db.kv_set(K_RESTORE_REPORTED, found.get("ts"))
+        if found.get("stale"):
+            return None
+        title, text, level = backups.restore_report(found)
+        went = self.sender(title, text, "restore_test", level)
+        sent = any(v is True for v in (went or {}).values())
+        self.db.add_event("info" if found.get("ok") else "critical",
+                          f"restore test {'passed' if found.get('ok') else 'FAILED'}: "
+                          f"{backups.duration_text(found.get('duration_sec'))}"
+                          + ("" if sent else " (no alert channel is set up, so it was not sent)"), source="api")
+        return found
+
     def option_flow(self, now) -> bool:
         """Keep a minute snapshot of a fresh chain for the option-flow view, with or without a viewer."""
         from app import chain_flow, market
@@ -229,7 +250,8 @@ class Upkeep:
             self._guard("heartbeat", lambda: self.beat(now))
         for name, job in (("after-close check", self.after_close), ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
-                          ("backup watch", self.backup_watch), ("option flow", self.option_flow),
+                          ("backup watch", self.backup_watch), ("restore report", self.restore_report),
+                          ("option flow", self.option_flow),
                           ("trade paths", self.trade_paths), ("journal types", self.journal_types)):
             self._guard(name, lambda job=job: job(now))
 
