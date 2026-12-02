@@ -226,4 +226,6 @@ jobs:
         with:
           name: e2e-diffs
           path: frontend/e2e/.output/
+          # The folder's name starts with a dot: without this the action skips it.
+          include-hidden-files: true
           retention-days: 7

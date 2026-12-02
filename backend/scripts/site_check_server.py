@@ -21,6 +21,7 @@ valid only against this local throwaway server:
   "Demo Investor B"; single use, valid 72 hours from the server's start).
 """
 import os
+from collections import namedtuple
 import sys
 
 data = sys.argv[1]
@@ -37,7 +38,18 @@ from app.security import hash_password  # noqa: E402
 
 settings.password_hash = hash_password("site-check", rounds=1000)
 
-from app import research  # noqa: E402
+from app import health, research  # noqa: E402
+
+# A fixed, healthy machine, so the pages (the desk's health strip, the journal, Reliability)
+# look the same on a crowded laptop, this container and a CI runner. The real readings and
+# their warnings are covered by the backend tests (tests/test_upkeep.py).
+_Usage = namedtuple("_Usage", "total used free")
+health._load = lambda: [0.25, 0.25, 0.25]
+health._rss_mb = lambda: 180.0
+health._meminfo = lambda: {"total_mb": 4096.0, "available_mb": 3072.0, "used_mb": 1024.0, "used_fraction": 0.25,
+                           "swap_total_mb": 0.0, "swap_used_mb": 0.0, "swap_used_fraction": 0.0}
+health.shutil = type("FixedDisk", (), {"disk_usage": staticmethod(
+    lambda _path: _Usage(total=100 * 1024 ** 3, used=40 * 1024 ** 3, free=60 * 1024 ** 3))})
 from engine.clock import now_ist  # noqa: E402
 from shared.db import Database  # noqa: E402
 
