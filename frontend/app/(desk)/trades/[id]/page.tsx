@@ -5,6 +5,7 @@ import { use, useEffect, useState } from "react";
 
 import { LazyTradePathChart } from "@/components/LazyTradePathChart";
 import { TradeGreeksCard } from "@/components/TradeGreeksCard";
+import { TradeReviewForm } from "@/components/TradeReview";
 import { Badge, Card, Empty, Field, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { dayLabel, minutes, money, pnlClass, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
@@ -167,6 +168,12 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
                 : "Order ids are kept by the after-close check, from the day the server is updated."}
             </Empty>
           )}
+        </Card>
+      </div>
+
+      <div id="review" className="scroll-mt-24">
+        <Card title="Notes and review" subtitle="Your note, tags and a short post-trade review. The trade's figures do not change.">
+          <TradeReviewForm tradeId={t.id} />
         </Card>
       </div>
 

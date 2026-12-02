@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
+import { AlertBadge, AlertMenuCount } from "@/components/AlertBadge";
 import { CommandPalette } from "@/components/CommandPalette";
 import { CrashLoopBanner } from "@/components/CrashLoopBanner";
 import { PhoneKeeper } from "@/components/PhoneKeeper";
@@ -25,7 +26,7 @@ import {
   IconTrades,
   IconTune,
 } from "@/components/NavIcons";
-import { StalenessDot } from "@/components/StalenessMonitor";
+import { ReconnectNotice, StalenessDot } from "@/components/StalenessMonitor";
 import { Badge } from "@/components/ui";
 import { renewSession, signOut } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
@@ -135,6 +136,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             )}
             <PresentToggle />
+            <AlertBadge />
             {fleet && <FleetChip running={fleet.running} live={liveCount} />}
             <DataLink ts={snapshot?.ts} />
             <button
@@ -151,6 +153,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <div className="h-px rule-gold" />
       </header>
+
+      <ReconnectNotice />
 
       {/* Wide enough to use a laptop or desktop screen edge to edge; the cap only
           stops a 4K monitor stretching a table across a metre of glass. */}
@@ -436,6 +440,26 @@ const TabBar = memo(function TabBar({ pathname, switchable }: { pathname: string
             </Link>
           );
         })}
+        {/* The desk's tools without a rail entry; on a phone the header's bell is not shown. */}
+        <Link
+          href="/alerts"
+          role="menuitem"
+          aria-current={isActive(pathname, "/alerts") ? "page" : undefined}
+          className="flex min-h-[52px] items-center gap-3 rounded-lg px-3 text-sm text-ink transition-colors hover:bg-surface-raised"
+        >
+          <IconPulse className="shrink-0" />
+          Alert centre
+          <AlertMenuCount />
+        </Link>
+        <Link
+          href="/plan"
+          role="menuitem"
+          aria-current={isActive(pathname, "/plan") ? "page" : undefined}
+          className="flex min-h-[52px] items-center gap-3 rounded-lg px-3 text-sm text-ink transition-colors hover:bg-surface-raised"
+        >
+          <IconJournal className="shrink-0" />
+          Pre-market checklist
+        </Link>
         <div className="my-1 h-px bg-hairline" />
         {switchable && (
           <Link

@@ -23,7 +23,7 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app import crypto_store
@@ -428,7 +428,8 @@ def _unauthorised(detail: str) -> HTTPException:
                          headers={"WWW-Authenticate": "Bearer"})
 
 
-async def require_investor(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> InvestorPrincipal:
+async def require_investor(request: Request,
+                           creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> InvestorPrincipal:
     if creds is None or not creds.credentials:
         raise _unauthorised("missing bearer token")
     try:
@@ -437,6 +438,7 @@ async def require_investor(creds: HTTPAuthorizationCredentials | None = Depends(
         raise _unauthorised(str(e))
     if payload.get("scope") != SCOPE or not isinstance(payload.get("inv"), int):
         raise _unauthorised("token is not valid for this endpoint")
+    request.state.principal_kind = "investor"     # the kind of caller for the access log, never who
     # One policy for both portals: 30 minutes from the password, 5 minutes idle.
     problem = _away_problem(payload)
     if problem:

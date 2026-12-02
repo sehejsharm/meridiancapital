@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from app import close_check, crypto_store, health, notify, reliability
+from app import close_check, crypto_store, escalation, health, notify, reliability, telemetry
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth
 
@@ -30,23 +30,41 @@ async def get_reliability(
     aid = out.get("algo_id")
     rows = ledger.reconcile(db, db.trades(limit=5000, algo_id=aid)) if aid else []
     out["reconciliation"] = ledger.reconciliation_summary(db, rows, aid)
+    # Critical alerts still waiting for an acknowledgement (app/escalation.py).
+    out["escalation"] = escalation.state(db)
     return out
 
 
 @router.post("/ack")
 async def acknowledge(body: AckRequest, request: Request, principal: Principal = Depends(require_auth)) -> dict:
-    """Take a crash loop off the banner once the operator has seen it."""
+    """Acknowledge an alert once the operator has seen it.
+
+    ``key`` is a crash loop's banner key (takes it off the banner and stops the reminders for open
+    crash-loop alerts), an escalation alert's id (``al-…``: stops its reminders and escalation), or
+    ``all`` (every open critical alert)."""
     c = ctx()
-    reliability.acknowledge(c.db, body.key)
-    reliability.clear_cache()
+    if not body.key.startswith("al-") and body.key != "all":
+        reliability.acknowledge(c.db, body.key)
+        reliability.clear_cache()
+        # The alert centre shows who took it off the banner, and when (app/alert_centre.py).
+        from app import alert_centre
+
+        alert_centre.record_banner_ack(c.db, body.key, principal.subject)
+    acked = escalation.acknowledge(c.db, body.key, principal.subject)
     c.db.audit(principal.subject, "reliability.ack", body.key, client_ip(request))
-    return {"ok": True, "alerts": reliability.banner_alerts(c.db)}
+    if acked:
+        c.db.add_event("info", f"{len(acked)} critical alert(s) acknowledged by {principal.subject}; reminders stopped",
+                       source="api")
+    return {"ok": True, "alerts": reliability.banner_alerts(c.db), "acknowledged": acked,
+            "escalation": escalation.state(c.db)}
 
 
 @router.get("/alerts")
 async def alert_channels() -> dict:
-    """Which alert channels are configured (never the secrets themselves)."""
-    return {"channels": notify.channels(), "kinds": sorted(notify.TITLES)}
+    """Which alert channels are configured (never the secrets themselves), and the escalation state:
+    the policy, the open critical alerts with their next reminder, and the recently closed."""
+    return {"channels": notify.channels(), "kinds": sorted(notify.TITLES),
+            "escalation": escalation.state(ctx().db)}
 
 
 @router.post("/alerts/test")
@@ -56,6 +74,14 @@ async def test_alert(request: Request, principal: Principal = Depends(require_au
     import asyncio
 
     return await asyncio.to_thread(notify.test_message, c.db)
+
+
+@router.get("/slo")
+async def slo() -> dict:
+    """The SLO section: availability, latency p50/p95 per route group over the last hour, and feed
+    freshness in market hours, from the API's own measurements (app/telemetry.py; in memory, so they
+    start again when the API restarts)."""
+    return telemetry.metrics.slo()
 
 
 @router.get("/host")

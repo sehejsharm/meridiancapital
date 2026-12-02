@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertChannels } from "@/components/AlertChannels";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { ServerCard } from "@/components/ServerCard";
+import { SloCard } from "@/components/SloCard";
 import { Sparkline } from "@/components/Sparkline";
 import { ErrorState } from "@/components/Async";
 import { Badge, Button, Card, Empty, StatTile } from "@/components/ui";
@@ -13,7 +14,7 @@ import { errorText } from "@/lib/resource";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { dayLabel } from "@/lib/format";
 import { recordedAt } from "@/lib/recorded";
-import { API_KINDS, isAfterClose, splitDivergences, trendText, uptimeTone } from "@/lib/reliability";
+import { API_KINDS, isAfterClose, reminderText, splitDivergences, trendText, uptimeTone } from "@/lib/reliability";
 import type { ReliabilityReport } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
@@ -100,6 +101,18 @@ export default function ReliabilityPage() {
             </div>
           ))}
 
+          {/* Critical alerts sent and not yet acknowledged: reminded, then escalated, until someone says they have
+              seen them (backend app/escalation.py). */}
+          {data.escalation?.open.map((a) => (
+            <div key={a.id} role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-critical/60 bg-critical/10 px-4 py-3 text-xs text-critical">
+              <strong className="font-semibold">{a.title}</strong>
+              <span className="min-w-0 break-words">
+                sent {recordedAt(a.first_ts)} IST · {reminderText(a, data.escalation!.policy)}
+              </span>
+              <Button variant="ghost" onClick={() => void ack(a.id)}>Acknowledge</Button>
+            </div>
+          ))}
+
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <TileWithSpark
               label="Engine uptime, market hours"
@@ -167,6 +180,8 @@ export default function ReliabilityPage() {
           </div>
 
           <ServerCard />
+
+          <SloCard />
 
           <AlertChannels />
 

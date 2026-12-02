@@ -6,10 +6,11 @@ import { startVisiblePoller } from "@/lib/visiblePoller";
  *
  *     useEffect(() => pollWhileVisible(() => void load(), 30_000), [load]);
  *
+ * `immediate` false skips the first run (the caller has just read).
  * A hidden page makes no requests; shown again, it reads at once if what it
  * holds is older than `ms` (lib/visiblePoller.ts has the reasoning and tests).
  */
-export function pollWhileVisible(run: () => void, ms: number): () => void {
+export function pollWhileVisible(run: () => void, ms: number, immediate = true): () => void {
   const poller = startVisiblePoller(run, ms, {
     isVisible: () => document.visibilityState === "visible",
     onVisibility: (cb) => {
@@ -23,6 +24,6 @@ export function pollWhileVisible(run: () => void, ms: number): () => void {
     setInterval: (cb, t) => window.setInterval(cb, t),
     clearInterval: (h) => window.clearInterval(h as number),
     now: () => Date.now(),
-  });
+  }, immediate);
   return poller.stop;
 }

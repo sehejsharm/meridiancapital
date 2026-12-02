@@ -16,6 +16,9 @@ from pathlib import Path
 
 BACKUP_STALE_HOURS = 36       # nightly: one missed night
 RESTORE_STALE_DAYS = 45       # monthly, with slack
+# A restore-test result older than this, first seen after an update, is recorded as
+# already reported instead of being sent as news (it was the result of weeks ago).
+REPORT_FRESH_HOURS = 24
 
 
 def folder(db) -> Path:
@@ -77,3 +80,41 @@ def alerts(db, now: datetime | None = None) -> list[dict]:
     """The problems worth a message: everything but 'no off-machine target set', which is
     a standing condition shown on the page rather than news."""
     return [p for p in status(db, now)["problems"] if p["kind"] != "off_machine_missing"]
+
+
+def duration_text(sec) -> str:
+    try:
+        sec = int(sec)
+    except (TypeError, ValueError):
+        return "duration not recorded"
+    return f"took {sec // 60} min {sec % 60} s" if sec >= 60 else f"took {sec} s"
+
+
+def restore_report(restore: dict) -> tuple[str, str, str]:
+    """(title, text, level) for one restore-test result, as the alert channel gets it.
+
+    Pass or fail, with how long the restore took and which copy was restored. No address,
+    no passphrase and no row counts beyond what the script already wrote for the page."""
+    ok = bool(restore.get("ok"))
+    parts = [("passed" if ok else "FAILED") + f", {duration_text(restore.get('duration_sec'))}"]
+    if restore.get("source"):
+        parts.append(f"restored from the {restore['source']}" + (f" ({restore['backup']})" if restore.get("backup") else ""))
+    if restore.get("detail"):
+        parts.append(str(restore["detail"])[:400])
+    title = "Restore test passed" if ok else "RESTORE TEST FAILED"
+    return title, "\n".join(parts), "info" if ok else "critical"
+
+
+def unreported_restore(db, reported: str | None, now: datetime | None = None) -> dict | None:
+    """The restore-test result to send, or None. ``reported`` is the stamp of the last one sent.
+
+    The first look after an update records an old result without sending it (``{"stale": True}``),
+    so turning this on does not announce a test from weeks ago."""
+    now = now or datetime.now(timezone.utc)
+    restore = _read(folder(db) / "last-restore-test.json")
+    if not restore or not restore.get("ts") or restore.get("ts") == reported:
+        return None
+    age = _age_hours(restore.get("ts"), now)
+    if reported is None and (age is None or age > REPORT_FRESH_HOURS):
+        return {**restore, "stale": True}
+    return restore

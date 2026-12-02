@@ -5,6 +5,7 @@
 import { EtagCache } from "./etagCache";
 import { keptAnswers } from "./resource";
 import { signInUrl } from "./returnPath";
+import { InFlight } from "./inflight";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
 
@@ -19,6 +20,8 @@ export class ClientApiError extends Error {
 
 // Last answer per GET URL with its ETag: an unchanged poll costs a 304 and returns the same object.
 const answers = new EtagCache();
+// One GET per URL in flight: two panels reading the same endpoint at once share one request (lib/inflight.ts).
+const reads = new InFlight();
 
 async function request<T>(path: string, init?: RequestInit, steppedUp = false): Promise<T> {
   const isGet = !init?.method || init.method === "GET";
@@ -72,7 +75,8 @@ function relayUrl(path: string): string {
 }
 
 export function apiGet<T>(path: string): Promise<T> {
-  return request<T>(relayUrl(path));
+  const url = relayUrl(path);
+  return reads.run(url, () => request<T>(url));
 }
 
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {

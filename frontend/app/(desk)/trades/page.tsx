@@ -1,13 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { EquityChart, type ChartPoint } from "@/components/EquityChart";
 import { ErrorState } from "@/components/Async";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
+import { SavedViews } from "@/components/SavedViews";
+import { TagChips, TradeReviewForm } from "@/components/TradeReview";
 import { Badge, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { matchLine, matchOf } from "@/lib/blotter";
+import { activeCount, blotterFiltersFrom, filterTrades, type BlotterFilters } from "@/lib/blotterFilter";
+import { reviewSummary, type TradeReview } from "@/lib/tradeReview";
 import { rowMatchTitle, type ReconciliationSummary } from "@/lib/reconciliation";
 import { blotterScope } from "@/lib/reportContext";
 import { dayLabel, minutes, money, percent, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
@@ -53,6 +58,22 @@ async function loadBlotter(): Promise<{
   return { trades: blotter.trades, stats: blotter.stats, rec: blotter.reconciliation ?? null, daily: equity.daily };
 }
 
+interface ReviewList {
+  reviews: Record<string, TradeReview>;
+  tags: { tag: string; n: number }[];
+  mistakes: string[];
+}
+
+async function loadReviews(): Promise<ReviewList> {
+  try {
+    return await apiGet<ReviewList>("/trade-reviews");
+  } catch (e) {
+    // A server from before trade reviews: the Blotter works as it did, without tags.
+    if (e instanceof Error && e.message === "Not Found") return { reviews: {}, tags: [], mistakes: [] };
+    throw e;
+  }
+}
+
 export default function BlotterPage() {
   // Loading, failed, empty and ready are four different things on screen (lib/resource.ts): "No trades recorded
   // yet" only after the server said so, a Retry when it could not be asked.
@@ -62,6 +83,13 @@ export default function BlotterPage() {
   const rec = res.data?.rec ?? null;
   const daily = res.data?.daily ?? [];
   const view = resourceView(res, (d) => d.trades.length === 0);
+  const notes = useResource("trade-reviews", loadReviews, { pollMs: 60_000 });
+  const reviews = useMemo(() => notes.data?.reviews ?? {}, [notes.data]);
+  const [filters, setFilters] = useState<BlotterFilters>({});
+  const [reviewing, setReviewing] = useState<TradeRow | null>(null);
+  // The list on screen; the headline above stays over every trade (the server's figures).
+  const shown = useMemo(() => filterTrades(trades, reviews, filters), [trades, reviews, filters]);
+  const filtered = activeCount(filters) > 0;
 
   const dailyPoints: ChartPoint[] = daily.map((d) => ({
     label: d.session_date,
@@ -159,9 +187,18 @@ export default function BlotterPage() {
         title="Trade blotter"
         subtitle="Every fill, with P&L as Angel One booked it"
         action={
-          trades.length > 0 ? <Badge tone="neutral">{trades.length} records</Badge> : undefined
+          trades.length > 0 ? (
+            <Badge tone="neutral">{filtered ? `${shown.length} of ${trades.length}` : trades.length} records</Badge>
+          ) : undefined
         }
       >
+        {view === "ready" && (
+          <BlotterFilterBar
+            filters={filters}
+            onChange={setFilters}
+            tags={[...(notes.data?.tags.map((t) => t.tag) ?? []), ...(notes.data?.mistakes ?? [])]}
+          />
+        )}
         {view === "error" ? (
           <ErrorState what="the blotter" error={res.error} onRetry={res.reload} />
         ) : view === "loading" ? (
@@ -176,8 +213,9 @@ export default function BlotterPage() {
           {/* Phones: a trade reads as a card — the result and net up top where
               the eye lands, the mechanics underneath. Twelve columns sideways is
               two and a half screens of scrolling to find out whether you won. */}
+          {filtered && shown.length === 0 && <Empty>No trade matches these filters.</Empty>}
           <ul className="space-y-2.5 lg:hidden">
-            {trades.map((t) => {
+            {shown.map((t) => {
               const open = !t.exit_ts;
               const net = t.net_angel ?? t.net;
               const won = (net ?? 0) > 0;
@@ -233,7 +271,14 @@ export default function BlotterPage() {
                     <Link href={`/trades/${t.id}`} className="text-brand underline underline-offset-2">
                       Details
                     </Link>
+                    {!open && (
+                      <>
+                        {" · "}
+                        <NoteButton review={reviews[String(t.id)]} onClick={() => setReviewing(t)} />
+                      </>
+                    )}
                   </p>
+                  <RowNotes review={reviews[String(t.id)]} className="mt-1.5" />
                 </li>
               );
             })}
@@ -260,7 +305,7 @@ export default function BlotterPage() {
                 </tr>
               </thead>
               <tbody className="tnum">
-                {trades.map((t) => {
+                {shown.map((t) => {
                   const open = !t.exit_ts;
                   const net = t.net_angel ?? t.net;
                   const charges = t.charges_angel ?? t.charges;
@@ -333,7 +378,15 @@ export default function BlotterPage() {
                         )}
                         {!open && t.mode === "live" && <Matched t={t} className="mt-0.5 justify-end" />}
                       </td>
-                      <td className="py-2 pr-3 text-ink-secondary">{t.reason ?? "—"}</td>
+                      <td className="py-2 pr-3 text-ink-secondary">
+                        {t.reason ?? "—"}
+                        <RowNotes review={reviews[String(t.id)]} className="mt-1" />
+                        {!open && (
+                          <span className="mt-0.5 block">
+                            <NoteButton review={reviews[String(t.id)]} onClick={() => setReviewing(t)} />
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2 text-right text-ink-secondary">
                         {minutes(t.hold_min)}
                       </td>
@@ -355,6 +408,135 @@ export default function BlotterPage() {
           </>
         )}
       </Card>
+      {reviewing && <ReviewDialog trade={reviewing} onClose={() => setReviewing(null)} onSaved={() => notes.reload()} />}
+    </div>
+  );
+}
+
+function NoteButton({ review, onClick }: { review?: TradeReview; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="text-2xs text-brand underline underline-offset-2">
+      {review ? "Review" : "Add note"}
+    </button>
+  );
+}
+
+function RowNotes({ review, className = "" }: { review?: TradeReview; className?: string }) {
+  if (!review) return null;
+  const summary = reviewSummary(review);
+  return (
+    <span className={`flex flex-wrap items-center gap-1 ${className}`}>
+      <TagChips review={review} />
+      {summary && <span className="text-[10px] text-ink-muted">{summary}</span>}
+    </span>
+  );
+}
+
+const SELECT =
+  "rounded-md border border-hairline bg-surface-raised px-2.5 py-2 text-xs text-ink outline-none focus:border-brand";
+
+/** Narrow the list: result, money, tag (or mistake), reviewed, dates; and saved views of them. */
+function BlotterFilterBar({ filters, onChange, tags }: {
+  filters: BlotterFilters;
+  onChange: (f: BlotterFilters) => void;
+  tags: string[];
+}) {
+  const set = (k: keyof BlotterFilters, v: string) => onChange({ ...filters, [k]: v || undefined });
+  const uniq = Array.from(new Set(tags));
+  return (
+    <div className="mb-4 space-y-3 border-b border-hairline pb-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-2xs uppercase tracking-[0.12em] text-ink-muted">Result</span>
+          <select value={filters.result ?? ""} onChange={(e) => set("result", e.target.value)} className={SELECT}>
+            <option value="">All</option>
+            <option value="win">Wins</option>
+            <option value="loss">Losses</option>
+            <option value="open">Open</option>
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-2xs uppercase tracking-[0.12em] text-ink-muted">Money</span>
+          <select value={filters.mode ?? ""} onChange={(e) => set("mode", e.target.value)} className={SELECT}>
+            <option value="">Real and paper</option>
+            <option value="live">Real money</option>
+            <option value="paper">Paper</option>
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-2xs uppercase tracking-[0.12em] text-ink-muted">Tag</span>
+          <select value={filters.tag ?? ""} onChange={(e) => set("tag", e.target.value)} className={SELECT}>
+            <option value="">Any</option>
+            {uniq.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-2xs uppercase tracking-[0.12em] text-ink-muted">Reviewed</span>
+          <select value={filters.reviewed ?? ""} onChange={(e) => set("reviewed", e.target.value)} className={SELECT}>
+            <option value="">Either</option>
+            <option value="yes">Reviewed</option>
+            <option value="no">Not yet</option>
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-2xs uppercase tracking-[0.12em] text-ink-muted">From</span>
+          <input type="date" value={filters.from ?? ""} onChange={(e) => set("from", e.target.value)} className={SELECT} />
+        </label>
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="text-2xs uppercase tracking-[0.12em] text-ink-muted">To</span>
+          <input type="date" value={filters.to ?? ""} onChange={(e) => set("to", e.target.value)} className={SELECT} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <SavedViews page="blotter" current={{ ...filters }} onApply={(f) => onChange(blotterFiltersFrom(f))} />
+        {activeCount(filters) > 0 && (
+          <button type="button" onClick={() => onChange({})} className="px-2 py-2 text-2xs uppercase tracking-[0.1em] text-ink-muted hover:text-ink">
+            Clear filters
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The review form over the Blotter, for one closed trade. */
+function ReviewDialog({ trade, onClose, onSaved }: { trade: TradeRow; onClose: () => void; onSaved: () => void }) {
+  const box = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    box.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={box}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="review-title"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-hairline bg-surface p-5 shadow-2xl outline-none"
+      >
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <h2 id="review-title" className="text-gold text-2xs font-semibold uppercase tracking-[0.2em]">
+            {trade.strike} {trade.side} · {tradeTime(trade.entry_ts)}
+          </h2>
+          <button type="button" onClick={onClose} className="text-2xs uppercase tracking-[0.12em] text-ink-muted hover:text-ink">
+            Close
+          </button>
+        </div>
+        <TradeReviewForm tradeId={trade.id} onSaved={onSaved} />
+      </div>
     </div>
   );
 }

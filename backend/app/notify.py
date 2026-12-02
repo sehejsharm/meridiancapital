@@ -11,6 +11,9 @@ sends each once through whichever channels are configured:
   "kind", "level", "ts"}`` for anything else — a WhatsApp or email bridge
   (Make, Zapier, n8n, a Twilio function) takes it from there.
 
+A critical alert stays open until it is acknowledged: it is repeated, then escalated
+to a second channel if one is set (app/escalation.py).
+
 With neither set it does nothing: no message leaves the server unless the
 operator configured where it goes. Secrets are read from the environment only
 and never logged. A send that fails is logged once and dropped — an alert must
@@ -27,7 +30,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 
-from app import webpush
+from app import escalation, webpush
 from engine.clock import now_ist
 
 POLL_SECONDS = 5.0
@@ -62,7 +65,7 @@ TITLES = {
     "holiday": "NSE holiday ahead", "test": "Test alert",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
-    "backups": "Backups need attention",
+    "backups": "Backups need attention", "restore_test": "Restore test",
 }
 
 
@@ -99,8 +102,10 @@ def _post(url: str, payload: dict, headers: dict | None = None) -> None:
         resp.read(256)
 
 
-def send(title: str, text: str, kind: str = "info", level: str = "info") -> dict:
-    """Send to every configured channel. Returns which went through; never raises."""
+def deliver(title: str, text: str, kind: str = "info", level: str = "info") -> dict:
+    """Send to every configured primary channel. Returns which went through; never raises.
+
+    Records nothing: escalation reminders (app/escalation.py) go out through this."""
     out = {}
     token = os.environ.get("MERIDIAN_TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.environ.get("MERIDIAN_TELEGRAM_CHAT_ID", "").strip()
@@ -125,6 +130,42 @@ def send(title: str, text: str, kind: str = "info", level: str = "info") -> dict
     pushed = webpush.send_all(title, text, kind, level)      # phones that asked for notifications; never raises
     if pushed["sent"] or pushed["failed"]:
         out["push"] = pushed["sent"] > 0
+    return out
+
+
+def deliver_escalation(title: str, text: str, kind: str = "info", level: str = "critical") -> dict:
+    """The second channel an unacknowledged critical alert escalates to (app/escalation.py); never raises.
+
+    ``MERIDIAN_ESCALATION_TELEGRAM_CHAT_ID`` (another chat for the same bot) and/or
+    ``MERIDIAN_ALERT_ESCALATION_WEBHOOK`` (the same JSON as the primary webhook, with ``"escalated": true``)."""
+    out = {}
+    token = os.environ.get("MERIDIAN_TELEGRAM_BOT_TOKEN", "").strip()
+    chat = os.environ.get("MERIDIAN_ESCALATION_TELEGRAM_CHAT_ID", "").strip()
+    if token and chat:
+        try:
+            _post(f"https://api.telegram.org/bot{token}/sendMessage",
+                  {"chat_id": chat, "text": f"🔴 {title}\n{text}"[:4000], "disable_web_page_preview": True})
+            out["telegram"] = True
+        except Exception as e:
+            out["telegram"] = False
+            out["telegram_error"] = type(e).__name__
+    hook = os.environ.get("MERIDIAN_ALERT_ESCALATION_WEBHOOK", "").strip()
+    if hook:
+        try:
+            _post(hook, {"title": title, "text": text, "kind": kind, "level": level, "escalated": True,
+                         "ts": now_ist().isoformat(timespec="seconds")})
+            out["webhook"] = True
+        except Exception as e:
+            out["webhook"] = False
+            out["webhook_error"] = type(e).__name__
+    return out
+
+
+def send(title: str, text: str, kind: str = "info", level: str = "info") -> dict:
+    """Send to every configured channel, and keep a critical alert open until it is acknowledged
+    (app/escalation.py: reminders, then the second channel). Returns which went through; never raises."""
+    out = deliver(title, text, kind, level)
+    escalation.record(kind, level, title, text)      # no-op until the API attaches its database
     return out
 
 
@@ -154,6 +195,12 @@ class Notifier:
 
     def tick(self) -> int:
         """One pass. Returns alerts sent."""
+        if self.sender is send:
+            # Reminders and escalation for unacknowledged critical alerts (app/escalation.py).
+            try:
+                escalation.tick(self.db, deliver, deliver_escalation)
+            except Exception:
+                pass
         if not any(channels().values()) and not webpush.subscriptions(self.db) and self.sender is send:
             # Nothing configured: keep the cursor at the head so turning a channel on
             # later does not replay a backlog of old trades.

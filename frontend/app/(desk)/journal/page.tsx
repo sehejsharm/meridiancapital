@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ErrorState } from "@/components/Async";
 import { JournalList } from "@/components/JournalList";
+import { SavedViews } from "@/components/SavedViews";
 import { istToday, LogDownload } from "@/components/LogDownload";
 import { useIsOwner } from "@/components/OwnerAccess";
 import { Badge, Card, Empty, Field, Skeleton } from "@/components/ui";
@@ -182,6 +183,36 @@ export default function JournalPage() {
     [linked, scope, from, to],
   );
   const live = Boolean(to) && to >= istToday();
+  // Saved views: the scope, the list's severity, type and text, and the dates only when a range was chosen
+  // (a view without dates follows the day picked).
+  const [listQuery, setListQuery] = useState<JournalFilters | null>(null);
+  const viewFilters = useMemo(
+    () => ({
+      algo: scope === ALL ? undefined : scope,
+      types: listQuery?.types,
+      severity: listQuery?.severity,
+      q: listQuery?.q,
+      ...(range ? { from: range.from, to: range.to } : {}),
+    }),
+    [scope, listQuery, range],
+  );
+  const applyView = useCallback(
+    (f: Record<string, unknown>) => {
+      const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+      setScope(str(f.algo) ?? ALL);
+      const a = str(f.from);
+      const b = str(f.to);
+      if (a && b) {
+        setRange({ from: a <= b ? a : b, to: a <= b ? b : a });
+        setDayState(a <= b ? b : a);
+      } else {
+        setRange(null);
+      }
+      setLinked({ types: list(f.types), severity: list(f.severity), q: str(f.q) });
+    },
+    [setScope],
+  );
 
   return (
     <div className="space-y-5">
@@ -196,6 +227,7 @@ export default function JournalPage() {
       />
 
       {day ? <LogDownload algoId={scope === ALL ? undefined : scope} day={day} onDay={setDay} /> : <Skeleton rows={2} />}
+      <SavedViews page="journal" current={viewFilters} onApply={applyView} />
       {range && (
         <p className="text-2xs text-ink-muted">
           The list shows {dayLabel(range.from)} to {dayLabel(range.to)}, from a link.{" "}
@@ -216,6 +248,7 @@ export default function JournalPage() {
             filters={listFilters}
             live={live}
             canReadRaw={isOwner}
+            onQueryChange={setListQuery}
             algoNames={scope === ALL ? names : undefined}
             title={`Journal · ${from === to ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}`}`}
             subtitle={`${scope === ALL ? "Every strategy" : scopeName}, newest first${live ? " · live" : ""}`}

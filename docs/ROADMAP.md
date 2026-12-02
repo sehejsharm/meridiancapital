@@ -24,6 +24,7 @@ Statuses as of the `platform` branch on 1 Dec 2026 (Phase 0, Phase 1 and Phase 6
 | D9 | KYC gate override policy: who may override, second approver | 6 |
 | D10 | Letters: compliance approval step required before publishing? | 6 |
 | D11 | Whether visual snapshots stay a hard CI gate or become advisory if they prove flaky across market hours (see F-9) | 0 |
+| D12 | Strategy sandbox runtime (containers vs systemd hardening), measured limits, and the cutover from plain processes (ADR 0002) | 3 |
 
 ## Phase 0 — Baseline
 
@@ -73,18 +74,24 @@ errors and no failed page loads were found at any width.
 - [ ] **todo** Chart last-price tag overlapping other labels.
 - [ ] **todo** WCAG 2.2 AA: fix F-1 … F-8, then keep the axe gate at zero.
 - [ ] **todo** Session UX: warn 2 minutes before expiry, "stay signed in", return to the same page after re-auth.
-- [ ] **in progress** Command palette (`components/CommandPalette.tsx`, exists) — **todo** keyboard shortcuts, saved views.
-- [ ] **todo** Trade notes and tags; post-trade review.
-- [ ] **todo** Alert centre with acknowledgement (ack exists for reliability alerts: `/reliability/ack`).
-- [ ] **todo** Plain-language labels on the investor side.
-- [ ] **todo** Pre-market checklist and week-ahead planner.
+- [x] **done** Command palette: role-aware entries, keyboard shortcuts with a `?` overlay (`components/CommandPalette.tsx`,
+  `lib/shortcuts.ts`, `lib/commands.ts`), saved views per operator on Blotter/Journal/Reports (`components/SavedViews.tsx`,
+  `app/saved_views.py`, table `saved_views`).
+- [x] **done** Trade notes and tags; post-trade review: trade page and Blotter, author or owner edits, every version kept
+  and audited, Blotter tag filter (`components/TradeReview.tsx`, `lib/blotterFilter.ts`, `app/trade_reviews.py`).
+- [x] **done** Alert centre with acknowledgement (who/when/note), filters and the header badge (`app/(desk)/alerts`,
+  `components/AlertBadge.tsx`, `app/alert_centre.py`, table `alert_acks`). Ack never silences a kill switch.
+- [x] **done** Plain-language labels on the investor side, figures unchanged (`lib/investor/plainWords.ts`,
+  `components/investor/Portal.tsx`).
+- [x] **done** Pre-market checklist and week-ahead planner (`app/(desk)/plan`, `components/PreMarket.tsx`,
+  `app/premarket.py`; tables `premarket_checks`, `planner_notes`). Read-only with respect to trading.
 
 ## Phase 3 — Safety (design first; **OWNER** approves every cutover)
 
-- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3).
-- [ ] **todo** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits).
-- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4).
-- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5).
+- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3) — ADR proposed (`docs/adr/0001-execution-gateway-oms-risk.md`); paper-only prototype `backend/oms/` (state machine, idempotent `oms_*` store, risk engine with no default limits, paper broker filling only at recorded real prices, recorded-day replay), not imported by anything live (`tests/test_oms_*.py`).
+- [ ] **needs-owner-decision** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits) (D12) — ADR proposed (`docs/adr/0002-strategy-sandboxing.md`); prototype `backend/sandbox/` runs a toy strategy, `isolation_test.sh` proves each limit (Docker), static checks in `tests/test_sandbox_static.py`.
+- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4) — ADR proposed (`docs/adr/0003-promotion-paper-to-live.md`).
+- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5) — ADR proposed (`docs/adr/0004-secrets-out-of-strategy-files.md`).
 
 ## Phase 4 — Security and governance
 
@@ -96,12 +103,13 @@ errors and no failed page loads were found at any width.
 
 ## Phase 5 — Reliability
 
-- [ ] **in progress** Off-site encrypted backups and monthly restore test exist (`backup.sh`, `restore-test.sh`, timers) — **todo** restore-test automation reporting to the alert channel, documented RPO.
-- [ ] **in progress** Uptime: outside heartbeat exists (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`) — **todo** alerts with ack/escalation, public status page.
-- [ ] **in progress** Market-hours deploy freeze exists in `install.sh` (`market-hours.sh`) — **todo** zero-downtime restart with an engine-adoption test.
-- [ ] **todo** WebSocket-first data, a shared cache, a visible backoff budget.
-- [ ] **needs-owner-decision** Postgres + PITR: ADR, dry-run migration, RPO/RTO (D8).
-- [ ] **todo** Structured logs, OpenTelemetry, error tracking, an SLO dashboard.
+- [x] **done** Off-site encrypted backups and monthly restore test (`backup.sh`, `restore-test.sh`, timers); every new restore-test result goes to the alert channel with pass/fail and its duration (`app/upkeep.py` `restore_report`, `app/backups.py`, `tests/test_restore_report.py`); today's RPO (≤ 24 h, unbounded on VM loss without an off-machine target) and RTO in `docs/RUNBOOK.md` §5. **OWNER**: RPO/RTO targets (D8).
+- [x] **done** Alerts with acknowledgement and escalation: critical alerts stay open, are reminded every 15 min, escalated at the second reminder to a second channel if set, stop on ack / cap / 12 h (`app/escalation.py`, `/api/reliability/ack`, `/api/reliability/alerts`, `tests/test_escalation.py`); minimal UI on the Reliability page. Outside heartbeat as before (`upkeep.py`, `MERIDIAN_HEARTBEAT_URL`).
+- [x] **done** Public status page: `/status` and `/api/public-status` on the dashboard, `/api/public/status` on the VM; up/degraded/down only, cached 15 s, 30/min per caller (`app/public_status.py`, `lib/publicStatus.ts`, `tests/test_public_status.py`, `tests/publicStatus.test.ts`, RUNBOOK §16).
+- [ ] **needs-owner-decision** Zero-downtime restart: design and engine-adoption test plan in `docs/adr/zero-downtime-restart.md` (recommendation A now, C later). Market-hours deploy freeze stays (`install.sh`, `market-hours.sh`). No supervisor change made.
+- [x] **done** WebSocket-first data: the deck re-reads trades on a pushed trade line, the journal on any pushed line with a slower backstop poll while the socket is live (`lib/pushed.ts`, `lib/usePushedTick.ts`); one GET per URL in flight (`lib/inflight.ts`); visible reconnect budget "next try in Ns · k of 20 retries used" (`lib/reconnectBudget.ts`, `ReconnectNotice`); POLL_MS 1500 / POLL_STALE_MS 5000 unchanged (`tests/liveTransport.test.ts`, `tests/pushed.test.ts`).
+- [ ] **needs-owner-decision** Postgres + PITR: ADR with options, RPO/RTO and a dry-run migration plan in `docs/adr/postgres-pitr.md` (D8). Nothing migrated.
+- [x] **done** Structured JSON access logs with request ids (`app/telemetry.py`, redaction via `shared/redact.py`), OpenTelemetry-ready no-op tracing hooks (`app/tracing.py`), error sink to the service log and journal (`app/errors.py`), SLO section on the Reliability page from `/api/reliability/slo` (`components/SloCard.tsx`, `tests/test_observability.py`, `tests/slo.test.ts`).
 
 ## Phase 6 — Portals
 

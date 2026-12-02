@@ -19,6 +19,9 @@ import {
   type JournalFilters,
 } from "@/lib/journal";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { useLiveFeed } from "@/lib/LiveContext";
+import { backstopMs, newestId } from "@/lib/pushed";
+import { usePushedTick } from "@/lib/usePushedTick";
 import { maskMoneyText } from "@/lib/presentation";
 import { errorText } from "@/lib/resource";
 import type { EventLevel, EventPage, EventRow } from "@/lib/types";
@@ -53,8 +56,11 @@ export function JournalList({
   canReadRaw,
   title,
   subtitle,
+  onQueryChange,
 }: {
   filters: JournalFilters;
+  /** The filters in force (the page's, plus this list's severity, type and text): for saved views. */
+  onQueryChange?: (q: JournalFilters) => void;
   /** Re-read the newest page every 30 s (the range includes today). */
   live: boolean;
   algoNames?: Record<string, string>;
@@ -79,6 +85,9 @@ export function JournalList({
     [filters, severity, area, q],
   );
   const key = JSON.stringify([query, grouped, raw]);
+  useEffect(() => {
+    onQueryChange?.(query);
+  }, [query, onQueryChange]);
 
   const [rows, setRows] = useState<EventRow[] | undefined>(undefined);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -87,6 +96,8 @@ export function JournalList({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [members, setMembers] = useState<Record<string, Members>>({});
   const seq = useRef(0);
+  const { events: pushed, connection } = useLiveFeed();
+  const pushTick = usePushedTick(newestId(pushed), 5000);
 
   const first = useCallback(
     async (replace: boolean) => {
@@ -111,24 +122,27 @@ export function JournalList({
     setError(null);
     setOpen({});
     setMembers({});
-    let initial = true;
-    const run = () => {
-      void first(initial);
-      initial = false;
-    };
-    if (!live) {
-      run();
-      return () => {
-        seq.current++;
-      };
-    }
-    const stop = pollWhileVisible(run, 30_000);
+    void first(true);
     return () => {
       seq.current++;
-      stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, live]);
+  }, [key]);
+
+  // Today's lines keep coming: re-read the first page (merged) every 30 s while the socket is down, and
+  // every 2 minutes as a backstop while it pushes new lines (below). A change of transport keeps what is held.
+  const socketLive = connection === "live";
+  useEffect(() => {
+    if (!live) return;
+    return pollWhileVisible(() => void first(false), backstopMs(socketLive ? "live" : "polling", 30_000), false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, live, socketLive]);
+
+  // A line pushed on the live socket: read the first page again (merged, at most every 5 s).
+  useEffect(() => {
+    if (live && pushTick > 0) void first(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pushTick]);
 
   const older = async () => {
     if (!cursor) return;

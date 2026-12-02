@@ -165,6 +165,7 @@ def _unauthorised(detail: str) -> HTTPException:
 
 
 async def require_auth(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> Principal:
     if creds is None or not creds.credentials:
@@ -181,6 +182,8 @@ async def require_auth(
     at = payload.get("at", payload.get("iat"))
     from app import devices
 
+    # The kind of caller (never who) for the access log (app/telemetry.py).
+    request.state.principal_kind = str(payload.get("role") or "owner")[:20]
     return Principal(subject=str(payload.get("sub", "?")), scope=str(payload.get("scope")),
                      auth_time=int(at) if at is not None else None,
                      device=str(payload["dev"]) if payload.get("dev") else None,

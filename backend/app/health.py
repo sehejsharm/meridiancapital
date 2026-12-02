@@ -146,28 +146,10 @@ def _dir_mb(path) -> float | None:
         return None
 
 
-def host(db) -> dict:
-    """The machine for the Reliability page: processor, memory, disk, and what is using the disk.
-
-    The same thresholds as the deck's health strip, so the two never disagree.
-    """
-    cores = os.cpu_count() or 1
-    load = _load()
-    mem = _meminfo()
-    disk = None
-    try:
-        u = shutil.disk_usage(str(_volume(db)))
-        disk = {"total_gb": round(u.total / 1024 ** 3, 1), "free_gb": round(u.free / 1024 ** 3, 1),
-                "free_pct": round(100.0 * u.free / u.total, 1) if u.total else None}
-    except OSError:
-        pass
-    data_dir = os.path.dirname(str(getattr(db, "path", "")))
-    db_mb = None
-    try:
-        db_mb = round(os.path.getsize(str(db.path)) / (1024 * 1024), 1)
-    except (OSError, AttributeError):
-        pass
-    warnings = []
+def _warnings(disk: dict | None, mem: dict | None, load: list[float] | None, cores: int) -> list[dict]:
+    """Disk, memory or load over its threshold: what the Reliability page, the upkeep's daily
+    message and the alert centre all call a machine warning."""
+    warnings: list[dict] = []
     if disk and disk["free_pct"] is not None and disk["free_pct"] < DISK_FREE_WARN_PCT:
         level = "critical" if disk["free_pct"] < DISK_FREE_CRITICAL_PCT else "warning"
         warnings.append({"kind": "disk", "level": level,
@@ -182,6 +164,40 @@ def host(db) -> dict:
         level = "critical" if load[1] / cores >= LOAD_CRITICAL else "warning"
         warnings.append({"kind": "cpu", "level": level,
                          "text": f"5-minute load {load[1]:.2f} on {cores} core{'s' if cores != 1 else ''}"})
+    return warnings
+
+
+def _disk(db) -> dict | None:
+    try:
+        u = shutil.disk_usage(str(_volume(db)))
+    except OSError:
+        return None
+    return {"total_gb": round(u.total / 1024 ** 3, 1), "free_gb": round(u.free / 1024 ** 3, 1),
+            "free_pct": round(100.0 * u.free / u.total, 1) if u.total else None}
+
+
+def machine_warnings(db) -> list[dict]:
+    """Only the warnings of :func:`host`, without walking the data folders (the alert centre
+    asks for them on every read)."""
+    return _warnings(_disk(db), _meminfo(), _load(), os.cpu_count() or 1)
+
+
+def host(db) -> dict:
+    """The machine for the Reliability page: processor, memory, disk, and what is using the disk.
+
+    The same thresholds as the deck's health strip, so the two never disagree.
+    """
+    cores = os.cpu_count() or 1
+    load = _load()
+    mem = _meminfo()
+    disk = _disk(db)
+    data_dir = os.path.dirname(str(getattr(db, "path", "")))
+    db_mb = None
+    try:
+        db_mb = round(os.path.getsize(str(db.path)) / (1024 * 1024), 1)
+    except (OSError, AttributeError):
+        pass
+    warnings = _warnings(disk, mem, load, cores)
     return {
         "cpu": {"cores": cores,
                 "load_1m": round(load[0], 2) if load else None,

@@ -11,12 +11,16 @@
 #   sudo bash backend/deploy/restore-test.sh            newest backup
 #   sudo bash backend/deploy/restore-test.sh --local    never fetch the off-machine copy
 #
-# The outcome is written to <backup dir>/last-restore-test.json; the Reliability
-# page shows it and the API alerts if it failed or has not run for 45 days.
+# The outcome is written to <backup dir>/last-restore-test.json, with how long the
+# restore took (duration_sec: the measured restore time, the floor of any RTO). The
+# Reliability page shows it; the API reports every new result to the alert channel
+# (pass or fail, with the duration) and alerts again if it failed or has not run for
+# 45 days. The script itself sends nothing and needs no alert secrets.
 # To restore for real, see docs/RUNBOOK.md ("Restoring the database").
 
 set -euo pipefail
 umask 077
+STARTED_AT=$SECONDS
 
 ENV_FILE="${MERIDIAN_ENV_FILE:-/etc/meridian/meridian.env}"
 
@@ -60,17 +64,18 @@ trap 'rm -rf -- "$work"' EXIT
 chmod 700 -- "$work"
 
 report() {  # ok(true|false) backup source detail [rows-json]
-    "$PY_BIN" - "$work/last-restore-test.json" "$@" <<'PYEOF'
+    "$PY_BIN" - "$work/last-restore-test.json" "$(( SECONDS - STARTED_AT ))" "$@" <<'PYEOF'
 import json
 import os
 import sys
 import time
 
-path, ok, backup, source, detail = sys.argv[1:6]
-rows = json.loads(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None
+path, duration, ok, backup, source, detail = sys.argv[1:7]
+rows = json.loads(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7] else None
 with open(path, "w", encoding="utf-8") as fh:
     json.dump({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ok": ok == "true",
-               "backup": backup or None, "source": source or None, "detail": detail, "rows": rows}, fh)
+               "backup": backup or None, "source": source or None, "detail": detail, "rows": rows,
+               "duration_sec": int(duration)}, fh)
 os.chmod(path, 0o644)
 PYEOF
     mv -fT -- "$work/last-restore-test.json" "$BACKUP_DIR/last-restore-test.json"

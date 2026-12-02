@@ -8,7 +8,8 @@
  * exists; /sw.js and /offline must answer without one (the service worker is
  * fetched on the browser's own schedule, and the offline page is stored before
  * anyone is signed in). Partner sign-in and activation, and their route handler
- * (/api/investor/session), answer without a session too.
+ * (/api/investor/session), answer without a session too. So do the public status page
+ * and its JSON (/status, /api/public-status): coarse up/degraded/down only (lib/publicStatus.ts).
  */
 export const EXACT_PUBLIC_PATHS = ["/", "/investor"];
 export const PUBLIC_PATHS = [
@@ -19,6 +20,8 @@ export const PUBLIC_PATHS = [
   "/investor/login",
   "/investor/activate",
   "/api/investor/session",
+  "/status",
+  "/api/public-status",
 ];
 
 function under(pathname: string, prefix: string): boolean {
