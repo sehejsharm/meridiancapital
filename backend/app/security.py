@@ -150,6 +150,12 @@ class Principal:
     op_session: str | None = None
     # This token's own id (for a WebSocket ticket, its session's).
     jti: str | None = None
+    # The account's desk role (app/rbac.py), read from the database on every call so a
+    # change takes effect at once. The owner's is always "owner".
+    desk_role: str = "owner"
+    # The owner requires an authenticator for this account and it has none yet: the
+    # session may only enrol one (and sign out) until it does.
+    restricted: bool = False
 
     @property
     def is_owner(self) -> bool:
@@ -165,8 +171,10 @@ def _unauthorised(detail: str) -> HTTPException:
 
 
 async def require_auth(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> Principal:
+    """A live desk session, whose desk role allows this route (app/rbac.py)."""
     if creds is None or not creds.credentials:
         raise _unauthorised("missing bearer token")
     try:
@@ -175,18 +183,26 @@ async def require_auth(
         raise _unauthorised(str(e))
     if payload.get("scope") != "dashboard":
         raise _unauthorised("token is not valid for this endpoint")
-    problem = _session_problem(payload) or _operator_problem(payload) or _away_problem(payload)
+    problem = _session_problem(payload)
+    desk_role, restricted = "owner", False
+    if not problem:
+        problem, desk_role, restricted = _operator_state(payload)
+    problem = problem or _away_problem(payload)
     if problem:
         raise _unauthorised(problem)
     at = payload.get("at", payload.get("iat"))
-    from app import devices
+    from app import devices, rbac
 
-    return Principal(subject=str(payload.get("sub", "?")), scope=str(payload.get("scope")),
-                     auth_time=int(at) if at is not None else None,
-                     device=str(payload["dev"]) if payload.get("dev") else None,
-                     issued_ms=devices.issued_ms(payload), expires=int(payload.get("exp", 0)),
-                     jti=str(payload["jti"]) if payload.get("jti") else None,
-                     **_role_fields(payload))
+    principal = Principal(subject=str(payload.get("sub", "?")), scope=str(payload.get("scope")),
+                          auth_time=int(at) if at is not None else None,
+                          device=str(payload["dev"]) if payload.get("dev") else None,
+                          issued_ms=devices.issued_ms(payload), expires=int(payload.get("exp", 0)),
+                          jti=str(payload["jti"]) if payload.get("jti") else None,
+                          desk_role=desk_role, restricted=restricted,
+                          **_role_fields(payload))
+    rbac.enforce(principal, request)
+    csrf_check(request, payload)
+    return principal
 
 
 def _role_fields(payload: dict) -> dict:
@@ -197,14 +213,19 @@ def _role_fields(payload: dict) -> dict:
 def _operator_problem(payload: dict) -> str | None:
     """An operator's account disabled, deleted or its password reset: one indexed
     lookup. The owner's tokens are checked against the last PIN change instead."""
+    return _operator_state(payload)[0]
+
+
+def _operator_state(payload: dict) -> tuple[str | None, str, bool]:
+    """(why the session is dead or None, the account's desk role, restricted to enrolling an authenticator)."""
     from app import operators
     from app.deps import ctx
 
     try:
         db = ctx().db
     except RuntimeError:
-        return "the control plane is starting — try again"
-    return operators.session_problem(db, payload)
+        return "the control plane is starting — try again", "owner", False
+    return operators.session_state(db, payload)
 
 
 def role_claims(principal: Principal) -> dict:
@@ -263,9 +284,11 @@ async def require_owner(principal: Principal = Depends(require_auth)) -> Princip
 def can_read_raw_logs(principal: Principal | None) -> bool:
     """Whether this account may read journal lines as stored, without the API's redaction pass.
 
-    The one place the rule lives: the journal API (``raw=1``) and the full log downloads ask it. Today the
-    owner only; an "Admin" role arriving with RBAC is added here and nowhere else."""
-    return principal is not None and principal.is_owner
+    The one place the rule lives: the journal API (``raw=1``) and the full log downloads ask it. The owner
+    and the Admin role (app/rbac.py, permission ``logs.raw``)."""
+    from app import rbac
+
+    return principal is not None and rbac.can(principal, "logs.raw")
 
 
 async def require_raw_logs(principal: Principal = Depends(require_auth)) -> Principal:
@@ -350,6 +373,62 @@ def relay_ok(request: Request) -> bool:
     if abs(time.time() - ts) > RELAY_WINDOW_SEC:
         return False
     return hmac.compare_digest(presented.encode(), relay_token(secret, ts).encode())
+
+
+# ── CSRF: a request token bound to the session, beyond the same-origin check ──
+# The browser's cookie reaches only the dashboard's relay (/api/proxy), never this API,
+# so the relay is where a forged cross-site request has to be stopped. Both sides derive
+# the same token from the secret they already share and the session's subject, device and
+# sign-in time (stable across renewals): the relay hands it to the page in a readable
+# cookie, the page sends it back in X-Meridian-CSRF on every change, the relay compares
+# and forwards it, and this API checks it again. Nothing new is stored on either side.
+CSRF_HEADER = "x-meridian-csrf"
+_UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+CSRF_DETAIL = "refused: this page's request token is missing or out of date — reload the page"
+
+
+def csrf_token(secret: str, payload: dict) -> str:
+    sub = str(payload.get("sub") or "")
+    dev = str(payload.get("dev") or "")
+    at = str(payload.get("at", payload.get("iat", "")))
+    sig = hmac.new(secret.encode(), f"meridian-csrf-v1:{sub}:{dev}:{at}".encode(), hashlib.sha256).digest()
+    return f"v1.{_b64u(sig)}"
+
+
+def csrf_check(request: Request, payload: dict) -> None:
+    """403 when a change carries a request token that is not this session's. A change
+    with none passes unless MERIDIAN_CSRF_REQUIRED is set: the relay enforces presence
+    (frontend/app/api/proxy), and this keeps a dashboard deployed a little behind the API
+    working. Reads never need one."""
+    if request.method not in _UNSAFE or not settings.relay_secret:
+        return
+    presented = request.headers.get(CSRF_HEADER, "")
+    if not presented:
+        if settings.csrf_required:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=CSRF_DETAIL)
+        return
+    expected = csrf_token(settings.relay_secret, payload)
+    if len(presented) > 200 or not hmac.compare_digest(presented.encode(), expected.encode()):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=CSRF_DETAIL)
+
+
+def _relayed(request: Request, header: str, limit: int) -> str:
+    value = request.headers.get(header, "").strip()
+    return value[:limit] if value and relay_ok(request) else ""
+
+
+def client_agent(request: Request) -> str:
+    """The visitor's browser as the relay saw it (its User-Agent), believed only from the relay."""
+    return _relayed(request, "x-meridian-client-ua", 300)
+
+
+def client_geo(request: Request) -> str:
+    """An approximate place ("Mumbai, MH, IN") from the hosting platform's own request
+    headers, forwarded by the relay; empty when there is none. No third party is asked."""
+    from urllib.parse import unquote
+
+    raw = unquote(_relayed(request, "x-meridian-client-geo", 200))
+    return "".join(ch for ch in raw if ch.isprintable())[:80]
 
 
 def client_ip(request: Request) -> str:
