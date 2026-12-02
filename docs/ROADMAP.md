@@ -24,6 +24,7 @@ Statuses as of the `platform` branch on 1 Dec 2026 (Phase 0, Phase 1 and Phase 6
 | D9 | KYC gate override policy: who may override, second approver | 6 |
 | D10 | Letters: compliance approval step required before publishing? | 6 |
 | D11 | Whether visual snapshots stay a hard CI gate or become advisory if they prove flaky across market hours (see F-9) | 0 |
+| D12 | Strategy sandbox runtime (containers vs systemd hardening), measured limits, and the cutover from plain processes (ADR 0002) | 3 |
 
 ## Phase 0 — Baseline
 
@@ -81,10 +82,10 @@ errors and no failed page loads were found at any width.
 
 ## Phase 3 — Safety (design first; **OWNER** approves every cutover)
 
-- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3).
-- [ ] **todo** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits).
-- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4).
-- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5).
+- [ ] **needs-owner-decision** ADR: execution gateway / OMS + risk engine, first on a paper broker (D3) — ADR proposed (`docs/adr/0001-execution-gateway-oms-risk.md`); paper-only prototype `backend/oms/` (state machine, idempotent `oms_*` store, risk engine with no default limits, paper broker filling only at recorded real prices, recorded-day replay), not imported by anything live (`tests/test_oms_*.py`).
+- [ ] **needs-owner-decision** Strategy sandboxing in containers, with isolation tests (no network but the broker, no filesystem but its own, resource limits) (D12) — ADR proposed (`docs/adr/0002-strategy-sandboxing.md`); prototype `backend/sandbox/` runs a toy strategy, `isolation_test.sh` proves each limit (Docker), static checks in `tests/test_sandbox_static.py`.
+- [ ] **needs-owner-decision** Promotion workflow paper → live: mandatory gates, N paper sessions (`paper_first.py` counts them today), maker-checker (D4) — ADR proposed (`docs/adr/0003-promotion-paper-to-live.md`).
+- [ ] **needs-owner-decision** Secrets out of strategy files, vault/KMS, rotation runbook (D5) — ADR proposed (`docs/adr/0004-secrets-out-of-strategy-files.md`).
 
 ## Phase 4 — Security and governance
 

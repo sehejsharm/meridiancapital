@@ -48,6 +48,8 @@ def write_recording(db_path: Path, days: list[str] | None = None) -> None:
             rows.append((day, hhmm, json.dumps(snap, separators=(",", ":")), 0.0))
     with sqlite3.connect(db_path) as c:   # one transaction: chain_minute_put commits per row
         c.executemany("INSERT INTO chain_minutes(day, hhmm, snap, updated) VALUES(?,?,?,?)", rows)
+    with sqlite3.connect(db_path) as c:   # into the main file, so a plain file copy carries the rows
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def market(tmp_path: Path, day: str = HARD_STOP_DAY) -> RecordedMinutes:
