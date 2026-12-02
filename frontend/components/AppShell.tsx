@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
-import { AlertBadge } from "@/components/AlertBadge";
+import { AlertBadge, AlertMenuCount } from "@/components/AlertBadge";
 import { CommandPalette } from "@/components/CommandPalette";
 import { CrashLoopBanner } from "@/components/CrashLoopBanner";
 import { PhoneKeeper } from "@/components/PhoneKeeper";
@@ -305,6 +305,26 @@ const TabBar = memo(function TabBar({ pathname, switchable }: { pathname: string
             </Link>
           );
         })}
+        {/* The desk's tools without a rail entry; on a phone the header's bell is not shown. */}
+        <Link
+          href="/alerts"
+          role="menuitem"
+          aria-current={isActive(pathname, "/alerts") ? "page" : undefined}
+          className="flex min-h-[52px] items-center gap-3 rounded-lg px-3 text-sm text-ink transition-colors hover:bg-surface-raised"
+        >
+          <IconPulse className="shrink-0" />
+          Alert centre
+          <AlertMenuCount />
+        </Link>
+        <Link
+          href="/plan"
+          role="menuitem"
+          aria-current={isActive(pathname, "/plan") ? "page" : undefined}
+          className="flex min-h-[52px] items-center gap-3 rounded-lg px-3 text-sm text-ink transition-colors hover:bg-surface-raised"
+        >
+          <IconJournal className="shrink-0" />
+          Pre-market checklist
+        </Link>
         <div className="my-1 h-px bg-hairline" />
         {switchable && (
           <Link
