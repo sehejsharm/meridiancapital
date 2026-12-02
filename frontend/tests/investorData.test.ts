@@ -177,7 +177,7 @@ test("capital activity reads newest first with friendly labels", () => {
   assert.deepEqual(t.map((x) => x.kind), ["other", "distribution", "contribution", "call"]);
   assert.equal(t[1].amount, 50000, "amounts are shown unsigned; the kind says which way");
   assert.equal(t[0].label, "Fee rebate");
-  assert.equal(t[2].label, "Contribution received");
+  assert.equal(t[2].label, "Payment received");
 });
 
 test("statement links are built here, never taken from the answer", () => {

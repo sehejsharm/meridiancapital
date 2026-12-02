@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { LazyMarkedChart } from "@/components/LazyMarkedChart";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
+import { SavedViews } from "@/components/SavedViews";
 import { TaxPnl } from "@/components/TaxPnl";
 import { TearSheetCard } from "@/components/TearSheetCard";
 import { ErrorState } from "@/components/Async";
@@ -70,6 +71,14 @@ export default function ReportsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A saved view sets the boxes, then the report is run with them.
+  const [applied, setApplied] = useState(false);
+  useEffect(() => {
+    if (!applied) return;
+    setApplied(false);
+    void run();
+  }, [applied, run]);
+
   const s = report?.summary;
 
   return (
@@ -123,6 +132,19 @@ export default function ReportsPage() {
               From inception
             </Button>
           </div>
+        </div>
+
+        <div className="mt-4 border-t border-hairline pt-4">
+          <SavedViews
+            page="reports"
+            current={{ algo_id: algoId, start, end }}
+            onApply={(f) => {
+              setAlgoId(typeof f.algo_id === "string" ? f.algo_id : "");
+              setStart(typeof f.start === "string" ? f.start : "");
+              setEnd(typeof f.end === "string" ? f.end : "");
+              setApplied(true);
+            }}
+          />
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-hairline pt-4">

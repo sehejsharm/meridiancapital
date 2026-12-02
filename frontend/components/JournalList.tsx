@@ -56,8 +56,11 @@ export function JournalList({
   canReadRaw,
   title,
   subtitle,
+  onQueryChange,
 }: {
   filters: JournalFilters;
+  /** The filters in force (the page's, plus this list's severity, type and text): for saved views. */
+  onQueryChange?: (q: JournalFilters) => void;
   /** Re-read the newest page every 30 s (the range includes today). */
   live: boolean;
   algoNames?: Record<string, string>;
@@ -82,6 +85,9 @@ export function JournalList({
     [filters, severity, area, q],
   );
   const key = JSON.stringify([query, grouped, raw]);
+  useEffect(() => {
+    onQueryChange?.(query);
+  }, [query, onQueryChange]);
 
   const [rows, setRows] = useState<EventRow[] | undefined>(undefined);
   const [cursor, setCursor] = useState<number | null>(null);

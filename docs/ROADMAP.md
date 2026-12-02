@@ -74,11 +74,17 @@ errors and no failed page loads were found at any width.
 - [ ] **todo** Chart last-price tag overlapping other labels.
 - [ ] **todo** WCAG 2.2 AA: fix F-1 … F-8, then keep the axe gate at zero.
 - [ ] **todo** Session UX: warn 2 minutes before expiry, "stay signed in", return to the same page after re-auth.
-- [ ] **in progress** Command palette (`components/CommandPalette.tsx`, exists) — **todo** keyboard shortcuts, saved views.
-- [ ] **todo** Trade notes and tags; post-trade review.
-- [ ] **todo** Alert centre with acknowledgement (ack exists for reliability alerts: `/reliability/ack`).
-- [ ] **todo** Plain-language labels on the investor side.
-- [ ] **todo** Pre-market checklist and week-ahead planner.
+- [x] **done** Command palette: role-aware entries, keyboard shortcuts with a `?` overlay (`components/CommandPalette.tsx`,
+  `lib/shortcuts.ts`, `lib/commands.ts`), saved views per operator on Blotter/Journal/Reports (`components/SavedViews.tsx`,
+  `app/saved_views.py`, table `saved_views`).
+- [x] **done** Trade notes and tags; post-trade review: trade page and Blotter, author or owner edits, every version kept
+  and audited, Blotter tag filter (`components/TradeReview.tsx`, `lib/blotterFilter.ts`, `app/trade_reviews.py`).
+- [x] **done** Alert centre with acknowledgement (who/when/note), filters and the header badge (`app/(desk)/alerts`,
+  `components/AlertBadge.tsx`, `app/alert_centre.py`, table `alert_acks`). Ack never silences a kill switch.
+- [x] **done** Plain-language labels on the investor side, figures unchanged (`lib/investor/plainWords.ts`,
+  `components/investor/Portal.tsx`).
+- [x] **done** Pre-market checklist and week-ahead planner (`app/(desk)/plan`, `components/PreMarket.tsx`,
+  `app/premarket.py`; tables `premarket_checks`, `planner_notes`). Read-only with respect to trading.
 
 ## Phase 3 — Safety (design first; **OWNER** approves every cutover)
 

@@ -46,6 +46,10 @@ async def acknowledge(body: AckRequest, request: Request, principal: Principal =
     if not body.key.startswith("al-") and body.key != "all":
         reliability.acknowledge(c.db, body.key)
         reliability.clear_cache()
+        # The alert centre shows who took it off the banner, and when (app/alert_centre.py).
+        from app import alert_centre
+
+        alert_centre.record_banner_ack(c.db, body.key, principal.subject)
     acked = escalation.acknowledge(c.db, body.key, principal.subject)
     c.db.audit(principal.subject, "reliability.ack", body.key, client_ip(request))
     if acked:

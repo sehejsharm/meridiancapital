@@ -288,10 +288,10 @@ export type TxnKind = "call" | "contribution" | "redemption" | "distribution" | 
 export type Txn = { id: string; fundId: string | null; fundName: string | null; kind: TxnKind; label: string; amount: number | null; date: string | null; note: string | null };
 
 const TXN_LABELS: Record<TxnKind, string> = {
-  call: "Capital call",
-  contribution: "Contribution received",
-  redemption: "Redemption",
-  distribution: "Distribution",
+  call: "Payment requested (capital call)",
+  contribution: "Payment received",
+  redemption: "Withdrawal (redemption)",
+  distribution: "Paid back to you (distribution)",
   other: "Activity",
 };
 

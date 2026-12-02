@@ -105,4 +105,6 @@ export const ROUTES: Route[] = [
   { name: "strategy", path: fixed("/strategy"), audience: "desk" },
   { name: "controls", path: fixed("/controls"), audience: "desk" },
   { name: "today", path: fixed("/today"), audience: "desk" },
+  { name: "alerts", path: fixed("/alerts"), audience: "desk" },
+  { name: "plan", path: fixed("/plan"), audience: "desk" },
 ];
