@@ -56,14 +56,16 @@ export function TradePathChart({
     if (spot.length) {
       const s = chart.addSeries(LineSeries, {
         color: themeColor("--series-put", "#3f7fd6"), lineWidth: 1, priceScaleId: "left",
-        title: "NIFTY", priceFormat: { type: "price", precision: 1, minMove: 0.05 },
+        // No in-pane title and no price line: the title box sat on the last price and covered the
+        // SELL label beside it. The axis tag keeps the last value; the legend names the lines.
+        priceLineVisible: false, priceFormat: { type: "price", precision: 1, minMove: 0.05 },
       });
       s.setData(spot.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
     }
     if (option.length) {
       const o = chart.addSeries(LineSeries, {
         color: themeColor("--brand", "#d4af37"), lineWidth: 2, priceScaleId: "right",
-        title: "premium", priceFormat: { type: "price", precision: 2, minMove: 0.05 },
+        priceLineVisible: false, priceFormat: { type: "price", precision: 2, minMove: 0.05 },
       });
       o.setData(option.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
       // Markers sit on the nearest stored point at or after each fill's time.
@@ -88,6 +90,13 @@ export function TradePathChart({
       createSeriesMarkers(o, markers);
     }
     chart.timeScale().fitContent();
+    // Room either side, so a BUY or SELL label on the first or last reading is not pressed
+    // against (or drawn under) the price axis and its last-price tag.
+    const n = new Set([...option, ...spot].map((p) => p.time)).size;
+    if (n > 1) {
+      const pad = Math.max(1, Math.ceil(n * 0.06));
+      chart.timeScale().setVisibleLogicalRange({ from: -pad, to: n - 1 + pad });
+    }
     const resize = () => chart.applyOptions({ width: node.clientWidth });
     resize();
     const observer = new ResizeObserver(resize);
