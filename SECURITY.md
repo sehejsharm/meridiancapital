@@ -104,6 +104,44 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
 - **Presentation mode** — leaving it re-checks the signed-in account's own password
   (`/api/auth/verify`), under the same lockout as sign-in.
 
+## Roles, authenticator codes and the audit chain (Phase 4)
+
+- **Desk roles** (`backend/app/rbac.py`): Owner, Admin, Trader, Risk, Ops, Auditor. Every
+  route the API serves has one permission in a single map, checked in `require_auth` on
+  every call; a route missing from the map is refused. The owner-only gates, the step-up
+  and the fund's management roles still run after it. Operators from before roles read as
+  Trader, which is exactly what they could do before. Only the owner changes a role (the
+  password again within five minutes), it applies on the next request, and it is audited.
+  `tests/test_rbac.py` walks every route for every role.
+- **Sign-in name required.** A blank name used to sign in as the owner; it is now refused.
+  The owner signs in with their name (`MERIDIAN_OPERATOR`, shown on Admin → Operators).
+- **Authenticator codes** (`backend/app/totp.py`): any account can add one (QR enrolment,
+  ten recovery codes shown once and stored as salted PBKDF2 hashes); the owner can require
+  one per operator. Nobody is required on upgrade; an account required to have one and
+  without it signs in with its password and can then only enrol. Each code is accepted
+  once; wrong codes lock the account for 15 minutes whatever the address. Secrets are
+  sealed with `MERIDIAN_DATA_KEY` when it is set.
+- **Pending sign-in requests** record who typed the password, the address, the browser and
+  a location taken only from the hosting platform's own request headers (nothing is looked
+  up from a third party; without them no location is shown), with their expiry, and alert
+  the owner, who approves with the code or denies in Controls → Devices.
+- **Audit chain** (`backend/shared/audit_chain.py`): each entry carries the SHA-256 of its
+  fields and of the entry before it; SQLite triggers refuse edits and deletions. `GET
+  /api/audit/verify` (owner, admin, risk, auditor) or `scripts/verify_audit.py` on the VM
+  name any edited, removed or cut-off entry; write the head hash down somewhere off the VM
+  now and then. `GET /api/audit.csv` exports it (owner, auditor). Retention: keep
+  everything until the owner decides (D7); no setting below a year is accepted.
+- **CSRF token**: every change relayed from a page carries a token derived from the relay
+  secret and the session (subject, device, sign-in time); the relay refuses a change
+  without it and the API checks it again (`MERIDIAN_CSRF_REQUIRED=1` makes the API demand
+  it too). A tab opened before an update is told to reload.
+- **Rate limits** (`backend/app/edge_limit.py`): token buckets per address and account on
+  sign-in (`MERIDIAN_RATE_AUTH`, default 30 per minute) and on changes
+  (`MERIDIAN_RATE_WRITE`, default 120 per minute). Reads and the trading controls (start,
+  stop, halt, flatten, sell, the kill switch) are never limited.
+- **API headers**: HSTS, a deny-all CSP, Permissions-Policy, COOP/CORP, no framing or
+  sniffing, and an `X-Request-ID` on every answer for matching WAF and proxy logs.
+
 ## Secrets the processes do not get
 
 The API starts trading programs, the after-close check and the acceptance gate. None
@@ -146,8 +184,9 @@ the second; the first is a manual step in the console.
 
 ## What CI checks
 
-Besides the tests: every tracked file is scanned for credential-shaped text
-(`tests/test_repo_secrets.py`) and the build fails on a high or critical advisory in the
+Besides the tests: every tracked file and every line in the history is scanned for
+credential-shaped text (`backend/scripts/secret_scan.py`, the `security` job, which also
+keeps CycloneDX SBOMs of what the VM installs and what the dashboard ships) and the build fails on a high or critical advisory in the
 dashboard's runtime dependencies. The workflow's token is read-only.
 
 ## If something looks wrong
