@@ -76,6 +76,7 @@ export const ROUTES: Route[] = [
   { name: "investor-portal", path: fixed("/investor/portal"), audience: "partner" },
   { name: "login", path: fixed("/login"), audience: "public" },
   { name: "offline", path: fixed("/offline"), audience: "public" },
+  { name: "status", path: fixed("/status"), audience: "public" },
   { name: "operator", path: fixed("/operator"), audience: "desk" },
   { name: "admin", path: fixed("/admin"), audience: "desk" },
   { name: "management", path: fixed("/management"), audience: "desk" },
