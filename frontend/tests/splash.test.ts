@@ -65,3 +65,9 @@ test("wired: the layout runs the script, CSS hides the boot overlay, no route ch
     assert.doesNotMatch(readFileSync(p, "utf8"), /playSplash/, p);
   }
 });
+
+test("route changes show a page skeleton, not the splash", () => {
+  for (const d of ["app/(desk)", "app/(entry)", "app/(entry)/management", "app/investor/portal"]) {
+    assert.match(readFileSync(`${d}/loading.tsx`, "utf8"), /<PageSkeleton \/>/, d);
+  }
+});

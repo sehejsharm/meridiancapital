@@ -3,6 +3,7 @@
 /** Browser-side calls. Everything goes through the Next relay, never direct. */
 
 import { EtagCache } from "./etagCache";
+import { keptAnswers } from "./resource";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
 
@@ -97,6 +98,7 @@ export function apiDelete<T>(path: string, body?: unknown): Promise<T> {
 
 export async function signOut(): Promise<void> {
   answers.clear();
+  keptAnswers.clear();
   // Leaving presentation mode takes the password: signing out and in again is one way to give it.
   storePresenting(false);
   await fetch("/api/session", { method: "DELETE" });

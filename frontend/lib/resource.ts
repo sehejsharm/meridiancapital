@@ -20,6 +20,11 @@ export interface ResourceState<T> {
   loading: boolean;
   /** When data was last read successfully (ms since epoch), or null. */
   at: number | null;
+  /**
+   * The data on screen is the last answer kept from an earlier visit to this page (SWR-style:
+   * shown at once on a route change, read again straight away). True until that read answers.
+   */
+  revalidating?: boolean;
 }
 
 export type ResourceView = "loading" | "error" | "empty" | "ready";
@@ -34,8 +39,52 @@ export function resolved<T>(_prev: ResourceState<T>, data: T, now: number): Reso
 
 /** A failed read. Data already held stays (a refresh that failed is not a reason to blank the page). */
 export function rejected<T>(prev: ResourceState<T>, err: unknown): ResourceState<T> {
-  return { ...prev, error: errorText(err), loading: false };
+  return { ...prev, error: errorText(err), loading: false, revalidating: false };
 }
+
+// ── the last answer per key, across route changes (stale-while-revalidate) ──
+
+/** A kept answer older than this is not shown at all: the page starts from a skeleton instead. */
+export const KEEP_MS = 5 * 60_000;
+
+export interface Kept {
+  data: unknown;
+  at: number;
+}
+
+/**
+ * The state a page starts in: the last answer for this same key, if one is young enough, flagged
+ * as revalidating (the page reads again at once); otherwise loading. Never another key's answer.
+ */
+export function startState<T>(kept: Kept | undefined, now: number, keepMs = KEEP_MS): ResourceState<T> {
+  if (!kept || now - kept.at > keepMs || now < kept.at) return initialResource<T>();
+  return { data: kept.data as T, error: null, loading: false, at: kept.at, revalidating: true };
+}
+
+/** The kept answers, by key. Cleared on sign-out (lib/client-api.ts). Bounded. */
+export class AnswerStore {
+  private map = new Map<string, Kept>();
+  private max: number;
+  constructor(max = 100) {
+    this.max = max;
+  }
+  get(key: string): Kept | undefined {
+    return this.map.get(key);
+  }
+  set(key: string, data: unknown, at: number): void {
+    this.map.delete(key);
+    this.map.set(key, { data, at });
+    while (this.map.size > this.max) this.map.delete(this.map.keys().next().value as string);
+  }
+  clear(): void {
+    this.map.clear();
+  }
+  get size(): number {
+    return this.map.size;
+  }
+}
+
+export const keptAnswers = new AnswerStore();
 
 export function errorText(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
