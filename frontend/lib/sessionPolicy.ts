@@ -38,6 +38,19 @@ export function sessionWarning(signedInAt: number | null, lastActivity: number, 
   return { kind, msLeft: end - now, canRenew: kind === "idle" && capEnd - now > WARN_BEFORE_MS / 4 };
 }
 
+/**
+ * What a screen reader is told, once, when a warning appears: the text depends only on the kind,
+ * so the ticking countdown is not read out every second.
+ */
+export function warningAnnouncement(w: SessionWarning): string {
+  if (w.kind === "cap") return "Your 30-minute session ends in under two minutes. Sign in again to carry on.";
+  if (w.kind === "idle")
+    return w.canRenew
+      ? "You will be signed out for inactivity in under two minutes. Choose Stay signed in to carry on."
+      : "You will be signed out for inactivity in under two minutes.";
+  return "";
+}
+
 /** "1:59". */
 export function mmss(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));

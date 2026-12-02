@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
+import { FitMoney } from "@/components/FitMoney";
 import { useRollIn } from "@/lib/management";
 import { sensitive } from "@/lib/presentation";
 
@@ -80,15 +81,17 @@ export function PnlPair({ pnl, ret, compact = false }: { pnl: number | null; ret
     <span className={`tabular-nums ${pnl !== null && Math.abs(pnl) >= 0.005 ? pnlClass(pnl, 0.005) : pnlClass(ret)}`}>
       {(pnl !== null || ret === null) && signedMoney(pnl)}
       {ret !== null && (
-        <span className={pnl === null ? "" : `${compact ? "ml-1" : "ml-1.5"} text-[0.85em] opacity-80`}>{signedPercent(ret, 2)}</span>
+        <span className={pnl === null ? "" : `${compact ? "ml-1" : "ml-1.5"} text-[0.85em]`}>{signedPercent(ret, 2)}</span>
       )}
     </span>
   );
 }
 
 /** A money figure that rolls up from zero when it first appears. */
-export function RollMoney({ value, signed = false }: { value: number | null; signed?: boolean }) {
+export function RollMoney({ value, signed = false, fit = false }: { value: number | null; signed?: boolean; fit?: boolean }) {
   const shown = useRollIn(value);
+  // fit: never cut off in a narrow cell; steps down to lakhs or crores instead (FitMoney).
+  if (fit) return <FitMoney value={shown} signed={signed} />;
   return <>{signed ? signedMoney(shown) : money(shown)}</>;
 }
 

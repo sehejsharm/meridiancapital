@@ -10,7 +10,7 @@ import { PinPad } from "@/components/PinPad";
 import { Button } from "@/components/ui";
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
 import { RELAY_MISMATCH_MESSAGE, signInDetail } from "@/lib/relayError";
-import { safeNext } from "@/lib/request-guard";
+import { allowedReturn } from "@/lib/returnPath";
 import { playSplash } from "@/lib/splash";
 import {
   describeWebAuthnError,
@@ -77,10 +77,9 @@ function LoginForm() {
   const goOn = useCallback((totpSetup = false) => {
     // Only ever a path on this site: "?next=//elsewhere.example" must not send a
     // freshly signed-in operator off to someone else's page.
-    const asked = params.get("next");
-    const safe = asked ? safeNext(asked) : AFTER_SIGN_IN;
+    // And only one of the desk's own pages (lib/returnPath.ts): the page a session ended on.
     // The owner requires an authenticator for this account and it has none: set it up first.
-    const next = totpSetup ? "/admin" : safe === "/" ? AFTER_SIGN_IN : safe;
+    const next = totpSetup ? "/admin" : (allowedReturn(params.get("next"), "desk") ?? AFTER_SIGN_IN);
     markTabSignedIn();
     // The mark plays over the move, and the desk loads underneath it.
     playSplash();
@@ -280,7 +279,7 @@ function LoginForm() {
   return (
     <div className="w-full max-w-sm">
       <div className="flex flex-col items-center text-center">
-        <button type="button" onClick={playSplash} aria-label="Meridian Capital" className="rounded-md">
+        <button type="button" onClick={() => playSplash(true)} aria-label="Meridian Capital" className="rounded-md">
           <Logo size={80} className="text-brand" />
         </button>
         <h1 className="mt-4 text-lg font-semibold tracking-[0.22em] text-ink">MERIDIAN</h1>

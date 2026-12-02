@@ -75,8 +75,11 @@ export default function JournalPage() {
   const [scope, setScopeState] = useState<string>(ALL);
   // One date for the page: the day's summary and the journal list both follow
   // it. The list used to ignore the picker and scroll back through earlier days.
-  const [day, setDayState] = useState<string>(istToday);
-  const isToday = day === istToday();
+  // Empty until the page is in the browser: the page is prerendered at build time, and a date read
+  // then (the build's day) put different text in the HTML from the first render in the browser
+  // (React error #418, a hydration mismatch, on every day after the build).
+  const [day, setDayState] = useState<string>("");
+  const isToday = !day || day === istToday();
   // The list's range: the day, or a period a link brought (Reports → "Open this period in the Journal").
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [linked, setLinked] = useState<JournalFilters | null>(null);
@@ -103,6 +106,8 @@ export default function JournalPage() {
       const b = f.to ?? f.from ?? istToday();
       setRange({ from: a <= b ? a : b, to: a <= b ? b : a });
       setDayState(a <= b ? b : a);
+    } else {
+      setDayState(istToday());
     }
     setLinked({ types: f.types, severity: f.severity, q: f.q });
   }, []);
@@ -134,6 +139,7 @@ export default function JournalPage() {
   const isAlgo = scope !== ALL && scope !== SYSTEM;
 
   useEffect(() => {
+    if (!day) return; // the date is set on mount (above)
     let cancelled = false;
     // A new scope has not been read yet: another strategy's figures must not stand in.
     setReport(undefined);
@@ -176,7 +182,7 @@ export default function JournalPage() {
     () => ({ ...(linked ?? {}), algo: scope === ALL ? undefined : scope, from, to }),
     [linked, scope, from, to],
   );
-  const live = to >= istToday();
+  const live = Boolean(to) && to >= istToday();
   // Saved views: the scope, the list's severity, type and text, and the dates only when a range was chosen
   // (a view without dates follows the day picked).
   const [listQuery, setListQuery] = useState<JournalFilters | null>(null);
@@ -220,7 +226,7 @@ export default function JournalPage() {
         onPick={setScope}
       />
 
-      <LogDownload algoId={scope === ALL ? undefined : scope} day={day} onDay={setDay} />
+      {day ? <LogDownload algoId={scope === ALL ? undefined : scope} day={day} onDay={setDay} /> : <Skeleton rows={2} />}
       <SavedViews page="journal" current={viewFilters} onApply={applyView} />
       {range && (
         <p className="text-2xs text-ink-muted">

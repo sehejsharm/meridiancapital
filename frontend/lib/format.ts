@@ -126,3 +126,38 @@ export function pnlClass(value: number | null | undefined, epsilon = 0.00005): s
   if (value === null || value === undefined || !Number.isFinite(value) || Math.abs(value) < epsilon) return "text-ink-secondary";
   return value > 0 ? "text-profit" : "text-loss";
 }
+
+const GROUPED = (digits: number) =>
+  new Intl.NumberFormat("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+/**
+ * A rupee figure in every form it may take in a tight space, most exact first:
+ *
+ *   ₹99,91,325.50 → ₹99,91,326 → ₹99.91 L → ₹99.9 L → ₹100 L
+ *   ₹12,34,56,789.00 → ₹12,34,56,789 → ₹12.35 Cr → ₹12.3 Cr → ₹12 Cr
+ *
+ * A figure must never be cut ("₹99,913…" read as a different number): a cell shows the first
+ * form that fits its width (components/FitMoney.tsx) and keeps the exact one in its title and for
+ * a screen reader. Lakhs from ₹1 lakh, crores from ₹1 crore; a figure that rounds up to 100 lakh
+ * is written in crores. Below a lakh only the paise are dropped. Masked while presenting.
+ */
+export function moneyLadder(value: number | null | undefined, signed = false): string[] {
+  if (value === null || value === undefined || !Number.isFinite(value)) return ["—"];
+  if (presenting()) return [MASK];
+  const a = Math.abs(value);
+  const sign = value < 0 ? "−" : signed && value > 0 ? "+" : "";
+  const exact = signed ? signedMoney(value) : value < 0 ? `−${money(a)}` : money(a);
+  const out = [exact];
+  const add = (s: string) => {
+    if (!out.includes(s)) out.push(s);
+  };
+  if (Math.round(a * 100) % 100 !== 0) add(`${sign}₹${GROUPED(0).format(Math.round(a))}`);
+  if (a >= 1e5) {
+    for (const d of [2, 1, 0]) {
+      const lakh = Number((a / 1e5).toFixed(d));
+      if (a >= 1e7 || lakh >= 100) add(`${sign}₹${GROUPED(d).format(Number((a / 1e7).toFixed(d)))} Cr`);
+      else add(`${sign}₹${GROUPED(d).format(lakh)} L`);
+    }
+  }
+  return out;
+}

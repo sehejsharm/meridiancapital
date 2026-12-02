@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 
 import { Splash } from "@/components/Splash";
 import { Watermark } from "@/components/Watermark";
+import { SPLASH_BOOT_SCRIPT } from "@/lib/splash";
 
 import "./globals.css";
 
@@ -33,7 +34,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    // The inline script may mark <html> before React hydrates (lib/splash.ts): not a mismatch.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: SPLASH_BOOT_SCRIPT }} />
+      </head>
       <body>
         {children}
         <Watermark />

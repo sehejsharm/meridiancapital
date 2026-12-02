@@ -73,7 +73,7 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
           <button
             type="button"
             onClick={() => setArmed(true)}
-            className="min-h-[44px] shrink-0 rounded-md border-2 border-critical bg-critical/15 px-5 py-2.5 text-sm font-bold uppercase tracking-[0.14em] text-critical transition-colors hover:bg-critical/25"
+            className="min-h-[44px] shrink-0 rounded-md border-2 border-critical bg-critical px-5 py-2.5 text-sm font-bold uppercase tracking-[0.14em] text-[color:var(--plane)] transition-colors hover:brightness-110"
           >
             Stop everything
           </button>
