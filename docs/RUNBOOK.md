@@ -199,3 +199,48 @@ dashboard's relay check: the two sides do not hold the same `MERIDIAN_RELAY_SECR
 VM runs older code. Outside market hours: update the VM (section 4); if it persists, make a
 new value on the VM and put the same value in Vercel (Settings → Environment Variables →
 `MERIDIAN_RELAY_SECRET`, Production), then redeploy. Never paste the value into a chat.
+
+## 15. A critical alert keeps coming back
+
+Every **critical** alert (a kill switch, an exit that could not be placed, a crash or crash
+loop, no data from a real-money program, a failed restore test, a server problem) stays open
+until someone acknowledges it: Reliability → the red line → **Acknowledge** (or the crash-loop
+banner's Acknowledge). Until then it is sent again every 15 minutes as "REMINDER n", and at the
+second reminder it is **escalated**: sent as "ESCALATED" to the second channel too, if one is set
+(`MERIDIAN_ESCALATION_TELEGRAM_CHAT_ID`: another chat for the same bot, e.g. a second person;
+`MERIDIAN_ALERT_ESCALATION_WEBHOOK`). Reminders stop on acknowledgement, after 8 reminders, or
+after 12 hours (marked expired). "Data back" closes the matching "no data" by itself. The
+interval, the escalation step, the cap and the expiry are `MERIDIAN_ALERT_RENOTIFY_MIN`
+(0 = no reminders), `MERIDIAN_ALERT_ESCALATE_AFTER`, `MERIDIAN_ALERT_MAX_RENOTIFY` and
+`MERIDIAN_ALERT_EXPIRE_HOURS` in `meridian.env` (defaults 15, 2, 8, 12). Info and warning alerts
+are never repeated. Acknowledging stops messages only; it changes nothing about any algorithm.
+Every acknowledgement is in the audit log.
+
+## 16. Public status page
+
+`https://<dashboard>/status` (and `/api/public-status` as JSON for an outside monitor) needs no
+sign-in and shows only up / degraded / down for three things: the control plane (answered, its
+database opened), the market data feed (in market hours: newest data within 30 s up, within
+2 minutes degraded, older down; outside hours "Market closed"), and the last backup (within
+36 h and copied off the machine: up). No figure, algorithm, address, version or time is ever on
+it. It is read from the VM at most every 15 s and each visitor may load it 30 times a minute
+(the VM limits its own endpoint the same way). It is safe to share with partners. A "down"
+during market hours with a position open: section 1.
+
+## 17. Logs, request ids and service levels
+
+The API writes one JSON line per request to its service log (request id, route template,
+status, duration, the kind of caller; never a path id, query, header, body or address):
+
+    sudo journalctl -u meridian-api -o cat | grep '"event":"request"' | tail
+    sudo journalctl -u meridian-api -o cat | grep '"status":5'          # server errors
+
+An error a route did not handle answers `{"detail": "internal error", "request_id": "…"}`: find
+it with `grep <request id>`. The journal gets one "API error <Type> on <route> [<fingerprint>]"
+line per fault per minute. `MERIDIAN_ACCESS_LOG=0` turns the per-request lines off.
+
+Reliability → **Service levels** shows availability, latency p50/p95 per route group over the
+last hour, and how often the feed was fresh in market hours, from the API's own measurements
+(they start again when the API restarts). Tracing is off; `docs/adr/` and `app/tracing.py`
+say how to turn on OpenTelemetry later without code changes (`MERIDIAN_OTEL_ENABLED=1` plus
+the packages and an exporter: an owner decision).
