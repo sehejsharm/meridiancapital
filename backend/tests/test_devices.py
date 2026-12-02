@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import hash_password
-from tests.auth_helpers import DEVICE, approve, bearer, device_headers, login
+from tests.auth_helpers import DEVICE, approve, bearer, device_headers, login, owner_name
 
 PIN = "4826"
 NEW = "new-phone-" + "n" * 40
@@ -39,7 +39,7 @@ def client(monkeypatch, tmp_path):
 
 
 def ask(client, device=NEW, pin=PIN, label="iPhone · Safari"):
-    return client.post("/api/auth/login", json={"password": pin}, headers=device_headers(device, label))
+    return client.post("/api/auth/login", json={"operator": owner_name(), "password": pin}, headers=device_headers(device, label))
 
 
 def operator(client) -> dict:
@@ -65,7 +65,7 @@ def test_a_wrong_pin_on_a_new_device_raises_no_request(client):
 
 
 def test_a_sign_in_page_that_sends_no_device_is_refused(client):
-    r = client.post("/api/auth/login", json={"password": PIN})
+    r = client.post("/api/auth/login", json={"operator": owner_name(), "password": PIN})
     assert r.status_code == 400 and "reload" in r.json()["detail"]
 
 
@@ -287,10 +287,10 @@ def test_wrong_pins_from_many_addresses_pause_new_devices_but_not_the_operator(c
     relay = {"X-Meridian-Relay": relay_token(settings.relay_secret)}
     for i in range(6):
         h = {**relay, **device_headers(f"bot-{i:02d}-" + "b" * 40), "X-Meridian-Client-IP": f"203.0.113.{i}"}
-        assert client.post("/api/auth/login", json={"password": f"{i:04d}"}, headers=h).status_code == 401
+        assert client.post("/api/auth/login", json={"operator": owner_name(), "password": f"{i:04d}"}, headers=h).status_code == 401
     # A seventh address, even with the right PIN: paused.
     h = {**relay, **device_headers(NEW), "X-Meridian-Client-IP": "198.51.100.7"}
-    r = client.post("/api/auth/login", json={"password": PIN}, headers=h)
+    r = client.post("/api/auth/login", json={"operator": owner_name(), "password": PIN}, headers=h)
     assert r.status_code == 429 and "paused" in r.json()["detail"]
     # The operator's approved device is not affected.
     assert login(client, PIN, headers=relay).status_code == 200

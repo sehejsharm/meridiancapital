@@ -2,15 +2,16 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from app import audit as audit_log
 from app import ledger
 from app.deps import ctx, system_status
 from app.log_redact import redact_events
 from app.program_status import live_snapshot_key
-from app.security import Principal, can_read_raw_logs, client_ip, require_auth
+from app.security import Principal, can_read_raw_logs, client_ip, require_auth, require_owner_step_up
 from engine.clock import now_ist
 from shared import event_types
 from shared.db import DEFAULT_ALGO, snapshot_key
@@ -212,6 +213,60 @@ def audit(
     ``entries`` is the same list under the name the dashboard read before."""
     out = audit_log.query(ctx().db, limit, actor=actor, action=action, algo_id=algo_id, before_id=before_id)
     return {**out, "entries": out["rows"]}
+
+
+@router.get("/audit/verify")
+def audit_verify(request: Request, principal: Principal = Depends(require_auth)) -> dict:
+    """Walk the hash chain (shared/audit_chain.py): ``ok`` false names the first rows that were
+    edited, removed or cut off. ``head`` is worth copying somewhere outside this machine."""
+    out = audit_log.verify(ctx().db)
+    if not out["ok"]:
+        ctx().db.add_event("critical", f"audit log: the hash chain does not verify ({len(out['problems'])} "
+                                       f"problem(s), first at entry #{out['problems'][0]['id']})", source="api")
+    return {**out, "retention_days": audit_log.retention_days(ctx().db)}
+
+
+@router.get("/audit.csv")
+def audit_csv(
+    request: Request,
+    actor: str | None = Query(None, max_length=64),
+    action: str | None = Query(None, max_length=80),
+    algo_id: str | None = Query(None, max_length=80),
+    principal: Principal = Depends(require_auth),
+) -> Response:
+    """The whole log, oldest first, with each entry's chain fields, for an auditor or a SIEM."""
+    db = ctx().db
+    body = "".join(audit_log.export_csv(db, actor=actor, action=action, algo_id=algo_id))
+    db.audit(principal.subject, "audit.exported",
+             ", ".join(f"{k}={v}" for k, v in (("actor", actor), ("action", action), ("algo", algo_id)) if v)
+             or "everything", client_ip(request))
+    stamp = now_ist().strftime("%Y%m%d-%H%M")
+    return Response(content=body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="meridian-audit-{stamp}.csv"'})
+
+
+class RetentionRequest(BaseModel):
+    # None or 0: keep everything (the default, until the owner decides: D7).
+    days: int | None = Field(default=None, ge=0, le=audit_log.MAX_RETENTION_DAYS)
+
+
+@router.get("/audit/retention")
+def audit_retention(_p: Principal = Depends(require_auth)) -> dict:
+    return {"days": audit_log.retention_days(ctx().db), "min_days": audit_log.MIN_RETENTION_DAYS}
+
+
+@router.post("/audit/retention")
+def set_audit_retention(body: RetentionRequest, request: Request,
+                        principal: Principal = Depends(require_owner_step_up)) -> dict:
+    db = ctx().db
+    before = audit_log.retention_days(db)
+    try:
+        days = audit_log.set_retention_days(db, body.days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.audit(principal.subject, "audit.retention",
+             f"{before or 'keep everything'} → {days or 'keep everything'}", client_ip(request))
+    return {"days": days, "min_days": audit_log.MIN_RETENTION_DAYS}
 
 
 class PresentationRequest(BaseModel):

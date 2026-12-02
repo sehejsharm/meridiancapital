@@ -12,17 +12,37 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from app import operators
+from app import operators, rbac, totp
 from app.deps import ctx
-from app.security import Principal, client_ip, login_throttle, require_auth, require_owner, verify_password
+from app.security import (
+    Principal,
+    client_ip,
+    login_throttle,
+    require_auth,
+    require_owner,
+    require_owner_step_up,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api/operators", tags=["operators"], dependencies=[Depends(require_auth)])
+# What each desk role may do, and this account's own: the dashboard hides what it cannot use.
+roles_router = APIRouter(prefix="/api", tags=["operators"])
 
 
 class CreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     display_name: str | None = Field(default=None, max_length=200)
     password: str = Field(min_length=1, max_length=512)
+    # Omitted: Trader, which is what an operator account could always do (D6).
+    role: str | None = Field(default=None, max_length=20)
+
+
+class RoleRequest(BaseModel):
+    role: str = Field(min_length=1, max_length=20)
+
+
+class RequiredRequest(BaseModel):
+    required: bool
 
 
 class PasswordRequest(BaseModel):
@@ -50,7 +70,20 @@ def _audit(request: Request, principal: Principal, action: str, detail: str = ""
 
 @router.get("")
 async def list_operators(_owner: Principal = Depends(require_owner)) -> dict:
-    return {"operators": operators.listing(ctx().db)}
+    return {"operators": operators.listing_with_security(ctx().db), "roles": _role_catalogue()}
+
+
+def _role_catalogue() -> list[dict]:
+    return [{"role": r, "label": rbac.ROLE_LABEL[r], "summary": rbac.ROLE_SUMMARY[r], "can": rbac.perms_of(r),
+             "assignable": r in rbac.ASSIGNABLE} for r in rbac.ROLES]
+
+
+@roles_router.get("/rbac")
+async def my_permissions(principal: Principal = Depends(require_auth)) -> dict:
+    """This account's desk role and permissions, and every role's, for the dashboard."""
+    perms = ["enroll"] if principal.restricted else rbac.perms_of(principal.desk_role)
+    return {"role": principal.desk_role, "role_label": rbac.ROLE_LABEL.get(principal.desk_role, principal.desk_role),
+            "can": perms, "restricted": principal.restricted, "roles": _role_catalogue()}
 
 
 @router.patch("/me")
@@ -73,10 +106,10 @@ async def create_operator(body: CreateRequest, request: Request,
     db = ctx().db
     try:
         row = await asyncio.to_thread(operators.create, db, body.name, body.password, body.display_name,
-                                      owner.subject)
+                                      owner.subject, body.role)
     except operators.OperatorError as exc:
         raise _bad(exc)
-    _audit(request, owner, "operator.created", f"{row['name']} ({row['display_name']})")
+    _audit(request, owner, "operator.created", f"{row['name']} ({row['display_name']}), role {row['role_label']}")
     db.add_event("warn", f"operator account created: {row['display_name']} ({row['name']}) by {owner.subject}",
                  source="api")
     return {"ok": True, "operator": row}
@@ -143,6 +176,54 @@ async def enable_operator(name: str, request: Request, owner: Principal = Depend
         raise _bad(exc)
     _audit(request, owner, "operator.enabled", row["name"])
     return {"ok": True, "operator": row}
+
+
+@router.post("/{name}/role")
+async def set_operator_role(name: str, body: RoleRequest, request: Request,
+                            owner: Principal = Depends(require_owner_step_up)) -> dict:
+    """Only the owner changes a role, with the password re-entered in the last five minutes.
+    It applies on the account's next request; its sessions carry on."""
+    db = ctx().db
+    try:
+        row, before = operators.set_role(db, name, body.role)
+    except (operators.OperatorError, LookupError) as exc:
+        raise _bad(exc)
+    if before != row["role"]:
+        _audit(request, owner, "operator.role",
+               f"{row['name']}: {rbac.ROLE_LABEL[before]} → {row['role_label']}")
+        db.add_event("warn", f"desk role changed: {row['name']} {rbac.ROLE_LABEL[before]} → {row['role_label']} "
+                             f"by {owner.subject}", source="api")
+    return {"ok": True, "operator": row}
+
+
+@router.post("/{name}/totp/required")
+async def require_operator_totp(name: str, body: RequiredRequest, request: Request,
+                                owner: Principal = Depends(require_owner_step_up)) -> dict:
+    """Require (or stop requiring) an authenticator for an operator. One who has none yet
+    still signs in with the password, and can then only set one up."""
+    db = ctx().db
+    try:
+        row = operators.require_account(db, name)
+    except (operators.OperatorError, LookupError) as exc:
+        raise _bad(exc)
+    state = totp.set_required(db, row["name"], body.required, owner.subject)
+    _audit(request, owner, "operator.totp_required" if body.required else "operator.totp_optional", row["name"])
+    return {"ok": True, "operator": row["name"], "totp": state}
+
+
+@router.delete("/{name}/totp")
+async def reset_operator_totp(name: str, request: Request,
+                              owner: Principal = Depends(require_owner_step_up)) -> dict:
+    """A lost phone: the operator's authenticator and recovery codes are removed. If the
+    owner requires one, their next session can only set a new one up."""
+    db = ctx().db
+    try:
+        row = operators.require_account(db, name)
+    except (operators.OperatorError, LookupError) as exc:
+        raise _bad(exc)
+    totp.remove(db, row["name"])
+    _audit(request, owner, "operator.totp_reset", f"{row['name']} — authenticator and recovery codes removed")
+    return {"ok": True, "operator": row["name"], "totp": totp.state(db, row["name"])}
 
 
 @router.delete("/{name}")

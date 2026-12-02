@@ -65,7 +65,10 @@ async function deskContext(browser, cookie, width = 1366) {
   await page.goto(`${BASE}/management`, { waitUntil: "domcontentloaded" });
   // The management relay, from the page itself (same origin, the desk cookie).
   const call = (method, path, body) => page.evaluate(async ([m, p, b]) => {
-    const r = await fetch(`/api/proxy${p}`, { method: m, headers: b ? { "Content-Type": "application/json" } : {}, body: b ? JSON.stringify(b) : undefined });
+    // As the dashboard does: a change carries the session's CSRF token from its cookie (lib/csrfClient.ts).
+    const csrf = (document.cookie.split(";").map((c) => c.trim().split("=")).find(([n]) => n === "meridian_csrf" || n === "__Host-meridian_csrf") || [])[1];
+    const headers = { ...(b ? { "Content-Type": "application/json" } : {}), ...(m !== "GET" && csrf ? { "X-Meridian-CSRF": csrf } : {}) };
+    const r = await fetch(`/api/proxy${p}`, { method: m, headers, body: b ? JSON.stringify(b) : undefined });
     let data = null;
     try { data = await r.json(); } catch {}
     return { status: r.status, data };
@@ -75,7 +78,7 @@ async function deskContext(browser, cookie, width = 1366) {
 
 (async () => {
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
-  const owner = await deskContext(browser, await deskCookie({ password: "site-check" }));
+  const owner = await deskContext(browser, await deskCookie({ operator: process.env.MERIDIAN_OPERATOR || "sehej", password: "site-check" }));
   const { call } = owner;
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const daysAgo = (n) => new Date(Date.now() + 5.5 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);

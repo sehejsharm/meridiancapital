@@ -25,10 +25,16 @@ def approve(device: str = DEVICE, label: str = LABEL) -> str:
     return devices.approve_secret(ctx().db, device, label, "127.0.0.1", by="test", via="test fixture")["id"]
 
 
+def owner_name() -> str:
+    from app.config import settings
+
+    return settings.operator
+
+
 def login(client, password: str, headers: dict | None = None, device: str = DEVICE):
-    """POST /api/auth/login from an approved device; returns the response."""
+    """POST /api/auth/login as the owner from an approved device; returns the response."""
     approve(device)
-    return client.post("/api/auth/login", json={"password": password},
+    return client.post("/api/auth/login", json={"operator": owner_name(), "password": password},
                        headers={**device_headers(device), **(headers or {})})
 
 

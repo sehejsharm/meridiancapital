@@ -53,3 +53,92 @@ def query(db, limit: int = 200, actor: str | None = None, action: str | None = N
     for r in rows:
         r["actor_display"] = names.get(str(r["actor"]).lower(), r["actor"])
     return {"rows": rows, "next_before_id": rows[-1]["id"] if len(rows) == limit else None}
+
+
+# ── the chain: verify, export, retention (shared/audit_chain.py) ─────────────
+K_RETENTION_DAYS = "audit:retention_days"
+# Retention is the owner's (and compliance's) call (D7). Until it is made, nothing is
+# removed; when it is, no setting below a year is accepted, so a slip cannot wipe the trail.
+MIN_RETENTION_DAYS = 365
+MAX_RETENTION_DAYS = 36500
+CSV_FIELDS = ("id", "ts", "actor", "action", "detail", "ip", "algo_id", "prev_hash", "hash")
+
+
+def verify(db) -> dict:
+    from shared import audit_chain
+
+    with db.conn() as c:
+        return audit_chain.verify(c)
+
+
+def retention_days(db) -> int | None:
+    """None (the default): every entry is kept for ever."""
+    try:
+        v = db.kv_get(K_RETENTION_DAYS, None)
+    except Exception:
+        return None
+    return int(v) if v else None
+
+
+def set_retention_days(db, days: int | None) -> int | None:
+    if days:
+        days = int(days)
+        if not MIN_RETENTION_DAYS <= days <= MAX_RETENTION_DAYS:
+            raise ValueError(f"retention is 'keep everything' (blank) or at least {MIN_RETENTION_DAYS} days")
+    db.kv_set(K_RETENTION_DAYS, days or None)
+    return days or None
+
+
+def apply_retention(db, today) -> int:
+    """Remove entries older than the retention setting, keeping the chain verifiable.
+    A no-op unless the owner set one."""
+    from datetime import timedelta
+
+    from shared import audit_chain
+
+    days = retention_days(db)
+    if not days:
+        return 0
+    cutoff = (today - timedelta(days=days)).isoformat()
+    with db.conn() as c:
+        return audit_chain.prune(c, cutoff)
+
+
+def _csv_cell(value) -> str:
+    """Text a spreadsheet will not run: a leading = + - @ (or tab/CR) is prefixed with '."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def export_csv(db, actor: str | None = None, action: str | None = None, algo_id: str | None = None):
+    """Every entry, oldest first, with its chain fields, as CSV text (a generator of lines)."""
+    import csv
+    import io
+
+    where, args = [], []
+    if actor:
+        where.append("actor = ? COLLATE NOCASE")
+        args.append(actor.strip())
+    if action:
+        a = action.strip()
+        where.append("(action = ? OR action LIKE ? ESCAPE '\\')")
+        args += [a, a.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + ".%"]
+    if algo_id:
+        where.append("algo_id = ?")
+        args.append(algo_id.strip())
+    sql = f"SELECT {', '.join(CSV_FIELDS)} FROM audit_log"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id"
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(CSV_FIELDS)
+    with db.conn() as c:
+        rows = c.execute(sql, args).fetchall()
+    out = [buf.getvalue()]
+    for r in rows:
+        buf.seek(0)
+        buf.truncate()
+        w.writerow([_csv_cell(r[f]) for f in CSV_FIELDS])
+        out.append(buf.getvalue())
+    return out

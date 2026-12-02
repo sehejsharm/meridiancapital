@@ -5,6 +5,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useRef, us
 import { Button } from "@/components/ui";
 import { signOut } from "@/lib/client-api";
 import { readStoredPresenting, setPresenting, storePresenting, PRESENT_KEY } from "@/lib/presentation";
+import { csrfHeaders } from "@/lib/csrfClient";
 
 /**
  * Presentation (external) mode for the whole desk.
@@ -37,7 +38,7 @@ export function usePresentation(): PresentationState {
 function logPresentation(on: boolean): void {
   void fetch("/api/proxy/audit/presentation", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...csrfHeaders() },
     body: JSON.stringify({ on }),
   }).catch(() => undefined);
 }
@@ -130,7 +131,7 @@ function UnlockDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
       // A raw fetch, not apiPost: a refused password must not bounce the page to sign-in mid-sentence.
       const res = await fetch("/api/proxy/auth/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...csrfHeaders() },
         body: JSON.stringify({ password }),
         cache: "no-store",
       });

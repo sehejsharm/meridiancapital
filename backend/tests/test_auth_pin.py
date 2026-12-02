@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import LoginThrottle, hash_password, verify_password
-from tests.auth_helpers import bearer, login
+from tests.auth_helpers import bearer, login, owner_name
 
 PIN = "3579"
 # Deliberately NOT written to the environment: other test modules read
@@ -100,12 +100,12 @@ STRANGER = {"X-Meridian-Device": "stranger-" + "s" * 40}
 
 def test_brute_forcing_the_pin_is_throttled_end_to_end(client):
     codes = [
-        client.post("/api/auth/login", json={"password": f"{i:04d}"}, headers=STRANGER).status_code
+        client.post("/api/auth/login", json={"operator": owner_name(), "password": f"{i:04d}"}, headers=STRANGER).status_code
         for i in range(8)
     ]
     assert 429 in codes, "an unthrottled 4-digit PIN would be walked in minutes"
     # The real PIN is refused too while locked out — the lock is not bypassable.
-    assert client.post("/api/auth/login", json={"password": PIN}, headers=STRANGER).status_code == 429
+    assert client.post("/api/auth/login", json={"operator": owner_name(), "password": PIN}, headers=STRANGER).status_code == 429
     # And the flood did not lock out the operator's approved device.
     assert login(client, PIN).status_code == 200
 
@@ -193,7 +193,7 @@ def test_a_failed_passkey_attempt_counts_against_the_same_limiter(client, monkey
             json={"handle": "nope", "credential": {"id": "fake-id"}},
             headers=STRANGER,
         )
-    assert client.post("/api/auth/login", json={"password": PIN}, headers=STRANGER).status_code == 429
+    assert client.post("/api/auth/login", json={"operator": owner_name(), "password": PIN}, headers=STRANGER).status_code == 429
     # The operator's approved device has a lockout of its own.
     assert login(client, PIN).status_code == 200
 

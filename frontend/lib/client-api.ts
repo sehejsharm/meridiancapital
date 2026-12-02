@@ -2,6 +2,7 @@
 
 /** Browser-side calls. Everything goes through the Next relay, never direct. */
 
+import { csrfHeaders } from "./csrfClient";
 import { EtagCache } from "./etagCache";
 import { InFlight } from "./inflight";
 import { storePresenting } from "./presentation";
@@ -24,10 +25,13 @@ const reads = new InFlight();
 async function request<T>(path: string, init?: RequestInit, steppedUp = false): Promise<T> {
   const isGet = !init?.method || init.method === "GET";
   const etag = isGet ? answers.etag(path) : undefined;
+  const given = init?.headers as Record<string, string> | undefined;
+  // A change carries this session's CSRF token (lib/csrf.ts); a read carries its ETag.
+  const headers = isGet ? (etag ? { ...given, "If-None-Match": etag } : given) : { ...given, ...csrfHeaders() };
   const res = await fetch(path, {
     cache: "no-store",
     ...init,
-    ...(etag ? { headers: { ...(init?.headers as Record<string, string> | undefined), "If-None-Match": etag } } : {}),
+    ...(headers ? { headers } : {}),
   });
   if (res.status === 304 && isGet) {
     // Read the (empty) body so the request completes instead of showing as cancelled.

@@ -191,10 +191,18 @@ def _prune(c, now: int) -> None:
     )
 
 
-def request_approval(db, secret: str, label: str, ip: str) -> tuple[dict, str]:
+def request_approval(db, secret: str, label: str, ip: str, agent: str = "", geo: str = "",
+                     who: str = "") -> tuple[dict, str]:
     """A device not yet approved has just entered the right PIN: give it a fresh
     code to show, and remember the PIN was right so it can collect its session
-    once approved. Returns (device, code). The code itself is not stored."""
+    once approved. Returns (device, code). The code itself is not stored.
+
+    The pending sign-in request records who typed the password, the browser's
+    User-Agent and an approximate place when the hosting platform supplied one
+    (never looked up from a third party), so the owner sees what they approve."""
+    agent = "".join(ch for ch in (agent or "") if ch.isprintable())[:300]
+    geo = (geo or "")[:80]
+    who = (who or "")[:64]
     if not valid_secret(secret):
         raise DeviceError("this sign-in page is out of date — reload it")
     now = now_ms()
@@ -216,16 +224,19 @@ def request_approval(db, secret: str, label: str, ip: str) -> tuple[dict, str]:
             if row is None:
                 c.execute(
                     """INSERT INTO devices(id, secret_hash, label, status, created_ms, first_ip, last_ip,
-                                           last_seen_ms, code_hash, code_expires_ms, code_attempts, pin_ok_ms)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,0,?)""",
+                                           last_seen_ms, code_hash, code_expires_ms, code_attempts, pin_ok_ms,
+                                           user_agent, geo, requested_by)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)""",
                     (device_id, secret_hash(secret), label, PENDING, now, ip, ip, now,
-                     _code_hash(device_id, code), now + CODE_TTL_MS, now),
+                     _code_hash(device_id, code), now + CODE_TTL_MS, now, agent, geo, who),
                 )
             else:
                 c.execute(
                     """UPDATE devices SET status=?, label=?, last_ip=?, last_seen_ms=?, code_hash=?,
-                              code_expires_ms=?, code_attempts=0, pin_ok_ms=? WHERE id=?""",
-                    (PENDING, label, ip, now, _code_hash(device_id, code), now + CODE_TTL_MS, now, device_id),
+                              code_expires_ms=?, code_attempts=0, pin_ok_ms=?, user_agent=?, geo=?,
+                              requested_by=? WHERE id=?""",
+                    (PENDING, label, ip, now, _code_hash(device_id, code), now + CODE_TTL_MS, now, agent, geo, who,
+                     device_id),
                 )
             c.execute("COMMIT")
         except Exception:
@@ -404,11 +415,15 @@ def listing(db, current: str | None = None) -> dict:
             "approved_by": r["approved_by"], "approved_via": r["approved_via"],
             "last_seen_ms": r["last_seen_ms"], "last_ip": r["last_ip"], "first_ip": r["first_ip"],
             "current": r["id"] == current,
+            # The sign-in request: who, which browser, roughly where (omitted when unknown).
+            "requested_by": r.get("requested_by") or None, "user_agent": r.get("user_agent") or None,
+            "location": r.get("geo") or None,
         }
 
     approved = [public(r) for r in rows if r["status"] == APPROVED]
     pending = [
-        {**public(r), "expires_in": max(0, int((int(r["code_expires_ms"]) - now) / 1000))}
+        {**public(r), "expires_in": max(0, int((int(r["code_expires_ms"]) - now) / 1000)),
+         "expires_ms": int(r["code_expires_ms"])}
         for r in rows
         if r["status"] == PENDING and int(r["code_expires_ms"] or 0) > now
     ]

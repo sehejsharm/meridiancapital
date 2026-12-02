@@ -50,9 +50,10 @@ export async function POST(request: NextRequest) {
   }
 
   let password: string;
-  // Who is signing in. Blank is the owner: a control plane from before named
-  // operators reads only the password, so nothing is sent for it then.
+  // Who is signing in: the owner's name or an operator's. Required: a blank name signs in as nobody.
   let operator = "";
+  // The authenticator's code, for an account that has one.
+  let totp = "";
   try {
     const body = (await request.json()) as Record<string, unknown>;
     // Anything in the honeypot is a bot. It gets the same answer a wrong
@@ -72,21 +73,24 @@ export async function POST(request: NextRequest) {
       }
       operator = body.operator.trim();
     }
+    if (typeof body.totp === "string" && body.totp.length <= 20) totp = body.totp.trim();
   } catch {
     return NextResponse.json({ detail: "malformed request" }, { status: 400 });
   }
+
+  if (!operator) return NextResponse.json({ detail: "enter your sign-in name" }, { status: 400 });
 
   const device = currentDevice(request);
   try {
     const res = await controlPlane("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clientIpHeaders(request), ...deviceHeaders(device, request) },
-      body: JSON.stringify(operator ? { operator, password } : { password }),
+      body: JSON.stringify(totp ? { operator, password, totp } : { operator, password }),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     let response: NextResponse;
     if (res.ok && typeof data.token === "string") {
-      response = NextResponse.json({ ok: true }, { headers: NO_STORE });
+      response = NextResponse.json({ ok: true, totp_setup: data.totp_setup === true }, { headers: NO_STORE });
       await setSessionCookie(response, data.token, Number(data.expires_in) || 3600);
     } else if (res.status === 403 && data.pending === true) {
       // The right PIN on a device nobody has approved yet: show the code.
@@ -98,7 +102,7 @@ export async function POST(request: NextRequest) {
       // 403 "forbidden" is the relay lock refusing this deployment, not a wrong
       // password: say which setting to fix.
       response = NextResponse.json(
-        { detail: signInDetail(res.status, data.detail) },
+        { detail: signInDetail(res.status, data.detail), ...(data.totp_required === true ? { totp_required: true } : {}) },
         { status: res.status, headers: NO_STORE },
       );
     }

@@ -96,6 +96,54 @@ jobs:
           # prove the build, and the real value lives in Vercel.
           MERIDIAN_API_URL: https://ci.invalid
 
+  security:
+    name: Secret scan and SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The whole history: a credential pushed and deleted again is still published.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # In-repo, standard library only (backend/scripts/secret_scan.py, tested by
+      # backend/tests/test_repo_secrets.py). Findings name the file and commit, never the value.
+      - name: Secret scan — every tracked file and every line in the history
+        run: |
+          python backend/scripts/secret_scan.py
+          python backend/scripts/secret_scan.py --history
+
+      # CycloneDX bills of materials for what the VM installs and what the dashboard ships,
+      # kept as a build artifact. The tools are pinned; they run outside the VM's environment.
+      - name: SBOM — Python (what the VM installs)
+        run: |
+          mkdir -p sbom
+          python -m venv "$RUNNER_TEMP/vm"
+          "$RUNNER_TEMP/vm/bin/pip" install -q -r backend/requirements.txt
+          python -m venv "$RUNNER_TEMP/sbom-tool"
+          "$RUNNER_TEMP/sbom-tool/bin/pip" install -q cyclonedx-bom==9.0.2
+          "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment "$RUNNER_TEMP/vm/bin/python" --of JSON -o sbom/python.cdx.json
+      - name: SBOM — npm (what the dashboard ships)
+        run: |
+          cd frontend && npm ci
+          npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --output-format JSON --output-file ../sbom/npm.cdx.json
+      - name: Keep the SBOMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom/
+          retention-days: 90
+
   gate:
     name: Acceptance gate accepts the reference strategy
     runs-on: ubuntu-latest

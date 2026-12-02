@@ -20,6 +20,10 @@ interface DeviceRow {
   created_ms: number;
   current: boolean;
   expires_in?: number;
+  // A pending sign-in request: who typed the password, which browser, roughly where (omitted when unknown).
+  requested_by?: string | null;
+  user_agent?: string | null;
+  location?: string | null;
 }
 
 interface Listing {
@@ -110,10 +114,16 @@ export function DevicesCard() {
           <div className="text-2xs font-semibold uppercase tracking-[0.14em] text-warning">Waiting for approval</div>
           {pending.map((d) => (
             <div key={d.id} className="rounded-md border border-warning/40 bg-warning/5 p-3">
-              <div className="text-sm text-ink">{d.label}</div>
-              <div className="mt-0.5 text-2xs text-ink-muted">
-                from {d.last_ip ?? "?"} · entered the right PIN · code expires in {Math.ceil((d.expires_in ?? 0) / 60)} min
+              <div className="text-sm text-ink">
+                {d.label}
+                {d.requested_by && <span className="text-ink-secondary"> · signing in as {d.requested_by}</span>}
               </div>
+              <div className="mt-0.5 text-2xs text-ink-muted">
+                from {d.last_ip ?? "?"}
+                {d.location ? ` (${d.location})` : ""} · entered the right password · code expires in{" "}
+                {Math.ceil((d.expires_in ?? 0) / 60)} min
+              </div>
+              {d.user_agent && <div className="mt-0.5 text-2xs text-ink-muted [overflow-wrap:anywhere]">{d.user_agent}</div>}
               <p className="mt-2 text-2xs leading-relaxed text-ink-secondary">
                 Only approve a device you are holding or can see: type the code shown on its screen. If you did not
                 ask for this, refuse it and change the PIN.

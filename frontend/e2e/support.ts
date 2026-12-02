@@ -28,6 +28,8 @@ export function relayToken(nowMs = Date.now()): string {
 // The check API's demo partner and device (backend/scripts/site_check_server.py; made up, local only).
 export const DEMO_DEVICE = "site-check-device-" + "c".repeat(32);
 export const DEMO_DESK_PASSWORD = "site-check";
+// The check API's owner account (backend MERIDIAN_OPERATOR default): a sign-in names its account.
+export const DEMO_DESK_OPERATOR = process.env.MERIDIAN_OPERATOR || "sehej";
 export const DEMO_PARTNER = { username: "demo.investor", password: "site-check-investor" };
 export const DEMO_TOTP_SECRET = "MERIDIANSITECHECKDEMOTOTP234567A";
 

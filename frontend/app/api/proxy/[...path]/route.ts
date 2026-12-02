@@ -10,6 +10,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 
+import { CSRF_HEADER, CSRF_REFUSED, csrfForSession, sameToken } from "@/lib/csrf";
 import { deskRelayRefuses } from "@/lib/investor/relayPolicy";
 import { sameOrigin } from "@/lib/request-guard";
 import { ApiError, ConfigError, apiBase, clearSessionCookie, clientIpHeaders, sessionToken } from "@/lib/server-api";
@@ -64,6 +65,19 @@ async function relay(request: NextRequest, segments: string[]) {
     return NextResponse.json({ detail: "not found" }, { status: 404 });
   }
 
+  // Beyond the same-origin check: a change must carry this session's CSRF token (lib/csrf.ts),
+  // which a page on another site can neither read nor compute. Reads never need it.
+  let csrf: string | null = null;
+  if (request.method !== "GET") {
+    const expected = await csrfForSession(token);
+    if (expected) {
+      csrf = request.headers.get(CSRF_HEADER);
+      if (!sameToken(csrf, expected)) {
+        return NextResponse.json({ detail: CSRF_REFUSED }, { status: 403 });
+      }
+    }
+  }
+
   const search = request.nextUrl.search;
   const target = `${apiBase()}/api/${segments.map(encodeURIComponent).join("/")}${search}`;
 
@@ -89,6 +103,8 @@ async function relay(request: NextRequest, segments: string[]) {
         Authorization: `Bearer ${token}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
         ...(ifNoneMatch ? { "If-None-Match": ifNoneMatch } : {}),
+        // The control plane checks it again (app/security.py csrf_check).
+        ...(csrf ? { "X-Meridian-CSRF": csrf } : {}),
       },
       body: body || undefined,
       cache: "no-store",
