@@ -23,8 +23,8 @@ from app.deps import build_context, ctx
 from app.notify import Notifier
 from app.program_output import ProgramOutput
 from app.replay import Archiver
-from app.routers import (algos, auth, control, data, desk, fund, history, investor, operators, push, reliability,
-                         tuning, ws)
+from app.routers import (algos, auth, control, data, desk, fund, history, investor, operators, public, push,
+                         reliability, tuning, ws)
 from app.security import relay_ok
 from app.supervisor import StagingOnly
 from app.upkeep import Upkeep
@@ -213,6 +213,8 @@ app.include_router(push.router)
 app.include_router(fund.router)
 app.include_router(investor.router)
 app.include_router(ws.router)
+# Coarse up/degraded/down for the public status page; no session needed (app/public_status.py).
+app.include_router(public.router)
 
 
 def _local_or_relay(request: Request) -> bool:
