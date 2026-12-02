@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { FitMoney } from "@/components/FitMoney";
 import { dayLabel, money, signedPercent } from "@/lib/format";
 import {
   corrBucket,
@@ -514,11 +515,11 @@ export function CapitalMeter({
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
         <div className="min-w-0">
           <dt className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Committed</dt>
-          <dd className="truncate text-sm font-semibold tabular-nums text-ink">{format(committed)}</dd>
+          <dd className="min-w-0 text-sm font-semibold tabular-nums text-ink"><FitMoney value={committed} /></dd>
         </div>
         <div className="min-w-0">
           <dt className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Called</dt>
-          <dd className="truncate text-sm font-semibold tabular-nums text-ink">{format(called)}</dd>
+          <dd className="min-w-0 text-sm font-semibold tabular-nums text-ink"><FitMoney value={called} /></dd>
         </div>
         {parts
           .filter((p) => p.key !== "outstanding")
@@ -528,7 +529,7 @@ export function CapitalMeter({
                 <span className={`h-2 w-2 shrink-0 rounded-sm ${p.cls}`} aria-hidden="true" />
                 {p.label}
               </dt>
-              <dd className="truncate text-sm font-semibold tabular-nums text-ink">{format(p.value)}</dd>
+              <dd className="min-w-0 text-sm font-semibold tabular-nums text-ink"><FitMoney value={p.value} /></dd>
             </div>
           ))}
       </dl>

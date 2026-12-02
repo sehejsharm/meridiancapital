@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { Sparkline } from "@/components/Sparkline";
+import { FitMoney } from "@/components/FitMoney";
 import { CapitalMeter, FeeBar, SERIES, TimeChart, type Series } from "@/components/management/charts";
 import { Blank, Chip, Light, Loading, Panel, PnlPair, Readout, RollMoney, Segmented, type LightTone } from "@/components/management/kit";
 import { pickAlgo } from "@/lib/algoSelection";
@@ -126,23 +127,23 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
               <Light tone="brand" live />
               Firm AUM · investor capital in funds
             </div>
-            <div className="mt-2 truncate text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-ink sm:text-[2.6rem]">
-              <RollMoney value={f.aum} />
+            <div className="mt-2 min-w-0 text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-ink sm:text-[2.6rem]">
+              <RollMoney value={f.aum} fit />
             </div>
             {(f.houseCapital !== null || f.proprietaryCapital !== null) && (
               <dl className="mt-3 grid grid-cols-1 gap-2 text-2xs sm:grid-cols-2" data-testid="capital-split">
                 {f.houseCapital !== null && f.houseCapital > 0 && (
                   <div className="min-w-0 rounded-md border border-hairline px-2.5 py-1.5">
                     <dt className="uppercase tracking-[0.14em] text-ink-muted">of which the house (fee exempt)</dt>
-                    <dd className="truncate tabular-nums text-ink">{money(f.houseCapital)}</dd>
+                    <dd className="min-w-0 tabular-nums text-ink"><FitMoney value={f.houseCapital} /></dd>
                   </div>
                 )}
                 {f.proprietaryCapital !== null && (
                   <div className="min-w-0 rounded-md border border-dashed border-hairline px-2.5 py-1.5">
                     <dt className="uppercase tracking-[0.14em] text-ink-muted">Proprietary algorithm capital · not AUM</dt>
-                    <dd className="truncate tabular-nums text-ink">
-                      {money(f.proprietaryCapital)}
-                      <span className="text-ink-muted"> · {f.proprietaryAlgos ?? 0} algorithm{f.proprietaryAlgos === 1 ? "" : "s"} in no fund</span>
+                    <dd className="min-w-0 tabular-nums text-ink">
+                      <FitMoney value={f.proprietaryCapital} />
+                      <span className="block text-ink-muted">{f.proprietaryAlgos ?? 0} algorithm{f.proprietaryAlgos === 1 ? "" : "s"} in no fund</span>
                     </dd>
                   </div>
                 )}
@@ -170,7 +171,7 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
                   <dd className={`mt-0.5 truncate text-sm font-semibold tabular-nums ${pnlClass(periods[k].pnl ?? periods[k].ret)}`}>
                     {signedPercent(periods[k].ret, 2)}
                   </dd>
-                  <dd className={`truncate text-2xs tabular-nums ${pnlClass(periods[k].pnl)}`}>{signedMoney(periods[k].pnl)}</dd>
+                  <dd className={`min-w-0 text-2xs tabular-nums ${pnlClass(periods[k].pnl)}`}><FitMoney value={periods[k].pnl} signed /></dd>
                 </div>
               ))}
             </dl>
@@ -198,16 +199,16 @@ export function FeesPanel({ overview, index }: { overview: Overview; index: numb
   return (
     <Panel title="Fees" kicker="Management fee is taken daily; performance fee accrues until crystallized" index={index}>
       <div className="grid grid-cols-2 gap-4">
-        <Readout label="Management, ITD" value={money(fe.mgmtCollected)} size="sm" sub={fe.mgmtYtd !== null ? `YTD ${money(fe.mgmtYtd)}` : undefined} />
-        <Readout label="Performance, crystallized" value={money(fe.perfCollected)} size="sm" tone="text-brand" sub={fe.perfYtd !== null ? `YTD ${money(fe.perfYtd)}` : undefined} />
+        <Readout label="Management, ITD" value={<FitMoney value={fe.mgmtCollected} />} size="sm" sub={fe.mgmtYtd !== null ? `YTD ${money(fe.mgmtYtd)}` : undefined} />
+        <Readout label="Performance, crystallized" value={<FitMoney value={fe.perfCollected} />} size="sm" tone="text-brand" sub={fe.perfYtd !== null ? `YTD ${money(fe.perfYtd)}` : undefined} />
       </div>
       <div className="mt-5">
         <FeeBar label="Performance: crystallized vs accrued" accrued={fe.perfAccrued} collected={fe.perfCollected} format={(v) => money(v)} />
       </div>
       {(fe.managerBalance !== null || fe.paidOut !== null) && (
         <div className="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">
-          <Readout label="Manager balance" value={money(fe.managerBalance)} size="sm" sub="held in the fund" />
-          <Readout label="Paid out" value={money(fe.paidOut)} size="sm" sub="fee payments" />
+          <Readout label="Manager balance" value={<FitMoney value={fe.managerBalance} />} size="sm" sub="held in the fund" />
+          <Readout label="Paid out" value={<FitMoney value={fe.paidOut} />} size="sm" sub="fee payments" />
         </div>
       )}
     </Panel>
@@ -490,13 +491,15 @@ export function AlgoTiles({ summaries, funds, index, books = true }: { summaries
                     </span>
                   </div>
                   <div className="mt-3 flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    {/* Equal halves whatever the figures: a cell sized by its own text would stay at the
+                        short form of a figure after the tile grew (FitMoney measures the cell). */}
+                    <div className="min-w-0 flex-1">
                       <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Today</div>
-                      <div className={`truncate text-sm font-semibold tabular-nums ${pnlClass(s?.dayPnl ?? null)}`}>{signedMoney(s?.dayPnl ?? null)}</div>
+                      <div className={`min-w-0 text-sm font-semibold tabular-nums ${pnlClass(s?.dayPnl ?? null)}`}><FitMoney value={s?.dayPnl ?? null} signed /></div>
                     </div>
-                    <div className="min-w-0 text-right">
+                    <div className="min-w-0 flex-1 text-right">
                       <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Equity</div>
-                      <div className="truncate text-xs tabular-nums text-ink">{money(s?.equity ?? null)}</div>
+                      <div className="min-w-0 text-xs tabular-nums text-ink"><FitMoney value={s?.equity ?? null} /></div>
                     </div>
                   </div>
                   <div className="mt-2.5 h-6 text-brand">
