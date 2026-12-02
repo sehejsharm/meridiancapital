@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import hash_password
-from tests.auth_helpers import approve, device_headers
+from tests.auth_helpers import approve, device_headers, owner_name
 
 OWNER_PIN = "owner-test-pin-4242"
 PW = "operator-pass-123"
@@ -51,7 +51,7 @@ def _login(client, body):
 
 @pytest.fixture
 def owner(client):
-    return _login(client, {"password": OWNER_PIN})
+    return _login(client, {"operator": owner_name(), "password": OWNER_PIN})
 
 
 def _operator(client, owner, name):
