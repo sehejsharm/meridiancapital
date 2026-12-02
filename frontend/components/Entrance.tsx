@@ -145,9 +145,9 @@ function CandleField() {
       {/* The last price: a dashed level and a tag that ride up and down the right edge. */}
       <div className="last-price absolute inset-x-0">
         <div className="h-px w-full border-t border-dashed border-brand/50" />
-        <span className="absolute -top-2.5 right-3 rounded-sm bg-brand px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[color:var(--plane)]">
-          Last
-        </span>
+        {/* Drawn by CSS, not as text: it is part of a decorative picture (aria-hidden, faded by a
+            mask and an animation), and axe measured its contrast mid-fade as real text (F-2). */}
+        <span className="absolute -top-2.5 right-3 rounded-sm bg-brand px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[color:var(--plane)] before:content-['Last']" />
       </div>
     </div>
   );

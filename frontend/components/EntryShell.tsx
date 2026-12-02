@@ -22,8 +22,8 @@ export function EntryShell({ children }: { children: ReactNode }) {
         <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
         <header className="pt-safe relative z-10 border-b border-hairline bg-surface/80 backdrop-blur">
           <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
-            <Link href="/" className="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — welcome">
-              <Wordmark textClassName="max-sm:hidden" />
+            <Link href="/" className="-my-1.5 shrink-0 py-1.5">
+              <Wordmark textClassName="max-sm:hidden" label="Meridian Capital, welcome" />
             </Link>
             <div className="ml-auto flex min-w-0 items-center gap-2">
               <PresentToggle />

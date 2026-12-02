@@ -205,10 +205,10 @@ export function FeesPanel({ overview, index }: { overview: Overview; index: numb
         <FeeBar label="Performance: crystallized vs accrued" accrued={fe.perfAccrued} collected={fe.perfCollected} format={(v) => money(v)} />
       </div>
       {(fe.managerBalance !== null || fe.paidOut !== null) && (
-        <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">
+        <div className="mt-5 grid grid-cols-2 gap-4 border-t border-hairline pt-4">
           <Readout label="Manager balance" value={money(fe.managerBalance)} size="sm" sub="held in the fund" />
           <Readout label="Paid out" value={money(fe.paidOut)} size="sm" sub="fee payments" />
-        </dl>
+        </div>
       )}
     </Panel>
   );

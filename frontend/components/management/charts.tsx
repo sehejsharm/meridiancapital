@@ -320,10 +320,13 @@ export function MonthlyHeatmap({ monthly }: { monthly: MonthlyPoint[] }) {
           <span className="h-2.5 w-2.5 rounded-sm bg-profit/75" />
         </span>
       </div>
-      <div className="grid grid-cols-[2.25rem_repeat(12,minmax(0,1fr))_minmax(0,1.6fr)] gap-0.5 sm:gap-1" role="grid" aria-label="Monthly returns">
-        <span />
-        {MONTHS.map((m) => (
-          <span key={m} className="truncate text-center text-[0.5625rem] uppercase tracking-wide text-ink-muted sm:text-[0.625rem]">
+      {/* A group of labelled buttons, not role="grid" (a grid needs rows and gridcells: F-6). On a
+          phone each year takes two lines of six months, so every month is a target of at least
+          24 px (WCAG 2.5.8, F-7): July starts the second line, the year's label spans both. */}
+      <div className="grid grid-cols-[2.25rem_repeat(6,minmax(0,1fr))_minmax(0,1.6fr)] gap-1 sm:grid-cols-[2.25rem_repeat(12,minmax(0,1fr))_minmax(0,1.6fr)]" role="group" aria-label="Monthly returns">
+        <span className="max-sm:row-span-2" />
+        {MONTHS.map((m, i) => (
+          <span key={m} className={`truncate text-center text-[0.5625rem] uppercase tracking-wide text-ink-muted sm:text-[0.625rem] ${i === 6 ? "max-sm:col-start-2" : ""}`}>
             <span className="sm:hidden">{m[0]}</span>
             <span className="max-sm:hidden">{m}</span>
           </span>
@@ -340,7 +343,7 @@ export function MonthlyHeatmap({ monthly }: { monthly: MonthlyPoint[] }) {
 function Row({ row, scale, setFocus }: { row: { year: string; months: (number | null)[]; total: number | null }; scale: number; setFocus: (k: string | null) => void }) {
   return (
     <>
-      <span className="self-center text-[0.625rem] tabular-nums text-ink-muted">{row.year}</span>
+      <span className="self-center text-[0.625rem] tabular-nums text-ink-muted max-sm:row-span-2">{row.year}</span>
       {row.months.map((v, i) => (
         <button
           key={i}
@@ -350,7 +353,7 @@ function Row({ row, scale, setFocus }: { row: { year: string; months: (number | 
           onFocus={() => setFocus(`${row.year}-${i}`)}
           onClick={() => setFocus(`${row.year}-${i}`)}
           onPointerLeave={() => setFocus(null)}
-          className={`flex h-7 min-w-0 items-center justify-center rounded-[4px] text-[0.5625rem] tabular-nums text-ink transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand sm:h-8 ${cellClass(heatBucket(v, scale), GAIN, LOSS)}`}
+          className={`flex h-7 min-w-0 items-center justify-center rounded-[4px] text-[0.5625rem] tabular-nums text-ink transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand sm:h-8 ${i === 6 ? "max-sm:col-start-2" : ""} ${cellClass(heatBucket(v, scale), GAIN, LOSS)}`}
         >
           <span className="max-lg:hidden">{v === null ? "" : signedPercent(v, 1)}</span>
         </button>
@@ -394,7 +397,7 @@ export function CorrelationMatrix({ corr }: { corr: Correlation }) {
           +1
         </span>
       </div>
-      <div className="grid gap-1" style={{ gridTemplateColumns: `minmax(0,6rem) repeat(${k}, minmax(0,1fr))` }} role="grid" aria-label="Correlation matrix">
+      <div className="grid gap-1" style={{ gridTemplateColumns: `minmax(0,6rem) repeat(${k}, minmax(0,1fr))` }} role="group" aria-label="Correlation matrix">
         <span />
         {corr.names.map((nm, j) => (
           <span key={j} className="truncate text-center text-[0.625rem] text-ink-muted" title={nm}>

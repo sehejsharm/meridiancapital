@@ -141,8 +141,8 @@ export function PortalShell({ children }: { children: ReactNode }) {
         <div className="pointer-events-none fixed inset-0 plane-grid" aria-hidden="true" />
         <header className="header-glass pt-safe sticky top-0 z-30 border-b">
           <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
-            <Link href="/investor/portal" className="-my-1.5 shrink-0 py-1.5" aria-label="Meridian Capital — partner portal">
-              <Wordmark textClassName="max-sm:hidden" />
+            <Link href="/investor/portal" className="-my-1.5 shrink-0 py-1.5">
+              <Wordmark textClassName="max-sm:hidden" label="Meridian Capital, partner portal" />
             </Link>
             <span className="hidden rounded-full border border-brand/30 bg-brand-dim px-2.5 py-0.5 text-2xs font-semibold uppercase tracking-[0.22em] text-brand md:inline-flex">
               Partner portal

@@ -94,6 +94,9 @@ function LiveTapePanel({
           style={{ maxHeight: height }}
           role="log"
           aria-live="polite"
+          aria-label="Event feed"
+          // A scrolling region must take focus so a keyboard can scroll it (WCAG 2.1.1, F-8).
+          tabIndex={0}
         >
           <ul className="divide-y divide-hairline">
             {events.map((e) => (
