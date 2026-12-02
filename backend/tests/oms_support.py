@@ -35,14 +35,19 @@ def symbol(day: str) -> str:
 
 def write_recording(db_path: Path, days: list[str] | None = None) -> None:
     """Write the fixture's real minute closes into ``chain_minutes`` the way the control plane does."""
+    import sqlite3
+
     from shared.db import Database
 
-    db = Database(db_path)
+    Database(db_path)                 # the control plane's own schema
+    rows = []
     for day in days or list(TRADES):
         t = TRADES[day]
         for hhmm, price in t["bars"]:
-            db.chain_minute_put(day, hhmm, {"tok1": [price, None, None, None, t["right"], symbol(day)],
-                                            "_spot": [None]})
+            snap = {"tok1": [price, None, None, None, t["right"], symbol(day)], "_spot": [None]}
+            rows.append((day, hhmm, json.dumps(snap, separators=(",", ":")), 0.0))
+    with sqlite3.connect(db_path) as c:   # one transaction: chain_minute_put commits per row
+        c.executemany("INSERT INTO chain_minutes(day, hhmm, snap, updated) VALUES(?,?,?,?)", rows)
 
 
 def market(tmp_path: Path, day: str = HARD_STOP_DAY) -> RecordedMinutes:

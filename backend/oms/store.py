@@ -248,11 +248,16 @@ class OrderStore:
             return [dict(r) for r in c.execute(q + " ORDER BY ts, fill_id", args)]
 
     def orders_sent_since(self, account: str, since_ts: str) -> int:
-        """Orders that passed risk (were or will be sent) created at or after ``since_ts``."""
+        """Orders that passed risk (were or will be sent) created at or after ``since_ts``.
+        An order still NEW is being checked right now and does not count against itself."""
         with self.conn() as c:
             return int(c.execute(
-                "SELECT COUNT(*) FROM oms_orders WHERE account = ? AND created_ts >= ? AND state != ?",
-                (account, since_ts, State.RISK_REJECTED.value)).fetchone()[0])
+                "SELECT COUNT(*) FROM oms_orders WHERE account = ? AND created_ts >= ? AND state NOT IN (?, ?)",
+                (account, since_ts, State.RISK_REJECTED.value, State.NEW.value)).fetchone()[0])
+
+    def has_fill(self, fill_id: str) -> bool:
+        with self.conn() as c:
+            return c.execute("SELECT 1 FROM oms_fills WHERE fill_id = ?", (fill_id,)).fetchone() is not None
 
     # ── gateway state (kill switch, halt, loss lock) ───────────────────────────
     def state_get(self, key: str, default=None):

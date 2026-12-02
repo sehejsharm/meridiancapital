@@ -209,6 +209,8 @@ class Gateway:
         if o is None:
             return
         if ev.kind == "fill":
+            if self.store.has_fill(ev.fill_id):
+                return                    # a repeated message: already applied
             self.store.save_fill(o, apply_fill(o, ev.qty, float(ev.price), ev.ts), ev.fill_id, ev.qty,
                                  float(ev.price), ev.ts)
         elif ev.kind == "expired" and not o.terminal:
