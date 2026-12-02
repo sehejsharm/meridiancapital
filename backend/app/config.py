@@ -34,6 +34,15 @@ class Settings:
     # Shared with the dashboard's relay so it can say who is really signing in.
     # Empty disables the feature; see security.client_ip.
     relay_secret: str = field(default_factory=lambda: os.environ.get("MERIDIAN_RELAY_SECRET", "").strip())
+    # Refuse a change that arrives without the session's CSRF token (app/security.py). The
+    # dashboard's relay always requires it; this makes the API require it as well.
+    csrf_required: bool = field(
+        default_factory=lambda: os.environ.get("MERIDIAN_CSRF_REQUIRED", "0").strip().lower() in ("1", "true", "yes")
+    )
+    # In-process rate limits (app/ratelimit.py): "burst/seconds" per address and account.
+    # Generous on purpose: a person never meets them, a script hammering the API does.
+    rate_auth: str = field(default_factory=lambda: os.environ.get("MERIDIAN_RATE_AUTH", "20/60").strip())
+    rate_write: str = field(default_factory=lambda: os.environ.get("MERIDIAN_RATE_WRITE", "120/60").strip())
 
     # network
     cors_origins: list[str] = field(

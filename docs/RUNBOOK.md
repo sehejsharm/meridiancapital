@@ -190,6 +190,21 @@ signed in) approve as in section 12.
   then `sudo systemctl restart meridian-api` (a new environment PIN: `scripts/bootstrap_secrets.py --write`).
 - **Who did what:** Journal → audit log, filterable by person, action and algorithm.
 
+- **Roles:** each operator has a desk role (Admin, Trader, Risk, Ops, Auditor; Admin →
+  Operators shows what each may do). Operators from before roles are Traders, with exactly
+  the access they had. Changing a role asks for your password again and is audited.
+- **Sign-in name:** everyone, the owner included, types their name on the sign-in page. Yours
+  is shown on Admin → Operators (it is `MERIDIAN_OPERATOR` in `/etc/meridian/meridian.env`).
+- **Authenticator:** Admin → My authenticator sets one up for your own account (scan the QR,
+  type a code, write down the ten recovery codes). For an operator: Require authenticator
+  (their next sign-in can only set one up) or Reset authenticator (a lost phone).
+- **Owner lost the phone and the recovery codes:** sign in with the passkey if one is
+  enrolled, or on the VM remove the owner's authenticator:
+  `sudo -u meridian sqlite3 /var/lib/meridian/meridian.db "UPDATE account_totp SET enabled=0, secret=NULL WHERE account='<owner name>'"`.
+- **Audit log check:** Admin → Activity log → Verify the chain, or on the VM
+  `sudo -u meridian /opt/meridian/backend/.venv/bin/python /opt/meridian/backend/scripts/verify_audit.py`.
+  "BROKEN" means an entry was edited or removed outside the app: treat it as an incident.
+
 No operator or password is ever put in the server's settings, a script or the repository.
 
 ## 14. Dashboard says forbidden

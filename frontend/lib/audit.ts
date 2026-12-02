@@ -14,10 +14,34 @@ export interface Me {
 export interface OperatorRow {
   name: string;
   display_name: string;
-  role: Role;
+  /** The desk role: "owner", or an operator account's admin / trader / risk / ops / auditor. */
+  role: string;
+  role_label?: string;
+  /** "owner" (the PIN account) or "operator" (an account the owner created). */
+  account?: Role;
   disabled: boolean;
   created_at: string | null;
   last_login: string | null;
+  totp_enabled?: boolean;
+  totp_required?: boolean;
+}
+
+/** A desk role as the control plane describes it (GET /api/rbac, GET /api/operators). */
+export interface RoleInfo {
+  role: string;
+  label: string;
+  summary: string;
+  can: string[];
+  assignable: boolean;
+}
+
+/** This account's desk role and what it may do (GET /api/rbac). */
+export interface MyAccess {
+  role: string;
+  role_label: string;
+  can: string[];
+  restricted: boolean;
+  roles: RoleInfo[];
 }
 
 export interface AuditRow {

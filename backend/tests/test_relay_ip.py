@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import hash_password
+from tests.auth_helpers import owner_name
 
 PASSWORD = "correct-horse-12"
 SECRET = "relay-" + "s" * 40
@@ -47,7 +48,7 @@ def via_relay(ip: str, secret: str = SECRET) -> dict:
 
 def login(client, password, headers):
     # A device not yet approved, as a bot's would be: the lockout is per address.
-    return client.post("/api/auth/login", json={"password": password},
+    return client.post("/api/auth/login", json={"operator": owner_name(), "password": password},
                        headers={**headers, "X-Meridian-Device": "unapproved-" + "u" * 40})
 
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { AuditChain, MyAuthenticator, OperatorSecurity, RolesCard, SecurityBadges } from "@/components/admin/Security";
 import { Badge, Button, Card, Empty, Skeleton } from "@/components/ui";
 import { adminError, fetchMe } from "@/lib/admin";
 import { fetchAlgos } from "@/lib/algos";
@@ -14,7 +15,9 @@ import {
   type AuditFilters,
   type AuditRow,
   type Me,
+  type MyAccess,
   type OperatorRow,
+  type RoleInfo,
 } from "@/lib/audit";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/client-api";
 import { maskMoneyText } from "@/lib/presentation";
@@ -29,6 +32,8 @@ export default function AdminPage() {
   const [me, setMe] = useState<(Me & { legacy?: boolean }) | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [tab, setTab] = useState<"operators" | "activity">("activity");
+  // This account's desk role (app/rbac.py). A server from before roles has no /rbac: nothing extra shows.
+  const [access, setAccess] = useState<MyAccess | null>(null);
 
   useEffect(() => {
     fetchMe()
@@ -37,9 +42,25 @@ export default function AdminPage() {
         if (m.role === "owner") setTab("operators");
       })
       .catch((e) => setMeError(adminError(e, "accounts")));
+    apiGet<MyAccess>("/rbac")
+      .then(setAccess)
+      .catch(() => setAccess(null));
   }, []);
 
   const owner = me?.role === "owner";
+  const can = (perm: string) => owner || Boolean(access?.can.includes(perm));
+
+  if (access?.restricted) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <p className="text-2xs font-semibold uppercase tracking-[0.24em] text-brand">Before you start</p>
+          <h1 className="mt-2 text-2xl font-semibold text-ink">Set up your authenticator</h1>
+        </div>
+        <MyAuthenticator restricted />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -90,7 +111,11 @@ export default function AdminPage() {
       )}
 
       {me && (owner && tab === "operators" ? <Operators /> : <Activity owner={owner} />)}
+      {me && !me.legacy && tab === "activity" && (
+        <AuditChain canVerify={can("audit.verify")} canExport={can("audit.export")} />
+      )}
       {me && !me.legacy && <ChangeMyPassword owner={owner} />}
+      {me && !me.legacy && access && <MyAuthenticator />}
       {!me && !meError && <Skeleton rows={4} className="rounded-xl border border-hairline bg-surface p-5" />}
     </div>
   );
@@ -103,14 +128,16 @@ const INPUT =
 
 function Operators() {
   const [rows, setRows] = useState<OperatorRow[] | null>(null);
+  const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const body = await apiGet<{ operators?: OperatorRow[] }>("/operators");
+      const body = await apiGet<{ operators?: OperatorRow[]; roles?: RoleInfo[] }>("/operators");
       setRows(body.operators ?? []);
+      setRoles(body.roles ?? []);
       setError(null);
     } catch (e) {
       setError(adminError(e, "operators"));
@@ -165,15 +192,16 @@ function Operators() {
           ) : (
             <ul className="divide-y divide-hairline">
               {rows.map((r) => (
-                <OperatorItem key={r.name} row={r} busy={busy} act={act} />
+                <OperatorItem key={r.name} row={r} roles={roles} busy={busy} act={act} />
               ))}
             </ul>
           )}
         </Card>
 
         <div className="space-y-5">
-          <AddOperator busy={busy} act={act} />
+          <AddOperator roles={roles} busy={busy} act={act} />
           <OwnerName current={owner?.display_name ?? ""} busy={busy} act={act} />
+          <RolesCard roles={roles} />
         </div>
       </div>
     </div>
@@ -182,7 +210,7 @@ function Operators() {
 
 type Act = (fn: () => Promise<unknown>, done: string) => Promise<boolean>;
 
-function OperatorItem({ row, busy, act }: { row: OperatorRow; busy: boolean; act: Act }) {
+function OperatorItem({ row, roles, busy, act }: { row: OperatorRow; roles: RoleInfo[]; busy: boolean; act: Act }) {
   const [resetting, setResetting] = useState(false);
   const [password, setPassword] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -203,7 +231,8 @@ function OperatorItem({ row, busy, act }: { row: OperatorRow; busy: boolean; act
           </p>
         </div>
         <span className="flex flex-wrap gap-1.5">
-          <Badge tone={isOwner ? "brand" : "neutral"}>{row.role}</Badge>
+          <Badge tone={isOwner ? "brand" : "neutral"}>{row.role_label ?? row.role}</Badge>
+          <SecurityBadges row={row} />
           {row.disabled && <Badge tone="warning">disabled</Badge>}
         </span>
       </div>
@@ -242,7 +271,13 @@ function OperatorItem({ row, busy, act }: { row: OperatorRow; busy: boolean; act
           )}
         </div>
       )}
-      {isOwner && <p className="mt-2 text-2xs text-ink-muted">Change the owner&apos;s password under Change my password below.</p>}
+      {!isOwner && roles.length > 0 && <OperatorSecurity row={row} roles={roles} busy={busy} act={act} />}
+      {isOwner && (
+        <p className="mt-2 text-2xs text-ink-muted">
+          Sign-in name <span className="font-mono text-ink">{row.name}</span>. Change the owner&apos;s password under Change my
+          password below.
+        </p>
+      )}
 
       {resetting && (
         <form
@@ -277,10 +312,13 @@ function OperatorItem({ row, busy, act }: { row: OperatorRow; busy: boolean; act
   );
 }
 
-function AddOperator({ busy, act }: { busy: boolean; act: Act }) {
+function AddOperator({ roles, busy, act }: { roles: RoleInfo[]; busy: boolean; act: Act }) {
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  // Trader unless chosen: what an operator account could always do.
+  const [role, setRole] = useState("trader");
+  const assignable = roles.filter((r) => r.assignable);
 
   return (
     <Card title="Add an operator" subtitle="They sign in with this name and password; the owner's actions stay owner-only.">
@@ -290,7 +328,13 @@ function AddOperator({ busy, act }: { busy: boolean; act: Act }) {
           e.preventDefault();
           const clean = name.trim().toLowerCase();
           const ok = await act(
-            () => apiPost("/operators", { name: clean, display_name: displayName.trim() || undefined, password }),
+            () =>
+              apiPost("/operators", {
+                name: clean,
+                display_name: displayName.trim() || undefined,
+                password,
+                ...(assignable.length ? { role } : {}),
+              }),
             `${clean} was added.`,
           );
           if (ok) {
@@ -329,6 +373,18 @@ function AddOperator({ busy, act }: { busy: boolean; act: Act }) {
             className={INPUT}
           />
         </label>
+        {assignable.length > 0 && (
+          <label className="block text-2xs uppercase tracking-[0.12em] text-ink-muted">
+            Desk role
+            <select value={role} onChange={(e) => setRole(e.target.value)} className={INPUT}>
+              {assignable.map((r) => (
+                <option key={r.role} value={r.role}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <Button type="submit" variant="primary" disabled={busy || !name.trim() || password.length < 8}>
           Add operator
         </Button>

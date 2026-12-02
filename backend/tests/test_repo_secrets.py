@@ -1,74 +1,33 @@
 """Nothing that looks like a live credential is ever committed.
 
 The repository is public: anything committed is published, and stays in the
-history even after it is deleted. This scans every tracked file for the shapes
-real secrets take — private keys, bot tokens, cloud keys, a broker credential or
-dashboard secret given a value — and fails the build if one appears. Test
-fixtures that exist to exercise the redaction code are the only exceptions.
+history even after it is deleted. backend/scripts/secret_scan.py scans every
+tracked file (and, in CI, every line each push adds and the whole history) for
+the shapes real secrets take; this runs the tree scan in the suite and checks the
+scanner itself. Test fixtures that exist to exercise the redaction code are the
+only exceptions.
 """
 
 from __future__ import annotations
 
-import re
+import importlib.util
 import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
-
-PATTERNS = {
-    "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    "Telegram bot token": re.compile(r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b"),
-    "AWS access key": re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-    "GitHub token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b"),
-    "Slack token": re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
-    "Google API key": re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
-    "AI provider API key": re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}"),
-    "broker credential with a value": re.compile(
-        r"""\bANGEL_(?:API_KEY|CLIENT_ID|PASSWORD|TOTP_SECRET)[ \t]*[:=][ \t]*["']?[A-Za-z0-9]{4,}"""),
-    "dashboard secret with a value": re.compile(
-        r"""\bMERIDIAN_(?:JWT_SECRET|PASSWORD_HASH|RELAY_SECRET|SESSION_SECRET|BACKUP_PASSPHRASE|TELEGRAM_BOT_TOKEN)"""
-        r"""[ \t]*[:=][ \t]*["']?(?!\$|<|\{)[A-Za-z0-9+/=_.$-]{16,}"""),
-    "PBKDF2 password hash": re.compile(r"pbkdf2_sha256\$\d+\$[A-Za-z0-9+/=]{16,}\$[A-Za-z0-9+/=]{32,}"),
-}
-
-# Files whose job is to hold made-up credentials (they test the redaction and the
-# credential-setting script), and this file, which holds the patterns.
-FIXTURES = {
-    "backend/tests/test_code_redact.py",
-    "backend/tests/test_set_angel_credentials.py",
-    "backend/tests/test_repo_secrets.py",
-}
-# Never committed at all, whatever they hold.
-FORBIDDEN_NAMES = re.compile(r"(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa)|meridian\.env)$")
-ALLOWED_NAMES = {"frontend/.env.example", "backend/deploy/meridian.env.example"}
-
-
-def tracked_files() -> list[str]:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True)
-    return [p for p in out.stdout.decode().split("\0") if p]
+_spec = importlib.util.spec_from_file_location("secret_scan", REPO / "backend" / "scripts" / "secret_scan.py")
+scan = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(scan)
+PATTERNS = scan.PATTERNS
 
 
 def test_no_secret_file_is_tracked():
-    bad = [p for p in tracked_files() if FORBIDDEN_NAMES.search(p) and p not in ALLOWED_NAMES]
+    bad = [p for p in scan.tracked_files() if scan.FORBIDDEN_NAMES.search(p) and p not in scan.ALLOWED_NAMES]
     assert not bad, f"files that must never be committed: {bad}"
 
 
 def test_no_tracked_file_holds_a_live_looking_credential():
-    found = []
-    for rel in tracked_files():
-        if rel in FIXTURES:
-            continue
-        path = REPO / rel
-        try:
-            if path.stat().st_size > 2_000_000:
-                continue
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue          # binary: icons and the like
-        for kind, rx in PATTERNS.items():
-            for m in rx.finditer(text):
-                line = text.count("\n", 0, m.start()) + 1
-                found.append(f"{rel}:{line} ({kind})")   # never the value itself
+    found = scan.scan_tree()
     assert not found, "credential-shaped text is committed:\n  " + "\n  ".join(found)
 
 
@@ -76,5 +35,53 @@ def test_the_scan_would_catch_one():
     sample = "ANGEL_TOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP\nMERIDIAN_JWT_SECRET=" + "q" * 40
     assert PATTERNS["broker credential with a value"].search(sample)
     assert PATTERNS["dashboard secret with a value"].search(sample)
+    assert PATTERNS["dashboard secret with a value"].search("MERIDIAN_DATA_KEY=" + "A" * 43 + "=")
     assert not PATTERNS["dashboard secret with a value"].search("MERIDIAN_JWT_SECRET=$S")
     assert not PATTERNS["dashboard secret with a value"].search("MERIDIAN_JWT_SECRET=")
+    assert not PATTERNS["dashboard secret with a value"].search("MERIDIAN_DATA_KEY= /etc/meridian/meridian.env")
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args], cwd=repo,
+                          capture_output=True, check=True, text=True).stdout.strip()
+
+
+def test_a_secret_added_and_deleted_in_one_push_is_still_caught(tmp_path, capsys):
+    """The tree scan alone would miss it: the range scan reads every line each commit added."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_text("nothing here\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "notes.md").write_text("MERIDIAN_RELAY_SECRET=" + "z" * 40 + "\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "oops")
+    (repo / "notes.md").write_text("gone\n")
+    _git(repo, "commit", "-qam", "remove it")
+    assert scan.scan_tree(repo) == []
+    found = scan.scan_added_lines([f"{base}..HEAD"], repo)
+    assert len(found) == 1 and found[0].endswith("notes.md (dashboard secret with a value)")
+    assert "z" * 16 not in found[0]
+    (repo / "server.pem").write_text("x\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "a key file")
+    assert any("server.pem" in f for f in scan.scan_added_lines([f"{base}..HEAD"], repo))
+
+
+def test_the_command_fails_and_never_prints_the_value(tmp_path, capsys, monkeypatch):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    value = "Q" * 40
+    (repo / "x.env.sample").write_text(f"MERIDIAN_JWT_SECRET={value}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "x")
+    monkeypatch.setattr(scan, "REPO", repo)
+    monkeypatch.setattr(scan, "tracked_files", lambda r=repo: ["x.env.sample"])
+    monkeypatch.setattr(scan, "scan_tree", lambda r=repo: [f"x.env.sample:{line} ({kind})" for line, kind in
+                                                           scan.scan_text((repo / "x.env.sample").read_text())])
+    assert scan.main([]) == 1
+    out = capsys.readouterr().out
+    assert "x.env.sample:1 (dashboard secret with a value)" in out and value not in out

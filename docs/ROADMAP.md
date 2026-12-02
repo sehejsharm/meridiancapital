@@ -108,11 +108,11 @@ errors and no failed page loads were found at any width.
 
 ## Phase 4 — Security and governance
 
-- [ ] **needs-owner-decision** RBAC Owner/Admin/Trader/Risk/Ops/Investor/Auditor, enforced server-side with tests; users/roles screen (D6).
-- [ ] **in progress** Passkeys exist for the desk (`passkeys.py`), device approval exists (`devices.py`) — **todo** TOTP for operators, pending sign-in requests with IP/geo/ASN + expiry + alert, remove "Owner if blank".
-- [ ] **todo** Hash-chained, append-only audit log; CSV/SIEM export; retention (**flag for compliance**, D7).
-- [ ] **in progress** Lockout exists for operators and partners — **todo** rate limiting at the edge, CSRF tokens beyond the same-origin check, WAF-ready headers.
-- [ ] **in progress** Dependency audit in CI (`pip-audit`, `npm audit`) — **todo** SBOM and secret scanning in CI.
+- [x] **done** (role assignment **needs-owner-decision**, D6) Desk RBAC: Owner / Admin / Trader / Risk / Ops / Auditor (Investor is the separate portal), one permission per route enforced in `require_auth` (`backend/app/rbac.py`), fail closed for an unmapped route; `tests/test_rbac.py` walks every route for every role. Existing operators read as Trader: exactly their old access. Only the owner changes roles (step-up, audited). Users/roles screen: Admin → Operators.
+- [x] **done** TOTP for desk accounts (`backend/app/totp.py`): optional, owner can require it per operator (that session may only enrol), QR enrolment, hashed recovery codes, per-account throttle, secrets sealed with `crypto_store`. Pending sign-in requests show who, IP, browser, location from the host's own headers only (no geo/ASN lookup), expiry, and alert the owner (`devices.py`, `routers/auth.py`). The "Owner if blank" fallback is gone: a blank name is refused (`tests/test_operators.py`).
+- [x] **done** (retention and SIEM **flag for compliance**, D7) Hash-chained, append-only audit log (`backend/shared/audit_chain.py`): triggers, `GET /api/audit/verify`, `scripts/verify_audit.py`, CSV export `GET /api/audit.csv` (owner, auditor), retention off by default (keep everything; minimum a year when set).
+- [x] **done** Rate limiting at the API edge (`backend/app/edge_limit.py`, `MERIDIAN_RATE_AUTH` / `MERIDIAN_RATE_WRITE`; trading controls never limited), session-bound CSRF token checked by the relay and the API (`frontend/lib/csrf.ts`, `security.csrf_check`, `MERIDIAN_CSRF_REQUIRED`), WAF-ready API headers (HSTS, Permissions-Policy, COOP, X-Request-ID).
+- [x] **done** Secret scanning of the tree and the whole history (`backend/scripts/secret_scan.py`) and CycloneDX SBOMs (pip, npm) as CI artifacts (`security` job); `pip-audit` / `npm audit` unchanged.
 
 ## Phase 5 — Reliability
 

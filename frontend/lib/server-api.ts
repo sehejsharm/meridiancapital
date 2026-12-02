@@ -12,6 +12,8 @@ import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 
+import { clientGeo } from "./clientGeo";
+import { csrfCookieName, csrfCookieOptions, csrfForSession } from "./csrf";
 import { signInDetail } from "./relayError";
 import { deviceLabel } from "./request-guard";
 import {
@@ -116,9 +118,16 @@ export function relayToken(secret: string, nowMs: number = Date.now()): string {
  */
 export function clientIpHeaders(request: Request): Record<string, string> {
   const relay = relayHeaders();
+  if (!relay["X-Meridian-Relay"]) return relay;
+  const out: Record<string, string> = { ...relay };
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (!relay["X-Meridian-Relay"] || !ip) return relay;
-  return { ...relay, "X-Meridian-Client-IP": ip.slice(0, 64) };
+  if (ip) out["X-Meridian-Client-IP"] = ip.slice(0, 64);
+  // For a pending sign-in request: the browser, and roughly where (lib/clientGeo.ts).
+  const agent = request.headers.get("user-agent");
+  if (agent) out["X-Meridian-Client-UA"] = agent.replace(/[^\x20-\x7e]/g, "").slice(0, 300);
+  const geo = clientGeo(request.headers);
+  if (geo) out["X-Meridian-Client-Geo"] = encodeURIComponent(geo);
+  return out;
 }
 
 export class ApiError extends Error {
@@ -206,11 +215,15 @@ export async function setSessionCookie(response: NextResponse, token: string, ex
   void _ignored;
   response.cookies.set({ name: sessionCookieName(), value: await sealSession(token, expiresIn), ...whileOpen });
   for (const stale of staleSessionCookieNames()) clearCookie(response, stale);
+  // The page's CSRF token for this session (lib/csrf.ts); a browser-session cookie too.
+  const csrf = await csrfForSession(token);
+  if (csrf) response.cookies.set({ name: csrfCookieName(), value: csrf, ...csrfCookieOptions() });
 }
 
 export function clearSessionCookie(response: NextResponse): void {
   clearCookie(response, sessionCookieName());
   for (const stale of staleSessionCookieNames()) clearCookie(response, stale);
+  response.cookies.set({ name: csrfCookieName(), value: "", maxAge: 0, ...csrfCookieOptions() });
 }
 
 function clearCookie(response: NextResponse, name: string): void {

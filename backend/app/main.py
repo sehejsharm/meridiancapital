@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 
@@ -17,7 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import crypto_store, errors, escalation, telemetry, tracing, webpush
+from app import crypto_store, edge_limit, errors, escalation, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.notify import Notifier
@@ -177,6 +179,16 @@ def relay_secret_missing_note() -> str:
 
 
 @app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    """Token buckets per address and account on sign-in and on changes (app/edge_limit.py).
+    Runs inside the relay lock, so only the dashboard's relay is ever counted."""
+    refused = edge_limit.check(request)
+    if refused is not None:
+        return refused
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def relay_lock(request: Request, call_next):
     """The API answers only the dashboard's relay.
 
@@ -212,13 +224,12 @@ async def security_headers(request: Request, call_next):
     response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
     if elapsed_ms >= SLOW_REQUEST_MS:
         log.warning("slow request %s %s %.0f ms", request.method, request.url.path, elapsed_ms)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
-    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    for name, value in SECURITY_HEADERS.items():
+        response.headers[name] = value
+    # One id per request in the answer and the service log, so a WAF or proxy log line can be
+    # matched to this API's own. A sane id from upstream (Caddy, the relay) is kept.
+    rid = getattr(request.state, "request_id", None) or request.headers.get("x-request-id", "")
+    response.headers["X-Request-ID"] = rid if _REQUEST_ID.match(rid) else secrets.token_hex(8)
     return response
 
 
@@ -256,8 +267,28 @@ async def observe(request: Request, call_next):
     return response
 
 
+# Every answer, including refusals: a JSON API that is never framed, sniffed, cached, indexed,
+# embedded cross-origin, or given browser features. HSTS is safe here: the API is only ever
+# served over TLS by Caddy (and a local call ignores it).
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "X-Robots-Tag": "noindex, nofollow",
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()",
+    "X-Permitted-Cross-Domain-Policies": "none",
+}
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+
+
 app.include_router(auth.router)
 app.include_router(operators.router)
+app.include_router(operators.roles_router)
 app.include_router(data.router)
 app.include_router(control.router)
 app.include_router(tuning.router)

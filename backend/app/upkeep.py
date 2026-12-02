@@ -22,6 +22,7 @@ still run. None of them can start, stop or change an algorithm.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 import urllib.request
@@ -37,6 +38,7 @@ RETENTION_AFTER = (16, 0)
 MACHINE_EVERY_SEC = 600.0
 K_DONE = "upkeep:done"
 K_RESTORE_REPORTED = "upkeep:restore_reported"
+log = logging.getLogger("meridian.upkeep")
 
 
 def heartbeat_url() -> str:
@@ -161,6 +163,17 @@ class Upkeep:
             return None
         self._mark("retention", day)
         out = retention.run(self.db, now.date())
+        # The audit log keeps everything unless the owner set a retention (D7); the chain stays verifiable.
+        try:
+            from app import audit as audit_log
+
+            pruned = audit_log.apply_retention(self.db, now.date())
+            if pruned:
+                self.db.add_event("info", f"audit retention: {pruned:,} entries older than "
+                                          f"{audit_log.retention_days(self.db)} days removed (chain anchored)",
+                                  source="api")
+        except Exception:
+            log.exception("audit retention failed; nothing removed")
         if out["archived"]:
             self.db.add_event("info", f"journal retention: {out['archived']:,} lines older than "
                                       f"{out['keep_days']} days archived to {', '.join(out['files'])} and removed",
