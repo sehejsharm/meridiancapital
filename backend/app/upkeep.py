@@ -26,7 +26,7 @@ import os
 import time
 import urllib.request
 
-from app import backups, close_check, health, journal, notify, retention, weekly
+from app import backups, close_check, health, journal, notify, retention, telemetry, weekly
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -216,6 +216,10 @@ class Upkeep:
                           + ("" if sent else " (no alert channel is set up, so it was not sent)"), source="api")
         return found
 
+    def feed_sample(self, now) -> bool | None:
+        """One feed-freshness sample for the SLO section, in market hours (app/telemetry.py)."""
+        return telemetry.sample_feed(self.db, self.fleet, now)
+
     def option_flow(self, now) -> bool:
         """Keep a minute snapshot of a fresh chain for the option-flow view, with or without a viewer."""
         from app import chain_flow, market
@@ -251,7 +255,7 @@ class Upkeep:
         for name, job in (("after-close check", self.after_close), ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
                           ("backup watch", self.backup_watch), ("restore report", self.restore_report),
-                          ("option flow", self.option_flow),
+                          ("feed sample", self.feed_sample), ("option flow", self.option_flow),
                           ("trade paths", self.trade_paths), ("journal types", self.journal_types)):
             self._guard(name, lambda job=job: job(now))
 

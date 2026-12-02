@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import crypto_store, escalation, webpush
+from app import crypto_store, errors, escalation, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.notify import Notifier
@@ -33,6 +33,30 @@ from engine.config import BANNER, BUILD_VERSION
 
 log = logging.getLogger("meridian.api")
 API_VERSION = "1.0.0"
+
+
+def _structured_logging() -> None:
+    """The access log and the error sink write bare JSON lines to stdout (the systemd journal).
+
+    uvicorn configures only its own loggers, so without a handler of their own these lines would be
+    dropped (access, INFO) or printed bare by Python's last-resort handler (errors). MERIDIAN_ACCESS_LOG=0
+    turns the per-request lines off; errors are always written."""
+    import os
+    import sys
+
+    for name, level in (("meridian.access", logging.INFO), ("meridian.errors", logging.ERROR)):
+        lg = logging.getLogger(name)
+        if not lg.handlers:
+            h = logging.StreamHandler(sys.stdout)
+            h.setFormatter(logging.Formatter("%(message)s"))
+            lg.addHandler(h)
+        lg.setLevel(level)
+        lg.propagate = False
+    if os.environ.get("MERIDIAN_ACCESS_LOG", "1").strip() == "0":
+        logging.getLogger("meridian.access").disabled = True
+
+
+_structured_logging()
 
 
 @contextlib.asynccontextmanager
@@ -198,6 +222,40 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+def _route_of(scope) -> str:
+    """The matched route's template (``/api/algos/{algo_id}``), never the raw path: no id or query in a log."""
+    route = scope.get("route")
+    path = getattr(route, "path", None)
+    return str(path) if path else "unmatched"
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    """One JSON access-log line per request (app/telemetry.py), the request id echoed as X-Request-ID,
+    the request counted for the SLO figures, and a tracing span when tracing is configured (app/tracing.py)."""
+    rid = telemetry.request_id(request.headers.get("x-request-id"))
+    request.state.request_id = rid
+    started = time.perf_counter()
+    status = 500
+    with tracing.span("http.request", **{"http.method": request.method, "meridian.request_id": rid}) as sp:
+        try:
+            response = await call_next(request)
+            status = response.status_code
+        finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            route = _route_of(request.scope)
+            group = telemetry.group_of(route)
+            telemetry.metrics.record(group, status, elapsed_ms)
+            telemetry.access_log.info(telemetry.log_line(
+                level="info", event="request", request_id=rid, method=request.method, route=route, group=group,
+                status=status, duration_ms=round(elapsed_ms, 1),
+                principal=getattr(request.state, "principal_kind", "none")))
+            tracing.set_attribute(sp, "http.route", route)
+            tracing.set_attribute(sp, "http.status_code", status)
+    response.headers["X-Request-ID"] = rid
+    return response
+
+
 app.include_router(auth.router)
 app.include_router(operators.router)
 app.include_router(data.router)
@@ -254,7 +312,12 @@ async def staging_only(_request: Request, exc: StagingOnly) -> JSONResponse:
 
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception) -> JSONResponse:
-    log.exception("unhandled error on %s", request.url.path)
+    """The error sink (app/errors.py): a redacted JSON line in the service log, and a journal line per
+    fingerprint at most once a minute. The caller gets the request id to quote, nothing else."""
+    rid = getattr(request.state, "request_id", None) or telemetry.request_id(None)
+    db = None
     with contextlib.suppress(Exception):
-        ctx().db.add_event("error", f"API error on {request.url.path}: {exc}", source="api")
-    return JSONResponse(status_code=500, content={"detail": "internal error"})
+        db = ctx().db
+    errors.capture(db, exc, _route_of(request.scope), rid)
+    return JSONResponse(status_code=500, content={"detail": "internal error", "request_id": rid},
+                        headers={"X-Request-ID": rid})

@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from app import close_check, crypto_store, escalation, health, notify, reliability
+from app import close_check, crypto_store, escalation, health, notify, reliability, telemetry
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth
 
@@ -70,6 +70,14 @@ async def test_alert(request: Request, principal: Principal = Depends(require_au
     import asyncio
 
     return await asyncio.to_thread(notify.test_message, c.db)
+
+
+@router.get("/slo")
+async def slo() -> dict:
+    """The SLO section: availability, latency p50/p95 per route group over the last hour, and feed
+    freshness in market hours, from the API's own measurements (app/telemetry.py; in memory, so they
+    start again when the API restarts)."""
+    return telemetry.metrics.slo()
 
 
 @router.get("/host")
