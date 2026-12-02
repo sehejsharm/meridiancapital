@@ -45,3 +45,11 @@ test("wired: clipped one-line list, pinned Controls, a right cluster that never 
   assert.match(s, /className="ml-auto flex shrink-0 items-center gap-2"/);
   assert.match(s, /tabIndex=\{off \? -1 : undefined\}/);
 });
+
+test("fixed extras keep More on screen and flag their page", () => {
+  const extras = [{ href: "/plan", label: "Pre-market checklist" }];
+  const m = railMore(NAV, new Set(), "/plan", false, extras);
+  assert.equal(m.show, true);
+  assert.equal(m.active, true);
+  assert.deepEqual(m.items, []);
+});

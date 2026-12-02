@@ -9,7 +9,7 @@ import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
 import { BASE_URL, loadState } from "./support";
 
-const WIDTHS = [390, 820, 1024, 1084, 1280, 1440];
+const WIDTHS = [390, 640, 768, 820, 1024, 1084, 1280, 1440];
 const PAGES = [
   { name: "desk", path: "/desk", audience: "desk" },
   { name: "controls", path: "/controls", audience: "desk" },
@@ -88,6 +88,8 @@ for (const width of WIDTHS) {
         // The badge is whole: "real money" is drawn, not cut.
         const badge = page.locator("header").getByText(/real money/).first();
         await expect(badge).toBeVisible();
+        // The alert bell (from 640 px up) is in the header too, and on screen (checked above).
+        if (width >= 640) await expect(page.locator('header a[href="/alerts"]')).toBeVisible();
       }
     });
   }

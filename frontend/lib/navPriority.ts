@@ -18,14 +18,16 @@ export function railMore(
   hidden: ReadonlySet<string>,
   pathname: string,
   switchable: boolean,
+  /** Fixed entries the menu always holds (the desk's tools without a rail place). */
+  extras: readonly RailItem[] = [],
 ): { items: RailItem[]; active: boolean; show: boolean } {
   const items = nav.filter((n) => hidden.has(n.href));
   return {
     items,
     // The page you are on is behind More: the button says so.
-    active: items.some((n) => isActivePath(pathname, n.href)),
+    active: [...items, ...extras].some((n) => isActivePath(pathname, n.href)),
     // "Switch algorithm" lives in the menu on a desktop, so the menu is there whenever there is a choice.
-    show: items.length > 0 || switchable,
+    show: items.length > 0 || switchable || extras.length > 0,
   };
 }
 

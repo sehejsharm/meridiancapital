@@ -62,6 +62,8 @@ const TABS = ["/desk", "/algos", "/trades", "/controls"];
 const PINNED = "/controls";
 const RAIL = NAV.filter((n) => n.href !== PINNED);
 const PINNED_ITEM = NAV.find((n) => n.href === PINNED)!;
+/** Always under the rail's More on a desktop (the bell in the header is the alert centre's way in). */
+const RAIL_EXTRAS = [{ href: "/plan", label: "Pre-market checklist" }];
 const MORE = NAV.filter((n) => !TABS.includes(n.href));
 
 function isActive(pathname: string, href: string): boolean {
@@ -305,7 +307,7 @@ const NavRail = memo(function NavRail({ pathname, switchable }: { pathname: stri
     };
   }, [open]);
 
-  const more = railMore(RAIL, hidden, pathname, switchable);
+  const more = railMore(RAIL, hidden, pathname, switchable, RAIL_EXTRAS);
   const pinnedActive = isActive(pathname, PINNED_ITEM.href);
   const pill =
     "whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em]";
@@ -365,8 +367,22 @@ const NavRail = memo(function NavRail({ pathname, switchable }: { pathname: stri
                   </li>
                 );
               })}
+              {RAIL_EXTRAS.map((item) => {
+                const active = isActive(pathname, item.href);
+                return (
+                  <li key={item.href} className={more.items.length ? "mt-1 border-t border-hairline pt-1" : ""}>
+                    <Link
+                      href={item.href}
+                      aria-current={active ? "page" : undefined}
+                      className={`flex min-h-[40px] items-center rounded-lg px-3 text-sm transition-colors ${active ? "bg-brand-dim text-brand" : "text-ink hover:bg-surface-raised"}`}
+                    >
+                      {item.label}
+                    </Link>
+                  </li>
+                );
+              })}
               {switchable && (
-                <li className={more.items.length ? "mt-1 border-t border-hairline pt-1" : ""}>
+                <li className="mt-1 border-t border-hairline pt-1">
                   <Link
                     href="/operator"
                     className="flex min-h-[40px] items-center rounded-lg px-3 text-sm text-ink-secondary transition-colors hover:bg-surface-raised"
