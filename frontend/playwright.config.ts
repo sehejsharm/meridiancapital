@@ -58,6 +58,9 @@ export default defineConfig({
     // only thing that changes is the layout.
     { name: "w390", testMatch: /routes\.spec\.ts/, use: { ...desktop, viewport: { width: 390, height: 844 } } },
     { name: "headers", testMatch: /headers\.spec\.ts/, use: { ...desktop } },
+    // Header layout at 390–1440 px, the rail's More menu, the splash once per tab, the session
+    // warning (sets its own viewport per test).
+    { name: "layout", testMatch: /(layout|session)\.spec\.ts/, use: { ...desktop } },
   ],
   // Started only when not already up (CI and a local run alike), with the shared
   // test-only relay secret. The dashboard must already be built (`npm run build`).

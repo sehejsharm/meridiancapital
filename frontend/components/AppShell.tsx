@@ -55,6 +55,10 @@ const NAV = [
  * rather than act from sit behind More.
  */
 const TABS = ["/desk", "/algos", "/trades", "/controls"];
+/** The same rule on a desktop: the rail never hides Controls behind More, it is pinned after it. */
+const PINNED = "/controls";
+const RAIL = NAV.filter((n) => n.href !== PINNED);
+const PINNED_ITEM = NAV.find((n) => n.href === PINNED)!;
 const MORE = NAV.filter((n) => !TABS.includes(n.href));
 
 function isActive(pathname: string, href: string): boolean {
@@ -290,14 +294,15 @@ const NavRail = memo(function NavRail({ pathname, switchable }: { pathname: stri
     };
   }, [open]);
 
-  const more = railMore(NAV, hidden, pathname, switchable);
+  const more = railMore(RAIL, hidden, pathname, switchable);
+  const pinnedActive = isActive(pathname, PINNED_ITEM.href);
   const pill =
     "whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em]";
 
   return (
     <nav aria-label="Sections" className="hidden min-w-0 flex-1 items-center gap-1 lg:flex">
       <ul ref={list} className="flex h-10 min-w-0 flex-wrap items-center gap-x-0 gap-y-8 overflow-hidden p-1 xl:gap-x-0.5 2xl:gap-x-1">
-        {NAV.map((item) => {
+        {RAIL.map((item) => {
           const active = isActive(pathname, item.href);
           const off = hidden.has(item.href);
           return (
@@ -363,6 +368,13 @@ const NavRail = memo(function NavRail({ pathname, switchable }: { pathname: stri
           </div>
         </div>
       )}
+      <Link
+        href={PINNED_ITEM.href}
+        aria-current={pinnedActive ? "page" : undefined}
+        className={`shrink-0 ${pill} ${pinnedActive ? "nav-active" : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"}`}
+      >
+        {PINNED_ITEM.label}
+      </Link>
     </nav>
   );
 });
