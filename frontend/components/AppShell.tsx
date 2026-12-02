@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
 import { CommandPalette } from "@/components/CommandPalette";
@@ -31,6 +31,7 @@ import { signOut } from "@/lib/client-api";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istTime } from "@/lib/format";
 import { useLinkView } from "@/lib/link";
+import { railMore, sameSet } from "@/lib/navPriority";
 import { SessionGuard } from "@/components/SessionGuard";
 
 const NAV = [
@@ -102,23 +103,24 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="header-glass pt-safe sticky top-0 z-30 border-b border-hairline">
         <div className="mx-auto flex max-w-[2200px] items-center gap-3 px-4 py-3 sm:px-6 xl:px-8">
           <Link href="/desk" className="-my-1.5 shrink-0 py-1.5">
-            {/* Below 1536 px the full rail, the name and a "1 on real money" badge
-                do not all fit (1366 and 1440 laptops overflowed): the mark alone
-                stands for the name there. */}
-            <Wordmark textClassName="lg:max-2xl:hidden" label="Meridian Capital, deck" />
+            {/* The name only where there is room for it: not on a phone (the badges need the
+                width) and not beside the full rail below 1536 px; the mark stands for it. */}
+            <Wordmark textClassName="max-md:hidden lg:max-2xl:hidden" label="Meridian Capital, deck" />
           </Link>
 
-          <NavRail pathname={pathname} />
+          <NavRail pathname={pathname} switchable={(fleet?.total ?? 0) > 1} />
 
-          <div className="ml-auto flex min-w-0 items-center gap-2">
-            {/* Back to the algorithm picker — only worth a place when there is a choice. */}
+          {/* Never squeezed: what is running, on what money, is the last thing to lose. */}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {/* Back to the algorithm picker — only worth a place when there is a choice. On a
+                laptop or desktop it is under the rail's More; on a phone, in the tab bar's More. */}
             {(fleet?.total ?? 0) > 1 && (
               <Link
                 href="/operator"
                 title="Switch algorithm"
-                className="hidden shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-2xs uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-brand sm:inline-flex"
+                className="hidden shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-2xs uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-brand sm:max-lg:inline-flex"
               >
-                Switch<span className="hidden 2xl:inline">&nbsp;algorithm</span>
+                Switch
               </Link>
             )}
             <PresentToggle />
@@ -168,8 +170,9 @@ function FleetChip({ running, live }: { running: number; live: number }) {
     return (
       <span title="Algorithms placing real orders at Angel One right now">
         <Badge tone="critical" dot>
-          {live} <span className="lg:max-2xl:hidden">on </span>real money
-          {paper > 0 && ` · ${paper} paper`}
+          {live} <span className="max-sm:hidden lg:max-2xl:hidden">on </span>real money
+          {/* On a phone the paper count is read out but not drawn: the badge must fit beside the rest. */}
+          {paper > 0 && <span className="max-sm:sr-only"> · {paper} paper</span>}
         </Badge>
       </span>
     );
@@ -215,7 +218,7 @@ function DataLink({ ts }: { ts?: string }) {
       <StalenessDot />
       {copy.label && (
         <span
-          className={`text-2xs font-medium uppercase tracking-[0.1em] lg:max-2xl:hidden ${
+          className={`text-2xs font-medium uppercase tracking-[0.1em] max-md:hidden lg:max-2xl:hidden ${
             state === "live" ? "text-ink-secondary" : state === "offline" ? "text-critical" : "text-warning"
           }`}
         >
@@ -229,25 +232,137 @@ function DataLink({ ts }: { ts?: string }) {
 /**
  * The navigation is memoised (here and the tab bar below): the shell redraws with
  * every engine tick for its badges, and the links only change with the page.
+ *
+ * The rail shows as many sections as fit and puts the rest behind "More" (lib/navPriority.ts).
+ * The list wraps inside a box one line tall that clips: a section that does not fit falls to the
+ * hidden second line, an IntersectionObserver notices, and it is listed under More instead (and
+ * made invisible, so it cannot take focus). The badges on the right never shrink: the rail gives
+ * way. Before, the rail was fixed-width and the right cluster ran off the screen at 1024–1440 px,
+ * and at every width with an algorithm on real money — the "on real money" badge itself was cut.
  */
-const NavRail = memo(function NavRail({ pathname }: { pathname: string }) {
-  // Full rail from lg up; below that the bottom bar carries navigation.
+const NavRail = memo(function NavRail({ pathname, switchable }: { pathname: string; switchable: boolean }) {
+  const list = useRef<HTMLUListElement | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const ul = list.current;
+    if (!ul || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setHidden((prev) => {
+          const next = new Set(prev);
+          for (const e of entries) {
+            const href = (e.target as HTMLElement).dataset.href;
+            if (!href) continue;
+            if (e.isIntersecting && e.intersectionRatio >= 0.99) next.delete(href);
+            else next.add(href);
+          }
+          return sameSet(prev, next) ? prev : next;
+        });
+      },
+      { root: ul, threshold: [0, 0.99, 1] },
+    );
+    ul.querySelectorAll<HTMLElement>("[data-href]").forEach((li) => observer.observe(li));
+    return () => observer.disconnect();
+  }, []);
+
+  // Navigating closes the menu; so do Escape (focus back on the button) and a click elsewhere.
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+    };
+  }, [open]);
+
+  const more = railMore(NAV, hidden, pathname, switchable);
+  const pill =
+    "whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em]";
+
   return (
-    <nav aria-label="Sections" className="hidden shrink-0 gap-0 lg:flex xl:gap-0.5 2xl:gap-1">
-      {NAV.map((item) => (
-        <Link
-          key={item.href}
-          href={item.href}
-          aria-current={isActive(pathname, item.href) ? "page" : undefined}
-          className={`whitespace-nowrap rounded-full px-1.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.04em] transition-colors xl:px-2 xl:text-xs xl:tracking-[0.06em] 2xl:px-3 2xl:tracking-[0.12em] ${
-            isActive(pathname, item.href)
-              ? "nav-active"
-              : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"
-          }`}
-        >
-          {item.label}
-        </Link>
-      ))}
+    <nav aria-label="Sections" className="hidden min-w-0 flex-1 items-center gap-1 lg:flex">
+      <ul ref={list} className="flex h-10 min-w-0 flex-wrap items-center gap-x-0 gap-y-8 overflow-hidden p-1 xl:gap-x-0.5 2xl:gap-x-1">
+        {NAV.map((item) => {
+          const active = isActive(pathname, item.href);
+          const off = hidden.has(item.href);
+          return (
+            <li key={item.href} data-href={item.href} className={off ? "invisible" : ""}>
+              <Link
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                tabIndex={off ? -1 : undefined}
+                className={`block ${pill} ${active ? "nav-active" : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"}`}
+              >
+                {item.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {more.show && (
+        <div ref={wrap} className="relative shrink-0">
+          <button
+            ref={button}
+            type="button"
+            aria-expanded={open}
+            aria-controls="rail-more"
+            onClick={() => setOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 ${pill} ${more.active || open ? "nav-active" : "text-ink-muted hover:bg-surface-raised/60 hover:text-ink"}`}
+          >
+            More
+            <svg viewBox="0 0 12 12" className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="m3 4.5 3 3 3-3" />
+            </svg>
+          </button>
+          <div
+            id="rail-more"
+            hidden={!open}
+            className="absolute left-0 top-full z-40 mt-2 w-56 rounded-xl border border-hairline bg-surface p-1.5 shadow-2xl"
+          >
+            <ul>
+              {more.items.map((item) => {
+                const active = isActive(pathname, item.href);
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      aria-current={active ? "page" : undefined}
+                      className={`flex min-h-[40px] items-center rounded-lg px-3 text-sm transition-colors ${active ? "bg-brand-dim text-brand" : "text-ink hover:bg-surface-raised"}`}
+                    >
+                      {item.label}
+                    </Link>
+                  </li>
+                );
+              })}
+              {switchable && (
+                <li className={more.items.length ? "mt-1 border-t border-hairline pt-1" : ""}>
+                  <Link
+                    href="/operator"
+                    className="flex min-h-[40px] items-center rounded-lg px-3 text-sm text-ink-secondary transition-colors hover:bg-surface-raised"
+                  >
+                    Switch algorithm
+                  </Link>
+                </li>
+              )}
+            </ul>
+          </div>
+        </div>
+      )}
     </nav>
   );
 });
