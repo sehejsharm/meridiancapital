@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import crypto_store, webpush
+from app import crypto_store, escalation, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.notify import Notifier
@@ -64,6 +64,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     programs_out = ProgramOutput(c.db, c.fleet)
     await programs_out.start()
     webpush.attach(c.db, (settings.cors_origins or [""])[0])   # phone notifications, beside Telegram
+    escalation.attach(c.db)    # critical alerts stay open until acknowledged (reminders, then escalation)
     notifier = Notifier(c.db, fleet=c.fleet)
     await notifier.start()
     archiver = Archiver(c.db)
@@ -80,6 +81,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await c.upkeep.stop()
         await archiver.stop()
         await notifier.stop()
+        escalation.attach(None)
         webpush.attach(None)
         await programs_out.stop()
         await c.sched.stop()
