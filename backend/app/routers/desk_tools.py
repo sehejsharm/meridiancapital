@@ -95,7 +95,7 @@ def get_review(trade_id: int, principal: Principal = Depends(require_auth)) -> d
             "mistakes": list(trade_reviews.MISTAKES)}
 
 
-@router.put("/trades/{trade_id}/review")
+@router.post("/trades/{trade_id}/review")
 def put_review(trade_id: int, body: ReviewRequest, request: Request,
                principal: Principal = Depends(require_auth)) -> dict:
     db = ctx().db

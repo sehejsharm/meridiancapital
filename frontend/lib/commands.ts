@@ -5,15 +5,21 @@ export interface Command {
   hint: string;
   href: string;
   keywords?: string;
+  /** Only offered to this role: the server refuses the action to anyone else. */
+  role?: "owner";
 }
+
+export type Role = "owner" | "operator" | null;
 
 export function baseCommands(todayIso: string): Command[] {
   return [
     { id: "deck", label: "Deck", hint: "Go to", href: "/desk" },
     { id: "today", label: "Today", hint: "The day on one phone screen", href: "/today", keywords: "phone pnl position stop" },
+    { id: "plan", label: "Pre-market checklist", hint: "Before 09:15, and the week ahead", href: "/plan", keywords: "checklist week planner holidays expiry margin calendar" },
+    { id: "alerts", label: "Alert centre", hint: "Every alert, with acknowledgement", href: "/alerts", keywords: "alerts ack acknowledge errors warnings notifications" },
     { id: "metrics", label: "Desk metrics", hint: "Go to", href: "/metrics", keywords: "delta greeks alpha beta trail sharpe vix pcr" },
     { id: "algos", label: "Algorithms", hint: "Go to", href: "/algos" },
-    { id: "trades", label: "Blotter", hint: "Go to", href: "/trades", keywords: "trades" },
+    { id: "trades", label: "Blotter", hint: "Go to", href: "/trades", keywords: "trades notes tags review" },
     { id: "reports", label: "Reports", hint: "Go to", href: "/reports" },
     { id: "analytics", label: "Analytics", hint: "Go to", href: "/analytics", keywords: "stats heatmap kelly monte carlo" },
     { id: "journal-today", label: "Today's journal", hint: todayIso, href: "/journal", keywords: "log events" },
@@ -22,6 +28,12 @@ export function baseCommands(todayIso: string): Command[] {
     { id: "strategy", label: "Strategy", hint: "Go to", href: "/strategy", keywords: "parameters config" },
     { id: "controls", label: "Controls", hint: "Halt, flatten, automation", href: "/controls", keywords: "halt flatten kill automation" },
     { id: "nuke", label: "Emergency stop…", hint: "Opens Controls — the button is there", href: "/controls", keywords: "stop everything nuke" },
+    { id: "shortcuts", label: "Keyboard shortcuts", hint: "Press ? anywhere", href: "#shortcuts", keywords: "keys help hotkeys" },
+    // The owner's own: uploads, risk settings and accounts are refused to an operator by the server.
+    { id: "upload", label: "Upload an algorithm…", hint: "Opens Algorithms; asks your password", href: "/algos", keywords: "new code program version", role: "owner" },
+    { id: "tune", label: "Change strategy settings…", hint: "Opens Strategy; asks your password", href: "/strategy", keywords: "tuning parameters", role: "owner" },
+    { id: "exit-settings", label: "Exit settings…", hint: "Opens Controls; asks your password", href: "/controls", keywords: "stop trail exit rules", role: "owner" },
+    { id: "operators", label: "Operators", hint: "Add, rename, disable", href: "/admin", keywords: "accounts users people", role: "owner" },
   ];
 }
 
@@ -34,6 +46,14 @@ export function algoCommands(algos: { id: string; name: string; running: boolean
     href: `/algos/${encodeURIComponent(a.id)}`,
     keywords: a.id,
   }));
+}
+
+/**
+ * What this account may be offered. While the role is not known yet, only what every
+ * account can do: an owner-only entry never shows to an operator, even for a moment.
+ */
+export function forRole<T extends { role?: "owner" }>(all: T[], role: Role): T[] {
+  return all.filter((c) => !c.role || c.role === role);
 }
 
 /** Every word typed must appear in the label, hint or keywords; earlier label matches rank first. */

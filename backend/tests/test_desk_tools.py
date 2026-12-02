@@ -135,7 +135,7 @@ def test_a_review_is_audited_editable_by_its_author_and_the_owner_and_never_chan
         client, owner, asha, ravi):
     tid = _trade()
     before = _trade_row(tid)
-    r = client.put(f"/api/trades/{tid}/review", headers=asha, json={
+    r = client.post(f"/api/trades/{tid}/review", headers=asha, json={
         "note": "Entered on the retest as planned.", "tags": ["Breakout", "breakout", "good entry"],
         "followed_plan": True, "exit_per_rules": False, "mistakes": ["early-exit"]})
     assert r.status_code == 200, r.text
@@ -145,16 +145,16 @@ def test_a_review_is_audited_editable_by_its_author_and_the_owner_and_never_chan
     assert rv["followed_plan"] is True and rv["exit_per_rules"] is False
 
     # Someone else's review: refused, and it says whose it is.
-    r = client.put(f"/api/trades/{tid}/review", headers=ravi, json={"note": "mine now"})
+    r = client.post(f"/api/trades/{tid}/review", headers=ravi, json={"note": "mine now"})
     assert r.status_code == 403 and "asha" in r.json()["detail"].lower()
     got = client.get(f"/api/trades/{tid}/review", headers=ravi).json()
     assert got["can_edit"] is False and got["review"]["note"].startswith("Entered")
 
     # A stale version is refused rather than overwriting.
-    r = client.put(f"/api/trades/{tid}/review", headers=owner, json={"note": "x", "version": 0})
+    r = client.post(f"/api/trades/{tid}/review", headers=owner, json={"note": "x", "version": 0})
     assert r.status_code == 409
     # The owner can edit anyone's; the author stays, who changed it is recorded.
-    r = client.put(f"/api/trades/{tid}/review", headers=owner,
+    r = client.post(f"/api/trades/{tid}/review", headers=owner,
                    json={"note": "Exit was early: rule says trail.", "tags": ["breakout"], "version": 1})
     assert r.status_code == 200, r.text
     rv = r.json()["review"]
@@ -177,8 +177,8 @@ def test_a_review_is_audited_editable_by_its_author_and_the_owner_and_never_chan
 
 def test_an_open_or_missing_trade_cannot_be_reviewed(client, asha):
     tid = _trade(closed=False)
-    assert client.put(f"/api/trades/{tid}/review", headers=asha, json={"note": "x"}).status_code == 409
-    assert client.put("/api/trades/99999/review", headers=asha, json={"note": "x"}).status_code == 404
+    assert client.post(f"/api/trades/{tid}/review", headers=asha, json={"note": "x"}).status_code == 409
+    assert client.post("/api/trades/99999/review", headers=asha, json={"note": "x"}).status_code == 404
     assert client.get(f"/api/trades/{tid}/review", headers=asha).json()["can_edit"] is False
 
 
@@ -190,7 +190,7 @@ def test_an_open_or_missing_trade_cannot_be_reviewed(client, asha):
 ])
 def test_bad_review_input_is_refused(client, asha, body):
     tid = _trade()
-    assert client.put(f"/api/trades/{tid}/review", headers=asha, json=body).status_code == 400
+    assert client.post(f"/api/trades/{tid}/review", headers=asha, json=body).status_code == 400
 
 
 # ── the alert centre ─────────────────────────────────────────────────────────
