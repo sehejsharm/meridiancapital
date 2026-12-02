@@ -233,3 +233,41 @@ def test_audit_export_and_verify_by_role(client, tokens):  # noqa: F811
     assert client.post("/api/audit/retention", json={"days": 30}, headers=tokens[rbac.OWNER]).status_code == 400
     r = client.post("/api/audit/retention", json={"days": 400}, headers=tokens[rbac.OWNER])
     assert r.status_code == 200 and r.json()["days"] == 400
+
+
+def test_a_founder_holds_every_owner_power_but_not_the_pin_accounts_own_keys(client, tokens):  # noqa: F811
+    """The owner's decision: both founders hold full powers. What stays the PIN account's alone is
+    the PIN itself and passkeys (which sign in as the owner)."""
+    from app import security
+    from app.deps import ctx
+
+    founder = tokens[rbac.FOUNDER]
+    assert all(rbac.role_allows(rbac.FOUNDER, p) for p in rbac.PERMS)
+    me = client.get("/api/auth/me", headers=founder).json()
+    assert me["role"] == "owner" and me["account"] == "operator" and me["desk_role"] == rbac.FOUNDER
+    # Owner-only routes answer (no "owner only" refusal): accounts and roles.
+    assert client.get("/api/operators", headers=founder).status_code == 200
+    r = client.post("/api/operators/trader-user/role", json={"role": "risk"}, headers=founder)
+    assert r.status_code == 200, r.text
+    # The algorithms' code, like the owner: the version list is not trimmed for a founder.
+    p = security.Principal(subject="founder-user", scope="dashboard", role="operator", desk_role=rbac.FOUNDER)
+    assert p.has_owner_powers and not p.is_owner
+    # Passkeys sign in as the owner: only the PIN account enrols one.
+    r = client.post("/api/auth/passkeys/register/options", headers=founder)
+    assert r.status_code == 403 and r.json()["detail"] == "owner only"
+    # A founder's own password change is the founder's, never the owner's PIN.
+    from app import operators
+
+    owner_hash_before = operators.owner_hash(ctx().db)
+    r = client.post("/api/operators/me/password", json={"current": PASSWORD, "new": "founder-new-pass-1"},
+                    headers=founder)
+    assert r.status_code == 200, r.text
+    assert operators.owner_hash(ctx().db) == owner_hash_before and owner_hash_before
+    assert _login(client, {"operator": "founder-user", "password": "founder-new-pass-1"}).status_code == 200
+
+
+def test_a_founder_held_back_by_a_required_authenticator_has_no_owner_powers():
+    from app import security
+
+    p = security.Principal(subject="f", scope="dashboard", role="operator", desk_role=rbac.FOUNDER, restricted=True)
+    assert not p.has_owner_powers

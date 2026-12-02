@@ -3,6 +3,10 @@
 Roles (the investor portal is separate: its tokens never pass ``require_auth``):
 
 * ``owner``   the PIN account. Everything, always. Not stored: it is the account.
+* ``founder`` an operator account with everything the owner can do (the owner's
+              decision of 2 Dec 2026: both founders hold full powers). What stays the
+              PIN account's alone is what is tied to that account itself: its PIN, and
+              passkeys, which sign in as the owner.
 * ``admin``   runs the desk like a trader, and also reads unredacted logs and
               verifies the audit chain. Cannot manage accounts or roles.
 * ``trader``  exactly what every operator account could do before roles existed:
@@ -34,12 +38,16 @@ from fastapi import HTTPException, Request, status
 log = logging.getLogger("meridian.rbac")
 
 OWNER, ADMIN, TRADER, RISK, OPS, AUDITOR = "owner", "admin", "trader", "risk", "ops", "auditor"
-ROLES = (OWNER, ADMIN, TRADER, RISK, OPS, AUDITOR)
+FOUNDER = "founder"
+ROLES = (OWNER, FOUNDER, ADMIN, TRADER, RISK, OPS, AUDITOR)
+# Roles that hold every owner power (require_owner, the algorithms' code, real money, accounts).
+FULL_POWER = frozenset({OWNER, FOUNDER})
 # Roles the owner may give an operator account (the owner role is the PIN account's alone).
-ASSIGNABLE = (ADMIN, TRADER, RISK, OPS, AUDITOR)
-ROLE_LABEL = {OWNER: "Owner", ADMIN: "Admin", TRADER: "Trader", RISK: "Risk", OPS: "Ops", AUDITOR: "Auditor"}
+ASSIGNABLE = (FOUNDER, ADMIN, TRADER, RISK, OPS, AUDITOR)
+ROLE_LABEL = {OWNER: "Owner", FOUNDER: "Founder", ADMIN: "Admin", TRADER: "Trader", RISK: "Risk", OPS: "Ops", AUDITOR: "Auditor"}
 ROLE_SUMMARY = {
     OWNER: "Everything, including accounts, roles, code and real money.",
+    FOUNDER: "Everything the owner can do: accounts, roles, code and real money.",
     ADMIN: "The whole desk like a trader, plus unredacted logs and audit verification.",
     TRADER: "The whole desk except the owner-only actions (what every operator could do before roles).",
     RISK: "Reads everything; may stop, halt, flatten and sell, never start.",
@@ -194,6 +202,8 @@ def normalize(stored: str | None) -> str:
 
 
 def role_allows(role: str, perm: str) -> bool:
+    if role in FULL_POWER:
+        return perm in PERMS
     return role in PERMS.get(perm, frozenset())
 
 
@@ -204,7 +214,7 @@ def can(principal, perm: str) -> bool:
 
 
 def perms_of(role: str) -> list[str]:
-    return sorted(p for p, roles in PERMS.items() if role in roles)
+    return sorted(p for p in PERMS if role_allows(role, p))
 
 
 def denied_detail(role: str) -> str:

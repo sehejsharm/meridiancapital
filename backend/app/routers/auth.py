@@ -317,8 +317,11 @@ async def renew(request: Request, principal: Principal = Depends(require_auth)) 
 
 @router.get("/me")
 async def me(principal: Principal = Depends(require_auth)) -> dict:
+    # "role" is what the dashboard gates on: a Founder is shown everything the owner is.
+    # "account" says which kind of account it is (the PIN account, or an operator account).
     return {"operator": principal.subject, "display_name": operators.display_name(ctx().db, principal.subject),
-            "role": principal.role, "scope": principal.scope, "device": principal.device}
+            "role": "owner" if principal.has_owner_powers else principal.role, "account": principal.role,
+            "desk_role": principal.desk_role, "scope": principal.scope, "device": principal.device}
 
 
 @router.post("/verify")

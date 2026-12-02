@@ -62,21 +62,21 @@ Reliability page shows it. A failed or missing test is also alerted once a day f
 
 ### Recovery point and recovery time (RPO / RTO)
 
-What the system delivers **today**, from the schedule in `backend/deploy/` (targets are
-owner decision D8, see `docs/adr/postgres-pitr.md`):
+What the system delivers **today**, from the schedule in `backend/deploy/`. The owner set the
+target on 2 Dec 2026 (D8): lose at most about an hour, by hourly backups during the session.
 
 | | Today | Why |
 |---|---|---|
-| **RPO** (data that can be lost) | **up to 24 hours**: everything written since the last nightly backup at 22:30 IST. In practice, a failure during a session loses that session's trades, journal and audit lines (the previous evening's backup is the newest copy). | `meridian-backup.timer` runs once a day (17:00 UTC). SQLite has no continuous log shipping. |
-| **RPO if the VM itself is lost** | the same 24 hours **only if** `MERIDIAN_BACKUP_URL` or `MERIDIAN_BACKUP_REMOTE` *and* `MERIDIAN_BACKUP_PASSPHRASE` are set; otherwise **everything** (every copy is on the lost disk). The Reliability page says which. | `backup.sh` never sends an unencrypted copy off the machine. |
+| **RPO** (data that can be lost) | **about 1 hour** on weekdays 09:00–16:00 IST (the hourly copies), and up to the last nightly backup outside those hours (nothing is written then but the nightly upkeep). | `meridian-backup-hourly.timer` (09:00–16:00 IST, weekdays, lowest priority, copies kept 48 h) and `meridian-backup.timer` (22:30 IST, kept 30 days). SQLite has no continuous log shipping. |
+| **RPO if the VM itself is lost** | the same **only if** `MERIDIAN_BACKUP_URL` or `MERIDIAN_BACKUP_REMOTE` *and* `MERIDIAN_BACKUP_PASSPHRASE` are set; otherwise **everything** (every copy is on the lost disk). The Reliability page says which. | `backup.sh` never sends an unencrypted copy off the machine. |
 | **RTO, same VM** (bad database, disk intact) | minutes: the restore test's measured `duration_sec` plus an API restart (section 5). | |
 | **RTO, new VM** | not measured yet; budget an evening (`migrate.sh`, `docs/DEPLOYMENT.md` → "Moving to a new VM"). The reserved IP and Angel's whitelist decide most of it. | |
 
 Positions and orders are never lost with the database: they live at Angel. What is lost is
 the desk's own record (trades, journal, audit, uploaded program versions since the backup),
 which the after-close check and Angel's trade book can be used to re-check. A shorter RPO
-needs either more frequent backups (cheap: a second timer) or continuous WAL shipping /
-Postgres with PITR; the options and their costs are in `docs/adr/postgres-pitr.md`.
+than an hour needs continuous WAL shipping (Litestream) or Postgres with PITR; the options
+and their costs are in `docs/adr/postgres-pitr.md`.
 
 ## 6. The monthly drill (on paper, ten minutes)
 
@@ -190,9 +190,14 @@ signed in) approve as in section 12.
   then `sudo systemctl restart meridian-api` (a new environment PIN: `scripts/bootstrap_secrets.py --write`).
 - **Who did what:** Journal → audit log, filterable by person, action and algorithm.
 
-- **Roles:** each operator has a desk role (Admin, Trader, Risk, Ops, Auditor; Admin →
+- **Roles:** each operator has a desk role (Founder, Admin, Trader, Risk, Ops, Auditor; Admin →
   Operators shows what each may do). Operators from before roles are Traders, with exactly
   the access they had. Changing a role asks for your password again and is audited.
+- **Founder:** everything the owner can do (accounts and roles, the algorithms' code, real
+  money). Both founders hold it: the owner account by being the owner, and Raghav's account
+  by being given Founder (Admin → Operators → his role → Founder). A Founder confirms with
+  their own password. The owner PIN and passkeys stay the owner account's: a passkey signs in
+  as the owner.
 - **Sign-in name:** everyone, the owner included, types their name on the sign-in page. Yours
   is shown on Admin → Operators (it is `MERIDIAN_OPERATOR` in `/etc/meridian/meridian.env`).
 - **Authenticator:** Admin → My authenticator sets one up for your own account (scan the QR,

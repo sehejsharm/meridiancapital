@@ -114,7 +114,7 @@ export default function AdminPage() {
       {me && !me.legacy && tab === "activity" && (
         <AuditChain canVerify={can("audit.verify")} canExport={can("audit.export")} />
       )}
-      {me && !me.legacy && <ChangeMyPassword owner={owner} />}
+      {me && !me.legacy && <ChangeMyPassword owner={(me.account ?? me.role) === "owner"} />}
       {me && !me.legacy && access && <MyAuthenticator />}
       {!me && !meError && <Skeleton rows={4} className="rounded-xl border border-hairline bg-surface p-5" />}
     </div>

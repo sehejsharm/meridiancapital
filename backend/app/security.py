@@ -165,7 +165,15 @@ class Principal:
 
     @property
     def is_owner(self) -> bool:
+        """The PIN account itself (its PIN, its passkeys). For what an account may DO, ask
+        ``has_owner_powers``: a Founder holds every owner power too (app/rbac.py)."""
         return self.role == "owner"
+
+    @property
+    def has_owner_powers(self) -> bool:
+        from app import rbac
+
+        return self.role == "owner" or (self.desk_role in rbac.FULL_POWER and not self.restricted)
 
 
 def _unauthorised(detail: str) -> HTTPException:
@@ -284,7 +292,7 @@ def ws_ticket_claims(principal: Principal) -> dict:
 
 async def require_owner(principal: Principal = Depends(require_auth)) -> Principal:
     """Owner-only routes: managing operator accounts, the algorithms' code, real money."""
-    if not principal.is_owner:
+    if not principal.has_owner_powers:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="owner only")
     return principal
 

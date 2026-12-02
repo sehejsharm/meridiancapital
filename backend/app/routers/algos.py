@@ -169,7 +169,7 @@ def _for(principal: Principal, view: dict) -> dict:
     """What an account may see of an algorithm. The owner sees everything; an operator
     sees names, status, version numbers, change summaries and the gate's verdict, but
     not the gate's per-check detail (it is drawn from the code)."""
-    if principal.is_owner:
+    if principal.has_owner_powers:
         return view
     out = dict(view)
     out["versions"] = [{k: v for k, v in ver.items() if k != "gate_report"} for ver in view.get("versions") or []]
@@ -179,8 +179,8 @@ def _for(principal: Principal, view: dict) -> dict:
 
 
 def _require_owner_for_live(principal: Principal, step: bool) -> None:
-    """Real money is the owner's call; ``step`` asks for the password within five minutes too."""
-    if not principal.is_owner:
+    """Real money is the owner's (or a Founder's) call; ``step`` asks for the password within five minutes too."""
+    if not principal.has_owner_powers:
         raise HTTPException(status_code=403, detail="owner only")
     if step:
         step_up(principal)

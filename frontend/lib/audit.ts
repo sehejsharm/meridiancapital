@@ -8,7 +8,11 @@ export type Role = "owner" | "operator";
 export interface Me {
   operator: string;
   display_name: string;
+  /** What the dashboard shows: "owner" for the PIN account and for a Founder (every owner power). */
   role: Role;
+  /** Which account it is: the PIN account ("owner") or an operator account, a Founder included. */
+  account?: Role;
+  desk_role?: string;
 }
 
 export interface OperatorRow {

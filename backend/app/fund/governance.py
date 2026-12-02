@@ -55,7 +55,7 @@ PERMS: dict[str, frozenset[str]] = {
 # ── roles ────────────────────────────────────────────────────────────────────
 def role_of(db, principal: Principal) -> str:
     """The management role of a signed-in desk account."""
-    if principal.is_owner:
+    if principal.has_owner_powers:
         return "owner"
     models.ensure(db)
     with db.conn() as c:

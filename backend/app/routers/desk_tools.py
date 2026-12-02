@@ -33,7 +33,7 @@ class ViewRequest(BaseModel):
 def list_views(page: str | None = Query(None, max_length=20), scope: str = Query("mine", pattern="^(mine|all)$"),
                principal: Principal = Depends(require_auth)) -> dict:
     """This account's saved views (the owner may ask for everyone's with ``scope=all``)."""
-    everyone = scope == "all" and principal.is_owner
+    everyone = scope == "all" and principal.has_owner_powers
     return {"views": saved_views.list_views(ctx().db, principal.subject, page, everyone=everyone),
             "pages": list(saved_views.PAGES)}
 
@@ -55,7 +55,7 @@ def delete_view(view_id: int, request: Request, principal: Principal = Depends(r
     view = saved_views.get(db, view_id)
     if view is None:
         raise HTTPException(status_code=404, detail="no such view")
-    if view["operator"].lower() != principal.subject.lower() and not principal.is_owner:
+    if view["operator"].lower() != principal.subject.lower() and not principal.has_owner_powers:
         # Another operator's view reads as absent: no way to learn what others saved.
         raise HTTPException(status_code=404, detail="no such view")
     saved_views.delete(db, view_id)
@@ -91,7 +91,7 @@ def get_review(trade_id: int, principal: Principal = Depends(require_auth)) -> d
     review = trade_reviews.get(db, trade_id)
     return {"review": review, "history": trade_reviews.history(db, trade_id), "closed": bool(t.get("exit_ts")),
             "can_edit": bool(t.get("exit_ts")) and trade_reviews.can_edit(review, principal.subject,
-                                                                          principal.is_owner),
+                                                                          principal.has_owner_powers),
             "mistakes": list(trade_reviews.MISTAKES)}
 
 
@@ -105,7 +105,7 @@ def put_review(trade_id: int, body: ReviewRequest, request: Request,
     if not t.get("exit_ts"):
         raise HTTPException(status_code=409, detail="a trade is reviewed once it has closed")
     try:
-        review = trade_reviews.save(db, trade_id, principal.subject, principal.is_owner, body.model_dump())
+        review = trade_reviews.save(db, trade_id, principal.subject, principal.has_owner_powers, body.model_dump())
     except trade_reviews.ReviewError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except trade_reviews.ReviewForbidden as e:
