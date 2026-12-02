@@ -21,6 +21,8 @@ export interface Checklist {
   items: CheckItem[];
   done: number;
   total: number;
+  /** A session day (weekday, not an NSE holiday, or a special session). */
+  trading_day?: boolean;
   before_open: boolean;
   editable: boolean;
 }

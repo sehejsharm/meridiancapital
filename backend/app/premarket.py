@@ -193,7 +193,9 @@ def checklist(db, day: str | None = None, now: datetime | None = None) -> dict:
             "late": bool(r and r["checked"] and ticked_at and ticked_at > opens),
         })
     done = sum(1 for i in items if i["checked"])
-    return {"day": d.isoformat(), "items": items, "done": done, "total": len(items),
+    holidays, specials = _calendar(db)
+    trading = (d.weekday() < 5 and d.isoformat() not in holidays) or d.isoformat() in specials
+    return {"day": d.isoformat(), "items": items, "done": done, "total": len(items), "trading_day": trading,
             "before_open": now < opens, "editable": d >= now.date() and (d - now.date()).days <= MAX_AHEAD_DAYS}
 
 

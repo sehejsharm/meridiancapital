@@ -215,7 +215,8 @@ export function PreMarketSummary() {
       .then(setData)
       .catch(() => setData(null));
   }, []);
-  if (!data || (data.done === data.total && !data.before_open)) return null;
+  // Nothing to say on a day without a session, or once all is ticked and the market has opened.
+  if (!data || data.trading_day === false || (data.done === data.total && !data.before_open)) return null;
   return (
     <Link
       href="/plan"

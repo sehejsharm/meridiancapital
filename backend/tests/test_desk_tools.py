@@ -304,6 +304,7 @@ def test_the_checklist_is_kept_per_day_with_who_ticked_and_past_days_are_the_rec
     got = client.get("/api/premarket", headers=asha).json()
     assert [i["id"] for i in got["items"]] == ["vm_healthy", "program", "feed", "calendar", "expiry", "margin"]
     assert got["done"] == 0 and all(i["hint"] for i in got["items"])
+    assert isinstance(got["trading_day"], bool)
     r = client.post("/api/premarket/tick", headers=asha, json={"item": "margin", "checked": True, "note": "noted"})
     assert r.status_code == 200, r.text
     m = next(i for i in r.json()["items"] if i["id"] == "margin")
@@ -330,6 +331,10 @@ def test_a_tick_after_the_open_is_kept_and_marked_late(tmp_db):
         c.execute("UPDATE premarket_checks SET ts = ? WHERE item = 'feed'", (at_ist(9, 0),))
         c.execute("UPDATE premarket_checks SET ts = ? WHERE item = 'margin'", (at_ist(10, 5),))
     out = premarket.checklist(tmp_db, "2026-12-01", now=datetime(2026, 12, 1, 10, 30))
+    assert out["trading_day"] is True
+    tmp_db.add_holiday("2026-12-25", "Christmas")
+    assert premarket.checklist(tmp_db, "2026-12-25", now=datetime(2026, 12, 1, 10, 30))["trading_day"] is False
+    assert premarket.checklist(tmp_db, "2026-12-05", now=datetime(2026, 12, 1, 10, 30))["trading_day"] is False
     items = {i["id"]: i for i in out["items"]}
     assert items["feed"]["checked"] and items["feed"]["late"] is False
     assert items["margin"]["checked"] and items["margin"]["late"] is True
