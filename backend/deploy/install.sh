@@ -160,11 +160,15 @@ log "systemd unit"
 install -m 644 "$APP_DIR/backend/deploy/meridian-api.service" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-backup.service" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-backup.timer" /etc/systemd/system/
+install -m 644 "$APP_DIR/backend/deploy/meridian-backup-hourly.service" /etc/systemd/system/
+install -m 644 "$APP_DIR/backend/deploy/meridian-backup-hourly.timer" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-restore-test.service" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-restore-test.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable meridian-api
 systemctl enable --now meridian-backup.timer
+# Every hour of the session too, so a lost disk costs at most about an hour of records.
+systemctl enable --now meridian-backup-hourly.timer
 # Once a month the newest backup is restored to a scratch copy and checked.
 systemctl enable --now meridian-restore-test.timer
 

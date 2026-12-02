@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly Meridian backup during market hours (so at most about an hour is lost)
+
+[Timer]
+# 09:00 to 16:00 IST on weekdays (the VM clock is UTC). Holidays cost one small copy each.
+OnCalendar=Mon..Fri *-*-* 03..10:30:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target

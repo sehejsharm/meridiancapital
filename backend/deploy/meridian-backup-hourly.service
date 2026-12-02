@@ -1,0 +1,12 @@
+[Unit]
+Description=Meridian Capital — market-hours database backup (hourly)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+# Out of the trading program's way: lowest CPU and disk priority. SQLite's online
+# backup reads a consistent snapshot without blocking the program's writes (WAL).
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/bin/bash /opt/meridian/backend/deploy/backup.sh --hourly

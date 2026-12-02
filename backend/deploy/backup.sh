@@ -14,6 +14,8 @@
 #
 #   sudo bash backend/deploy/backup.sh
 #   sudo bash backend/deploy/backup.sh --remote user@host:/path/   (via scp)
+#   sudo bash backend/deploy/backup.sh --hourly    (the market-hours copies: named
+#        meridian-hourly-*, kept MERIDIAN_BACKUP_HOURLY_KEEP_HOURS hours, default 48)
 #
 # Where the copy goes off the machine is read from /etc/meridian/meridian.env,
 # so the nightly timer sends it without anyone passing an argument:
@@ -65,6 +67,8 @@ DATA_DIR="$(setting MERIDIAN_DATA_DIR)"; DATA_DIR="${DATA_DIR:-/var/lib/meridian
 DB="${MERIDIAN_DB_PATH:-$DATA_DIR/meridian.db}"
 BACKUP_DIR="${MERIDIAN_BACKUP_DIR:-$DATA_DIR/backups}"
 KEEP_DAYS="${MERIDIAN_BACKUP_KEEP_DAYS:-30}"
+HOURLY_KEEP_HOURS="${MERIDIAN_BACKUP_HOURLY_KEEP_HOURS:-48}"
+PREFIX="meridian"
 REMOTE="$(setting MERIDIAN_BACKUP_REMOTE)"
 URL="$(setting MERIDIAN_BACKUP_URL)"
 PASSPHRASE="$(setting MERIDIAN_BACKUP_PASSPHRASE)"
@@ -72,11 +76,13 @@ PASSPHRASE="$(setting MERIDIAN_BACKUP_PASSPHRASE)"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --remote) REMOTE="${2:-}"; shift 2 ;;
+        --hourly) PREFIX="meridian-hourly"; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
 [[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || { echo "MERIDIAN_BACKUP_KEEP_DAYS must be a number" >&2; exit 2; }
+[[ "$HOURLY_KEEP_HOURS" =~ ^[0-9]+$ ]] || { echo "MERIDIAN_BACKUP_HOURLY_KEEP_HOURS must be a number" >&2; exit 2; }
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 if [[ -L "$BACKUP_DIR" ]]; then
@@ -95,7 +101,7 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 chmod 700 -- "$work"
 
-name="meridian-$stamp.db"
+name="$PREFIX-$stamp.db"
 snap="$work/$name"
 
 # A consistent snapshot of a live, actively-written database, then verified
@@ -131,7 +137,7 @@ for f in "$DATA_DIR"/gk50k_state*.json "$DATA_DIR"/engine*.pid; do
     state_files+=("$base")
 done
 shopt -u nullglob
-state="$work/meridian-state-$stamp.tar.gz"
+state="$work/$PREFIX-state-$stamp.tar.gz"
 if [[ ${#state_files[@]} -gt 0 ]]; then
     tar -czf "$state" -C "$DATA_DIR" -- "${state_files[@]}" 2>/dev/null || rm -f -- "$state"
 fi
@@ -171,6 +177,8 @@ echo "backup written: $final ($(du -h -- "$final" | cut -f1))$([[ "$encrypted" =
 find "$BACKUP_DIR" -maxdepth 1 -type f -name 'meridian-*.gz' -mtime "+$KEEP_DAYS" -delete
 find "$BACKUP_DIR" -maxdepth 1 -type f -name 'meridian-*.gz.enc' -mtime "+$KEEP_DAYS" -delete
 echo "pruned backups older than $KEEP_DAYS days"
+# The market-hours copies only bridge the gap to the next nightly one: kept two days.
+find "$BACKUP_DIR" -maxdepth 1 -type f -name 'meridian-hourly-*' -mmin "+$((HOURLY_KEEP_HOURS * 60))" -delete
 
 # ── off the machine ──────────────────────────────────────────────────────────
 if [[ "$off" != "failed" && ( -n "$REMOTE" || -n "$URL" ) && "$encrypted" != true ]]; then

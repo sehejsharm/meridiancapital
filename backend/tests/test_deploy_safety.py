@@ -11,6 +11,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -418,3 +419,32 @@ def test_the_live_feed_is_not_limited_to_one_dashboard_address():
     assert "not path /ws/live" in block
     install = (deploy / "install.sh").read_text()
     assert "not path /ws/live" in install and "caddy validate" in install and "Caddyfile.bak-ws" in install
+
+
+def test_an_hourly_backup_is_its_own_verified_copy_and_only_hourly_copies_age_out_after_two_days(box):
+    backups_dir = box["data"] / "backups"
+    assert run("backup.sh", box).returncode == 0
+    nightly = sorted(backups_dir.glob("meridian-2*.gz"))
+    r = run("backup.sh", box, "--hourly")
+    assert r.returncode == 0, r.stderr
+    hourly = sorted(backups_dir.glob("meridian-hourly-2*.gz"))
+    assert len(hourly) == 1 and len(nightly) == 1
+    last = json.loads((backups_dir / "last-backup.json").read_text())
+    assert last["file"] == hourly[0].name and last["verified"] is True
+    # Three days old: the hourly copy goes, the nightly one (kept 30 days) stays.
+    old = time.time() - 3 * 86400
+    aged = hourly[0].with_name("meridian-hourly-20200101-000000.db.gz")
+    hourly[0].rename(aged)
+    for f in (aged, *nightly):
+        os.utime(f, (old, old))
+    assert run("backup.sh", box, "--hourly").returncode == 0
+    assert not aged.exists() and nightly[0].exists()
+
+
+def test_the_hourly_timer_runs_only_in_market_hours_at_low_priority():
+    timer = (DEPLOY / "meridian-backup-hourly.timer").read_text()
+    service = (DEPLOY / "meridian-backup-hourly.service").read_text()
+    assert "OnCalendar=Mon..Fri *-*-* 03..10:30:00 UTC" in timer       # 09:00-16:00 IST
+    assert "--hourly" in service and "Nice=19" in service and "IOSchedulingClass=idle" in service
+    install = (DEPLOY / "install.sh").read_text()
+    assert "meridian-backup-hourly.timer" in install and "enable --now meridian-backup-hourly.timer" in install
