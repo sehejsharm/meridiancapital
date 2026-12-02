@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 
+import { AlertBadge } from "@/components/AlertBadge";
 import { CommandPalette } from "@/components/CommandPalette";
 import { CrashLoopBanner } from "@/components/CrashLoopBanner";
 import { PhoneKeeper } from "@/components/PhoneKeeper";
@@ -123,6 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             )}
             <PresentToggle />
+            <AlertBadge />
             {fleet && <FleetChip running={fleet.running} live={liveCount} />}
             <DataLink ts={snapshot?.ts} />
             <button
