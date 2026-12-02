@@ -58,6 +58,9 @@ test("mission control: the idle warning, and 'Stay signed in' renews within the 
   await page.clock.install();
   await desk(context, 60_000);
   await page.goto("/management", { waitUntil: "load" });
+  // The warning starts its idle clock when it mounts: let the page hydrate before moving time.
+  await expect(page.getByRole("navigation", { name: "Management" }).first()).toBeVisible();
+  await page.waitForTimeout(1500);
   await page.clock.fastForward(3 * 60_000 + 5_000);
   const warning = page.getByTestId("session-warning");
   await expect(warning).toBeVisible({ timeout: 5000 });
@@ -85,6 +88,8 @@ test("partner portal: the idle warning offers Stay signed in", async ({ page, co
     } catch {}
   });
   await page.goto("/investor/portal", { waitUntil: "load" });
+  await expect(page.getByRole("radiogroup", { name: "Money units" })).toBeVisible();
+  await page.waitForTimeout(1500);
   await page.clock.fastForward(3 * 60_000 + 5_000);
   const warning = page.getByTestId("session-warning");
   await expect(warning).toBeVisible({ timeout: 5000 });
