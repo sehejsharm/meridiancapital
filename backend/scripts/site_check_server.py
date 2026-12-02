@@ -30,6 +30,9 @@ os.environ.update(MERIDIAN_DATA_DIR=data, MERIDIAN_DB_PATH=os.path.join(data, "s
                   MERIDIAN_JWT_SECRET="site-check-" + "x" * 40, MERIDIAN_AUTOSTART="0", MERIDIAN_TRADING_MODE="paper",
                   MERIDIAN_CORS_ORIGINS="http://127.0.0.1:3100")
 # The API answers nothing without the relay secret; the dashboard under test holds the same one.
+# No outside calls: the index chart comes from recorded bars only, not Yahoo, so a runner that
+# can reach Yahoo and one that cannot draw the same desk.
+os.environ["MERIDIAN_MARKETDATA_PUBLIC_FALLBACK"] = "0"
 os.environ.setdefault("MERIDIAN_RELAY_SECRET", "site-check-relay-" + "r" * 32)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
