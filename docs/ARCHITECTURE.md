@@ -70,7 +70,8 @@ becomes the offline page with the last saved figures marked old. Web Push
 API paths below are the control plane's, without the `/api` prefix (the relay adds it).
 "Desk shell" = the `(desk)` layout: `AppShell`, live context (`/snapshot`, `/events`,
 WebSocket), `SessionGuard`, crash and staleness banners, emergency stop (`/control/nuke`),
-alert acknowledgement (`/reliability/ack`), command palette.
+alert acknowledgement (`/reliability/ack`), command palette with keyboard shortcuts (`g` then a letter, `?` for the
+list; role-aware, navigation only: `lib/shortcuts.ts`, `lib/commands.ts`), the alert badge (`alerts/count`).
 
 | Route | Audience | Purpose | Data sources (beyond the shell) |
 |---|---|---|---|
@@ -94,8 +95,8 @@ alert acknowledgement (`/reliability/ack`), command palette.
 | `/metrics` | desk | Performance vs NIFTY, market metrics | `desk/metrics` |
 | `/algos` | desk | Algorithms: upload, gate report, delete | `algos`, `algos/gate-catalogue`, `POST algos`, `DELETE algos/<id>` |
 | `/algos/[id]` | desk | One algorithm: versions, diff, activate, mode, start/stop/switch, shadow | `algos/<id>`, `algos/<id>/versions/<v>`, `algos/<id>/diff`, `algos/<id>/shadow`, `POST algos/<id>/{activate,mode,start,stop,switch,shadow}` |
-| `/trades` | desk | Blotter with metrics headline and reconciliation status | `trades?limit=500` (carries the reconciliation summary), `equity` |
-| `/trades/[id]` | desk | One trade: stored price path (chart loaded lazily), Greeks, exit plan | `trades/<id>/detail`, `trades/<id>/path` |
+| `/trades` | desk | Blotter with metrics headline and reconciliation status; filters (result, money, tag, reviewed, dates), saved views, notes/tags/review on closed trades | `trades?limit=500` (carries the reconciliation summary), `equity`, `trade-reviews`, `views?page=blotter`, `POST trades/<id>/review` |
+| `/trades/[id]` | desk | One trade: stored price path (chart loaded lazily), Greeks, exit plan, note/tags/post-trade review | `trades/<id>/detail`, `trades/<id>/path`, `trades/<id>/review` (GET/POST) |
 | `/reports` | desk | Reports from inception by default, the selected period and since-inception side by side, reconciliation status; tear sheet; tax P&L (CSV/PDF) | `reports?…`, `tearsheet?…`, `tax?year=`, `algos` (+ `.csv`/`.pdf` downloads) |
 | `/analytics` | desk | Research: execution, rules, expectation; backtest import (preview/dry run, owner + step-up) and live vs backtest by day | `research`, `research/execution`, `research/rules`, `research/expectation` (GET/POST), `backtests`, `POST backtests`, `backtests/<id>/compare`, `trades?limit=1000`, `tuning/programs` |
 | `/journal` | desk | Event log, filters, download | `logs?…` (+ `logs.csv`, `logs.txt`), `algos` |
@@ -104,6 +105,8 @@ alert acknowledgement (`/reliability/ack`), command palette.
 | `/strategy` | desk | Strategy settings as the program runs them, tuning | `tuning`, `tuning/programs`, `POST tuning`, `POST tuning/reset`, `trades?limit=200` |
 | `/controls` | desk | Kill switches, schedule, holidays, special sessions, exit settings, devices | `control/{halt,resume,flatten,sell-now,nuke,schedule,engine/stop,engine/restart}`, `control/holidays`, `control/special-sessions`, `control/exit-settings?algo_id=`, `auth/devices` (+ approve/deny/delete), `auth/sessions/revoke-all`, `POST algos/<id>/start` |
 | `/today` | desk | Phone-first view of today | `market/expiry-outlook` (+ shell) |
+| `/alerts` | desk | Alert centre: crashes, server and backups, journal errors, after-close reconciliation; acknowledge with a note (a note only: never silences a kill switch) | `alerts?days=&source=&level=&state=`, `POST alerts/ack` |
+| `/plan` | desk | Pre-market checklist (per day, who ticked) and week-ahead planner (holidays, special sessions, expiries, notes); read-only with respect to trading | `premarket?day=`, `POST premarket/tick`, `planner/week?start=`, `POST planner/notes` |
 | `/offline` | public | Shown by the service worker with no network | localStorage figures only |
 
 Unit tests (`frontend/tests`, `node --test`) cover the pure libs; the end-to-end suite
@@ -149,6 +152,7 @@ Caddy for TLS. Python 3.11.
 | `algos` | `/api/algos` | list, upload, gate-catalogue, get, versions, patch, diff, activate, mode, start, switch, stop, delete, shadow |
 | `tuning` | `/api/tuning` | get, programs, set, reset |
 | `reliability` | `/api/reliability` | summary, ack, alerts (+ test), host, close-check (+ run) |
+| `desk_tools` | `/api` | views (list, save, delete), trade-reviews, trades/<id>/review (GET/POST), alerts (+ count, ack), premarket (+ tick), planner/week, planner/notes. Annotations only; every write audited |
 | `push` | `/api/push` | status, subscribe, unsubscribe, test |
 | `fund` | `/api/fund` | overview, funds (CRUD, algos link/unlink, nav, crystallize), fees, investors (CRUD, commitments, invite, login removal, statement PDF), transactions (list/add/void), updates, analytics |
 | `investor` | `/api/investor` | activate (+ confirm), login, logout, me, accounts, nav, transactions, statements (+ PDF), updates |
@@ -207,6 +211,7 @@ writes commands, configuration and the fund books. Every algorithm-scoped row ca
 | Trading record | `trades`, `equity_samples`, `events` (the journal), `position_ticks` (ticks while a position is open), `trade_paths` (each closed trade's stored path), `chain_minutes`, `backtests`, `commands`, `rate_ledger`, `kv` (snapshot, chain, settings) |
 | Calendar | `holidays`; special sessions (Muhurat) are a `kv` entry (`app/special_sessions.py`) |
 | People and access | `operators`, `devices`, `operator_device_claims`, `passkeys`, `audit_log` |
+| Desk annotations (additive, created on first use: `app/desk_tables.py`) | `saved_views`, `trade_reviews`, `trade_review_history`, `alert_acks`, `premarket_checks`, `planner_notes` |
 | Fund books | `fund_funds`, `fund_terms`, `fund_algos`, `fund_investors`, `fund_commitments`, `fund_transactions`, `fund_crystallizations`, `fund_updates`, `fund_invites`, `fund_logins` |
 
 ### The program / supervisor model
