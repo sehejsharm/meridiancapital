@@ -238,6 +238,62 @@ export interface ReliabilityReport {
   uptime: { daily: { date: string; pct: number; down_min: number; off_min?: number }[]; overall_pct: number | null };
   alerts: CrashAlert[];
   thresholds: { loop_gap_min: number; loop_threshold: number };
+  /** Critical alerts waiting for an acknowledgement (backend app/escalation.py; absent on an older server). */
+  escalation?: EscalationState;
+}
+
+/** One critical alert kept open until acknowledged: reminded, then escalated (backend app/escalation.py). */
+export interface EscalatedAlert {
+  id: string;
+  kind: string;
+  level: string;
+  title: string;
+  text: string;
+  state: "open" | "acknowledged" | "resolved" | "expired";
+  first_ts: string;
+  last_ts: string;
+  renotified: number;
+  escalated: boolean;
+  escalated_ts: string | null;
+  acked_ts: string | null;
+  acked_by: string | null;
+  closed_ts: string | null;
+  next_reminder_ts?: string | null;
+}
+
+export interface EscalationState {
+  policy: {
+    renotify_min: number;
+    escalate_after: number;
+    max_renotify: number;
+    expire_hours: number;
+    second_channel: { telegram: boolean; webhook: boolean };
+  };
+  open: EscalatedAlert[];
+  recent: EscalatedAlert[];
+}
+
+/** The API's own SLO figures (backend app/telemetry.py, GET /api/reliability/slo). */
+export interface SloGroup {
+  group: string;
+  requests: number;
+  errors: number;
+  availability_pct: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface SloReport {
+  window_sec: number;
+  since: string;
+  availability_pct: number | null;
+  requests: number;
+  errors: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  groups: SloGroup[];
+  feed: { samples: number; fresh_pct: number | null; last_fresh: boolean | null };
+  targets: { availability_pct: number; p95_ms: number; feed_fresh_pct: number };
 }
 
 export interface TradeRow {
