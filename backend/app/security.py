@@ -152,10 +152,16 @@ class Principal:
     jti: str | None = None
     # The account's desk role (app/rbac.py), read from the database on every call so a
     # change takes effect at once. The owner's is always "owner".
-    desk_role: str = "owner"
+    desk_role: str | None = None
     # The owner requires an authenticator for this account and it has none yet: the
     # session may only enrol one (and sign out) until it does.
     restricted: bool = False
+
+    def __post_init__(self) -> None:
+        # Not given (a WebSocket ticket, a test): the owner's is "owner"; any other account's
+        # is what an operator could always do (Trader), never more.
+        if self.desk_role is None:
+            self.desk_role = "owner" if self.role == "owner" else "trader"
 
     @property
     def is_owner(self) -> bool:

@@ -194,7 +194,7 @@ def role_allows(role: str, perm: str) -> bool:
 def can(principal, perm: str) -> bool:
     if getattr(principal, "restricted", False) and perm != "enroll":
         return False
-    return role_allows(getattr(principal, "desk_role", OWNER), perm)
+    return role_allows(getattr(principal, "desk_role", None) or OWNER, perm)
 
 
 def perms_of(role: str) -> list[str]:
@@ -205,6 +205,7 @@ def denied_detail(role: str) -> str:
     return f"your desk role ({ROLE_LABEL.get(role, role)}) cannot do this"
 
 
+OWNER_ONLY_DETAIL = "owner only"
 RESTRICTED_DETAIL = "set up your authenticator first (the owner requires it for this account)"
 
 
@@ -221,6 +222,8 @@ def enforce(principal, request: Request) -> None:
         return
     if getattr(principal, "restricted", False) and perm != "enroll":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=RESTRICTED_DETAIL)
-    role = getattr(principal, "desk_role", OWNER)
+    role = getattr(principal, "desk_role", None) or OWNER
     if not role_allows(role, perm):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=denied_detail(role))
+        # Owner-only routes answer exactly as they always have (the dashboard reads this).
+        detail = OWNER_ONLY_DETAIL if perm in ("owner", "logs.raw") else denied_detail(role)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)

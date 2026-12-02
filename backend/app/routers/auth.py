@@ -148,10 +148,10 @@ def _ask_for_approval(request: Request, secret: str, how: str, who: str | None =
                          f"right {how}; approve it in Controls with the code shown on it (within {minutes} min)",
                  source="api")
     if devices.alert_gate.allow(device["id"]):
-        _alert("Sign-in request waiting",
+        _alert("Device asks to sign in",
                f"{account} on {device['label']} from {where} entered the right {how}. The request expires in "
                f"{minutes} minutes. To let it in, open Controls, Devices on a signed-in device and type the code "
-               f"shown on it, or deny it there. If this was not you, change the password now.")
+               f"shown on it, or deny it there. If this was not you, change the {how} now.")
     return _pending_response(device, code)
 
 

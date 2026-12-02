@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import hash_password
-from tests.auth_helpers import approve, device_headers
+from tests.auth_helpers import approve, device_headers, owner_name
 
 OWNER_PIN = "owner-test-pin-4242"
 RAGHAV_PW = "raghav-pass-123"
@@ -34,7 +34,7 @@ def client(monkeypatch, tmp_path):
 def _login(client, body: dict, device: str | None = None):
     kw = {"device": device} if device else {}
     approve(**kw)
-    return client.post("/api/auth/login", json=body, headers=device_headers(**kw))
+    return client.post("/api/auth/login", json={"operator": owner_name(), **body}, headers=device_headers(**kw))
 
 
 def _bearer(r) -> dict:
@@ -60,7 +60,20 @@ def raghav(client, owner):
 
 
 # ── the owner ────────────────────────────────────────────────────────────────
-def test_owner_login_with_only_the_pin_works_as_before(client):
+def test_a_blank_name_is_refused_never_read_as_the_owner(client):
+    """It used to be: a blank (or missing) name signed in as the owner. Now it signs in as nobody."""
+    from app.deps import ctx
+
+    approve()
+    for body in ({"password": OWNER_PIN}, {"operator": "", "password": OWNER_PIN},
+                 {"operator": "   ", "password": OWNER_PIN}, {"operator": None, "password": OWNER_PIN}):
+        r = client.post("/api/auth/login", json=body, headers=device_headers())
+        assert r.status_code == 400 and r.json()["detail"] == "enter your sign-in name", body
+        assert "token" not in r.json()
+    assert not [a for a in ctx().db.audit_tail(20) if a["action"] == "login.success"]
+
+
+def test_owner_login_with_the_owners_name_and_pin(client):
     from app.config import settings
 
     r = _login(client, {"password": OWNER_PIN})
@@ -101,9 +114,12 @@ def test_owner_creates_and_lists_operators_without_any_hash(client, owner):
     _create_raghav(client, owner, display_name="Raghav S")
     body = client.get("/api/operators", headers=owner).json()
     names = {o["name"]: o for o in body["operators"]}
-    assert names["Raghav"]["role"] == "operator" and names["Raghav"]["display_name"] == "Raghav S"
+    # An operator created without a role is a Trader: what an operator account could always do.
+    assert names["Raghav"]["role"] == "trader" and names["Raghav"]["display_name"] == "Raghav S"
+    assert names["Raghav"]["account"] == "operator"
     assert not names["Raghav"]["disabled"]
-    assert set(names["Raghav"]) == {"name", "display_name", "role", "disabled", "created_at", "last_login"}
+    assert set(names["Raghav"]) == {"name", "display_name", "role", "role_label", "account", "disabled",
+                                    "created_at", "last_login", "totp_enabled", "totp_required"}
     text = client.get("/api/operators", headers=owner).text
     assert RAGHAV_PW not in text and "pbkdf2" not in text
 
