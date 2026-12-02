@@ -240,7 +240,8 @@ def test_the_alert_centre_lists_every_source_and_an_ack_records_who_and_changes_
     alert_centre.clear_cache()
     got = client.get("/api/alerts", headers=asha).json()
     sources = {a["source"] for a in got["alerts"]}
-    assert sources == {"journal", "reconciliation", "reliability", "upkeep"}, got
+    # "reminders" may also be there: the test server's own start-up can raise a critical notification.
+    assert {"journal", "reconciliation", "reliability", "upkeep"} <= sources <= set(alert_centre.SOURCES), got
     journal = [a for a in got["alerts"] if a["source"] == "journal"]
     # Error and critical only; the upkeep's own daily copy is left to the upkeep source.
     assert len(journal) == 1 and "exit order" in journal[0]["title"] and journal[0]["level"] == "critical"
@@ -395,3 +396,30 @@ def test_the_tools_cannot_reach_trading(path):
     for word in ("ctx().fleet", "ctx().sup", "ctx().sched", ".fleet.", "UPDATE trades", "DELETE FROM trades",
                  "INSERT INTO trades", "INSERT INTO commands"):
         assert word not in src, word
+
+
+def test_a_reminded_critical_alert_shows_in_the_alert_centre_and_an_ack_there_stops_its_reminders(client, asha):
+    from app import escalation
+
+    db = _db()
+    alert_id = escalation.record("security", "critical", "Encryption key problem", "made-up text", db=db)
+    assert alert_id in [a["id"] for a in escalation.open_alerts(db)]
+    got = client.get("/api/alerts?source=reminders", headers=asha).json()["alerts"]
+    mine = [a for a in got if a["key"] == f"reminder:{alert_id}"]
+    assert mine and "escalation_id" not in mine[0]
+    r = client.post("/api/alerts/ack", headers=asha, json={"key": f"reminder:{alert_id}", "note": "seen"})
+    assert r.status_code == 200, r.text
+    assert alert_id not in [a["id"] for a in escalation.open_alerts(db)]
+    keys = [a["key"] for a in client.get("/api/alerts?source=reminders", headers=asha).json()["alerts"]]
+    assert f"reminder:{alert_id}" not in keys
+
+
+def test_acknowledging_a_crash_loop_in_the_alert_centre_stops_its_reminders(client, asha):
+    from app import escalation
+
+    db = _db()
+    _crash_loop(_today())
+    alert_id = escalation.record("crash_loop", "critical", "check exited 3 times", "made-up text", db=db)
+    loop = next(a for a in client.get("/api/alerts", headers=asha).json()["alerts"] if a["kind"] == "crash_loop")
+    assert client.post("/api/alerts/ack", headers=asha, json={"key": loop["key"]}).status_code == 200
+    assert alert_id not in [a["id"] for a in escalation.open_alerts(db)]

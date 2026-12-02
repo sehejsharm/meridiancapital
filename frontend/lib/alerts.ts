@@ -1,5 +1,5 @@
 /** The alert centre's shapes and words (pure, so it is tested). An acknowledgement is a note only. */
-export type AlertSource = "reliability" | "upkeep" | "journal" | "reconciliation";
+export type AlertSource = "reliability" | "upkeep" | "journal" | "reconciliation" | "reminders";
 
 export interface AlertItem {
   key: string;
@@ -32,6 +32,7 @@ export const SOURCES: { id: AlertSource; label: string; hint: string }[] = [
   { id: "upkeep", label: "Server and backups", hint: "disk, memory or load, and the nightly backup" },
   { id: "journal", label: "Journal", hint: "error and critical lines, repeats collapsed" },
   { id: "reconciliation", label: "Reconciliation", hint: "the after-close check against Angel's books" },
+  { id: "reminders", label: "Reminders", hint: "critical alerts re-sent until someone acknowledges them" },
 ];
 
 export function sourceLabel(s: string): string {

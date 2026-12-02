@@ -128,7 +128,7 @@ class AlertAckRequest(BaseModel):
 @router.get("/alerts")
 async def list_alerts(
     days: int = Query(alert_centre.DEFAULT_DAYS, ge=1, le=alert_centre.MAX_DAYS),
-    source: str | None = Query(None, pattern="^(reliability|upkeep|journal|reconciliation)$"),
+    source: str | None = Query(None, pattern="^(reliability|upkeep|journal|reconciliation|reminders)$"),
     level: str | None = Query(None, pattern="^(critical|warn)$"),
     state: str = Query("open", pattern="^(open|acked|all)$"),
 ) -> dict:

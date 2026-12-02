@@ -29,7 +29,7 @@ from datetime import timedelta
 from app import desk_tables
 from engine.clock import now_ist
 
-SOURCES = ("reliability", "upkeep", "journal", "reconciliation")
+SOURCES = ("reliability", "upkeep", "journal", "reconciliation", "reminders")
 LEVELS = ("critical", "warn")
 DEFAULT_DAYS = 7
 MAX_DAYS = 30
@@ -141,6 +141,23 @@ def _reconciliation(db, days: list[str]) -> list[dict]:
     return out
 
 
+def _reminders(db) -> list[dict]:
+    """Critical notifications still being re-sent until someone acknowledges them (app/escalation.py)."""
+    from app import escalation
+
+    out = []
+    for a in escalation.open_alerts(db):
+        if a.get("kind") == "crash_loop":
+            continue  # listed under Crashes already; acknowledging it there stops these reminders too
+        n = int(a.get("renotified") or 0)
+        detail = f"re-sent {n} time{'s' if n != 1 else ''}" + ("; escalated to the second channel" if a.get("escalated") else "")
+        out.append({"key": f"reminder:{a['id']}", "source": "reminders", "kind": f"reminder.{a.get('kind')}",
+                    "level": "critical", "title": str(a.get("title") or "")[:240], "detail": detail,
+                    "ts": str(a.get("first_ts") or ""), "algo_id": None, "rev": 0, "link": "/reliability",
+                    "escalation_id": a["id"]})
+    return out
+
+
 # ── the list ─────────────────────────────────────────────────────────────────
 
 def acks(db) -> dict[str, dict]:
@@ -162,7 +179,8 @@ def collect(db, days: int = DEFAULT_DAYS, now=None) -> list[dict]:
     for name, job in (("reliability", lambda: _reliability(db, since.isoformat())),
                       ("upkeep", lambda: _upkeep(db, today.isoformat())),
                       ("journal", lambda: _journal(db, since.isoformat())),
-                      ("reconciliation", lambda: _reconciliation(db, day_list))):
+                      ("reconciliation", lambda: _reconciliation(db, day_list)),
+                      ("reminders", lambda: _reminders(db))):
         try:
             items += job()
         except Exception as e:  # one bad source must not hide the others
@@ -195,6 +213,7 @@ def view(items: list[dict], source: str | None = None, level: str | None = None,
             and (state == "all" or (state == "acked") == bool(i["ack"]))]
     for r in rows:
         r.pop("banner_key", None)
+        r.pop("escalation_id", None)
     return {"alerts": rows, "counts": counts}
 
 
@@ -215,6 +234,13 @@ def acknowledge(db, key: str, actor: str, note: str = "", days: int = MAX_DAYS) 
     if found.get("banner_key"):
         reliability.acknowledge(db, found["banner_key"])
         reliability.clear_cache()
+    # Seen here means seen: stop the reminders and the escalation for the same alert (app/escalation.py).
+    from app import escalation
+
+    if found.get("escalation_id"):
+        escalation.acknowledge(db, found["escalation_id"], actor)
+    elif found.get("banner_key"):
+        escalation.acknowledge(db, found["banner_key"], actor)
     clear_cache()
     return found
 
