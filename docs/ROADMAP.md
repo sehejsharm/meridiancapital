@@ -25,6 +25,7 @@ Statuses as of the `platform` branch on 1 Dec 2026 (Phase 0, Phase 1 and Phase 6
 | D10 | Letters: compliance approval step required before publishing? | 6 |
 | D11 | Whether visual snapshots stay a hard CI gate or become advisory if they prove flaky across market hours (see F-9) | 0 |
 | D12 | Strategy sandbox runtime (containers vs systemd hardening), measured limits, and the cutover from plain processes (ADR 0002) — **decided 2 Dec 2026: design accepted; cutover needs the owner's go-ahead** | 3 |
+| D13 | Hedge-on-loss, entry filters, contract choice, sizing (wave 6 research, Dec 2026) — **decided 5 Dec 2026: keep v19 and its sizing unchanged for now.** A 3%-of-balance risk sizing was the only borderline candidate (lower drawdown, same expected return); revisit only on the owner's request | 3 |
 
 ## Phase 0 — Baseline
 
