@@ -283,6 +283,7 @@ export function JournalList({
             </p>
           )}
           <div
+            data-e2e="calendar-list"
             className="overflow-y-auto"
             style={{ maxHeight: VIEWPORT }}
             onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}

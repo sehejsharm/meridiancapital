@@ -154,7 +154,7 @@ export function WeekAhead() {
       {!week ? (
         error ? <Empty>{error}</Empty> : <Skeleton rows={7} />
       ) : (
-        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-7">
+        <ol data-e2e="calendar" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-7">
           {week.days.map((d) => (
             <PlanDayCard key={d.day} d={d} onSaved={load} />
           ))}
@@ -220,6 +220,7 @@ export function PreMarketSummary() {
   return (
     <Link
       href="/plan"
+      data-e2e="calendar"
       className={`block rounded-md border px-4 py-2.5 text-xs ${
         data.done === data.total ? "border-good/40 text-good" : data.before_open ? "border-warning/50 text-warning" : "border-hairline text-ink-secondary"
       }`}

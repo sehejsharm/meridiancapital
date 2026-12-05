@@ -57,6 +57,7 @@ export function StatTile({
     <div className="min-w-0 rounded-lg border border-hairline bg-surface px-3 py-3 sm:px-4">
       <div className="truncate text-2xs uppercase tracking-[0.14em] text-ink-muted">{label}</div>
       <div
+        data-dynamic
         className={`mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums sm:text-[1.75rem] ${
           { brand: "text-brand", profit: "text-profit", loss: "text-loss", neutral: "text-ink" }[tone]
         }`}

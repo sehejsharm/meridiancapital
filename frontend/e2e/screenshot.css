@@ -24,3 +24,17 @@ samp,
 [data-testid="splash"] {
   display: none !important;
 }
+
+/* What changes with the calendar or the clock, not with the code: whether today is a session
+   (weekend, holiday, expiry day), the pre-market banner, the planner's week, and lists whose
+   length grows during the day (the after-close check after 15:35, a session's journal). Hidden or
+   held at one height in the snapshot only; the page itself is still loaded, checked by axe and for
+   console errors. Stat-tile values carry data-dynamic (masked), "—" or a figure. */
+[data-e2e="calendar"] {
+  display: none !important;
+}
+[data-e2e="calendar-list"] {
+  height: 120px !important;
+  max-height: 120px !important;
+  overflow: hidden !important;
+}

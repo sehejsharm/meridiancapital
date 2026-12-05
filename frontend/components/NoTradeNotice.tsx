@@ -18,7 +18,7 @@ function NoTradeNoticePanel({ always = false }: { always?: boolean }) {
   if (!n || (n.tone === "ok" && !always)) return null;
   const blocked = n.tone === "blocked";
   return (
-    <div role="status" className={`rounded-lg border px-4 py-3 text-xs ${blocked ? "border-warning/50 bg-warning/10" : "border-hairline bg-surface"}`}>
+    <div role="status" data-e2e="calendar" className={`rounded-lg border px-4 py-3 text-xs ${blocked ? "border-warning/50 bg-warning/10" : "border-hairline bg-surface"}`}>
       <p className={`font-semibold ${blocked ? "text-warning" : "text-ink"}`}>{n.title}</p>
       <p className="mt-0.5 text-ink-secondary">{n.detail}</p>
       <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-2xs">

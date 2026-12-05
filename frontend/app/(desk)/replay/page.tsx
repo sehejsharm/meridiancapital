@@ -167,6 +167,7 @@ export default function ReplayPage() {
           <ReplayChart view={view} cursor={cursor} />
         </Card>
         <Card title={`Journal to ${clock(cursor)}`} subtitle={`${shown.length} of ${view.events.length} events`}>
+          <div data-e2e="calendar-list">
           {!shown.length ? (
             <Empty>Nothing logged yet at this time.</Empty>
           ) : (
@@ -179,6 +180,7 @@ export default function ReplayPage() {
               ))}
             </ol>
           )}
+        </div>
         </Card>
       </div>
 
@@ -205,6 +207,7 @@ export default function ReplayPage() {
       })()}
 
       <Card title="Trades" subtitle="Each buy and sell of the session">
+        <div data-e2e="calendar-list">
         {!data.trades.length ? (
           <Empty>No trade this session.</Empty>
         ) : (
@@ -224,6 +227,7 @@ export default function ReplayPage() {
             ))}
           </ul>
         )}
+      </div>
       </Card>
     </div>
   );
