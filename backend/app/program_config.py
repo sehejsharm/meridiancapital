@@ -38,7 +38,7 @@ for _p in tuning.PARAMS:
     if _p.key == "TRAIL_FRAC":
         KINDS.update({"TRAIL_START": "pct", "TRAIL_NARROW_MIN": "int"})
 KINDS.update({"LATE_TP_AFTER_MIN": "int", "LATE_TP_FRAC": "pct", "RUNNER_AT": "pct", "RUNNER_FRAC": "pct",
-              "FAILED_BRK_K": "float"})
+              "FAILED_BRK_K": "float", "PDAY_K": "float", "PDAY_MIN_HELD": "int"})
 LABELS: dict[str, str] = {p.key: p.label for p in tuning.PARAMS}
 LABELS.update({"LATE_TP_AFTER_MIN": "Late take-profit after (min)", "LATE_TP_FRAC": "Late take-profit level",
                "RUNNER_AT": "Runner lock from", "RUNNER_FRAC": "Runner lock trail",
@@ -49,7 +49,11 @@ LABELS.update({"LATE_TP_AFTER_MIN": "Late take-profit after (min)", "LATE_TP_FRA
                "TRAIL_NARROW_MIN": "Trail narrows to final by (min)",
                # v19: sell a loser when NIFTY closes back past the channel's far edge, or this many IV-sigmas
                # x sqrt(minutes held) against the breakout level
-               "FAILED_BRK_K": "Failed-breakout exit, σ multiple (v19)"})
+               "FAILED_BRK_K": "Failed-breakout exit, σ multiple (v19)",
+               # v20: sell a loser when NIFTY closes back within this multiple of the 60-minute expected move of
+               # the previous session's high (call) / low (put) it broke past, from this many minutes held
+               "PDAY_K": "Previous-day level exit, buffer × 60-min move (v20)",
+               "PDAY_MIN_HELD": "Previous-day level exit from (min held, v20)"})
 _TIMES = ("ENTRY_START", "ENTRY_CUTOFF", "FORCE_CLOSE")
 
 _PREFIX = re.compile(r"^\[\d{2}:\d{2}(?::\d{2})?\]\s*")
@@ -78,6 +82,10 @@ _LOG_RULES: list[tuple[re.Pattern, Any]] = [
     # v19: "failed brk : v19: sell when NIFTY closes back past the channel's far edge, or 1 x IV-sigma x ..."
     (re.compile(r"failed brk\s*:\s*v19:.*?or (\d+(?:\.\d+)?) x IV-sigma"), lambda m: {"FAILED_BRK_K": float(m.group(1))}),
     (re.compile(r"failed brk\s*:\s*off"), lambda m: {"FAILED_BRK_K": None}),
+    # v20: "prev day   : v20: sell when NIFTY closes back within 0.2 x the 60-min expected move ... from 5 min held"
+    (re.compile(r"prev day\s*:\s*v20:.*?within (\d+(?:\.\d+)?) x the 60-min expected move.*?from (\d+) min held"),
+     lambda m: {"PDAY_K": float(m.group(1)), "PDAY_MIN_HELD": int(m.group(2))}),
+    (re.compile(r"prev day\s*:\s*off"), lambda m: {"PDAY_K": None, "PDAY_MIN_HELD": None}),
     (re.compile(r"rupee cap\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"PER_TRADE_RISK_RS": _rs(m.group(1))}),
     (re.compile(r"daily kill\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"DAILY_LOSS_LIMIT_RS": _rs(m.group(1))}),
     (re.compile(r"weekly kill\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"WEEKLY_LOSS_LIMIT_RS": _rs(m.group(1))}),
@@ -292,6 +300,8 @@ def config_report(db, algo: dict, running_now: bool | None = None, since: str | 
         absent |= {"TRAIL_START", "TRAIL_NARROW_MIN"}
     if "STOP_FRAC" in rv and "FAILED_BRK_K" not in rv:
         absent.add("FAILED_BRK_K")
+    if "STOP_FRAC" in rv and "PDAY_K" not in rv:
+        absent |= {"PDAY_K", "PDAY_MIN_HELD"}
     for k in keys:
         r = running["values"].get(k, _MISSING) if running else _MISSING
         if r is _MISSING and k in absent:

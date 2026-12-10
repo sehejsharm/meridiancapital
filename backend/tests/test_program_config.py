@@ -217,6 +217,37 @@ def test_a_stopped_program_with_a_newer_upload_is_not_called_drift(tmp_db):
     assert program_config.config_report(tmp_db, algo, running_now=True)["drift"] == ["FAILED_BRK_K"]
 
 
+# v20 adds the previous-session level exit: a buffer multiple and a minimum hold, on its own startup line.
+V20_LINE = ("[09:05:21]   prev day   : v20: sell when NIFTY closes back within 0.2 x the 60-min expected move of the "
+            "previous session's high (call) / low (put) it broke past, from 5 min held")
+V20_BLOCK = V19_BLOCK[:8] + [V20_LINE] + V19_BLOCK[8:]
+V20_SOURCE = V19_SOURCE.replace("FAILED_BRK_K  = 1.0\n", "FAILED_BRK_K  = 1.0\nPDAY_ON       = True\nPDAY_K        = 0.2\n"
+                                "PDAY_MIN_HELD = 5\n")
+
+
+def test_v20s_previous_day_exit_is_read_and_shown(tmp_db):
+    assert program_config.parse_startup_block([V20_LINE]) == {"PDAY_K": 0.2, "PDAY_MIN_HELD": 5}
+    assert program_config.parse_startup_block(["  prev day   : off (v20 exit disabled)"]) == \
+        {"PDAY_K": None, "PDAY_MIN_HELD": None}
+    report = program_config.config_report(tmp_db, register(tmp_db, source=V20_SOURCE, block=V20_BLOCK))
+    assert report["drift"] == []
+    rows = {r["key"]: r for r in report["rows"]}
+    assert (rows["PDAY_K"]["running"], rows["PDAY_K"]["code"]) == (0.2, 0.2)
+    assert (rows["PDAY_MIN_HELD"]["running"], rows["PDAY_MIN_HELD"]["code"]) == (5, 5)
+    assert rows["PDAY_K"]["label"] == "Previous-day level exit, buffer × 60-min move (v20)"
+    assert rows["FAILED_BRK_K"]["running"] == 1.0, "v19's line is still read beside v20's"
+
+
+def test_a_v19_process_running_against_v20_code_is_flagged(tmp_db):
+    report = program_config.config_report(tmp_db, register(tmp_db, source=V20_SOURCE, block=V19_BLOCK))
+    assert report["drift"] == ["PDAY_K", "PDAY_MIN_HELD"]
+
+
+def test_v19_code_shows_no_v20_rows(tmp_db):
+    report = program_config.config_report(tmp_db, register(tmp_db, source=V19_SOURCE, block=V19_BLOCK))
+    assert not {"PDAY_K", "PDAY_MIN_HELD"} & {r["key"] for r in report["rows"]} and report["drift"] == []
+
+
 def test_all_reports_asks_the_fleet_whether_each_program_is_running(tmp_db):
     register(tmp_db, source=V19_SOURCE, block=V18_BLOCK)
 
