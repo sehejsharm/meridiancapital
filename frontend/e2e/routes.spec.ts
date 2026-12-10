@@ -130,6 +130,15 @@ for (const route of ROUTES) {
 
     // ── visual ────────────────────────────────────────────────────────────
     if (!RECORD) {
+      // Calendar-driven panels are taken out with the `hidden` attribute, not only display:none: a
+      // display:none panel still counts for the space-y sibling margins, so on a day it renders the
+      // page below it moves down (10 Dec 2026: the expiry notice moved the whole phone deck 20px).
+      // Panels that appear later (polls) are hidden as they arrive.
+      await page.evaluate(() => {
+        const hide = () => document.querySelectorAll('[data-e2e="calendar"]').forEach((e) => e.setAttribute("hidden", ""));
+        hide();
+        new MutationObserver(hide).observe(document.body, { childList: true, subtree: true });
+      });
       await expect.soft(page).toHaveScreenshot(`${route.name}.png`, {
         mask: dynamic(page),
         stylePath: path.join(__dirname, "screenshot.css"),

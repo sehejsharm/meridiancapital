@@ -204,11 +204,12 @@ export function JournalList({
       subtitle={subtitle}
       action={
         rows !== undefined ? (
-          <Badge tone="neutral">
+          // data-e2e: the row count grows with the day, so its width is not part of a snapshot
+          <span data-e2e="calendar"><Badge tone="neutral">
             {list.length.toLocaleString("en-IN")} row{list.length === 1 ? "" : "s"}
             {grouped && lines > list.length ? ` · ${lines.toLocaleString("en-IN")} lines` : ""}
             {cursor ? "+" : ""}
-          </Badge>
+          </Badge></span>
         ) : undefined
       }
     >

@@ -38,3 +38,7 @@ samp,
   max-height: 120px !important;
   overflow: hidden !important;
 }
+/* The feed inside it is masked as one box: held at the same height whatever the number of rows. */
+[data-e2e="calendar-list"] > ol {
+  height: 120px !important;
+}
