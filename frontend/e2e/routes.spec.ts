@@ -67,7 +67,9 @@ async function settle(page: Page): Promise<void> {
 function dynamic(page: Page) {
   return [
     // Ordered lists are the feeds (journal, events, trades): their length changes with the clock.
-    page.locator("canvas, svg, time, video, input, select, textarea, ol, [aria-live], [data-dynamic]"),
+    // calendar-list: the whole fixed-height feed box, so a day with no rows ("Nothing logged yet") and a day with
+    // rows snapshot the same (14 Dec 2026: replay's journal was an empty message on the recording day).
+    page.locator('canvas, svg, time, video, input, select, textarea, ol, [aria-live], [data-dynamic], [data-e2e="calendar-list"]'),
     page.getByText(/\d/),
   ];
 }
