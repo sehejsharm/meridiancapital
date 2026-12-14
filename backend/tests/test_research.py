@@ -261,6 +261,37 @@ def test_the_open_position_carries_what_its_exit_will_do_next(tmp_db):
     assert "exit_plan" not in s2["position"]
 
 
+def test_the_open_position_carries_v20s_nifty_lines_from_the_programs_enter_line(tmp_db):
+    from app.program_output import ProgramOutput
+
+    out = ProgramOutput(tmp_db, fleet=None)
+    tmp_db.upsert_algo("og", "ganesh kavach")
+    for line in ("PROFIT LADDER (per trade):", "  break-even : at +20% gain, stop moves to entry",
+                 "  trail      : past +20% gain, stop rides 20% of entry behind the peak", "  hard stop  : -30% of premium",
+                 "  failed brk : v19: sell when NIFTY closes back past the channel's far edge, or 1 x IV-sigma x sqrt(min held) "
+                 "against the breakout level",
+                 "  prev day   : v20: sell when NIFTY closes back within 0.2 x the 60-min expected move of the previous "
+                 "session's high (call) / low (put) it broke past, from 5 min held",
+                 "[10:43:04] ENTER BUY PE 26000 (ITM) x1 lot (65 qty, lot 65) @ 213.00 fill (LTP 212.85)  spot 25908  "
+                 "exp 2026-12-15  channel [25914..26037]  prev-day level 25960 (buffer 16pt)"):
+        tmp_db.add_event("info", line, source="program", algo_id="og")
+    day = tmp_db.events(limit=1, algo_id="og")[0]["ts"][:10]
+    pos = {"entry_premium": 213.0, "peak_pct": 5.0, "hold_min": 20.0, "side": "PE", "strike": 26000,
+           "expiry": "2026-12-15", "opened_ts": f"{day}T10:43:04", "tsym": "NIFTY15DEC2626000PE",
+           "spot_entry": 25908.0, "index_move_pts": 10.0}
+    s = {"position": dict(pos)}
+    out._attach_exit_plan(tmp_db.algo("og"), 4242, s)
+    nifty = s["position"]["exit_plan"]["nifty"]
+    lines = {x["key"]: x for x in nifty["lines"]}
+    assert nifty["spot"] == 25898.0 and set(lines) == {"reverse_breakout", "failed_breakout", "previous_day"}
+    assert lines["previous_day"]["level"] == 25944.0 and lines["previous_day"]["room"] == 46.0
+    assert lines["reverse_breakout"]["level"] == 26037.0 and nifty["nearest"] == "previous_day"
+    # A trade whose ENTER line is not in the journal shows the premium ladder only.
+    s2 = {"position": {**pos, "strike": 25000, "tsym": "OTHER"}}
+    out._attach_exit_plan(tmp_db.algo("og"), 4242, s2)
+    assert "exit_plan" in s2["position"] and "nifty" not in s2["position"]["exit_plan"]
+
+
 def test_the_charge_model_is_the_research_harnesss():
     # 150 -> 166 on 65: 40 + 7.1952 + 0.0205 + 0.2925 + 10.7900 + 8.4988 = 66.80
     assert pytest.approx(exit_rules.charges(150.0, 166.0), abs=0.005) == 66.80

@@ -84,6 +84,7 @@ class ProgramOutput:
         # The open position's premium, kept every few seconds for research.
         self.ticks = research.TickRecorder(db)
         self._rules: dict[str, dict] = {}   # algo -> the running program's exit rule set
+        self._entries: dict[tuple, dict] = {}   # (algo, opened, tsym) -> the open trade's channel from its ENTER line
         self._task: asyncio.Task | None = None
 
     def pump(self) -> int:
@@ -427,6 +428,66 @@ class ProgramOutput:
                                                float(pos.get("hold_min") or 0.0))
         except Exception:  # the card going without is better than a status not published
             pos.pop("exit_plan", None)
+            return
+        try:
+            nifty = self._nifty_exits(algo, rs, pos)
+            if nifty:
+                pos["exit_plan"]["nifty"] = nifty
+        except Exception:  # the premium ladder still shows without the index lines
+            pass
+
+    def _entry_info(self, algo_id: str, pos: dict) -> dict | None:
+        """The open trade's channel (and v20 level) from the program's own ENTER line, read once per trade."""
+        key = (algo_id, str(pos.get("opened_ts") or ""), str(pos.get("tsym") or ""))
+        hit = self._entries.get(key)
+        if hit is not None:
+            return hit or None
+        info = None
+        day = str(pos.get("opened_ts") or "")[:10] or None
+        for e in self.db.events(limit=5, algo_id=algo_id, day=day, text="ENTER BUY"):
+            got = exit_rules.parse_entry_line(str(e.get("message") or ""))
+            if got and got["side"] == pos.get("side") and got["strike"] == pos.get("strike"):
+                info = got
+                break
+        if len(self._entries) > 200:
+            self._entries.clear()
+        self._entries[key] = info or {}
+        return info
+
+    def _nifty_exits(self, algo: dict, rs: exit_rules.RuleSet, pos: dict) -> dict | None:
+        """Where NIFTY has to close for the program's index exits to sell the open trade. Display only."""
+        if rs.failed_brk_k is None and rs.pday_k is None:
+            return None
+        info = self._entry_info(algo.get("id") or "", pos)
+        if not info:
+            return None
+        side = pos.get("side")
+        spot_entry = float(pos.get("spot_entry") or 0.0)
+        move = pos.get("index_move_pts")
+        spot = None
+        if spot_entry and move is not None:
+            spot = spot_entry + float(move) if side == "CE" else spot_entry - float(move)
+        iv = None
+        try:
+            from datetime import date, datetime
+
+            from engine import greeks as G
+            g = G.greeks(float(pos["entry_premium"]), spot_entry, float(pos["strike"]),
+                         G.years_to_expiry(datetime.fromisoformat(str(pos["opened_ts"])),
+                                           date.fromisoformat(str(pos["expiry"])[:10])), side)
+            iv = g.iv if g is not None else None
+        except Exception:
+            iv = None
+        lines = exit_rules.nifty_lines(side, spot, info["chan_hi"], info["chan_lo"], iv,
+                                       float(pos.get("hold_min") or 0.0), rs.failed_brk_k,
+                                       info.get("pday_lv") if rs.pday_k is not None else None,
+                                       info.get("pday_buf"), rs.pday_min_held)
+        if not lines:
+            return None
+        armed = [x for x in lines if x["armed"] and x["room"] is not None]
+        nearest = min(armed, key=lambda x: x["room"])["key"] if armed else None
+        return {"spot": round(spot, 1) if spot else None, "entry_iv": round(iv, 4) if iv else None,
+                "lines": lines, "nearest": nearest}
 
     async def start(self) -> None:
         try:

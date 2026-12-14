@@ -181,3 +181,47 @@ def test_v19s_plan_says_the_loser_exits_are_watched():
     p = X.plan(X.from_config({**V18_VALUES, "FAILED_BRK_K": 1.0}), entry=200.0, peak=0.10, held_min=20)
     assert p["rule"]["failed_brk_k"] == 1.0
     assert "failed_brk_k" not in X.plan(X.from_config(V18_VALUES), entry=200.0, peak=0.10, held_min=20)["rule"]
+
+
+# ── v19/v20 NIFTY lines: where the index has to close for the program to sell ─────────────────────────────
+V20_ENTER = ("[10:43:04] ENTER BUY PE 26000 (ITM) x1 lot (65 qty, lot 65) @ 213.00 fill (LTP 212.85)  spot 25908  "
+             "exp 2026-12-15  channel [25914..26037]  prev-day level 25960 (buffer 16pt)")
+V19_ENTER = ("[10:16:06] ENTER BUY CE 25600 (ITM) x1 lot (65 qty, lot 65) @ 238.65 fill (LTP 240.00)  spot 25697  "
+             "exp 2026-12-08  channel [25480..25678]")
+
+
+def test_the_channel_and_previous_day_level_are_read_from_the_programs_enter_line():
+    assert X.parse_entry_line(V20_ENTER) == {"side": "PE", "strike": 26000, "chan_lo": 25914.0, "chan_hi": 26037.0,
+                                             "pday_lv": 25960.0, "pday_buf": 16.0}
+    v19 = X.parse_entry_line(V19_ENTER)
+    assert (v19["side"], v19["chan_lo"], v19["chan_hi"], v19["pday_lv"]) == ("CE", 25480.0, 25678.0, None)
+    assert X.parse_entry_line("EXIT EOD PE 26000 x65 213.00->181.85") is None
+    assert X.parse_entry_line("ENTER BUY CE 25600 ... channel [25678..25480]") is None   # a channel the wrong way round
+
+
+def test_a_calls_nifty_lines_restate_the_programs_index_exits():
+    # Channel 25,480-25,678, 12% IV, 25 min held: the failed-breakout line is 1 x 0.12/sqrt(94500) x 5 below the high.
+    lines = {x["key"]: x for x in X.nifty_lines("CE", 25700.0, 25678.0, 25480.0, 0.12, 25.0, 1.0)}
+    assert lines["reverse_breakout"]["level"] == 25480.0 and lines["reverse_breakout"]["room"] == 220.0
+    d = 0.12 / (252 * 375) ** 0.5 * 5
+    assert abs(lines["failed_breakout"]["level"] - round(25678 * (1 - d), 1)) < 1e-9
+    assert lines["failed_breakout"]["below"] is True and "previous_day" not in lines
+    # The line widens as the trade ages, as the program's own self-test says.
+    later = {x["key"]: x for x in X.nifty_lines("CE", 25700.0, 25678.0, 25480.0, 0.12, 100.0, 1.0)}
+    assert later["failed_breakout"]["level"] < lines["failed_breakout"]["level"]
+
+
+def test_a_puts_previous_day_line_is_armed_from_five_minutes():
+    early = {x["key"]: x for x in X.nifty_lines("PE", 25908.0, 26037.0, 25914.0, 0.13, 3.0, 1.0, 25960.0, 16.0, 5)}
+    assert early["previous_day"]["level"] == 25944.0 and early["previous_day"]["armed"] is False
+    assert early["previous_day"]["room"] == 36.0 and "from 5 min held" in early["previous_day"]["effect"]
+    later = {x["key"]: x for x in X.nifty_lines("PE", 25908.0, 26037.0, 25914.0, 0.13, 6.0, 1.0, 25960.0, 16.0, 5)}
+    assert later["previous_day"]["armed"] is True and later["reverse_breakout"]["level"] == 26037.0
+    assert X.nifty_lines("PE", None, 26037.0, 25914.0, None, 6.0, 1.0)[0]["room"] is None   # no live index: no distance
+    assert X.nifty_lines("XX", 1.0, 2.0, 1.0, 0.1, 1.0, 1.0) == []
+
+
+def test_v20s_settings_are_read_into_the_rule_set():
+    rs = X.from_config({**V18_VALUES, "FAILED_BRK_K": 1.0, "PDAY_K": 0.2, "PDAY_MIN_HELD": 5})
+    assert (rs.pday_k, rs.pday_min_held) == (0.2, 5)
+    assert X.from_config(V18_VALUES).pday_k is None

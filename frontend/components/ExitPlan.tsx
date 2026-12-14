@@ -1,5 +1,5 @@
 import { Badge, Card } from "@/components/ui";
-import { describePlan } from "@/lib/exitPlan";
+import { describeNifty, describePlan } from "@/lib/exitPlan";
 import { money, signedPercent } from "@/lib/format";
 import type { Position } from "@/lib/types";
 
@@ -12,6 +12,7 @@ export function ExitPlanCard({ position }: { position: Position | null }) {
   const plan = position?.exit_plan;
   if (!position || !plan) return null;
   const v = describePlan(plan, position.live_premium, position.stop_price || null);
+  const nifty = describeNifty(plan.nifty);
   return (
     <Card
       title="What the exit will do next"
@@ -35,13 +36,36 @@ export function ExitPlanCard({ position }: { position: Position | null }) {
             <dd className="mt-0.5 text-ink">{v.late}</dd>
           </div>
         )}
-        {plan.rule?.failed_brk_k != null && (
+        {nifty.length > 0 ? (
+          <div>
+            <dt className="text-2xs uppercase tracking-[0.14em] text-ink-muted">
+              NIFTY exits{plan.nifty?.spot != null ? ` · NIFTY now ${plan.nifty.spot.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : ""}
+            </dt>
+            <dd className="mt-1">
+              <ul className="space-y-1.5">
+                {nifty.map((l) => (
+                  <li key={l.key} className="flex items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className={`font-semibold ${l.tone === "near" ? "text-warning" : "text-ink"}`}>{l.label}</span>
+                      {l.nearest && <span className="ml-1.5 text-2xs text-ink-muted">nearest</span>}
+                      <span className="block text-ink-secondary">{l.rule}</span>
+                    </span>
+                    <span className={`shrink-0 tabular-nums ${l.tone === "near" ? "text-warning" : l.tone === "waiting" ? "text-ink-muted" : "text-ink-secondary"}`}>
+                      {l.tone === "waiting" ? `from ${plan.rule?.pday_min_held ?? 5} min` : l.room}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </dd>
+            <dd className="mt-1 text-ink-secondary">Any of these sells at once, ahead of the stop. The program decides; these lines restate its rules.</dd>
+          </div>
+        ) : plan.rule?.failed_brk_k != null ? (
           <div>
             <dt className="text-2xs uppercase tracking-[0.14em] text-ink-muted">Also watching</dt>
             <dd className="mt-0.5 text-ink">NIFTY back through the breakout · NIFTY {plan.rule.failed_brk_k}σ against the trade</dd>
             <dd className="text-ink-secondary">Either sells at once, ahead of the stop.</dd>
           </div>
-        )}
+        ) : null}
         <div className="border-t border-hairline pt-2 text-2xs text-ink-muted">
           Best so far {signedPercent(plan.peak_gain)} · entry {money(position.entry_premium, true)} · {v.close}
         </div>

@@ -22,6 +22,8 @@ its figures are comparable with the backtest:
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import asdict, dataclass
 
 LOT = 65
@@ -44,6 +46,8 @@ class RuleSet:
     target_pts: float | None = None    # all-day index-point target (v6 and earlier; display only)
     force_close: str = "15:10"
     failed_brk_k: float | None = None   # v19 loser exits (NIFTY back through the breakout, or k x IV-sigma against)
+    pday_k: float | None = None         # v20: previous-session level exit, buffer = k x the 60-min expected move ...
+    pday_min_held: int | None = None    # ... watched from this many minutes held
 
     def width(self, held_min: float | None = None) -> float:
         """The trail's distance behind the best price after ``held_min`` minutes held, as the program's
@@ -108,6 +112,8 @@ def from_config(values: dict, name: str = "running program") -> RuleSet | None:
         target_pts=float(values["TARGET_PTS"]) if values.get("TARGET_PTS") is not None else None,
         force_close=str(values.get("FORCE_CLOSE") or "15:10"),
         failed_brk_k=float(values["FAILED_BRK_K"]) if values.get("FAILED_BRK_K") is not None else None,
+        pday_k=float(values["PDAY_K"]) if values.get("PDAY_K") is not None else None,
+        pday_min_held=int(values["PDAY_MIN_HELD"]) if values.get("PDAY_MIN_HELD") is not None else None,
     )
 
 
@@ -223,3 +229,62 @@ def plan(rs: RuleSet, entry: float, peak: float, held_min: float) -> dict:
         "index_target_pts": rs.target_pts,
         "force_close": rs.force_close,
     }
+
+
+# ── the NIFTY lines (v19, v20): where the index has to close for the program to sell ─────────────────────
+# The program's ENTER line: "... channel [25914..26037]" and, from v20, "  prev-day level 25960 (buffer 16pt)".
+_ENTER = re.compile(r"ENTER BUY (CE|PE) (\d+).*?channel \[([\d.]+)\.\.([\d.]+)\]"
+                    r"(?:\s+prev-day level ([\d.]+) \(buffer ([\d.]+)pt\))?")
+
+
+def parse_entry_line(message: str) -> dict | None:
+    """The channel (and v20's previous-session level) from the program's ENTER line, or None."""
+    m = _ENTER.search(message or "")
+    if not m:
+        return None
+    lo, hi = float(m.group(3)), float(m.group(4))
+    if not hi > lo > 0:
+        return None
+    return {"side": m.group(1), "strike": int(m.group(2)), "chan_lo": lo, "chan_hi": hi,
+            "pday_lv": float(m.group(5)) if m.group(5) else None,
+            "pday_buf": float(m.group(6)) if m.group(6) else None}
+
+
+def nifty_lines(side: str, spot: float | None, chan_hi: float, chan_lo: float, iv: float | None,
+                held_min: float, failed_brk_k: float | None, pday_lv: float | None = None,
+                pday_buf: float | None = None, pday_min_held: int | None = None,
+                default_iv: float = 0.15) -> list[dict]:
+    """The NIFTY closes at which the program's index exits sell (v19's two, v20's previous-session level).
+
+    Display only, restating the program's ``breakout_failed`` and ``pday_lost``. A call sells on a close
+    AT OR BELOW its line (a put: at or above). ``room`` is how many points NIFTY can still move against
+    the trade before the line, None without a live index price. The channel in the program's log is
+    rounded to the point, so each line is good to about a point.
+    """
+    if side not in ("CE", "PE") or not chan_hi > chan_lo > 0:
+        return []
+    ce = side == "CE"
+    held = max(1.0, float(held_min or 0.0))
+    out: list[dict] = []
+
+    def add(key, label, level, armed, effect):
+        room = None
+        if spot:
+            room = round((spot - level) if ce else (level - spot), 1)
+        out.append({"key": key, "label": label, "level": round(level, 1), "armed": armed,
+                    "room": room, "below": ce, "effect": effect})
+
+    if failed_brk_k is not None:
+        add("reverse_breakout", "Breakout reversed", chan_lo if ce else chan_hi, True,
+            "NIFTY back past the far edge of the channel it broke out of")
+        sigma = float(iv or default_iv) / math.sqrt(252 * 375)
+        d = failed_brk_k * sigma * math.sqrt(held)
+        add("failed_breakout", "Failed breakout", chan_hi * (1 - d) if ce else chan_lo * (1 + d), True,
+            f"{failed_brk_k:g}σ × √minutes held against the breakout level; it widens as the trade ages")
+    if pday_lv is not None:
+        n = int(pday_min_held or 0)
+        buf = float(pday_buf or 0.0)
+        add("previous_day", "Previous-day level lost", pday_lv + buf if ce else pday_lv - buf, held >= n,
+            f"back within {buf:.0f} points of the previous session's {'high' if ce else 'low'} "
+            f"({pday_lv:,.0f}){'' if held >= n else f', watched from {n} min held'}")
+    return out

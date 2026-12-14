@@ -1069,7 +1069,30 @@ export interface ExitPlan {
   /** The trail's distance behind the best price right now, of the entry price (v18: narrows with time). */
   trail_now?: number;
   /** The program's exit settings as the API restated them (v18 adds trail_start and narrow_min). */
-  rule?: { trail?: number; trail_start?: number; narrow_min?: number; failed_brk_k?: number };
+  rule?: { trail?: number; trail_start?: number; narrow_min?: number; failed_brk_k?: number; pday_k?: number; pday_min_held?: number };
+  /** v19/v20: the NIFTY closes at which the program's index exits sell, from its own ENTER line. */
+  nifty?: NiftyExits | null;
+}
+
+export interface NiftyLine {
+  key: "reverse_breakout" | "failed_breakout" | "previous_day" | string;
+  label: string;
+  /** NIFTY close that sells: at or below it for a call (`below`), at or above for a put. */
+  level: number;
+  /** False while the line is not yet watched (v20's level waits 5 minutes). */
+  armed: boolean;
+  /** Points NIFTY can still move against the trade before the line; null without a live index price. */
+  room: number | null;
+  below: boolean;
+  effect: string;
+}
+
+export interface NiftyExits {
+  spot: number | null;
+  entry_iv: number | null;
+  lines: NiftyLine[];
+  /** The armed line closest to the market right now. */
+  nearest: string | null;
 }
 
 export interface ServerProblem { kind: string; level: string; text: string }
