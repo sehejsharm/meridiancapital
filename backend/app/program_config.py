@@ -37,6 +37,8 @@ for _p in tuning.PARAMS:
     KINDS[_p.key] = _p.kind
     if _p.key == "TRAIL_FRAC":
         KINDS.update({"TRAIL_START": "pct", "TRAIL_NARROW_MIN": "int"})
+    if _p.key == "PER_TRADE_RISK_RS":  # v21: the cap grows with the lot ladder; both sit beside it
+        KINDS.update({"PER_LOT_RISK_RS": "money", "RS_PER_LOT": "money"})
 KINDS.update({"LATE_TP_AFTER_MIN": "int", "LATE_TP_FRAC": "pct", "RUNNER_AT": "pct", "RUNNER_FRAC": "pct",
               "FAILED_BRK_K": "float", "PDAY_K": "float", "PDAY_MIN_HELD": "int"})
 LABELS: dict[str, str] = {p.key: p.label for p in tuning.PARAMS}
@@ -53,7 +55,11 @@ LABELS.update({"LATE_TP_AFTER_MIN": "Late take-profit after (min)", "LATE_TP_FRA
                # v20: sell a loser when NIFTY closes back within this multiple of the 60-minute expected move of
                # the previous session's high (call) / low (put) it broke past, from this many minutes held
                "PDAY_K": "Previous-day level exit, buffer × 60-min move (v20)",
-               "PDAY_MIN_HELD": "Previous-day level exit from (min held, v20)"})
+               "PDAY_MIN_HELD": "Previous-day level exit from (min held, v20)",
+               # v21: one lot per RS_PER_LOT of balance; the per-trade rupee risk cap is PER_LOT_RISK_RS for each
+               # lot of that ladder, never below PER_TRADE_RISK_RS
+               "PER_LOT_RISK_RS": "Risk cap per ladder lot (v21; never below the per-trade cap)",
+               "RS_PER_LOT": "Balance per lot (lot ladder)"})
 _TIMES = ("ENTRY_START", "ENTRY_CUTOFF", "FORCE_CLOSE")
 
 _PREFIX = re.compile(r"^\[\d{2}:\d{2}(?::\d{2})?\]\s*")
@@ -87,6 +93,11 @@ _LOG_RULES: list[tuple[re.Pattern, Any]] = [
      lambda m: {"PDAY_K": float(m.group(1)), "PDAY_MIN_HELD": int(m.group(2))}),
     (re.compile(r"prev day\s*:\s*off"), lambda m: {"PDAY_K": None, "PDAY_MIN_HELD": None}),
     (re.compile(r"rupee cap\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"PER_TRADE_RISK_RS": _rs(m.group(1))}),
+    # v21, same line, read after the rule above so its floor wins: "rupee cap  : v21: Rs 6,000 per ladder lot,
+    # never below Rs 9,000 (premium x lots x stop)"
+    (re.compile(r"rupee cap\s*:\s*v21:\s*Rs ([\d,]+(?:\.\d+)?) per ladder lot, never below Rs ([\d,]+(?:\.\d+)?)"),
+     lambda m: {"PER_LOT_RISK_RS": _rs(m.group(1)), "PER_TRADE_RISK_RS": _rs(m.group(2))}),
+    (re.compile(r"lot ladder\s*:\s*1 lot per Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"RS_PER_LOT": _rs(m.group(1))}),
     (re.compile(r"daily kill\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"DAILY_LOSS_LIMIT_RS": _rs(m.group(1))}),
     (re.compile(r"weekly kill\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"WEEKLY_LOSS_LIMIT_RS": _rs(m.group(1))}),
     (re.compile(r"streak halt\s*:.*?after (\d+)"), lambda m: {"CONSEC_LOSS_HALT": int(m.group(1))}),
@@ -302,6 +313,8 @@ def config_report(db, algo: dict, running_now: bool | None = None, since: str | 
         absent.add("FAILED_BRK_K")
     if "STOP_FRAC" in rv and "PDAY_K" not in rv:
         absent |= {"PDAY_K", "PDAY_MIN_HELD"}
+    if "PER_TRADE_RISK_RS" in rv and "PER_LOT_RISK_RS" not in rv:
+        absent.add("PER_LOT_RISK_RS")
     for k in keys:
         r = running["values"].get(k, _MISSING) if running else _MISSING
         if r is _MISSING and k in absent:

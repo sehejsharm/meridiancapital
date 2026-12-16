@@ -248,6 +248,48 @@ def test_v19_code_shows_no_v20_rows(tmp_db):
     assert not {"PDAY_K", "PDAY_MIN_HELD"} & {r["key"] for r in report["rows"]} and report["drift"] == []
 
 
+# v21 (Config #5 v17): one lot per Rs 1,00,000; the rupee risk cap is Rs 6,000 per ladder lot, never below
+# Rs 9,000; the drawdown halt moves from -45% to -30%. Its startup lines carry all three.
+V21_CAP_LINE = "[09:05:21]   rupee cap  : v21: Rs 6,000 per ladder lot, never below Rs 9,000 (premium x lots x stop)"
+V21_LADDER_LINE = "[09:05:21]   lot ladder : 1 lot per Rs 100,000 of balance (at least 1) | strike 2 in the money"
+V20_LADDER_LINE = "[09:05:21]   lot ladder : 1 lot per Rs 50,000 of balance (at least 1) | strike 2 in the money"
+V20_BLOCK_LADDER = V20_BLOCK[:-1] + [V20_LADDER_LINE] + V20_BLOCK[-1:]
+V21_BLOCK = [V21_CAP_LINE if "rupee cap" in line else line.replace("drawdown halt -45%", "drawdown halt -30%")
+             for line in V20_BLOCK[:-1]] + [V21_LADDER_LINE] + V20_BLOCK[-1:]
+V20_SOURCE_LADDER = V20_SOURCE.replace("MAX_LOTS             = 10\n", "MAX_LOTS             = 10\nRS_PER_LOT           = 50_000.0\n")
+V21_SOURCE = V20_SOURCE.replace("PER_TRADE_RISK_RS    = 9_000.0\n",
+                                "PER_TRADE_RISK_RS    = 9_000.0\nPER_LOT_RISK_RS      = 6_000.0\n").replace(
+    "MAX_LOTS             = 10\n", "MAX_LOTS             = 10\nRS_PER_LOT           = 100_000.0\n").replace(
+    "MAX_DRAWDOWN_STOP    = 0.45", "MAX_DRAWDOWN_STOP    = 0.30")
+
+
+def test_v21s_sizing_lines_are_read_and_shown(tmp_db):
+    assert program_config.parse_startup_block([V21_CAP_LINE]) == {"PER_LOT_RISK_RS": 6000, "PER_TRADE_RISK_RS": 9000}
+    assert program_config.parse_startup_block([V21_LADDER_LINE]) == {"RS_PER_LOT": 100000}
+    assert program_config.parse_startup_block([V8_BLOCK[6]]) == {"PER_TRADE_RISK_RS": 9000}, "v20's cap line unchanged"
+    report = program_config.config_report(tmp_db, register(tmp_db, source=V21_SOURCE, block=V21_BLOCK))
+    assert report["drift"] == []
+    rows = {r["key"]: r for r in report["rows"]}
+    assert (rows["PER_LOT_RISK_RS"]["running"], rows["PER_LOT_RISK_RS"]["code"]) == (6000, 6000)
+    assert (rows["PER_TRADE_RISK_RS"]["running"], rows["PER_TRADE_RISK_RS"]["code"]) == (9000, 9000)
+    assert (rows["RS_PER_LOT"]["running"], rows["RS_PER_LOT"]["code"]) == (100000, 100000)
+    assert (rows["MAX_DRAWDOWN_STOP"]["running"], rows["MAX_DRAWDOWN_STOP"]["code"]) == (0.30, 0.30)
+    keys = [r["key"] for r in report["rows"]]
+    assert keys.index("PER_LOT_RISK_RS") == keys.index("PER_TRADE_RISK_RS") + 1, "shown beside the per-trade cap"
+
+
+def test_a_v20_process_running_against_v21_code_is_flagged(tmp_db):
+    report = program_config.config_report(tmp_db, register(tmp_db, source=V21_SOURCE, block=V20_BLOCK_LADDER))
+    assert sorted(report["drift"]) == ["MAX_DRAWDOWN_STOP", "PER_LOT_RISK_RS", "RS_PER_LOT"]
+
+
+def test_v20_code_shows_its_ladder_and_no_v21_row(tmp_db):
+    report = program_config.config_report(tmp_db, register(tmp_db, source=V20_SOURCE_LADDER, block=V20_BLOCK_LADDER))
+    rows = {r["key"]: r for r in report["rows"]}
+    assert "PER_LOT_RISK_RS" not in rows and report["drift"] == []
+    assert (rows["RS_PER_LOT"]["running"], rows["RS_PER_LOT"]["code"]) == (50000, 50000)
+
+
 def test_all_reports_asks_the_fleet_whether_each_program_is_running(tmp_db):
     register(tmp_db, source=V19_SOURCE, block=V18_BLOCK)
 
