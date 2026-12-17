@@ -19,3 +19,8 @@ No market data, trade files or results are kept in the repository.
 - `lab.py`: the simulator (resting stops see only the previous minute; signal exits fill at the next open) and the
   v16-v19 exit rules.
 - `v20.py`: v20's previous-session level exit. `w7_metrics.py`: scoring and the pass test.
+- `v22.py`: the v22 profit-side study (Dec 2026): `V21` (= v20's exits; v21 changed sizing only), `PeakLock` (a resting
+  floor at most 10% below the peak once a trade is up +11.1%, with ratchet, stall, thrust, time, ATR, exhaustion,
+  take-profit, afternoon and tick-model options), and the MFE / giveback / captured-share audit.
+- `v22_study.py`: the grid runner (stages A-F, T), choosing on P1 only and scoring against v21 with `w7_metrics`.
+  `MERIDIAN_LAB_DATA=<data> python -I v22_study.py <lab dir> <out dir> <stage>`; results go outside the repository.

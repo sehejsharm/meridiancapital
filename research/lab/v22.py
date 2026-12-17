@@ -63,12 +63,14 @@ class PeakLock(V21):
 
     def __init__(self, g_hi=0.10, g_lo=None, arm=None, ramp=1.0, stall_n=None, stall_g=None, thrust_n=None,
                  thrust_x=None, thrust_g=None, time_k=None, atr_k=None, atr_n=10, g_floor=0.03, wick=None,
-                 vol_x=None, exh_g=None, late_tp=True, tick=False, tp=None, name=None):
+                 vol_x=None, exh_g=None, late_tp=True, tick=False, tp=None, clock=None, clock_g=None, ceil=CEIL,
+                 name=None):
         super().__init__()
-        assert g_hi <= CEIL + 1e-12
+        self.ceil = ceil                 # research only: a ceiling above CEIL maps the cost of the owner's target
+        self.clock, self.clock_g = clock, clock_g
+        assert g_hi <= ceil + 1e-12
         self.g_hi, self.g_lo = g_hi, (g_hi if g_lo is None else g_lo)
         self.arm = (1 / (1 - g_hi) - 1) if arm is None else arm
-        assert self.arm >= 1 / (1 - g_hi) - 1 - 1e-12, "the floor must start at or above entry"
         self.ramp = ramp
         self.stall_n, self.stall_g = stall_n, stall_g
         self.thrust_n, self.thrust_x, self.thrust_g = thrust_n, thrust_x, thrust_g
@@ -99,6 +101,10 @@ class PeakLock(V21):
             parts.append("tick")
         if self.tp:
             parts.append(f"tp{self.tp}")
+        if self.clock:
+            parts.append(f"after{self.clock}:{self.clock_g}")
+        if self.ceil != CEIL:
+            parts.append(f"CEIL{self.ceil}")
         return "PeakLock " + " ".join(parts)
 
     # state ----------------------------------------------------------------------------------------------------------
@@ -166,7 +172,9 @@ class PeakLock(V21):
                 g = min(g, self.atr_k * (sum(tr) / len(tr)) / peak)
         if self.exh_g is not None and m.get("exh"):
             g = min(g, self.exh_g)
-        return min(CEIL, max(self.g_floor if (self.atr_k or self.time_k) else 0.0, g))
+        if self.clock and p.hm >= self.clock:
+            g = min(g, self.clock_g)
+        return min(self.ceil, max(self.g_floor if (self.atr_k or self.time_k) else 0.0, g))
 
     def stop_level(self, p):
         base = super().stop_level(p)

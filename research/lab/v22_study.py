@@ -83,6 +83,14 @@ def grid(stage):
     elif stage == "T":   # tick-level floor (sensitivity: the floor crossed inside a minute books at the floor)
         for g, arm, ltp in itertools.product((0.10, 0.08, 0.05), (None, 0.15, 0.20, 0.30, 0.50), (True, False)):
             G.append(dict(g_hi=g, arm=arm, late_tp=ltp, tick=True))
+    elif stage == "F":   # the price of the ceiling: the same lock with ceilings above 10% (research only)
+        for g, arm, ltp in itertools.product((0.10, 0.12, 0.15, 0.18, 0.20, 0.25, 0.30), (None, 0.20, 0.30, 0.50),
+                                             (True, False)):
+            G.append(dict(g_hi=g, arm=arm, late_tp=ltp, ceil=max(0.10, g)))
+    elif stage == "E":   # clock tightening only (afternoon), on top of v21's own trail
+        for hm, cg, arm in itertools.product(("13:30", "14:00", "14:30", "14:45", "15:00"), (0.03, 0.05, 0.07, 0.10),
+                                             (None, 0.20, 0.30)):
+            G.append(dict(g_hi=0.30, arm=arm if arm is not None else 0.111, clock=hm, clock_g=cg, ceil=0.30))
     elif stage == "V21":
         G.append(None)
     return G
