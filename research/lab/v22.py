@@ -21,7 +21,6 @@ v21 changed only sizing and the drawdown halt, so per lot its exits are v20's: V
 """
 from __future__ import annotations
 
-import math
 import os
 import statistics
 import sys
@@ -254,4 +253,4 @@ if __name__ == "__main__":
         res = lab.run(tr, rule)
         s = giveback_summary(audit(tr, res))
         print(rule.name, {k: (round(v, 4) if isinstance(v, float) else v) for k, v in s.items()},
-              f"net {sum(r['net'] for r in res):,.0f}", math.nan)
+              f"net {sum(r['net'] for r in res):,.0f}")
