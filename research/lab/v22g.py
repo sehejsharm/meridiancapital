@@ -14,6 +14,8 @@ Four axes (each off by default):
   3. regime     : trail width scaled by the entry premium (`prem_ref`, `prem_beta`), by the contract's own minute
                   ranges (`atr_k`, bounded by `w_min` / `w_max`), after a clock time (`clock`, `clock_w`), or by days
                   to expiry (`dte2_w` for 2-day contracts). This strategy never holds an expiry-day contract (2-6 days).
+     `div_k`    : momentum divergence - the option closes a minute at a new high (peak gain >= `div_arm`) while
+                  NIFTY is at least `div_k` spot ATRs short of its own best since entry: sell at the next open.
   4. scale-out  : not a rule - `scale_out()` combines a leg that books at a milestone with a leg that rides, per lot.
 
 Fill rules are lab.py's: a resting stop for the coming minute from what was known at the previous close; a signal on a
@@ -41,7 +43,7 @@ class Green(v20.V20):
                  peak_arm=0.0, replace_from=None, wide=0.40,
                  late_at=None, late_w=0.15, late_wick=None, late_vol=None, ltp_level=0.40, ltp_min=180,
                  prem_ref=None, prem_beta=0.5, atr_k=None, atr_n=10, w_min=0.15, w_max=0.40, clock=None,
-                 clock_w=0.15, dte2_w=None, tp=None, thrust=None, name=None):
+                 clock_w=0.15, dte2_w=None, tp=None, thrust=None, div_k=None, div_arm=0.3, name=None):
         super().__init__()
         self.spot, self.spot_n, self.spot_k, self.f, self.min_move, self.ema = spot, spot_n, spot_k, f, min_move, ema
         self.green_arm, self.peak_arm, self.replace_from, self.wide = green_arm, peak_arm, replace_from, wide
@@ -50,6 +52,7 @@ class Green(v20.V20):
         self.prem_ref, self.prem_beta, self.atr_k, self.atr_n = prem_ref, prem_beta, atr_k, atr_n
         self.w_min, self.w_max, self.clock, self.clock_w, self.dte2_w = w_min, w_max, clock, clock_w, dte2_w
         self.tp, self.thrust = tp, thrust
+        self.div_k, self.div_arm = div_k, div_arm
         self.name = name or "Green"
 
     # ---- state -------------------------------------------------------------------------------------------------
@@ -94,6 +97,10 @@ class Green(v20.V20):
             if (s.c - s.l) / (s.h - s.l) <= self.late_wick and (self.late_vol is None or (med > 0 and vol >= self.late_vol * med)):
                 m["blow"] = True
         m["vols"].append(vol)
+        m["div"] = False
+        if self.div_k is not None and new_high and m["ohi"] >= s.entry * (1 + self.div_arm):
+            lag = (m["best"] - s.spot) if m["ce"] else (s.spot - m["best"])
+            m["div"] = lag >= self.div_k * m["satr"]     # the option's new high is not NIFTY's: IV, not direction
         return prev_sh, prev_sl
 
     # ---- the resting stop --------------------------------------------------------------------------------------
@@ -149,6 +156,8 @@ class Green(v20.V20):
             return None
         if self.late_wick is not None and m["blow"]:
             return "BLOWOFF"
+        if m.get("div"):
+            return "DIVERGE"
         if self.thrust is not None and g >= self.green_arm:
             nn, x = self.thrust
             cl = m["closes"]

@@ -104,6 +104,9 @@ def grid(axis):
         rides = [dict(), dict(ltp_level=99.0), dict(replace_from=0.3, wide=0.35), dict(replace_from=0.3, wide=0.45)]
         for bk, rd, sh in itertools.product(books, rides, (0.5, 1 / 3)):
             G.append(("S-scale", dict(book=bk, ride=rd, share=sh)))
+    elif axis == "D":
+        for k, at in itertools.product((0.5, 1.0, 2.0, 3.0), (0.2, 0.3, 0.4, 0.5)):
+            G.append(("U-diverge", dict(div_k=k, div_arm=at)))
     elif axis == "C":
         G += [(t, kw) for t, kw in json.load(open(os.environ["COMBOS"]))]
     return G
