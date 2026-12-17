@@ -305,6 +305,8 @@ class V22(Green):
       4. the bar's volume is at least 2 x the median one-minute volume of the bars since entry (before this one).
     Only trades at +50% or more are touched, and the rule never moves a stop.
     Chosen on 2021-24 only (P1), checked on 2024-26 (P2): see docs/PROGRAM_CHANGELOG.md, Studies.
+    REJECTED after v22_dive.py: the minute it picks is no better than a random new high on the same trades, and the
+    trades it picks are no better than chance; it loses on SENSEX. Kept here so the result can be reproduced.
     """
 
     def __init__(self):

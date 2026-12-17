@@ -27,3 +27,5 @@ No market data, trade files or results are kept in the repository.
 - `v22g.py`, `v22g_study.py`: round 2 of the v22 study (green exits that read NIFTY rather than the option, late-stage
   and regime trails, scale-outs, blow-off exits). `Green()` with no settings is v21 trade for trade; `V22` is the
   candidate. Stages: `U`, `L`, `R`, `S`, `D`, `B`, `C` (combinations from a JSON file named by `COMBOS`).
+- `v22_dive.py`: the deeper check of the v22 candidate (event study over every climax minute, placebo timing and
+  selection, parameter surface, execution stress, jackknife). It rejected the candidate.
