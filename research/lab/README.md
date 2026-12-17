@@ -29,3 +29,6 @@ No market data, trade files or results are kept in the repository.
   candidate. Stages: `U`, `L`, `R`, `S`, `D`, `B`, `C` (combinations from a JSON file named by `COMBOS`).
 - `v22_dive.py`: the deeper check of the v22 candidate (event study over every climax minute, placebo timing and
   selection, parameter surface, execution stress, jackknife). It rejected the candidate.
+- `v22h.py`, `v22h_study.py`: round 3 (trail triggers, context widths, measured moves, OI, put/call widths,
+  break-even offset, IV-driven gain); `Trigger()` is v21 trade for trade, `IVGain` is the candidate.
+- `v22_predict.py`: what is known when a trade first reaches +X, against whether it runs and whether selling wins.
