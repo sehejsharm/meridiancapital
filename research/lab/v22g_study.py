@@ -107,6 +107,10 @@ def grid(axis):
     elif axis == "D":
         for k, at in itertools.product((0.5, 1.0, 2.0, 3.0), (0.2, 0.3, 0.4, 0.5)):
             G.append(("U-diverge", dict(div_k=k, div_arm=at)))
+    elif axis == "B":   # blow-off: sell, or only tighten (round 2b, after the SENSEX cross-check)
+        for at, wk, vx, act in itertools.product((0.4, 0.5, 0.6), (0.2, 0.33), (2.0, 3.0),
+                                                 ("exit", 0.05, 0.075, 0.10, 0.125, "low")):
+            G.append(("L-blow-" + str(act), dict(late_at=at, late_w=1.0, late_wick=wk, late_vol=vx, blow_act=act)))
     elif axis == "C":
         G += [(t, kw) for t, kw in json.load(open(os.environ["COMBOS"]))]
     return G

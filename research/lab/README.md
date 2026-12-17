@@ -24,3 +24,6 @@ No market data, trade files or results are kept in the repository.
   take-profit, afternoon and tick-model options), and the MFE / giveback / captured-share audit.
 - `v22_study.py`: the grid runner (stages A-F, T), choosing on P1 only and scoring against v21 with `w7_metrics`.
   `MERIDIAN_LAB_DATA=<data> python -I v22_study.py <lab dir> <out dir> <stage>`; results go outside the repository.
+- `v22g.py`, `v22g_study.py`: round 2 of the v22 study (green exits that read NIFTY rather than the option, late-stage
+  and regime trails, scale-outs, blow-off exits). `Green()` with no settings is v21 trade for trade; `V22` is the
+  candidate. Stages: `U`, `L`, `R`, `S`, `D`, `B`, `C` (combinations from a JSON file named by `COMBOS`).

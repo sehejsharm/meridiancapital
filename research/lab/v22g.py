@@ -10,7 +10,9 @@ Four axes (each off by default):
                   the spot exit does the work; the floor never goes below entry.
   2. late stage : v21's trail untouched below `late_at`; from there the trail is `late_w` (entry units) behind the
                   best price, and optionally a blow-off exit (new high, close in the bottom `late_wick` of the range,
-                  volume >= `late_vol` x the median since entry). `ltp_level` / `ltp_min` move v21's late take-profit.
+                  volume >= `late_vol` x the median since entry). `blow_act`: "exit" sells at the next open; a number
+                  tightens the trail to that many entry units behind the best price; "low" rests the stop at the
+                  blow-off minute's low. `ltp_level` / `ltp_min` move v21's late take-profit.
   3. regime     : trail width scaled by the entry premium (`prem_ref`, `prem_beta`), by the contract's own minute
                   ranges (`atr_k`, bounded by `w_min` / `w_max`), after a clock time (`clock`, `clock_w`), or by days
                   to expiry (`dte2_w` for 2-day contracts). This strategy never holds an expiry-day contract (2-6 days).
@@ -43,7 +45,7 @@ class Green(v20.V20):
                  peak_arm=0.0, replace_from=None, wide=0.40,
                  late_at=None, late_w=0.15, late_wick=None, late_vol=None, ltp_level=0.40, ltp_min=180,
                  prem_ref=None, prem_beta=0.5, atr_k=None, atr_n=10, w_min=0.15, w_max=0.40, clock=None,
-                 clock_w=0.15, dte2_w=None, tp=None, thrust=None, div_k=None, div_arm=0.3, name=None):
+                 clock_w=0.15, dte2_w=None, tp=None, thrust=None, div_k=None, div_arm=0.3, blow_act="exit", name=None):
         super().__init__()
         self.spot, self.spot_n, self.spot_k, self.f, self.min_move, self.ema = spot, spot_n, spot_k, f, min_move, ema
         self.green_arm, self.peak_arm, self.replace_from, self.wide = green_arm, peak_arm, replace_from, wide
@@ -53,6 +55,7 @@ class Green(v20.V20):
         self.w_min, self.w_max, self.clock, self.clock_w, self.dte2_w = w_min, w_max, clock, clock_w, dte2_w
         self.tp, self.thrust = tp, thrust
         self.div_k, self.div_arm = div_k, div_arm
+        self.blow_act = blow_act
         self.name = name or "Green"
 
     # ---- state -------------------------------------------------------------------------------------------------
@@ -95,6 +98,8 @@ class Green(v20.V20):
                 and m["ohi"] >= s.entry * (1 + self.late_at)):
             med = statistics.median(m["vols"]) if m["vols"] else 0.0
             if (s.c - s.l) / (s.h - s.l) <= self.late_wick and (self.late_vol is None or (med > 0 and vol >= self.late_vol * med)):
+                if not m["blow"]:
+                    m["blow_low"] = s.l
                 m["blow"] = True
         m["vols"].append(vol)
         m["div"] = False
@@ -130,6 +135,11 @@ class Green(v20.V20):
                 lv = max(lv, pg - min(RUN_GAP, w))
             if self.late_at is not None and pg >= self.late_at:
                 lv = max(lv, pg - self.late_w)
+            if p.mem.get("blow") and self.blow_act != "exit":
+                if self.blow_act == "low":
+                    lv = max(lv, p.mem["blow_low"] / p.entry - 1)
+                else:
+                    lv = max(lv, pg - float(self.blow_act))
         return p.entry * (1 + lv)
 
     # ---- closed-minute exits -----------------------------------------------------------------------------------
@@ -154,7 +164,7 @@ class Green(v20.V20):
             return d
         if s.hm >= "15:09":
             return None
-        if self.late_wick is not None and m["blow"]:
+        if self.late_wick is not None and m["blow"] and self.blow_act == "exit":
             return "BLOWOFF"
         if m.get("div"):
             return "DIVERGE"
@@ -278,3 +288,24 @@ def paired_t(base, cand, period=None):
         return 0.0
     sd = statistics.pstdev(d)
     return (sum(d) / len(d)) / (sd / math.sqrt(len(d))) if sd > 0 else 0.0
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# the v22 candidate (round 2): v21 + a volume-confirmed blow-off exit above +50%
+# --------------------------------------------------------------------------------------------------------------------
+class V22(Green):
+    """v22 candidate = v21 + BLOWOFF. Specification for the program, everything else v21's:
+
+    On each closed one-minute bar of the held option, after v21's own checks (stop, trail, runner lock, late
+    take-profit, REVERSE_BRK, FAILED_BRK, PDAY_LOST) and not on the 15:09 bar, sell at the next minute's open
+    (exit reason BLOWOFF) when all of:
+      1. the option's best price since entry is at least +50% above the entry price (including this bar's high);
+      2. this bar's high is a new best price for the trade;
+      3. the bar closes in the bottom third of its range: close <= low + 0.33 x (high - low), high > low;
+      4. the bar's volume is at least 2 x the median one-minute volume of the bars since entry (before this one).
+    Only trades at +50% or more are touched, and the rule never moves a stop.
+    Chosen on 2021-24 only (P1), checked on 2024-26 (P2): see docs/PROGRAM_CHANGELOG.md, Studies.
+    """
+
+    def __init__(self):
+        super().__init__(late_at=0.5, late_w=1.0, late_wick=0.33, late_vol=2.0, blow_act="exit", name="v22 (BLOWOFF)")
