@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import time
 from typing import Any
 
@@ -43,6 +44,16 @@ def stable_status(value: Any) -> Any:
 # 1.5s and dead after 12s. A ping is a few dozen bytes.
 HEARTBEAT_SECONDS = 1.0
 HELLO_TIMEOUT_SEC = 10.0   # a new socket that cannot take its hello in this long is dropped
+# A broadcast gives each dashboard this long to take a message. One socket that stopped reading
+# (a phone gone to sleep mid-send, a dead network path with a full send buffer) used to hold the
+# whole loop: every other dashboard lost its heartbeat, declared the link dead and reconnected.
+# Sends now go out side by side and a socket that cannot take one in time is closed and dropped;
+# its browser reconnects on its own.
+SEND_TIMEOUT_SEC = 5.0
+# How often a failing poll is written to the service log (it was swallowed silently).
+_ERROR_LOG_SEC = 60.0
+
+log = logging.getLogger("meridian.hub")
 
 
 class Hub:
@@ -59,6 +70,7 @@ class Hub:
         self._last_event_id = 0
         self._last_status: str = ""
         self._status_sent_at = 0.0
+        self._error_logged_at = float("-inf")
 
     async def start(self) -> None:
         self._last_event_id = max((e["id"] for e in self.db.events(limit=1)), default=0)
@@ -99,16 +111,27 @@ class Hub:
         if not targets:
             return
         text = json.dumps(message, default=str)      # encoded once, whatever the number of dashboards
-        dead = []
-        for ws in targets:
+
+        async def deliver(ws: WebSocket) -> WebSocket | None:
             try:
-                await ws.send_text(text)
-            except Exception:
-                dead.append(ws)
+                await asyncio.wait_for(ws.send_text(text), timeout=SEND_TIMEOUT_SEC)
+                return None
+            except asyncio.CancelledError:
+                raise
+            except Exception:                         # closed, broken, or too slow to take it
+                return ws
+
+        results = await asyncio.gather(*(deliver(ws) for ws in targets))
+        dead = [ws for ws in results if ws is not None]
         if dead:
             async with self._lock:
                 for ws in dead:
                     self.clients.discard(ws)
+            for ws in dead:
+                # Closed so its read loop (app/routers/ws.py) ends and the browser reconnects; a close
+                # to a socket that is not reading must not hold this loop up either.
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(ws.close(), timeout=1.0)
 
     @staticmethod
     async def _send(ws: WebSocket, message: dict) -> None:
@@ -157,5 +180,9 @@ class Hub:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                pass
+                # The feed carries on next second; the cause is written down, once a minute at most.
+                now = time.monotonic()
+                if now - self._error_logged_at >= _ERROR_LOG_SEC:
+                    self._error_logged_at = now
+                    log.exception("live feed: a poll failed; retrying every second")
             await asyncio.sleep(POLL_SECONDS)

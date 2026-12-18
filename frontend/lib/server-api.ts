@@ -139,18 +139,30 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * How long a sign-in, session or ticket call waits for the control plane unless the caller sets its
+ * own signal. Without a limit a VM that accepts the connection and then says nothing (overloaded,
+ * half-restarted) held the call open until the hosting platform killed it, minutes later: the
+ * sign-in spun, and the live feed's ticket request never came back, so the desk neither connected
+ * nor fell back to reading directly.
+ */
+export const CONTROL_PLANE_TIMEOUT_MS = 30_000;
+
 /** A raw call to the control plane with the relay secret attached. */
 export async function controlPlane(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${apiBase()}${path}`, {
     ...init,
     headers: { ...relayHeaders(), ...((init.headers as Record<string, string> | undefined) ?? {}) },
     cache: "no-store",
+    signal: init.signal ?? AbortSignal.timeout(CONTROL_PLANE_TIMEOUT_MS),
   });
 }
 
 interface CallOptions {
   method?: string;
   body?: unknown;
+  /** Overrides CONTROL_PLANE_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 export async function callApi<T>(path: string, options: CallOptions = {}): Promise<T> {
@@ -164,6 +176,7 @@ export async function callApi<T>(path: string, options: CallOptions = {}): Promi
       ...(options.body ? { "Content-Type": "application/json" } : {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
+    ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}),
   });
 
   if (!res.ok) {

@@ -31,6 +31,8 @@ const LEGACY_SILENCE_MS = 45_000;
 // A handshake to a server that has vanished (no refusal, just silence) can
 // hang for minutes in the browser; give up on it and try again after this.
 const HANDSHAKE_TIMEOUT_MS = 8000;
+// The ticket comes from the dashboard's own server, which gives the control plane 10 s.
+const TICKET_TIMEOUT_MS = 12_000;
 
 interface Message {
   type: "hello" | "snapshot" | "status" | "events" | "ping";
@@ -176,13 +178,17 @@ export function useLive(): { live: Live; clock: LiveClock } {
   const scheduleRetry = useCallback(() => {
     const { delay, state } = budgetRef.current.next(Date.now());
     setRetry(state);
+    // One pending retry at a time: a second one left behind would open a second socket later.
+    if (retryRef.current) clearTimeout(retryRef.current);
     retryRef.current = setTimeout(() => void connectRef.current(), delay);
   }, []);
 
   const connect = useCallback(async () => {
     if (closedRef.current) return;
     try {
-      const res = await fetch("/api/ws-ticket", { method: "POST", cache: "no-store" });
+      // Bounded: a ticket request left hanging (a VM that stopped answering) used to stall this
+      // whole path, so the desk neither reconnected nor fell back to reading directly.
+      const res = await fetch("/api/ws-ticket", { method: "POST", cache: "no-store", signal: AbortSignal.timeout(TICKET_TIMEOUT_MS) });
       if (!res.ok) throw new Error("ticket refused");
       const { url } = (await res.json()) as { url: string };
 
@@ -283,6 +289,10 @@ export function useLive(): { live: Live; clock: LiveClock } {
       socket.onclose = () => reconnect(true);
       socket.onerror = () => socket.close();
     } catch {
+      // Two connects can overlap (back from the background fires visibilitychange, pageshow and
+      // online together). If another one already holds a socket, that socket's own handlers own
+      // the reconnect; this failure must not start polling beside a live feed or replace it.
+      if (closedRef.current || socketRef.current) return;
       startPolling();
       scheduleRetry();
     }

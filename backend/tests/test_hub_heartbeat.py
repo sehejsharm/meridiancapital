@@ -147,3 +147,63 @@ def test_a_socket_that_cannot_take_its_hello_is_not_kept(tmp_db):
 
     asyncio.run(scenario())
     assert ws not in h.clients
+
+
+# ── one stalled dashboard never holds up the others ──────────────────────────
+class StalledSocket(FakeSocket):
+    """Stopped reading: a send never completes (a phone asleep with a full send buffer)."""
+
+    def __init__(self):
+        super().__init__()
+        self.closed = False
+
+    async def send_text(self, text):
+        await asyncio.sleep(3600)
+
+    async def close(self, *args, **kwargs):
+        self.closed = True
+
+
+def test_a_stalled_socket_does_not_hold_up_the_feed_for_the_others(tmp_db, monkeypatch):
+    """It did: sends went out one after another, so one socket that stopped reading froze the
+    loop, every other dashboard lost its heartbeat and dropped its link."""
+    monkeypatch.setattr(hub_mod, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(hub_mod, "HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(hub_mod, "SEND_TIMEOUT_SEC", 0.2)
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+    good, stuck = FakeSocket(), StalledSocket()
+
+    async def scenario():
+        await h.start()
+        await h.connect(good)
+        h.clients.add(stuck)          # joined after its hello; then it stops reading
+        for _ in range(100):
+            if sum(1 for m in good.sent if m["type"] == "ping") >= 5 and stuck not in h.clients:
+                break
+            await asyncio.sleep(0.05)
+        await h.stop()
+
+    asyncio.run(scenario())
+    assert sum(1 for m in good.sent if m["type"] == "ping") >= 5, "the healthy dashboard kept its heartbeat"
+    assert stuck not in h.clients, "the stalled socket was dropped"
+    assert stuck.closed, "and closed, so its browser reconnects"
+
+
+def test_a_failing_poll_is_logged_not_swallowed(tmp_db, monkeypatch, caplog):
+    monkeypatch.setattr(hub_mod, "POLL_SECONDS", 0.05)
+
+    def broken():
+        raise RuntimeError("status provider broke")
+
+    h = hub_mod.Hub(tmp_db, status_provider=broken)
+    h.clients.add(FakeSocket())
+
+    async def scenario():
+        await h.start()
+        await asyncio.sleep(0.3)
+        await h.stop()
+
+    with caplog.at_level("ERROR", logger="meridian.hub"):
+        asyncio.run(scenario())
+    errors = [r for r in caplog.records if r.name == "meridian.hub"]
+    assert len(errors) == 1, "logged once a minute at most, not every second"

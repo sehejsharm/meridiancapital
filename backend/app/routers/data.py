@@ -23,14 +23,17 @@ router = APIRouter(prefix="/api", tags=["data"], dependencies=[Depends(require_a
 # another request. The database opens a connection per call and is safe across threads.
 
 
+# /status and /snapshot build the system status (every algorithm's supervisor, the banner alerts:
+# database reads). The dashboard reads /snapshot every 1.5 s while its socket is down, so these are
+# plain `def` too: on the event loop they held up the live feed for every other dashboard.
 @router.get("/status")
-async def status() -> dict:
+def status() -> dict:
     c = ctx()
     return system_status(c.db, c.sup, c.sched, c.fleet)
 
 
 @router.get("/snapshot")
-async def snapshot(algo: str | None = None) -> dict:
+def snapshot(algo: str | None = None) -> dict:
     """The desk's snapshot, or with ``algo`` that algorithm's own (its own desk)."""
     from shared.db import snapshot_key
 
