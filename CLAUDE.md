@@ -56,6 +56,16 @@ by default (`db.builtin_retired()`, env `MERIDIAN_BUILTIN_RETIRED`; tests set it
 owner to upload, needs an explicit go-ahead, and must pass the program's self-test, its
 money harness, and backtest equivalence with the version it replaces.
 
+## Writing a new algorithm
+
+New algorithms follow **`docs/PROGRAM_FORMAT.md`** (what the dashboard expects: launch, SIGINT stop,
+status file feeding the NAV, trades CSV, Journal lines, control file, required guards) and start
+from **`docs/templates/meridian_program_template.py`** (fill in only the STRATEGY and BROKER
+sections). Hand both to any agent writing one. Only one algorithm trades live at a time; new ones
+run on paper until backtested on real data, self-tested, run 3 paper sessions and approved by the
+owner. `backend/tests/test_program_template.py` keeps the template runnable: if you change how the
+dashboard runs programs, update the spec and the template in the same commit.
+
 ## Checks
 
 ```bash

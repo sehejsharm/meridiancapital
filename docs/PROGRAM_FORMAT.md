@@ -1,0 +1,323 @@
+# Meridian Capital: algorithm program format (spec v1, 18 Dec 2026)
+
+This is the format the Meridian dashboard expects from an uploaded trading algorithm. Hand this
+file and `docs/templates/meridian_program_template.py` to any agent writing a new algorithm. Every rule below
+comes from the dashboard's own code (`backend/app/programs.py`, `supervisor.py`, `fleet.py`,
+`program_status.py`, `program_trades.py`, `program_control.py`, `shared/event_types.py`).
+
+Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of this format.
+
+---
+
+## 0. Ground rules for whoever writes the algorithm
+
+1. **Real money.** The program logs in to Angel One and places its own orders. Nothing else in
+   the system can square off for it.
+2. **No credentials in the file. Ever.** Read them from the environment (section 3). Never print them.
+3. **Paper must never place a real order.** Paper mode simulates fills at real market prices.
+4. **Backtest on real market data only** (real 1-minute option and index prices). No synthetic
+   data. A strategy must be backtested before it trades real money.
+5. **It must pass its own `--selftest`** before upload (section 9).
+6. **New algorithms start on paper.** Only one algorithm can trade real money at a time
+   (section 2.4).
+
+---
+
+## 1. What the file is
+
+- **One Python file** (`.py`), Python 3.11+, at most **512 KB**.
+- It must run itself: it ends with a top-level `if __name__ == "__main__":` block. That is how the
+  dashboard recognises a complete program. A file without it is treated as an "engine strategy
+  module" (a different, older format) or rejected.
+- It must accept **`--paper` and `--live`** flags (the literal strings `"--paper"` and `"--live"`
+  must appear in the source). Alternatively it reads the `MERIDIAN_TRADING_MODE` environment
+  variable. A file with neither is **never started**.
+  - Do both: the dashboard passes the flag *and* sets `MERIDIAN_TRADING_MODE=paper|live`.
+- Third-party imports allowed: `SmartApi` (smartapi-python), `pyotp`, `requests`, `pandas`,
+  `numpy`. Anything else must be installed on the server by the owner first. The dashboard lists
+  missing packages after upload.
+- It is uploaded on the dashboard's **Algorithms** page. Every upload becomes a new version of
+  that algorithm.
+
+---
+
+## 2. How the dashboard runs it
+
+### 2.1 Start
+- The server starts it at **09:05 IST** on trading days (holidays and special sessions come from
+  the desk's calendar). It can also be started by hand from the desk.
+- Command: `python -u <folder>/<algo_id>.py --paper` (or `--live`).
+- **Working directory = its own folder** (`/var/lib/meridian/programs/<algo_id>/` on the VM).
+  - Every version of the same algorithm runs from the same folder.
+  - Keep all state files there, with relative paths, so a new upload doesn't forget an open position.
+- Environment: `MERIDIAN_TRADING_MODE`, `MERIDIAN_ALGO_ID`, `PYTHONUNBUFFERED=1`, the `ANGEL_*`
+  values (section 3), and nothing secret from the dashboard itself.
+- stdout and stderr are captured and shown in the **Journal** (section 6).
+
+### 2.2 Stop
+- The server stops it at **15:25 IST** (and the desk can stop it any time) by sending **SIGINT**
+  (Ctrl-C).
+- On SIGINT the program must:
+  1. cancel its resting exchange orders (stop-loss etc.);
+  2. **sell any open position** and confirm the fill;
+  3. write the trade to the trades CSV and a final status;
+  4. exit with code 0.
+- It has **75 seconds**. After that it gets SIGTERM, then SIGKILL, which could leave a position open.
+- **Your own strategy must be flat before 15:25.** Ganesh Kavach flattens at 15:10. Treat SIGINT
+  as the emergency path, not the normal exit.
+
+### 2.3 Crash
+- A non-zero exit is reported and the program is restarted, within a crash budget.
+- On restart it must **re-read its state file and Angel's positions** and resume managing any open
+  position, never open a second one.
+
+### 2.4 One live algorithm at a time
+- All algorithms share **one Angel account** (`ANGEL_*` credentials). Angel reports positions
+  per account, so two live programs can't tell their positions apart. The dashboard **refuses**
+  to start a second algorithm on `--live` while another is live.
+- Any number of algorithms can run on **paper** alongside the live one.
+- A new algorithm therefore runs on paper until the owner decides to make it the live one.
+  Running two live strategies would need a second Angel account and server change. Not supported today.
+
+---
+
+## 3. Credentials and settings (environment only)
+
+| Variable | What |
+|---|---|
+| `ANGEL_API_KEY` | SmartAPI key |
+| `ANGEL_CLIENT_ID` | Angel client code |
+| `ANGEL_PASSWORD` | Angel PIN |
+| `ANGEL_TOTP_SECRET` | TOTP seed for `pyotp` |
+| `ANGEL_PUBLIC_IP` | The server's whitelisted static IP (send it as the client public IP) |
+| `MERIDIAN_TRADING_MODE` | `paper` or `live` |
+| `MERIDIAN_ALGO_ID` | The algorithm's id on the desk |
+
+- Read with `os.environ.get(...)`. If a credential is missing in live mode, print
+  `Refusing to start: <which> missing` and exit with code 2. Never fall back to a hard-coded value.
+- Never print, log or write any of them to a file. The dashboard redacts tokens it recognises,
+  but don't rely on it.
+
+---
+
+## 4. The status file (what the Desk shows, and what the fund's NAV is built from)
+
+**File:** any name containing `status` and ending `.json` in the program's folder, e.g.
+`<algo_id>_status.json`. The newest such file is read.
+
+**Write it:**
+- every 2–5 seconds while running;
+- **atomically** (write `x.json.tmp`, then `os.replace` to `x.json`);
+- with `pid` = `os.getpid()`. A file from an older run is ignored, and one older than 120 s is
+  treated as stale.
+
+**Important:** `equity` is sampled into the database once a minute, and **the fund's daily NAV
+is the last equity sample of each day**. In live mode `equity` must be the Angel account's real
+value: available cash + realised P&L + the open position marked to market, as Angel reports it.
+If `equity` is wrong, every investor's capital account is wrong.
+
+### Fields (all optional except `ts`, `pid`, `equity`)
+
+```json
+{
+  "ts": "2026-12-18T11:20:07",          // IST, no timezone suffix
+  "pid": 12345,
+  "version": "MyAlgo v1",               // shown on the desk
+  "state": "RUNNING",                   // "RUNNING" or "STOPPED" (last status before exit)
+  "phase": "SCANNING",                  // one of: MARKET CLOSED, PRE-ENTRY WINDOW, SCANNING,
+                                        //         IN POSITION, ENTRY WINDOW CLOSED, HALTED
+  "market_open": true,
+  "entry_window": {"start": "10:15", "cutoff": "14:00", "force_close": "15:10"},
+
+  "equity": 150000.00,                  // REQUIRED for the NAV (see above)
+  "day_pnl": 1800.00,                   // today's P&L, net of charges
+  "peak_equity": 155000.00,
+  "drawdown_pct": -3.2,
+  "realised_today": 1800.00,
+  "realised_week": 3000.00,
+
+  "spot": 24512.35,                     // underlying index now
+  "signal": "CE",                       // "CE", "PE" or "" (current view)
+  "channel_high": 24480.0,              // optional: your signal levels, if they are a range
+  "channel_low": 24310.0,
+  "lookback": 90,
+  "bar_close": 24510.0, "bar_age_sec": 7, "bars_loaded": 120,
+
+  "halted": false, "week_halted": false, "locked_profit": false,
+  "trades_today": 0, "max_trades": 1, "consec_losses": 0,
+  "guards": {
+    "daily_kill": 12000, "weekly_kill": 25000, "profit_lock": 20000,
+    "streak_halt": 4, "dd_halt_pct": 30, "capital_floor": 0,
+    "deploy_fraction": 0.5, "equity_cap": 0.6, "per_trade_risk": 12000, "max_lots": 10
+  },
+
+  "position": null,                     // or, while holding:
+  "position_example": {
+    "right": "CE", "strike": 24400, "expiry": "2026-12-22", "tsym": "NIFTY22DEC2624400CE",
+    "lots": 2, "qty": 130, "entry": 182.5, "live_premium": 201.0,
+    "stop_price": 127.75, "peak_pct": 14.2, "trail_pct": null,
+    "spot": 24470.1, "opened_ts": "2026-12-18T10:41:00"
+  },
+
+  "money": {                            // optional: Angel's own figures
+    "balance": 150000.00, "opening_balance": 148200.00, "added": 0,
+    "day_gross": 1880.0, "charges": 80.00, "charges_estimated": false,
+    "equity": 150000.00, "day_net": 1800.00, "source": "Angel RMS"
+  }
+}
+```
+
+- `position` must be `null` when flat.
+- The last status written on SIGINT may be `{"ts":..., "pid":..., "state":"STOPPED", "reason":"..."}`
+  without figures. The desk keeps the last figures it had.
+
+---
+
+## 5. The trades file (Blotter, Reports, Analytics, reconciliation)
+
+**File:** a CSV whose name contains `trades`, in the program's folder:
+- live: `<algo_id>_trades.csv`;
+- paper: `<algo_id>_trades_paper.csv`. **The word `paper` in the file name is what marks trades
+  as paper.**
+
+**Rules:**
+- Write the header once.
+- **Append one row when a trade closes.** Never rewrite or reorder old rows.
+- The desk de-duplicates on (`entry_ts`, `right`, `strike`, mode), so each trade must have a
+  unique entry time.
+
+| Column | Type | Example | Notes |
+|---|---|---|---|
+| `entry_ts` | `YYYY-MM-DD HH:MM:SS` IST | 2026-12-18 10:41:00 | **required** |
+| `exit_ts` | same | 2026-12-18 13:02:00 | |
+| `view` | text | breakout up | why it entered |
+| `right` | CE / PE | CE | |
+| `strike` | int | 24400 | |
+| `expiry` | `YYYY-MM-DD` | 2026-12-22 | |
+| `tsym` | Angel symbol | NIFTY22DEC2624400CE | **give it for anything other than NIFTY** |
+| `lots` | int | 2 | |
+| `qty` | int | 130 | |
+| `entry_prem` | float | 182.50 | average fill |
+| `exit_prem` | float | 221.40 | average fill |
+| `spot_entry` | float | 24470.10 | |
+| `spot_exit` | float | 24561.80 | |
+| `peak_pct` | float | 24.6 | best % gain while held |
+| `gross` | float | 5057.00 | (exit − entry) × qty |
+| `charges` | float | 80.03 | brokerage, STT, exchange, GST, stamp |
+| `net` | float | 4976.97 | gross − charges |
+| `reason` | text | TRAIL | exit reason, a short upper-case code |
+| `hold_min` | float | 141.0 | |
+| `equity` | float | 205110.07 | account equity after the trade |
+
+---
+
+## 6. Printed output (the Journal)
+
+Everything printed goes to the Journal and the live tape. Lines are typed by pattern, so use these
+forms:
+
+| Print this | Filed as |
+|---|---|
+| `[HH:MM:SS] ENTER CE 24400 x2 lots @ 182.50 ...` | trade entry |
+| `[HH:MM:SS] EXIT TRAIL CE 24400 @ 221.40 net +3,500.00` | trade exit |
+| `... order placed ... order id 2512...` | order placed |
+| `... FILLED 130 @ 182.50` | order filled |
+| `... REJECTED by Angel: <reason>` | order rejected (error) |
+| `... ORDER FAILED: <reason>` | order failed (error) |
+| `DAILY KILL ...` / `WEEKLY KILL ...` / `KILL SWITCH ...` / `MAX DRAWDOWN ... breached` | kill switch |
+| `PROFIT LOCK ...` | profit lock |
+| `WARNING: ...` | warning |
+| `ERROR: ...` | error |
+| `Refusing to start: ...` | refusal |
+| `END OF DAY ...` | session end |
+| `KEY : value` lines in the startup block | settings (info) |
+
+- **At startup, print a settings block:** version, mode, entry window, every risk and exit setting,
+  for example:
+  - `version    : MyAlgo v1`
+  - `entries 10:15–14:00, flat by 15:10`
+  - `drawdown halt -30%`
+
+  The owner reads this to confirm what is running.
+- **Don't print** a full status board every few seconds. The status file is for that. Print events.
+- Print a traceback on a crash (the default). Never print credentials or full API responses
+  (Angel's library echoes request headers on errors; catch and summarise).
+
+---
+
+## 7. The control file (Desk buttons "Halt new entries" and "Sell now, keep running")
+
+**File:** `gk50k_control.json` in the program's folder. The desk writes it; the program only reads it.
+For the desk to enable these buttons, the source must contain the string `gk50k_control.json`
+**and** a function named `control_state(`.
+
+Shape:
+
+```json
+{"entries": "halt" | "allow", "entries_ts": 1734500000.0,
+ "exit_now": {"id": "a1b2c3d4e5f6", "ts": 1734500100.0}}
+```
+
+- Read it **every loop**.
+- `entries == "halt"`: take no new trade; keep managing an open one.
+- `exit_now`: sell the open position now through the normal exit path, exit reason `MANUAL`.
+  - Honour each `id` **once**, and only if `ts` is less than 120 seconds old.
+- A missing or unreadable file means "allow, no exit".
+
+---
+
+## 8. Risk guards every algorithm must have
+
+Each guard is checked by the program itself, before every entry (and the daily ones after every exit):
+
+| Guard | Example (Ganesh Kavach v21) |
+|---|---|
+| Max trades per day | 1 |
+| Daily loss limit (stop new entries) | ₹12,000 |
+| Weekly loss limit | ₹25,000 |
+| Losing streak pause | 4 in a row → sit out next session |
+| Drawdown halt from peak equity (deposits raise the peak) | −30% |
+| Per-trade rupee risk cap (premium × qty × stop) | ₹6,000 per lot, floor ₹9,000 |
+| Lot sizing from equity | 1 lot per ₹1,00,000 |
+| Entry window / forced flat time | 10:15–14:00 / 15:10 |
+| A hard stop on every position, resting at the exchange when possible | −30% |
+
+Guard values go in **named constants at the top of the file** (UPPER_CASE), so they can be read and
+reviewed.
+
+---
+
+## 9. Self-test, money harness, backtest
+
+- `python <file> --selftest` runs offline checks with **no network and no credentials**:
+  - sizing;
+  - every exit rule on synthetic price paths (pure logic only; backtests use real data);
+  - the guards;
+  - status JSON and trades CSV round-trips;
+  - control-file handling.
+
+  It prints `SELFTEST: N passed, M failed` and exits 0 only when M = 0.
+- Keep the strategy's decisions in **pure functions** (no I/O): `signal(...)`, `size_position(...)`,
+  `stop_level(...)`, `should_exit(...)`. Then a backtest can call exactly the same code the live
+  program runs.
+- Before real money: a backtest on real 1-minute data, the self-test, then at least 3 full paper
+  sessions on the desk, then the owner's go-ahead.
+
+---
+
+## 10. Checklist before upload
+
+- [ ] Single `.py`, under 512 KB, ends with `if __name__ == "__main__":`
+- [ ] Accepts `--paper` / `--live` and reads `MERIDIAN_TRADING_MODE`; paper never places real orders
+- [ ] No credentials in the file; reads `ANGEL_*` from the environment; refuses live if missing
+- [ ] All files are relative to its own folder
+- [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s
+- [ ] Flat by its own cut-off time, before 15:25
+- [ ] Restarts safely with an open position
+- [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)
+- [ ] `*trades*.csv` appended on each close; `paper` in the name for paper
+- [ ] Reads `gk50k_control.json` via `control_state()`
+- [ ] Startup settings block printed; events printed in the Journal forms
+- [ ] Every guard in section 8 present, as named constants
+- [ ] `--selftest` passes
+- [ ] Backtested on real data; 3 paper sessions before live
