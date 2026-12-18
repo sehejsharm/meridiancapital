@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { dateTimeLabel, dayLabel, istDateTime, pnlClass, signedPercent, tradeTime } from "../lib/format.ts";
+import { dateTimeLabel, dayLabel, istDateTime, percent, pnlClass, signedPercent, tradeTime } from "../lib/format.ts";
 import { calendarDay } from "../lib/holidays.ts";
 
 test("a figure that shows as zero is neutral, never red", () => {
@@ -34,4 +34,12 @@ test("the blotter, version history and journal all use it", () => {
 test("holidays keep their weekday, with the same day and month", () => {
   assert.equal(calendarDay("2026-10-02"), "Fri 02 Oct");
   assert.equal(calendarDay("2026-10-02", true), "Fri 02 Oct 2026");
+});
+
+test("a percentage too large to be a reading shows as a dash, never in scientific notation", () => {
+  // The management analytics once showed a two-day CAGR as "+3.68e+23%".
+  assert.equal(signedPercent(3.6828920741677e21, 2), "—");
+  assert.equal(percent(-5e10), "—");
+  assert.equal(signedPercent(9999.99, 0), "+999999%", "the largest figure still shown");
+  assert.equal(signedPercent(0.2134, 2), "+21.34%");
 });

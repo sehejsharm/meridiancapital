@@ -11,6 +11,7 @@ import { Button } from "@/components/ui";
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
 import { RELAY_MISMATCH_MESSAGE, signInDetail } from "@/lib/relayError";
 import { allowedReturn } from "@/lib/returnPath";
+import { signInDoor } from "@/lib/signInDoor";
 import { playSplash } from "@/lib/splash";
 import {
   describeWebAuthnError,
@@ -32,6 +33,8 @@ type Waiting = { code: string; until: number };
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
+  // The same sign-in opens the desk and management: say which one this visitor came for.
+  const door = signInDoor(params.get("next"));
   const [mode, setMode] = useState<Mode>("passphrase");
   const [secret, setSecret] = useState("");
   // Who is signing in: the owner's name or an operator's. Required: a blank name signs in as nobody.
@@ -284,7 +287,7 @@ function LoginForm() {
         </button>
         <h1 className="mt-4 text-lg font-semibold tracking-[0.22em] text-ink">MERIDIAN</h1>
         <p className="text-2xs tracking-[0.34em] text-brand">CAPITAL</p>
-        <p className="mt-4 text-2xs font-semibold uppercase tracking-[0.24em] text-ink-secondary">Operator sign-in</p>
+        <p className="mt-4 text-2xs font-semibold uppercase tracking-[0.24em] text-ink-secondary">{door.title}</p>
       </div>
 
       {relayBroken && (
@@ -341,7 +344,7 @@ function LoginForm() {
             maxLength={20}
             className="mt-2 w-full rounded-md border border-hairline bg-surface px-3 py-2.5 text-sm tabular-nums text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-brand"
           />
-          <p className="mt-1.5 text-2xs text-ink-muted">From the authenticator app on your phone. Then press Enter the desk.</p>
+          <p className="mt-1.5 text-2xs text-ink-muted">From the authenticator app on your phone. Then press {door.enter}.</p>
         </div>
       )}
 
@@ -390,9 +393,6 @@ function LoginForm() {
             maxLength={512}
             className="mt-2 w-full rounded-md border border-hairline bg-surface px-3 py-2.5 text-sm text-ink outline-none transition-colors focus:border-brand"
           />
-          <p className="mt-1.5 text-2xs tabular-nums text-ink-muted">
-            {secret.length} character{secret.length === 1 ? "" : "s"}
-          </p>
 
           {error && (
             <p role="alert" className="mt-3 text-xs text-critical">
@@ -402,7 +402,7 @@ function LoginForm() {
 
           <div className="mt-5">
             <Button type="submit" variant="primary" full disabled={busy || !secret}>
-              {busy ? "Signing in…" : "Enter the desk"}
+              {busy ? "Signing in…" : door.enter}
             </Button>
           </div>
         </form>
@@ -436,7 +436,7 @@ function LoginForm() {
               onClick={() => void submit(secret)}
               disabled={busy || !secret}
             >
-              {busy ? "Signing in…" : "Enter the desk"}
+              {busy ? "Signing in…" : door.enter}
             </Button>
           </div>
         </>

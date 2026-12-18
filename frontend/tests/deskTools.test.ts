@@ -77,6 +77,7 @@ test("the planner's helpers", () => {
   assert.equal(addDays("2026-12-30", 3), "2027-01-02");
   assert.equal(checklistLine({ done: 2, total: 6, before_open: true }), "4 of 6 left before 09:15");
   assert.equal(checklistLine({ done: 6, total: 6, before_open: false }), "All checked");
+  assert.equal(checklistLine({ done: 0, total: 6, before_open: false }), "6 of 6 not ticked before the open", "no 'left' at 14:00");
   assert.equal(istClock(Date.UTC(2026, 11, 2, 3, 30) / 1000), "09:00");
   const d = (x: Partial<PlanDay>): PlanDay => ({ day: "2026-12-01", weekday: "Tuesday", weekend: false, holiday: null,
     special: null, trading: true, expiry: false, today: false, note: null, ...x });

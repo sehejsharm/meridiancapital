@@ -23,7 +23,8 @@ type Step = "code" | "account" | "enrol" | "confirm" | "done";
 const STEPS: [Step, string][] = [
   ["code", "Invite"],
   ["account", "Account"],
-  ["enrol", "Authenticator"],
+  // Short enough for a phone's four columns ("AUTHENTICAT…" was cut); the step itself explains it.
+  ["enrol", "2-step"],
   ["confirm", "Confirm"],
 ];
 
@@ -146,7 +147,7 @@ export function ActivateFlow() {
           {STEPS.map(([s, label], i) => (
             <li key={s} className="min-w-0" aria-current={i === index ? "step" : undefined}>
               <span className={`block h-0.5 rounded-full transition-colors duration-700 ${i <= index ? "bg-brand" : "bg-hairline"}`} />
-              <span className={`mt-1.5 block truncate text-[10px] uppercase tracking-[0.14em] ${i === index ? "text-brand" : "text-ink-muted"}`}>{label}</span>
+              <span title={label} className={`mt-1.5 block truncate text-[10px] uppercase tracking-[0.14em] ${i === index ? "text-brand" : "text-ink-muted"}`}>{label}</span>
             </li>
           ))}
         </ol>

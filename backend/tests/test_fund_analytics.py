@@ -42,9 +42,8 @@ def test_metrics_on_a_known_series():
     assert m["max_drawdown_peak"] == "2026-01-05" and m["max_drawdown_trough"] == "2026-01-06"
     # Under water on the 6th, back above the peak on the 7th: two trading days from the peak.
     assert m["max_drawdown_duration_days"] == 2 and m["max_drawdown_recovered"] is True
-    cagr = growth ** (365 / 5) - 1
-    assert m["cagr"] == pytest.approx(cagr, rel=1e-6)
-    assert m["calmar"] == pytest.approx(cagr / 0.02, rel=1e-4)
+    # Five days is far short of a year: not annualised (it read as 10^23 % on the live desk).
+    assert m["cagr"] is None and m["calmar"] is None
     assert m["win_rate"] == pytest.approx(0.75)
     gains = sum(float(x["pnl"]) for x in s if x["pnl"] > 0)
     losses = -sum(float(x["pnl"]) for x in s if x["pnl"] < 0)
@@ -143,3 +142,23 @@ def test_fund_and_firm_scope_attribution_and_flows(db):
     assert net["basis"] == "net" and net["metrics"]["pnl"] == pytest.approx(3_500.0)
     with pytest.raises(models.FundError):
         analytics.analyse(db, "desk")
+
+
+def test_cagr_and_calmar_over_a_full_year():
+    """A year or more of history: annualised by calendar days, and Calmar from it."""
+    rets = [0.001] * 400
+    rets[10] = -0.05
+    s = _series(rets)
+    m = analytics.metrics(s, s, rf=0.0)
+    growth = 1.0
+    for r in rets:
+        growth *= 1 + r
+    cagr = growth ** (365 / 400) - 1
+    assert m["cagr"] == pytest.approx(cagr, abs=1e-5)
+    assert m["calmar"] == pytest.approx(cagr / abs(m["max_drawdown"]), rel=1e-3)
+
+
+def test_a_short_period_never_gives_an_absurd_cagr():
+    s = _series([0.02, 0.02])
+    m = analytics.metrics(s, s, rf=0.0)
+    assert m["cagr"] is None and m["total_return"] == pytest.approx(1.02 ** 2 - 1, abs=1e-6)

@@ -30,6 +30,8 @@ from app.fund import accounting, models, nav
 from app.fund.models import ZERO
 
 TRADING_DAYS = core.TRADING_DAYS
+# A CAGR, and the Calmar ratio built on it, needs at least a year of calendar history.
+MIN_CAGR_DAYS = 365
 ROLLING = core.ROLLING_DAYS
 
 
@@ -102,7 +104,9 @@ def metrics(series: list[dict], tdays: list[dict], rf: float = 0.0) -> dict:
         growth *= 1.0 + r["return"]
     cal_days = (date.fromisoformat(series[-1]["date"]) - date.fromisoformat(series[0]["date"])).days + 1 \
         if series else 0
-    cagr = (growth ** (365.0 / cal_days) - 1.0) if cal_days > 0 and growth > 0 else None
+    # Not annualised under a year (the GIPS rule): two days of +2% raised to the 182nd power read
+    # as a CAGR of 10^23 %. Calmar, built on it, goes blank with it.
+    cagr = (growth ** (365.0 / cal_days) - 1.0) if cal_days >= MIN_CAGR_DAYS and growth > 0 else None
     rf_d = rf / TRADING_DAYS
     vol = core.volatility(rets, TRADING_DAYS)
     sharpe = core.sharpe(rets, rf_d, TRADING_DAYS)

@@ -68,7 +68,8 @@ export function Readout({
   const sizes = { sm: "text-sm", md: "text-lg sm:text-xl", lg: "text-2xl sm:text-3xl" };
   return (
     <div className="min-w-0">
-      <div className="truncate text-2xs uppercase tracking-[0.16em] text-ink-muted">{label}</div>
+      {/* A long label wraps onto a second line rather than being cut ("PERFORMANCE CRYSTALLIZ…"). */}
+      <div className="break-words text-2xs uppercase leading-snug tracking-[0.16em] text-ink-muted">{label}</div>
       <div className={`mt-1 truncate font-semibold tabular-nums tracking-tight ${sizes[size]} ${tone}`}>{value}</div>
       {sub && <div className="mt-0.5 truncate text-2xs tabular-nums text-ink-muted">{sub}</div>}
     </div>

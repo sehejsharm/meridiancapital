@@ -25,15 +25,15 @@ import { fundError } from "@/lib/management";
 
 /** The figures, each with how it reads; return-like ones are masked while presenting. */
 const METRICS: { key: keyof Metrics; label: string; show: (m: Metrics) => string; tone?: (m: Metrics) => string; sub?: (m: Metrics) => string }[] = [
-  { key: "cagr", label: "CAGR", show: (m) => signedPercent(m.cagr, 2), tone: (m) => pnlClass(m.cagr) },
+  { key: "cagr", label: "CAGR", show: (m) => signedPercent(m.cagr, 2), tone: (m) => pnlClass(m.cagr), sub: (m) => (m.cagr === null ? "needs a year of history" : "annualised") },
   { key: "totalReturn", label: "Total return", show: (m) => signedPercent(m.totalReturn, 2), tone: (m) => pnlClass(m.totalReturn), sub: (m) => (m.days ? `${m.days} days` : "") },
-  { key: "vol", label: "Volatility", show: (m) => share(m.vol, 1), sub: () => "annualised" },
-  { key: "sharpe", label: "Sharpe", show: (m) => ratio(m.sharpe) },
-  { key: "sortino", label: "Sortino", show: (m) => ratio(m.sortino) },
-  { key: "calmar", label: "Calmar", show: (m) => ratio(m.calmar) },
+  { key: "vol", label: "Volatility", show: (m) => share(m.vol, 1), sub: (m) => (m.days ? `annualised · ${m.days} days` : "annualised") },
+  { key: "sharpe", label: "Sharpe", show: (m) => ratio(m.sharpe), sub: (m) => (m.sharpe === null ? "needs more trading days" : "") },
+  { key: "sortino", label: "Sortino", show: (m) => ratio(m.sortino), sub: (m) => (m.sortino === null ? "needs a losing day" : "") },
+  { key: "calmar", label: "Calmar", show: (m) => ratio(m.calmar), sub: (m) => (m.calmar === null ? (m.cagr === null ? "needs a year of history" : "needs a drawdown") : "") },
   { key: "maxDd", label: "Max drawdown", show: (m) => signedPercent(m.maxDd, 2), tone: (m) => (m.maxDd ? "text-loss" : "text-ink"), sub: (m) => (m.maxDdDays !== null ? `${m.maxDdDays} days underwater` : "") },
   { key: "winRate", label: "Win rate", show: (m) => share(m.winRate, 1), sub: () => "of trading days" },
-  { key: "profitFactor", label: "Profit factor", show: (m) => ratio(m.profitFactor) },
+  { key: "profitFactor", label: "Profit factor", show: (m) => ratio(m.profitFactor), sub: (m) => (m.profitFactor === null ? "needs a losing day" : "") },
   { key: "expectancy", label: "Expectancy", show: (m) => signedMoney(m.expectancy), tone: (m) => pnlClass(m.expectancy), sub: () => "per trading day" },
   { key: "bestDay", label: "Best day", show: (m) => signedPercent(m.bestDay, 2), tone: (m) => pnlClass(m.bestDay) },
   { key: "worstDay", label: "Worst day", show: (m) => signedPercent(m.worstDay, 2), tone: (m) => pnlClass(m.worstDay) },

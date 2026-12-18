@@ -195,7 +195,7 @@ Response shapes (fields beyond these may appear):
   [{month, return, pnl}], rolling_30d: [{date, return, volatility}], correlation: {algos,
   matrix}, attribution: [{algo_id, name, pnl, share}]}`. Returns here are fractions
   (`0.012` = 1.2 %). Statistics run over trading days (calendar days without a session fold
-  into the next one), annualised by 252; CAGR by calendar days / 365; win rate, profit factor
+  into the next one), annualised by 252; CAGR by calendar days / 365, and only over a year or more of history (blank before, with Calmar); win rate, profit factor
   and expectancy are per trading day with a non-zero P&L. Algorithm scope uses the
   algorithm's own equity (and the cash booked to its account when it is in a fund).
 - Investor sign-in: `POST /api/investor/login` → `{token, expires_in, investor: {id, name}}`.

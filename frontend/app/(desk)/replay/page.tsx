@@ -102,7 +102,14 @@ export default function ReplayPage() {
 
   if (error) return <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">{error}</div>;
   if (!data || !view) return <Skeleton rows={8} />;
-  if (!data.algo_id) return <Empty>No sessions recorded yet.</Empty>;
+  if (!data.algo_id) {
+    return (
+      <Empty>
+        No sessions recorded yet. Replay plays back a past trading day (the index, the day&rsquo;s P&amp;L, every buy and
+        sell, and the journal) once an algorithm has run a session. Nothing needs switching on.
+      </Empty>
+    );
+  }
 
   const plNow = valueAt(view.pl, cursor);
   const idx = view.bars.length ? (view.bars.filter((b) => b.minute <= cursor).pop()?.c ?? null) : valueAt(view.spot, cursor);

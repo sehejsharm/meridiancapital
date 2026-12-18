@@ -3,7 +3,7 @@
 import { useMemo, useState, type InputHTMLAttributes, type ReactNode } from "react";
 
 import { encodeQr, qrPath } from "@/lib/investor/qr";
-import { passwordStrength } from "@/lib/investor/validate";
+import { PASSWORD_MIN, passwordStrength } from "@/lib/investor/validate";
 
 /** The frosted card the partner sign-in and activation sit in. */
 export function AuthCard({ eyebrow, title, children, footer }: { eyebrow: string; title: string; children: ReactNode; footer?: ReactNode }) {
@@ -147,7 +147,8 @@ export function StrengthMeter({ password, username }: { password: string; userna
       </div>
       <p className="mt-1.5 flex justify-between text-2xs uppercase tracking-[0.14em] text-ink-muted">
         <span>{password ? s.label : "Strength"}</span>
-        <span className="tnum">{password ? `${password.length} characters` : "12 or more"}</span>
+        {/* Long enough or not, never the exact length: a count on screen tells an onlooker how long it is. */}
+        <span>{password ? (password.length >= PASSWORD_MIN ? "Long enough" : `Too short · ${PASSWORD_MIN} or more`) : `${PASSWORD_MIN} or more`}</span>
       </p>
     </div>
   );

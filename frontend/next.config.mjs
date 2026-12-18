@@ -92,6 +92,14 @@ const nextConfig = {
     NEXT_PUBLIC_BACKEND_FINGERPRINT: backendFingerprint(),
   },
   poweredByHeader: false,
+  async redirects() {
+    return [
+      // The management rail labels the letters page "Letters"; its address is /management/updates.
+      // A typed or bookmarked /management/letters lands there instead of on a 404. Not permanent,
+      // so browsers do not cache it if the page is ever renamed.
+      { source: "/management/letters", destination: "/management/updates", permanent: false },
+    ];
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

@@ -60,7 +60,9 @@ export function addDays(day: string, n: number): string {
 export function checklistLine(c: Pick<Checklist, "done" | "total" | "before_open">): string {
   if (c.done >= c.total) return "All checked";
   const left = c.total - c.done;
-  return `${left} of ${c.total} left${c.before_open ? " before 09:15" : ""}`;
+  if (c.before_open) return `${left} of ${c.total} left before 09:15`;
+  // After the open there is no "left" any more: it is a record of what was not ticked today.
+  return `${left} of ${c.total} not ticked before the open`;
 }
 
 /** What kind of day it is, in one word for the planner. */

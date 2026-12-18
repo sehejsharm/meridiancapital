@@ -31,14 +31,25 @@ export function signedMoney(value: number | null | undefined): string {
   return formatted;
 }
 
+/**
+ * Past this a percentage is an artefact (a figure annualised over two days), not a reading, and
+ * toFixed turns it into scientific notation ("3.68e+23%"). Shown as "—" instead.
+ */
+export const PERCENT_LIMIT = 999_999;
+
+/** A fraction whose percentage is too large to be a real reading. */
+export function absurdPercent(value: number): boolean {
+  return Math.abs(value * 100) > PERCENT_LIMIT;
+}
+
 export function percent(value: number | null | undefined, digits = 1): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (value === null || value === undefined || !Number.isFinite(value) || absurdPercent(value)) return "—";
   return `${(value * 100).toFixed(digits)}%`;
 }
 
 /** A signed change, nearly always a P&L return: masked while presenting. */
 export function signedPercent(value: number | null | undefined, digits = 1): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (value === null || value === undefined || !Number.isFinite(value) || absurdPercent(value)) return "—";
   if (presenting()) return MASK;
   // Rounded first: a tiny negative that rounds to zero is "0.0%", not "−0.0%".
   const shown = Math.abs(value * 100).toFixed(digits);

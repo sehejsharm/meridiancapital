@@ -36,6 +36,8 @@ export function compactMoney(value: number | null | undefined, signed = false): 
 export function ratio(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   if (value === Infinity) return "∞";
+  // Too large to be a reading, and toFixed would print it in scientific notation.
+  if (Math.abs(value) > 1e6) return "—";
   return value.toFixed(digits);
 }
 
@@ -47,7 +49,7 @@ export function feeRate(value: number | null | undefined): string {
 
 /** A share of a whole (never a return): 0.4321 → "43.2%". Not masked: a share reveals no size. */
 export function share(value: number | null | undefined, digits = 1): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (value === null || value === undefined || !Number.isFinite(value) || Math.abs(value * 100) > 999_999) return "—";
   return `${(value * 100).toFixed(digits)}%`;
 }
 
