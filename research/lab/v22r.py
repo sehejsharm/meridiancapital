@@ -30,16 +30,19 @@ LOT = lab.LOT
 
 
 class ProfitFloor(v22g.Green):
-    def __init__(self, T=None, f=0.5, ratchet=0.0, step=None, from_hm=None, min_held=None, mode="stop", name=None, **kw):
+    def __init__(self, T=None, f=0.5, ratchet=0.0, step=None, from_hm=None, min_held=None, mode="stop", touch_after=None,
+                 name=None, **kw):
         """T: rupees of best open profit (per lot) that arm the floor. f: floor as a share of T.
         ratchet: the share of the best open profit kept. step: optional list of (open profit, kept) pairs,
         a staircase that replaces f and ratchet (e.g. [(3000, 1500), (5000, 3000), (8000, 5500)]).
         from_hm: the floor acts only from this time of day ("14:00"); min_held: only after this many minutes held.
         Attributes are prefixed fl_: v20 / Green already use k, f and clock for other things.
-        mode: "stop" rests a stop at the floor; "close" sells at the next open after a minute CLOSES below it."""
+        mode: "stop" rests a stop at the floor; "close" sells at the next open after a minute CLOSES below it.
+        touch_after: the floor acts only on trades whose open profit FIRST reached T at or after this time of day
+        (known at that minute's close, so no hindsight); earlier touches are left to v21."""
         super().__init__(**kw)
         self.fl_T, self.fl_f, self.fl_ratchet, self.fl_step = T, f, ratchet, step
-        self.fl_from, self.fl_held, self.fl_mode = from_hm, min_held, mode
+        self.fl_from, self.fl_held, self.fl_mode, self.fl_touch = from_hm, min_held, mode, touch_after
         self.name = name or (f"floor T{T} f{f} r{ratchet}" if T else "v21")
 
     def keep(self, peak_rs):
@@ -55,6 +58,8 @@ class ProfitFloor(v22g.Green):
         """The floor's price for the view `v` with best price `peak`, or None when the floor is not acting."""
         if (self.fl_from and v.hm < self.fl_from) or (self.fl_held and v.held < self.fl_held):
             return None
+        if self.fl_touch and not (v.mem.get("fl_touch") or "") >= self.fl_touch:
+            return None
         keep = self.keep((peak - v.entry) * LOT)
         if keep is None:
             return None
@@ -68,6 +73,9 @@ class ProfitFloor(v22g.Green):
         return lv if x is None else max(lv, x)
 
     def on_close(self, s):
+        arm = self.fl_T if self.fl_T is not None else (min(a for a, _ in self.fl_step) if self.fl_step else None)
+        if arm is not None and "fl_touch" not in s.mem and (max(s.peak, s.h) - s.entry) * LOT >= arm:
+            s.mem["fl_touch"] = s.hm                   # the minute the trade first reached T
         d = super().on_close(s)
         if d is not None or self.fl_mode != "close" or s.hm >= "15:09":
             return d

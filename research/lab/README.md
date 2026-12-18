@@ -32,3 +32,6 @@ No market data, trade files or results are kept in the repository.
 - `v22h.py`, `v22h_study.py`: round 3 (trail triggers, context widths, measured moves, OI, put/call widths,
   break-even offset, IV-driven gain); `Trigger()` is v21 trade for trade, `IVGain` is the candidate.
 - `v22_predict.py`: what is known when a trade first reaches +X, against whether it runs and whether selling wins.
+- `v22r.py`: round 4, a rupee profit floor (`ProfitFloor`: once the open profit per lot reaches T rupees, keep a
+  rupee amount; optional time-of-day, holding-time, first-touch-time and close-confirmed variants), `pain()` (trades
+  that reached an open profit and ended below a level) and `scale()` (book part of the lots at +T rupees per lot).
