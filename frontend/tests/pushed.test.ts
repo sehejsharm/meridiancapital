@@ -40,7 +40,7 @@ test("a burst of pushed lines costs one read per gap", () => {
 test("the deck re-reads trades on a pushed trade line, and the journal on any pushed line", () => {
   const deck = readFileSync(new URL("../app/(desk)/desk/page.tsx", import.meta.url), "utf8");
   assert.match(deck, /usePushedTick\(newestId\(events, isTradeEvent\), 2000\)/);
-  assert.match(deck, /\[positionKey, chartTick, tradePush\]/);
+  assert.match(deck, /\[positionKey, chartTick, tradePush, scopeId\]/);
   const journal = readFileSync(new URL("../components/JournalList.tsx", import.meta.url), "utf8");
   assert.match(journal, /usePushedTick\(newestId\(pushed\), 5000\)/);
   assert.match(journal, /backstopMs\(socketLive \? "live" : "polling", 30_000\)/);

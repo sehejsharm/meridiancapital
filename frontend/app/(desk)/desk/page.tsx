@@ -2,7 +2,8 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { AlgoCard } from "@/components/AlgoCard";
 import { AngelBalance } from "@/components/AngelBalance";
@@ -33,18 +34,21 @@ import { dayLabel, money, signedMoney } from "@/lib/format";
 import { sensitive } from "@/lib/presentation";
 import { useLinkView } from "@/lib/link";
 import { useLiveFeed } from "@/lib/LiveContext";
-import { recordedAt, useDeskSnapshot } from "@/lib/recorded";
-import type { AlgoList, EquityPoint, TradeRow } from "@/lib/types";
+import { homeAlgo } from "@/lib/deskScope";
+import { recordedAt, useAlgoSnapshot } from "@/lib/recorded";
+import type { Algo, AlgoList, EquityPoint, TradeRow } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { isTradeEvent, newestId } from "@/lib/pushed";
 import { usePushedTick } from "@/lib/usePushedTick";
 
 /**
- * The deck.
+ * The deck: one algorithm's own desk.
  *
- * Layout follows the fleet rather than a fixed shape: one algorithm gets a wide
- * card with room for its figures, several get a denser grid. A desk running six
- * strategies and a desk running one should not be read the same way.
+ * Each algorithm is its own fund, so a desk shows exactly one. With no
+ * ?algo= it is the real-money algorithm's (the running live one, else the one
+ * set to live, else the first registered); /desk?algo=<id> opens another
+ * algorithm's desk, where nothing of the others' appears: its own snapshot,
+ * equity curve, trades and card. The switcher names the other desks only.
  */
 
 /** How the headline figure is made up, in the desk's three words: the rule
@@ -63,11 +67,24 @@ function breakdown(f: AccountFigures, asOf: string | null): string {
 const TradingViewChart = dynamic(() => import("@/components/TradingViewChart").then((m) => m.TradingViewChart));
 
 export default function DeckPage() {
-  const { status, events } = useLiveFeed();
-  // With nothing running this is the last snapshot any algorithm recorded;
-  // \`live\` says whether its process still runs, and every box labels it.
-  const { snapshot, live } = useDeskSnapshot();
+  // useSearchParams needs a boundary for the static build.
+  return (
+    <Suspense fallback={<Skeleton rows={6} />}>
+      <Deck />
+    </Suspense>
+  );
+}
+
+function Deck() {
+  const { events } = useLiveFeed();
+  const asked = useSearchParams().get("algo");
   const [algos, setAlgos] = useState<AlgoList | null>(null);
+  const list = algos?.algos ?? [];
+  const scope = list.find((a) => a.id === asked) ?? homeAlgo(list);
+  const scopeId = scope?.id ?? null;
+  // This desk's algorithm only: its own snapshot, never the headline one's.
+  const own = useAlgoSnapshot(scopeId, scope?.runtime.pid ?? null, Boolean(scope?.runtime.running));
+  const { snapshot, live } = own;
   const [equity, setEquity] = useState<EquityPoint[]>([]);
   const [equityDay, setEquityDay] = useState<{ date: string; recorded: boolean } | null>(null);
   const [trades, setTrades] = useState<TradeRow[]>([]);
@@ -101,15 +118,20 @@ export default function DeckPage() {
   // And when the socket pushes a trade line (an entry, an exit, a fill): the list changes then, not on a clock.
   const tradePush = usePushedTick(newestId(events, isTradeEvent), 2000);
   useEffect(() => {
+    if (!scopeId) return;
+    const q = `&algo=${encodeURIComponent(scopeId)}`;
+    setEquity([]);
+    setTrades([]);
+    setChartRead(false);
     const load = async () => {
       try {
         const [e, t] = await Promise.all([
           // The control plane returns today's samples as "intraday"; this read
           // "curve", which never existed, so the chart was always empty.
           apiGet<{ intraday?: EquityPoint[]; session_date?: string; recorded?: boolean }>(
-            "/equity?limit=600&daily=0",
+            `/equity?limit=600&daily=0${q}`,
           ),
-          apiGet<{ trades: TradeRow[] }>("/trades?limit=80"),
+          apiGet<{ trades: TradeRow[] }>(`/trades?limit=80${q}`),
         ]);
         setEquity(e.intraday ?? []);
         setEquityDay(e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded) } : null);
@@ -121,7 +143,7 @@ export default function DeckPage() {
       }
     };
     return pollWhileVisible(() => void load(), 30_000);
-  }, [positionKey, chartTick, tradePush]);
+  }, [positionKey, chartTick, tradePush, scopeId]);
 
   const control = useCallback(
     async (algoId: string, action: "start" | "stop", mode?: "paper" | "live") => {
@@ -152,11 +174,13 @@ export default function DeckPage() {
 
   // The same list until a line arrives: a new one every render restarted the tape's
   // new-line highlight with each engine tick, so it never cleared while one ran.
-  const tape = useMemo(() => events.slice(0, 60), [events]);
+  const tape = useMemo(
+    () => events.filter((e) => !e.algo_id || !scopeId || e.algo_id === scopeId).slice(0, 60),
+    [events, scopeId],
+  );
 
-  const fleet = status?.fleet;
-  const list = algos?.algos ?? [];
-  const single = list.length <= 1;
+  const others = list.filter((a) => a.id !== scopeId);
+  const isLive = scope?.mode === "live" || scope?.runtime.mode === "live";
   const account = snapshot?.account;
   const figures = accountFigures(account, Boolean(snapshot?.position));
   const asOf = snapshot && !live ? `last recorded ${recordedAt(snapshot.ts)} IST` : null;
@@ -179,7 +203,8 @@ export default function DeckPage() {
       </Link>
       <ConfigDriftNotice />
       <StalenessMonitor />
-      <NiftyTicker />
+      {others.length > 0 && scope && <DeskSwitcher current={scope} others={others} />}
+      <NiftyTicker own={own} />
 
       {notice && (
         <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
@@ -187,11 +212,9 @@ export default function DeckPage() {
         </div>
       )}
 
-      {fleet && fleet.live_running > 0 && (
+      {scope?.runtime.running && scope.runtime.mode === "live" && (
         <div className="rounded-lg border border-critical/50 bg-critical/10 px-4 py-2.5 text-xs text-critical">
-          <strong className="font-semibold">
-            {fleet.live_running} algorithm{fleet.live_running === 1 ? "" : "s"} trading real money.
-          </strong>{" "}
+          <strong className="font-semibold">{scope.display_name || scope.name} is trading real money.</strong>{" "}
           Orders placed now are live at Angel One.
         </div>
       )}
@@ -228,9 +251,9 @@ export default function DeckPage() {
           }
         />
         <StatTile
-          label="Engines running"
-          value={fleet ? `${fleet.running} / ${fleet.total}` : "—"}
-          hint={fleet ? `${fleet.live_running} on real money` : undefined}
+          label="Trading"
+          value={!scope ? "—" : scope.runtime.running ? (scope.runtime.mode === "live" ? "Real money" : "Paper") : "Stopped"}
+          hint={scope ? `set to ${isLive ? "real money" : "paper"}` : undefined}
         />
         {/* The dashboard's link to the server — not a trading mode, so it no
             longer says "Live" beside a desk that is trading paper. */}
@@ -244,47 +267,27 @@ export default function DeckPage() {
       </div>
 
       <section aria-labelledby="fleet-heading" className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 id="fleet-heading" className="text-2xs font-semibold uppercase tracking-[0.16em] text-brand">
-            Algorithms
-          </h2>
-          {algos ? (
-            <Badge tone={list.length ? "neutral" : "warning"}>
-              {list.length} registered
-            </Badge>
-          ) : (
-            <Pending width="5rem" />
-          )}
-        </div>
-
+        <h2 id="fleet-heading" className="text-2xs font-semibold uppercase tracking-[0.16em] text-brand">
+          {scope ? `${scope.display_name || scope.name} desk` : "Algorithm"}
+        </h2>
         {!algos && algosError ? (
           <ErrorState what="the algorithms" error={algosError} onRetry={() => void loadAlgos()} />
         ) : !algos ? (
           <Skeleton rows={4} className="rounded-lg border border-hairline bg-surface p-4" />
-        ) : !list.length ? (
+        ) : !scope ? (
           <Empty>No algorithms registered yet.</Empty>
         ) : (
-          <div className={`grid gap-4 ${fleetColumns(list.length)}`}>
-            {list.map((algo) => (
-              <AlgoCard
-                key={algo.id}
-                algo={algo}
-                // The shared snapshot belongs to whichever engine published it;
-                // only attribute it to that algorithm.
-                snapshot={live && snapshot?.engine.pid === algo.runtime.pid ? snapshot : null}
-                // Otherwise its own last figures: after it stops, or while
-                // another algorithm holds the desk's live snapshot.
-                recorded={
-                  live && snapshot?.engine.pid === algo.runtime.pid ? null : (algo.last ?? null)
-                }
-                busy={busy === algo.id}
-                compact={!single && list.length > 4}
-                wide={single ? "md" : list.length === 2 ? "xl" : undefined}
-                onStart={() => setAsking(algo.id)}
-                onStop={() => void control(algo.id, "stop")}
-              />
-            ))}
-          </div>
+          <AlgoCard
+            key={scope.id}
+            algo={scope}
+            snapshot={live ? snapshot : null}
+            recorded={live ? null : (scope.last ?? null)}
+            busy={busy === scope.id}
+            compact={false}
+            wide="md"
+            onStart={() => setAsking(scope.id)}
+            onStop={() => void control(scope.id, "stop")}
+          />
         )}
       </section>
 
@@ -365,16 +368,25 @@ function LinkTile({ hint }: { hint: string }) {
 }
 
 /**
- * Columns for the algorithm cards: as many as there are cards, up to what the
- * screen can hold, so two algorithms fill a laptop's width instead of sitting
- * in the left half of a four-column grid.
- *
- * grid-cols-1 on phones is load-bearing: without it the implicit column sizes
- * to the longest line in a card and the whole page scrolls sideways.
+ * The other desks, by name only: each is its own fund, so none of its figures
+ * appear here. Picking one opens that algorithm's own desk.
  */
-function fleetColumns(n: number): string {
-  if (n <= 1) return "grid-cols-1";
-  if (n === 2) return "grid-cols-1 sm:grid-cols-2";
-  if (n === 3) return "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3";
-  return "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4";
+function DeskSwitcher({ current, others }: { current: Algo; others: Algo[] }) {
+  return (
+    <nav aria-label="Desks" className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-2xs font-semibold uppercase tracking-[0.16em] text-ink-muted">Desks</span>
+      <span className="rounded-full border border-brand/50 bg-brand/10 px-3 py-1 font-semibold text-brand" aria-current="page">
+        {current.display_name || current.name}
+      </span>
+      {others.map((a) => (
+        <Link
+          key={a.id}
+          href={`/desk?algo=${encodeURIComponent(a.id)}`}
+          className="rounded-full border border-hairline px-3 py-1 text-ink-muted hover:text-ink"
+        >
+          {a.display_name || a.name}
+        </Link>
+      ))}
+    </nav>
+  );
 }

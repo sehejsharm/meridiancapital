@@ -5,6 +5,7 @@ import { useTicker } from "@/lib/useDeskFeeds";
 import { istTime } from "@/lib/format";
 import { istAgeMs } from "@/lib/link";
 import { recordedAt, useDeskSnapshot } from "@/lib/recorded";
+import type { Snapshot } from "@/lib/types";
 
 /** A published price older than this is not shown as the engine's live one. */
 const LIVE_PRICE_MS = 90_000;
@@ -42,12 +43,14 @@ function Reading({
  * running there is genuinely no price to show and the strip says so rather
  * than displaying a stale number as though it were live.
  */
-export function NiftyTicker() {
+export function NiftyTicker({ own }: { own?: { snapshot: Snapshot | null; live: boolean } } = {}) {
   // The running engine's price arrives on the live socket every second; the
   // HTTP read is only the fallback when the socket does not carry one.
   // Live only while the process that published it still runs: a snapshot
   // a few seconds old from an algorithm just stopped is a record, not a feed.
-  const { snapshot, live } = useDeskSnapshot();
+  // On an algorithm's own desk its own channel, not the headline algorithm's.
+  const desk = useDeskSnapshot();
+  const { snapshot, live } = own ?? desk;
   const sig = snapshot?.signal;
   const pushedAge = istAgeMs(snapshot?.ts);
   const pushed = live && sig?.spot != null && pushedAge !== null && pushedAge < LIVE_PRICE_MS;
