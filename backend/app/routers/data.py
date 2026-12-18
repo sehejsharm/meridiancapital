@@ -30,10 +30,14 @@ async def status() -> dict:
 
 
 @router.get("/snapshot")
-async def snapshot() -> dict:
+async def snapshot(algo: str | None = None) -> dict:
+    """The desk's snapshot, or with ``algo`` that algorithm's own (its own desk)."""
+    from shared.db import snapshot_key
+
     c = ctx()
+    key = snapshot_key(algo) if algo else live_snapshot_key(c.db, c.fleet)
     return {
-        "snapshot": c.db.kv_get(live_snapshot_key(c.db, c.fleet), None),
+        "snapshot": c.db.kv_get(key, None),
         "status": system_status(c.db, c.sup, c.sched, c.fleet),
     }
 
@@ -42,11 +46,12 @@ async def snapshot() -> dict:
 def trades(
     limit: int = Query(200, ge=1, le=1000),
     session_date: str | None = None,
+    algo: str | None = None,
 ) -> dict:
-    """Every trade, with Angel's own charges and net beside the recorded ones;
+    """Every trade (or one algorithm's, for its own desk), with Angel's own charges and net beside the recorded ones;
     the headline figures are over real-money trades, from Angel's numbers."""
     c = ctx()
-    picked = c.db.trades(limit=limit, session_date=session_date)
+    picked = c.db.trades(limit=limit, session_date=session_date, algo_id=algo)
     # A day's Angel charges are worked out over all of that day's trades. If the
     # limit cut through the oldest day shown, that day is reconciled whole and
     # only the trades asked for are returned; otherwise its charges were spread
@@ -56,10 +61,10 @@ def trades(
         oldest = min((t.get("session_date") or "" for t in picked), default="")
         if oldest:
             have = {t.get("id") for t in picked}
-            whole += [t for t in c.db.trades(limit=1000, session_date=oldest) if t.get("id") not in have]
+            whole += [t for t in c.db.trades(limit=1000, session_date=oldest, algo_id=algo) if t.get("id") not in have]
     wanted = {t.get("id") for t in picked}
     rows = [t for t in ledger.reconcile(c.db, whole) if t.get("id") in wanted]
-    every = rows if session_date is None and len(rows) < limit else ledger.reconcile(c.db, c.db.trades(limit=5000))
+    every = rows if session_date is None and len(rows) < limit else ledger.reconcile(c.db, c.db.trades(limit=5000, algo_id=algo))
     # Newest first by when the trade was placed: a trade imported late (a
     # program's log read after a restart) is not a newer trade.
     rows.sort(key=lambda t: (t.get("entry_ts") or t.get("exit_ts") or "").replace(" ", "T"), reverse=True)
@@ -141,16 +146,17 @@ def equity(
     session_date: str | None = None,
     limit: int = Query(1000, ge=1, le=5000),
     daily: bool = True,
+    algo: str | None = None,
 ) -> dict:
     c = ctx()
     today = now_ist().strftime("%Y-%m-%d")
     day = session_date or today
-    curve = c.db.equity_curve(limit=limit, session_date=day)
+    curve = c.db.equity_curve(limit=limit, session_date=day, algo_id=algo)
     if not curve and not session_date:
         # Before today's first mark (or on a day off) the chart shows the last
         # session it has, labelled as such, rather than an empty box.
-        day = c.db.latest_equity_session() or today
-        curve = c.db.equity_curve(limit=limit, session_date=day) if day != today else []
+        day = c.db.latest_equity_session(algo) or today
+        curve = c.db.equity_curve(limit=limit, session_date=day, algo_id=algo) if day != today else []
     return {
         "intraday": curve,
         "session_date": day,

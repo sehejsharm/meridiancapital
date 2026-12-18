@@ -136,8 +136,8 @@ def test_junk_in_the_trade_log_is_skipped(tmp_path):
 
 # ── with nothing running ─────────────────────────────────────────────────────
 class _Sup:
-    def __init__(self, running):
-        self.state = type("S", (), {"running": running})()
+    def __init__(self, running, mode="paper"):
+        self.state = type("S", (), {"running": running, "mode": mode})()
 
 
 class _Fleet:
@@ -156,6 +156,20 @@ def test_with_nothing_running_the_desk_shows_the_last_recorded_snapshot(tmp_db):
     assert live_snapshot_key(tmp_db, stopped) == snapshot_key("og")
     # The built-in, once running, still takes the desk.
     assert live_snapshot_key(tmp_db, _Fleet({"gk50k": _Sup(True), "og": _Sup(False)})) == K_SNAPSHOT
+
+
+def test_the_real_money_algorithm_holds_the_desk_over_a_newer_paper_one(tmp_db):
+    """A paper algorithm publishing after the live one used to take the desk's headline,
+    so the real-money desk showed a paper account's equity."""
+    tmp_db.upsert_algo("og", "og", kind="uploaded")
+    tmp_db.upsert_algo("trishul", "trishul", kind="uploaded")
+    tmp_db.kv_set(snapshot_key("og"), {"ts": "2026-12-18T13:14:00", "engine": {"pid": 1}})
+    tmp_db.kv_set(snapshot_key("trishul"), {"ts": "2026-12-18T13:14:42", "engine": {"pid": 2}})
+    both = _Fleet({"og": _Sup(True, "live"), "trishul": _Sup(True, "paper")})
+    assert live_snapshot_key(tmp_db, both) == snapshot_key("og")
+    # Two on paper: the most recent, as before.
+    papers = _Fleet({"og": _Sup(True), "trishul": _Sup(True)})
+    assert live_snapshot_key(tmp_db, papers) == snapshot_key("trishul")
 
 
 def test_a_card_keeps_its_last_figures():

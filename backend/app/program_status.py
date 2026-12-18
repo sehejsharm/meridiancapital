@@ -368,8 +368,8 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
 def live_snapshot_key(db, fleet) -> str:
     """Which algorithm's snapshot the desk shows.
 
-    The built-in's while it runs. Otherwise the running algorithm that
-    published most recently. With nothing running, the most recent snapshot
+    The built-in's while it runs. Otherwise the algorithm trading real money;
+    failing that, the running algorithm that published most recently. With nothing running, the most recent snapshot
     any algorithm left — the last recorded state, which the desk labels as
     such — rather than blank boxes or the built-in's months-old one.
     """
@@ -380,7 +380,10 @@ def live_snapshot_key(db, fleet) -> str:
     running = [aid for aid, sup in fleet.all().items() if sup.state.running]
     if DEFAULT_ALGO in running:
         return K_SNAPSHOT
-    candidates = running or [a["id"] for a in db.algos()]
+    # Real money first: a paper algorithm publishing more often must never put
+    # its figures on the desk's headline while another algorithm trades live.
+    live = [aid for aid, sup in fleet.all().items() if sup.state.running and getattr(sup.state, "mode", None) == "live"]
+    candidates = live or running or [a["id"] for a in db.algos()]
     best, best_ts = None, ""
     for aid in candidates:
         snap = db.kv_get(snapshot_key(aid), None) or {}
