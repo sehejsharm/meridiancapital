@@ -25,13 +25,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lab  # noqa: E402
 import v22g  # noqa: E402
+import v22h  # noqa: E402
 
 LOT = lab.LOT
 
 
 class ProfitFloor(v22g.Green):
     def __init__(self, T=None, f=0.5, ratchet=0.0, step=None, from_hm=None, min_held=None, mode="stop", touch_after=None,
-                 name=None, **kw):
+                 close_keep=None, confirm=1, close_grace=None, atr_q=None, atr_n=10, iv_max=None, name=None, **kw):
         """T: rupees of best open profit (per lot) that arm the floor. f: floor as a share of T.
         ratchet: the share of the best open profit kept. step: optional list of (open profit, kept) pairs,
         a staircase that replaces f and ratchet (e.g. [(3000, 1500), (5000, 3000), (8000, 5500)]).
@@ -39,10 +40,18 @@ class ProfitFloor(v22g.Green):
         Attributes are prefixed fl_: v20 / Green already use k, f and clock for other things.
         mode: "stop" rests a stop at the floor; "close" sells at the next open after a minute CLOSES below it.
         touch_after: the floor acts only on trades whose open profit FIRST reached T at or after this time of day
-        (known at that minute's close, so no hindsight); earlier touches are left to v21."""
+        (known at that minute's close, so no hindsight); earlier touches are left to v21.
+        close_keep / confirm / close_grace: a second, close-confirmed tier - once armed, sell at the next open after
+        `confirm` closes in a row below `close_keep` rupees net (per lot), not before `close_grace` minutes held. With
+        f=0 the resting tier is a plain break-even backstop (entry + charges): the trade can no longer end in a loss.
+        atr_q / atr_n: noise guard - the resting floor acts only while the gap between the best price and the floor is
+        at least atr_q x the mean one-minute true range of the option over its last atr_n minutes. iv_max: no floor
+        on trades whose entry IV is above this."""
         super().__init__(**kw)
         self.fl_T, self.fl_f, self.fl_ratchet, self.fl_step = T, f, ratchet, step
         self.fl_from, self.fl_held, self.fl_mode, self.fl_touch = from_hm, min_held, mode, touch_after
+        self.fl_ckeep, self.fl_conf, self.fl_cgrace = close_keep, confirm, close_grace
+        self.fl_atrq, self.fl_atrn, self.fl_ivmax = atr_q, atr_n, iv_max
         self.name = name or (f"floor T{T} f{f} r{ratchet}" if T else "v21")
 
     def keep(self, peak_rs):
@@ -65,6 +74,12 @@ class ProfitFloor(v22g.Green):
             return None
         x = v.entry + keep / LOT
         x += lab.charges(v.entry, x) / LOT            # keep is net of charges
+        if self.fl_ivmax is not None and (v.t["entry_iv"] or 0) > self.fl_ivmax:
+            return None
+        if self.fl_atrq is not None:
+            tr = v.mem.get("otr", [])[-self.fl_atrn:]
+            if tr and peak - x < self.fl_atrq * sum(tr) / len(tr):
+                return None                            # the floor would sit inside the option's own minute noise
         return min(x, peak)                            # never above the best price already seen
 
     def stop_level(self, p):
@@ -77,10 +92,21 @@ class ProfitFloor(v22g.Green):
         if arm is not None and "fl_touch" not in s.mem and (max(s.peak, s.h) - s.entry) * LOT >= arm:
             s.mem["fl_touch"] = s.hm                   # the minute the trade first reached T
         d = super().on_close(s)
-        if d is not None or self.fl_mode != "close" or s.hm >= "15:09":
+        if d is not None or s.hm >= "15:09":
             return d
-        x = self.floor_price(s, max(s.peak, s.h))
-        return "FLOOR_C" if x is not None and s.c < x else None
+        if self.fl_mode == "close":
+            x = self.floor_price(s, max(s.peak, s.h))
+            if x is not None and s.c < x:
+                return "FLOOR_C"
+        if self.fl_ckeep is not None and arm is not None and (max(s.peak, s.h) - s.entry) * LOT >= arm \
+                and not (self.fl_cgrace and s.held < self.fl_cgrace):
+            x = s.entry + self.fl_ckeep / LOT
+            x += lab.charges(s.entry, x) / LOT
+            n = s.mem.get("fl_below", 0) + 1 if s.c < x else 0
+            s.mem["fl_below"] = n
+            if n >= self.fl_conf:
+                return "FLOOR_C"
+        return None
 
     def stop_reason(self, p, lv):
         base = super().stop_level(p)
@@ -133,3 +159,45 @@ def scale(trades, ride, T, share=0.5, slip=0.0):
             continue
         out.append({**r, "net": share * b["net"] + (1 - share) * r["net"], "why": r["why"] + "+BOOK"})
     return out
+
+class RupeeArm(ProfitFloor):
+    """v21's break-even and trail switched on by rupees as well as percent: they arm at a peak gain of
+    min(+20%, `arm_rs` rupees per lot). Only options dearer than arm_rs / (0.20 x 65) are affected (Rs 192 for
+    Rs 2,500); for them v21's ladder simply starts earlier. `late` = (clock, net keep per lot): from that time of
+    day the ProfitFloor resting tier keeps that much (the floor arguments T / f still apply before it)."""
+
+    def __init__(self, arm_rs=2500, late=None, **kw):
+        super().__init__(**kw)
+        self.ra_rs, self.ra_late = arm_rs, late
+        self.name = kw.get("name") or f"rupee arm {arm_rs}"
+
+    def stop_level(self, p):
+        lv = super().stop_level(p)
+        if self.ra_rs is not None and (p.peak - p.entry) * LOT >= self.ra_rs and p.peak / p.entry - 1 < v22g.BE:
+            pg = p.peak / p.entry - 1                  # below v21's +20%: apply v21's ladder from break-even
+            lv = max(lv, p.entry * (1 + max(0.0, pg - self.width(p))))
+        if self.ra_late and p.hm >= self.ra_late[0] and (p.peak - p.entry) * LOT >= (self.fl_T or self.ra_rs or 0):
+            x = p.entry + self.ra_late[1] / LOT
+            x += lab.charges(p.entry, x) / LOT
+            lv = max(lv, min(x, p.peak))
+        return lv
+
+
+class Package(ProfitFloor, v22h.Trigger):
+    """Round-4 candidate (Dec 2026) = v21 + IV_GAIN (v22h.IVGain) + an IV-filtered rupee floor. Specification for
+    the program, per lot (multiply the rupee amounts by the lots held); everything else v21's:
+
+      1. IV_GAIN exactly as v22h.IVGain (first touch of +25%, IV 4+ points above entry IV: sell at the next open).
+      2. Rupee floor: on trades whose entry IV (v19's Black-Scholes entry IV) is 0.20 or less, once the best price
+         since entry is Rs 2,500 per lot above the entry price ((best - entry) x 65 >= 2,500), keep a resting stop at
+         entry + (625 + that lot's round-trip charges at that price) / 65 - never above the best price seen - and
+         use the higher of it and v21's own stop. Exit reason FLOOR. No floor when the entry IV is above 0.20.
+    Why the IV filter: on high-IV days a Rs 2,500 move is the option's own noise (4 June 2024: Rs 5,000 on two lots
+    came and went within two minutes of entry, then the trade made Rs 19,551).
+    Fails the owner's drawdown rule by Rs 1,684 per lot (one floor sale, 14 July 2023). The IV filter adds nothing
+    on 2021-24 alone (placebo p 0.91); its value is on 2024-26. Not adopted: the owner decides.
+    """
+
+    def __init__(self):
+        super().__init__(T=2500, f=0.25, iv_max=0.20, iv_x=0.25, iv_d=0.04, iv_mode="first",
+                         name="v22 candidate (IV_GAIN + IV-filtered floor)")
