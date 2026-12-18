@@ -35,3 +35,5 @@ No market data, trade files or results are kept in the repository.
 - `v22r.py`: round 4, a rupee profit floor (`ProfitFloor`: once the open profit per lot reaches T rupees, keep a
   rupee amount; optional time-of-day, holding-time, first-touch-time and close-confirmed variants), `pain()` (trades
   that reached an open profit and ended below a level) and `scale()` (book part of the lots at +T rupees per lot).
+  `v22r_study.py`: the two-lot runs (Rs 5,000 on the position = Rs 2,500 per lot): floor grid, thresholds and
+  staircases, splitting the lots, and the arm x keep x grace plateau.
