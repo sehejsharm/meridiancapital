@@ -201,3 +201,30 @@ class Package(ProfitFloor, v22h.Trigger):
     def __init__(self):
         super().__init__(T=2500, f=0.25, iv_max=0.20, iv_x=0.25, iv_d=0.04, iv_mode="first",
                          name="v22 candidate (IV_GAIN + IV-filtered floor)")
+
+
+class PackageRisk(Package):
+    """Package with the loss side varied (research only; these are live risk parameters, the owner decides):
+    `stop`: the hard stop below entry (v21: 0.30) before break-even is armed. `tstop` = (minutes, reach, below): after
+    `minutes` held, a trade whose best price never reached +`reach` and that closes below entry x (1 - `below`) is sold
+    at the next open (exit reason TSTOP)."""
+
+    def __init__(self, stop=0.30, tstop=None):
+        super().__init__()
+        self.rk_stop, self.rk_t = stop, tstop
+        self.name = f"package stop {stop} tstop {tstop}"
+
+    def stop_level(self, p):
+        lv = super().stop_level(p)
+        if self.rk_stop != v22g.STOP and lv <= p.entry * (1 - v22g.STOP) + 1e-9:
+            lv = p.entry * (1 - self.rk_stop)          # only the hard stop moves; break-even and trails untouched
+        return lv
+
+    def on_close(self, s):
+        d = super().on_close(s)
+        if d is not None or self.rk_t is None or s.hm >= "15:09":
+            return d
+        mins, reach, below = self.rk_t
+        if s.held >= mins and max(s.peak, s.h) < s.entry * (1 + reach) and s.c < s.entry * (1 - below):
+            return "TSTOP"
+        return None

@@ -39,3 +39,6 @@ No market data, trade files or results are kept in the repository.
   staircases, splitting the lots, and the arm x keep x grace plateau.
   `v22r.py` also holds the close-confirmed tier (`close_keep`, `confirm`), `RupeeArm` (break-even armed by rupees),
   the noise guards (`atr_q`, `iv_max`) and `Package` (v21 + IV_GAIN + the IV-filtered floor).
+- `account.py`: per-lot results turned into an account (v21's lot ladder, rupee risk cap and drawdown halt, or a
+  fixed number of lots), so drawdowns read as a percentage of the account; `size=` takes a drawdown-control overlay.
+  `v22r.PackageRisk` varies the hard stop and adds a time stop (research only).
