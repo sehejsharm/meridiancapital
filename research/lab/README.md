@@ -42,3 +42,5 @@ No market data, trade files or results are kept in the repository.
 - `account.py`: per-lot results turned into an account (v21's lot ladder, rupee risk cap and drawdown halt, or a
   fixed number of lots), so drawdowns read as a percentage of the account; `size=` takes a drawdown-control overlay.
   `v22r.PackageRisk` varies the hard stop and adds a time stop (research only).
+- `v22r_expect.py`: the trades whose exits the v22 package changes (63 FLOOR, 7 IV_GAIN of 737) with v21's and the
+  package's exit reason, minute and price: the backtest-equivalence target for the program change.
