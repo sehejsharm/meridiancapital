@@ -50,11 +50,17 @@ export function useAlgoSnapshot(
     let gone = false;
     const stop = pollWhileVisible(() => {
       apiGet<{ snapshot: Snapshot | null }>(`/snapshot?algo=${encodeURIComponent(algoId)}`)
-        .then((r) => { if (!gone) setOwn({ id: algoId, snap: r.snapshot ?? null }); })
+        .then((r) => {
+          // A server older than ?algo= answers with the headline algorithm's
+          // snapshot: while this one runs, anything not from its process is dropped.
+          const snap = r.snapshot ?? null;
+          const mine = !running || pid == null || snap?.engine?.pid === pid;
+          if (!gone) setOwn({ id: algoId, snap: mine ? snap : null });
+        })
         .catch(() => undefined);
     }, 5_000);
     return () => { gone = true; stop(); };
-  }, [algoId, fromSocket]);
+  }, [algoId, fromSocket, pid, running]);
   const snapshot = fromSocket ? pushed : own && own.id === algoId ? own.snap : null;
   const live = running && pid != null && snapshot?.engine?.pid === pid;
   return { snapshot: snapshot ?? null, live };
