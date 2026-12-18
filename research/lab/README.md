@@ -44,3 +44,7 @@ No market data, trade files or results are kept in the repository.
   `v22r.PackageRisk` varies the hard stop and adds a time stop (research only).
 - `v22r_expect.py`: the trades whose exits the v22 package changes (63 FLOOR, 7 IV_GAIN of 737) with v21's and the
   package's exit reason, minute and price: the backtest-equivalence target for the program change.
+- `program_harness.py` / `program_compare.py`: the money harness. Drives an uploaded program's own exit functions
+  (a copy with its credentials blanked, never committed) through the 737 trades under the lab's fill conventions and
+  compares each exit with a lab rule (`v21` = `v22g.Green()`, `pkg` = `v22r.Package()`). `LOTS=2` replays a two-lot
+  position; mode `v22off` runs v22 with both new exits switched off.
