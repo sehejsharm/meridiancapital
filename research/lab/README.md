@@ -75,3 +75,5 @@ No market data, trade files or results are kept in the repository.
 - `v27_pool.py`: the v27 pooled exit tuning (Dec 2026): v24's exit families tuned on every real option path before
   the cut-off (NIFTY entry variants, BANKNIFTY, SENSEX), tested on the system's actual NIFTY trades and yearly
   walk-forward. `v24_engine.pack` takes a trade's own previous-session levels (`_pdl`) for other markets.
+- `v28_limit_entry.py`: the v28 limit-entry study (Dec 2026): what a zero-slippage BUY LIMIT at the signal price would
+  miss on the real 1-minute data.
