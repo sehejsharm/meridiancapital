@@ -67,3 +67,6 @@ No market data, trade files or results are kept in the repository.
   either side, the opposite right at the trade's strike) to each trade's minutes; `v25_study.py` tests add-on
   exits from them, a two-lot split under two exits, fill-at-close and later square-off; `v25_spread.py` tests turning
   winners into vertical spreads. `v24_engine.py` gained TP, EOD and FILL (defaults leave every exit unchanged).
+- `v26_select.py`: the v26 trade-selection study (Dec 2026): entry-time features (intraday, option chain, BANKNIFTY,
+  daily regime, the system's own recent results), one-feature skip rules and walk-forward models against v22
+  prospect final's exits, with a random-skip placebo.
