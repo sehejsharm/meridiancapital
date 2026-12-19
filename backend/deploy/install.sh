@@ -158,6 +158,7 @@ chmod 640 "$ENV_FILE"
 
 log "systemd unit"
 install -m 644 "$APP_DIR/backend/deploy/meridian-api.service" /etc/systemd/system/
+install -m 644 "$APP_DIR/backend/deploy/meridian-feed.service" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-backup.service" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-backup.timer" /etc/systemd/system/
 install -m 644 "$APP_DIR/backend/deploy/meridian-backup-hourly.service" /etc/systemd/system/
@@ -166,6 +167,8 @@ install -m 644 "$APP_DIR/backend/deploy/meridian-restore-test.service" /etc/syst
 install -m 644 "$APP_DIR/backend/deploy/meridian-restore-test.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable meridian-api
+# The dashboard's live feed in its own process (app/feed_main.py), so a busy API never slows it.
+systemctl enable meridian-feed
 systemctl enable --now meridian-backup.timer
 # Every hour of the session too, so a lost disk costs at most about an hour of records.
 systemctl enable --now meridian-backup-hourly.timer
@@ -218,6 +221,38 @@ if [[ -f /etc/caddy/Caddyfile ]] && grep -q '@blocked {' /etc/caddy/Caddyfile \
     fi
 fi
 
+# The live feed's own process (meridian-feed, :8081): an existing Caddyfile gets the route to it
+# once, with the API (:8080) as the fallback while it is down. Validated before use; restored if
+# it fails, and the feed then keeps coming from the API exactly as before.
+if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q '127\.0\.0\.1:8081' /etc/caddy/Caddyfile \
+        && grep -qE '^[[:space:]]*reverse_proxy 127\.0\.0\.1:8080 \{' /etc/caddy/Caddyfile; then
+    cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-feed
+    awk '
+        !done && /^[[:space:]]*reverse_proxy 127\.0\.0\.1:8080 \{/ {
+            match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH)
+            print ind "# The live feed: its own process first (meridian-feed), the API only while it is down."
+            print ind "reverse_proxy /ws/live 127.0.0.1:8081 127.0.0.1:8080 {"
+            print ind "\tlb_policy first"
+            print ind "\tlb_try_duration 2s"
+            print ind "\tfail_duration 10s"
+            print ind "\theader_up X-Real-IP {remote_host}"
+            print ind "\theader_up X-Forwarded-For {remote_host}"
+            print ind "\theader_up X-Forwarded-Proto {scheme}"
+            print ind "}"
+            print ""
+            done = 1
+        }
+        { print }
+    ' /etc/caddy/Caddyfile.bak-feed > /etc/caddy/Caddyfile
+    if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+        systemctl reload caddy || systemctl restart caddy || true
+        echo "    Live feed: served by its own process (meridian-feed), the API as fallback"
+    else
+        cp -p /etc/caddy/Caddyfile.bak-feed /etc/caddy/Caddyfile
+        warn "Could not add the live-feed route to the Caddyfile; left it as it was (the API serves the feed)."
+    fi
+fi
+
 log "Firewall"
 # Oracle's Ubuntu image ships an iptables chain that drops everything except SSH,
 # and it is NOT managed by ufw. The rules must sit above that catch-all REJECT.
@@ -235,6 +270,7 @@ netfilter-persistent save >/dev/null
 
 log "Starting services"
 systemctl restart meridian-api
+systemctl restart meridian-feed
 [[ -n "$DOMAIN" ]] && systemctl restart caddy || true
 
 log "Status"
@@ -256,6 +292,16 @@ if [[ -n "$healthy" ]]; then
     echo "API healthy: $(curl -fsS http://127.0.0.1:8080/health)"
 else
     warn "API did not answer within 30s — see: journalctl -u meridian-api -n 50 --no-pager"
+fi
+feed=""
+for _ in $(seq 1 15); do
+    if curl -fsS http://127.0.0.1:8081/health >/dev/null 2>&1; then feed=1; break; fi
+    sleep 1
+done
+if [[ -n "$feed" ]]; then
+    echo "Live feed healthy: $(curl -fsS http://127.0.0.1:8081/health)"
+else
+    warn "Live feed did not answer within 15s (the API serves the feed meanwhile) — see: journalctl -u meridian-feed -n 50 --no-pager"
 fi
 
 cat <<EOF

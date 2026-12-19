@@ -100,7 +100,10 @@ export function useLive(): { live: Live; clock: LiveClock } {
   // to the one held, is not stored again: storing it re-rendered the whole page
   // (see lib/liveStatus.ts).
   const statusHeld = useRef<{ key: string | null; at: number }>({ key: null, at: 0 });
-  const setStatus = useCallback((next: SystemStatus) => {
+  const setStatus = useCallback((next: SystemStatus | null | undefined) => {
+    // The feed's own process has no status until the API first publishes one (backend app/feed.py):
+    // an empty one never replaces the status on screen.
+    if (!next) return;
     const key = stableKey(next);
     const now = Date.now();
     if (!statusChanged(statusHeld.current.key, key, statusHeld.current.at, now)) return;

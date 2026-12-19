@@ -96,6 +96,8 @@ do_export() {
     log "Stopping and disabling the API on this VM"
     systemctl stop meridian-api 2>/dev/null || true
     systemctl disable meridian-api >/dev/null 2>&1 || true
+    systemctl stop meridian-feed 2>/dev/null || true
+    systemctl disable meridian-feed >/dev/null 2>&1 || true
     systemctl disable --now meridian-backup.timer >/dev/null 2>&1 || true
     refuse_if_trading
     echo "    stopped; it will not start again at boot"
@@ -177,6 +179,7 @@ do_import() {
     log "Checking nothing is trading on this VM"
     refuse_if_trading
     systemctl stop meridian-api 2>/dev/null || true
+    systemctl stop meridian-feed 2>/dev/null || true
     refuse_if_trading
     echo "    nothing running; API stopped"
 
@@ -263,8 +266,10 @@ PYEOF
 
     log "Starting the API"
     systemctl enable meridian-api >/dev/null 2>&1
+    systemctl enable meridian-feed >/dev/null 2>&1 || true
     systemctl enable --now meridian-backup.timer >/dev/null 2>&1 || true
     systemctl restart meridian-api
+    systemctl restart meridian-feed 2>/dev/null || true
     local healthy=""
     for _ in $(seq 1 30); do
         if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then healthy=1; break; fi

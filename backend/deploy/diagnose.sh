@@ -84,6 +84,12 @@ print(f"  sqlite {sqlite3.sqlite_version}")
 PY
 
 echo
+echo "== live feed process (meridian-feed)"
+systemctl is-active meridian-feed 2>/dev/null | sed 's/^/  service: /'
+curl -fsS --max-time 5 http://127.0.0.1:8081/health 2>/dev/null | sed 's/^/  health: /' \
+    || echo "  not answering on :8081 (Caddy serves the feed from the API meanwhile)"
+
+echo
 echo "== the public route Vercel uses (name lookup, connection, TLS, first byte; seconds)"
 HOST="$(grep -m1 -oE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}' /etc/caddy/Caddyfile 2>/dev/null)"
 HOST="${HOST:-meridiancap.duckdns.org}"

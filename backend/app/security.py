@@ -226,21 +226,23 @@ def _role_fields(payload: dict) -> dict:
     return {"role": role, "op_session": str(payload["osid"]) if payload.get("osid") else None}
 
 
-def _operator_problem(payload: dict) -> str | None:
+def _operator_problem(payload: dict, db=None) -> str | None:
     """An operator's account disabled, deleted or its password reset: one indexed
     lookup. The owner's tokens are checked against the last PIN change instead."""
-    return _operator_state(payload)[0]
+    return _operator_state(payload, db)[0]
 
 
-def _operator_state(payload: dict) -> tuple[str | None, str, bool]:
-    """(why the session is dead or None, the account's desk role, restricted to enrolling an authenticator)."""
+def _operator_state(payload: dict, db=None) -> tuple[str | None, str, bool]:
+    """(why the session is dead or None, the account's desk role, restricted to enrolling an authenticator).
+    ``db`` for a process without the API's context (the live feed, app/feed_main.py)."""
     from app import operators
     from app.deps import ctx
 
-    try:
-        db = ctx().db
-    except RuntimeError:
-        return "the control plane is starting — try again", "owner", False
+    if db is None:
+        try:
+            db = ctx().db
+        except RuntimeError:
+            return "the control plane is starting — try again", "owner", False
     return operators.session_state(db, payload)
 
 
@@ -252,24 +254,26 @@ def role_claims(principal: Principal) -> dict:
     return out
 
 
-def _session_problem(payload: dict) -> str | None:
+def _session_problem(payload: dict, db=None) -> str | None:
     """A signed, unexpired token can still be dead: its device revoked or signed
     out, or every session ended. The database says which."""
     from app import devices
     from app.deps import ctx
 
-    try:
-        db = ctx().db
-    except RuntimeError:
-        return "the control plane is starting — try again"
+    if db is None:
+        try:
+            db = ctx().db
+        except RuntimeError:
+            return "the control plane is starting — try again"
     return devices.session_problem(db, payload)
 
 
-def authenticate_ws_ticket(ticket: str) -> Principal:
+def authenticate_ws_ticket(ticket: str, db=None) -> Principal:
+    """``db``: the live-feed process has no API context and passes its own (app/feed_main.py)."""
     payload = decode_token(ticket)
     if payload.get("scope") != "ws":
         raise ValueError("not a websocket ticket")
-    problem = _session_problem(payload) or _operator_problem(payload)
+    problem = _session_problem(payload, db) or _operator_problem(payload, db)
     if problem:
         raise ValueError(problem)
     from app import devices

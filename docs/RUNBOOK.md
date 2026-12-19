@@ -15,7 +15,9 @@ the last word; the dashboard and the program are conveniences on top of it.
    it cannot sell again after you have sold.
 3. Only then look at the VM: `ssh` in and run `sudo bash ~/meridiancapital/backend/deploy/diagnose.sh`.
 4. If the API is down but the VM is up: `sudo systemctl restart meridian-api`. A running
-   program is a separate process and is adopted again when the API comes back.
+   program is a separate process and is adopted again when the API comes back. The live
+   feed has its own service, `meridian-feed`: if only the feed is stuck,
+   `sudo systemctl restart meridian-feed` (the API serves the feed while it is down).
 5. Do not start the program again that day until you know why it stopped.
 
 ## 2. Angel's API is failing (timeouts, rate limits, "upstream" errors)
@@ -47,12 +49,12 @@ overrides that; use it only when the alternative is worse.
 
 ## 5. Restoring the database
 
-1. Stop the API: `sudo systemctl stop meridian-api` (nothing must be running).
+1. Stop the API and the live feed: `sudo systemctl stop meridian-api meridian-feed` (nothing must be running).
 2. Pick a backup in `/var/lib/meridian/backups/` (or fetch the off-machine copy and
    decrypt it — with a passphrase set, the local copies are `.gz.enc` too: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`). The code inside opens only with the same `MERIDIAN_DATA_KEY`.
 3. `gunzip -k FILE.gz`, then copy it over `/var/lib/meridian/meridian.db`, owned by
    `meridian:meridian`.
-4. `sudo systemctl start meridian-api` and check the blotter's last trade.
+4. `sudo systemctl start meridian-api meridian-feed` and check the blotter's last trade.
 
 `sudo bash backend/deploy/restore-test.sh` proves a backup can be restored without
 touching the live database; it runs by itself on the 1st of each month. Every new result,

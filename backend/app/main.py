@@ -7,9 +7,11 @@ starts and stops it automatically around the NSE session.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import logging
+import os
 import re
 import secrets
 import time
@@ -22,6 +24,7 @@ from fastapi.responses import JSONResponse, Response
 from app import crypto_store, edge_limit, errors, escalation, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
+from app.feed import StatusPublisher
 from app.notify import Notifier
 from app.program_output import ProgramOutput
 from app.replay import Archiver
@@ -66,6 +69,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     problems = settings.validate()
     if problems:
         raise RuntimeError("configuration errors: " + "; ".join(problems))
+    # The read queue (read_gate below), made on this event loop.
+    _app.state.read_slots = asyncio.Semaphore(MAX_CONCURRENT_READS)
 
     c = build_context()
     # Seal any algorithm code and push secrets still stored in plaintext (no-op without
@@ -86,6 +91,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         log.critical(relay_secret_missing_note())
         c.db.add_event("critical", "security: " + relay_secret_missing_note(), source="api")
     await c.hub.start()
+    # The status, written once a second for the live feed's own process (app/feed.py, app/feed_main.py).
+    publisher = StatusPublisher(c.db, c.hub.status_provider, c.hub.snapshot_key)
+    await publisher.start()
     await c.sched.start()
     programs_out = ProgramOutput(c.db, c.fleet)
     await programs_out.start()
@@ -111,6 +119,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         webpush.attach(None)
         await programs_out.stop()
         await c.sched.stop()
+        await publisher.stop()
         await c.hub.stop()
         c.db.add_event("info", "API shutting down (engine left running)", source="api")
 
@@ -176,6 +185,38 @@ _relay_missing_logged = [float("-inf")]   # monotonic time can be under the inte
 def relay_secret_missing_note() -> str:
     return ("MERIDIAN_RELAY_SECRET is not set: the API refuses every request but /health until it is "
             "(trading and the scheduler are unaffected). Set the same value here and in Vercel, then restart.")
+
+
+# ── reads queue, actions never do ────────────────────────────────────────────
+# One Python process does about a hundred requests a second. Flooded with reads past that (many
+# dashboards, a runaway client), every request used to slow down together: an action such as
+# a stop or the emergency stop took 0.3-0.4 s instead of 10 ms. Now only this many reads run at
+# once; the rest wait their turn, using no CPU while they wait, and a read that cannot start in
+# READ_WAIT_SEC is answered 503 so the next poll tries again. Anything that is not a GET (every
+# action and change) skips the queue entirely and starts at once.
+MAX_CONCURRENT_READS = max(1, int(os.environ.get("MERIDIAN_MAX_CONCURRENT_READS", "4") or 4))
+READ_WAIT_SEC = 15.0
+# Reads that spend their time waiting on outside sites (the news feeds, the public index chart and
+# market series), not on this machine's CPU: holding a slot while they wait would slow everything
+# else and protect nothing, so they skip the queue.
+NETWORK_READS = frozenset({"/api/news", "/api/market/nifty", "/api/desk/metrics", "/api/ticker"})
+
+
+@app.middleware("http")
+async def read_gate(request: Request, call_next):
+    slots: asyncio.Semaphore | None = getattr(request.app.state, "read_slots", None)
+    path = request.scope.get("path")
+    if slots is None or request.method != "GET" or path in OPEN_PATHS or path in NETWORK_READS:
+        return await call_next(request)
+    try:
+        await asyncio.wait_for(slots.acquire(), timeout=READ_WAIT_SEC)
+    except TimeoutError:
+        return JSONResponse(status_code=503, headers={"Retry-After": "1"},
+                            content={"detail": "the control plane is busy; try again in a moment"})
+    try:
+        return await call_next(request)
+    finally:
+        slots.release()
 
 
 @app.middleware("http")

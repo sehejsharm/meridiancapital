@@ -18,11 +18,14 @@ their deploys can all fail without touching it.
     │                                                     │
     └──WSS (ticket)──────────────────────────────┐        ▼
                                                  ▼   Oracle Always Free VM (backend/)
-                                Caddy (TLS) ──▶ meridian-api (uvicorn, FastAPI)
-                                                 ├─ relay lock (403 to anything unsigned)
-                                                 ├─ Fleet: one Supervisor per algorithm ──spawns──▶ program / engine (detached)
-                                                 ├─ Scheduler (level-triggered start/stop)
-                                                 ├─ Upkeep (heartbeat, close check, weekly, retention)
+                                Caddy (TLS) ─┬▶ meridian-api :8080 (uvicorn, FastAPI)
+                                             │   ├─ relay lock (403 to anything unsigned)
+                                             │   ├─ read queue (4 reads at once; actions never queue)
+                                             │   ├─ Fleet: one Supervisor per algorithm ──spawns──▶ program / engine (detached)
+                                             │   ├─ Scheduler (level-triggered start/stop)
+                                             │   ├─ Upkeep (heartbeat, close check, weekly, retention)
+                                             │   └─ StatusPublisher (the status → kv feed:status, for the feed)
+                                             └▶ meridian-feed :8081 (/ws/live only; the API's copy if down)
                                                  └─ Hub (one DB reader → N WebSockets)
                                                           │
                                          SQLite (WAL) /var/lib/meridian — the bus and the record
@@ -57,8 +60,15 @@ to the audit log (`/api/audit/presentation`).
 ### Live data
 
 `lib/useLive.ts` / `lib/LiveContext.tsx`: the desk layout opens
-`wss://<api>/ws/live?ticket=…` directly (Vercel cannot hold a socket). The Hub pushes the
-latest snapshot (`rev`) and new events (`id > last_seen`). If the socket fails, the client
+`wss://<api>/ws/live?ticket=…` directly (Vercel cannot hold a socket). Caddy sends it to the
+**feed process** (`meridian-feed`, `app/feed_main.py`), so a busy API never slows the feed: one
+Python process tops out near 100 requests a second, and when the API served the feed itself a
+flood of reads slowed the heartbeat to 2–5 s. The API publishes the system status to the
+database once a second (`app/feed.py`); the feed process reads it, with snapshots and events,
+and pushes the latest snapshot (`rev`) and new events (`id > last_seen`). A status older than
+30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
+ones, and the dashboard reads the API directly. With the feed process down, Caddy uses the
+API's own copy of `/ws/live`. If the socket fails, the client
 falls back to polling `/snapshot` and `/events?limit=80` and says so in the header. Polls
 pause when the tab is hidden (`lib/pollWhileVisible.ts`, `components/PauseWhenHidden.tsx`).
 A service worker (`/sw.js`) keeps only static assets and `/offline`; with no network a page
@@ -157,7 +167,7 @@ Caddy for TLS. Python 3.11.
 | `fund` | `/api/fund` | overview, funds (CRUD, algos link/unlink, nav, crystallize), fees, investors (CRUD, commitments, invite, login removal, statement PDF), transactions (list/add/void), updates, analytics |
 | `investor` | `/api/investor` | activate (+ confirm), login, logout, me, accounts, nav, transactions, statements (+ PDF), updates |
 | `history` | `/api` | trades/<id>/path, trades/paths/coverage, marketdata/providers, backtests (list, get, compare, import, delete) |
-| `ws` | `/ws/live` | the live WebSocket (ticket in the query string) |
+| `ws` | `/ws/live` | the live WebSocket (ticket in the query string); the fallback copy: `meridian-feed` serves it first |
 
 ### Modules
 
@@ -235,6 +245,8 @@ Failure modes:
 | VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
+| Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |
+| API swamped with reads | Reads queue (4 at once; 503 after 15 s); actions start at once; the feed is unaffected. |
 | Dashboard offline | Trading unaffected; it never depends on the dashboard. |
 
 ## Deploy and operations (`backend/deploy/`)

@@ -26,7 +26,7 @@ POLL_SECONDS = 1.0
 # re-rendering all of it. It is pushed when something other than those clocks
 # changes, and otherwise this often, so the clocks in it never go stale.
 STATUS_REFRESH_SECONDS = 15.0
-_VOLATILE = frozenset({"now_ist", "uptime_sec", "restart_backoff_remaining"})
+_VOLATILE = frozenset({"now_ist", "uptime_sec", "restart_backoff_remaining", "published_at"})
 
 
 def stable_status(value: Any) -> Any:
@@ -167,7 +167,9 @@ class Hub:
                         sent = True
 
                     due = time.monotonic() - self._status_sent_at >= STATUS_REFRESH_SECONDS
-                    if encoded != self._last_status or due:
+                    # None: the feed process before the API has published one (app/feed.py). Nothing
+                    # is sent rather than a blank that would wipe the dashboard's status.
+                    if status is not None and (encoded != self._last_status or due):
                         self._last_status = encoded
                         self._status_sent_at = time.monotonic()
                         await self.broadcast({"type": "status", "data": status})

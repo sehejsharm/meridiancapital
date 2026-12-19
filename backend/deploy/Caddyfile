@@ -21,7 +21,19 @@ api.meridiancapital.example {
 	}
 	respond @blocked 403
 
-	# WebSocket upgrade for the live feed.
+	# The live feed: its own process first (meridian-feed, :8081), so a busy API never slows
+	# it; the API's own copy (:8080) only while that process is down. A refused connection is
+	# retried on the next upstream at once, and a failed one is skipped for 10 s.
+	reverse_proxy /ws/live 127.0.0.1:8081 127.0.0.1:8080 {
+		lb_policy first
+		lb_try_duration 2s
+		fail_duration 10s
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	# Everything else: the API.
 	reverse_proxy 127.0.0.1:8080 {
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}

@@ -186,6 +186,7 @@ echo
 if [[ $changed -eq 1 ]]; then
     echo "Restarting the dashboard API to read the new settings (a running trading program keeps running)..."
     systemctl restart meridian-api
+    systemctl restart meridian-feed 2>/dev/null || true   # the live feed reads the same settings
     for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 && break; sleep 1; done
     echo "Done. Open the Reliability page: the items you set should no longer say 'not set up'."
 else

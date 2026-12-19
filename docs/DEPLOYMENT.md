@@ -397,6 +397,8 @@ Until step 7, going back is reversing step 5 (the IP back to the old VM) and
 ```bash
 journalctl -u meridian-api -f          # API logs
 systemctl status meridian-api          # service state
+journalctl -u meridian-feed -f         # the live feed's own process (/ws/live)
+systemctl status meridian-feed
 ls -la /var/lib/meridian/              # database, state file, scrip cache
 sudo -u meridian sqlite3 /var/lib/meridian/meridian.db "select * from trades order by id desc limit 5;"
 ```
