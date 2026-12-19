@@ -53,3 +53,12 @@ No market data, trade files or results are kept in the repository.
   (net, profit factor, Sharpe, Sortino higher, both halves, with Rs 1 slippage, drawdown per lot, on the account and
   in a month-block bootstrap no deeper, 4 of 6 years); `v23.p1` gives the 2021-24 numbers candidates are chosen on;
   `v23_cross.py` runs a candidate on BANKNIFTY and SENSEX. Each agent's rules are in `v23_<family>.py`.
+- `v24_*.py`: the v24 search (Dec 2026, asked for by the owner: "a billion permutations"). `v24_engine.py` is a
+  compiled (numba) copy of the exit logic with every setting a parameter; `v24_check.py` shows it gives the lab's
+  exit minute, reason and price on all 737 trades for v22 prospect final, its live (tick) late take-profit, v21 and
+  five variants. `v24_fact.py` tabulates each exit family's first firing per setting (families do not interact, so a
+  combination exits at the earliest firing) and scores ~740,000 combinations a second out of ~2 x 10^19.
+  `v24_search.py` (random + coordinate/pairwise descent, chosen on training trades only; P1/P2 and a yearly
+  walk-forward), `v24_robust.py` (exhaustive 1-3 family changes; bootstrap-bagged selection) and `v24_stats.py`
+  (holdout bootstrap, walk-forward, CSCV probability of backtest overfitting, White's reality check and Hansen's
+  SPA, deflated Sharpe). Results go to the scratchpad, not the repository.
