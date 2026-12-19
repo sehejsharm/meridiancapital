@@ -353,3 +353,25 @@ def test_an_open_position_carries_live_greeks_from_its_own_premium():
 def test_greeks_are_absent_rather_than_wrong_without_a_premium():
     raw = {**IN_TRADE, "position": {**IN_TRADE["position"], "live_premium": None}}
     assert program_snapshot(raw, name="og", mode="live", pid=1)["position"]["greeks"] is None
+
+
+def test_the_fast_round_publishes_only_the_status_and_on_a_fresh_figure(fleet, tmp_db):  # noqa: F811
+    """The deck's figures are looked at every STATUS_POLL_SECONDS (0.1 s), not every 2 s
+    with the journal: a figure used to sit up to 2 s on the VM before the deck saw it."""
+    from app import hub, program_output
+    from app.program_output import ProgramOutput
+
+    assert program_output.STATUS_POLL_SECONDS <= 0.1
+    assert hub.POLL_SECONDS <= 0.1
+    assert hub.HEARTBEAT_SECONDS >= 1.0, "the heartbeat does not speed up with the poll"
+
+    register(tmp_db, "og", STATUS_PROGRAM, mode="live")
+    assert fleet.start("og")["ok"] is True
+    follower = ProgramOutput(tmp_db, fleet)
+    try:
+        assert wait_for(lambda: follower.publish_statuses() == 1), "a fresh status is published"
+        assert tmp_db.kv_get(snapshot_key("og"), None)["account"]["equity"] == 51234.5
+        assert follower._offsets == {}, "the fast round leaves the output and trades to pump()"
+        assert follower.publish_statuses() == 0, "the same status is not published twice"
+    finally:
+        fleet.stop("og", force=True)

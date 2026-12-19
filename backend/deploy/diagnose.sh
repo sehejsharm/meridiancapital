@@ -100,6 +100,19 @@ for i in 1 2 3; do
 done
 
 echo
+echo "== this VM to Angel One (no login, no keys sent; seconds, best of 3 shows the real floor)"
+# The program talks to Angel One directly; these are the hosts it reaches. Only the time to
+# connect and get a first answer is measured: no credentials are read or sent.
+for host in apiconnect.angelone.in smartapisocket.angelone.in; do
+    for i in 1 2 3; do
+        curl -s -o /dev/null --max-time 15 \
+            -w "  ${host}  dns %{time_namelookup}  connect %{time_connect}  tls %{time_appconnect}  first byte %{time_starttransfer}\n" \
+            "https://${host}/" || echo "  ${host} not reachable from this VM"
+    done
+done
+ping -c 5 -q apiconnect.angelone.in 2>/dev/null | tail -1 | sed 's/^/  ping apiconnect: /' || true
+
+echo
 echo "== slow requests the API logged in the last 2 hours"
 journalctl -u meridian-api --since "2 hours ago" --no-pager 2>/dev/null | grep "slow request" | tail -20 | sed 's/^/  /' \
     || true

@@ -19,7 +19,11 @@ from fastapi import WebSocket
 from app.log_redact import redact_events
 from shared.db import K_SNAPSHOT, Database
 
-POLL_SECONDS = 1.0
+# How often the hub looks for a new snapshot or journal line. It was 1 s, so a figure waited up
+# to a second here on its way to the deck. A look costs a few indexed reads (measured: the
+# follower and the feed together at 0.1 s use about 1% more of a core than at 1-2 s); the
+# heartbeat stays once a second whatever this is (HEARTBEAT_SECONDS below).
+POLL_SECONDS = 0.1
 # The status carries the server's clock and each process's uptime, so its text
 # differed every second and it was pushed every second: 1.6 KB a second to every
 # open dashboard, each one replacing the status at the top of the page and
