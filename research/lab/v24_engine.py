@@ -21,7 +21,9 @@ Parameter vector (index: name, the base's value; "off" values switch a part off)
   price is TT_ARM above entry, rest a stop TT_Z option sigmas x sqrt(TT_H minutes) below the best price, never below
   entry; sigma from an EWMA of one-minute log returns), STOP2 (hard stop on 2-DTE trades),
   PM_AT / PM_STOP (from that minute of day a losing trade's hard stop is PM_STOP), LTP_END (the late take-profit
-  level falls linearly from LTP_LV at LTP_MIN to LTP_END at 15:09).
+  level falls linearly from LTP_LV at LTP_MIN to LTP_END at 15:09), TP (a resting sell limit at +TP from entry,
+  reason LATE_TP), EOD (the last minute held, minutes of day: 909 = 15:09, as the program; up to 924 = 15:24),
+  FILL (1: close decisions fill at that minute's close instead of the next open - an upper bound on deciding faster).
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ NAMES = ["STOP", "BE", "W0", "W1", "WT", "RUN_AT", "RUN_GAP", "BE_OFF",
          "FL_T", "FL_KEEP", "FL_IVMAX", "FL_RATCH",
          "IV_X", "IV_D",
          "IVW_B", "CLOCK", "CLOCK_W", "TS_MIN", "TS_REACH", "TS_BELOW", "FP_P", "FP_MIN", "TT_Z", "TT_H",
-         "STOP2", "PM_AT", "PM_STOP", "LTP_END", "TT_ARM"]
+         "STOP2", "PM_AT", "PM_STOP", "LTP_END", "TT_ARM", "TP", "EOD", "FILL"]
 IX = {n: i for i, n in enumerate(NAMES)}
 BASE = dict(STOP=0.30, BE=0.20, W0=0.275, W1=0.20, WT=180.0, RUN_AT=0.90, RUN_GAP=0.10, BE_OFF=0.0,
             LTP_LV=0.40, LTP_MIN=180.0, LTP_MODE=0.0,
@@ -50,7 +52,7 @@ BASE = dict(STOP=0.30, BE=0.20, W0=0.275, W1=0.20, WT=180.0, RUN_AT=0.90, RUN_GA
             FL_T=2500.0, FL_KEEP=625.0, FL_IVMAX=0.20, FL_RATCH=0.0,
             IV_X=0.25, IV_D=0.04,
             IVW_B=0.0, CLOCK=9999.0, CLOCK_W=0.15, TS_MIN=9999.0, TS_REACH=0.1, TS_BELOW=0.1, FP_P=0.0, FP_MIN=30.0,
-            TT_Z=0.0, TT_H=10.0, STOP2=0.0, PM_AT=9999.0, PM_STOP=0.30, LTP_END=9.0, TT_ARM=0.20)
+            TT_Z=0.0, TT_H=10.0, STOP2=0.0, PM_AT=9999.0, PM_STOP=0.30, LTP_END=9.0, TT_ARM=0.20, TP=9.0, EOD=909.0, FILL=0.0)
 REASONS = ["STOP", "BE", "TRAIL", "FLOOR", "LATE_TP", "REVBRK", "SIGBRK", "PDH", "IV_GAIN", "EOD", "NONE",
            "TSTOP", "FPASS", "TOUCH"]
 # metrics batch() returns per row
@@ -165,7 +167,7 @@ def sim_trade(i, P, off, o, h, l, c, sc, iv, dl, hmm, held, entry, eiv, espot, c
     prev_c = e
     for k in range(n):
         j = a + k
-        if hmm[j] > END_HM:
+        if hmm[j] > P[37]:
             break
         # ---- the resting stop, from the previous minute's state ------------------------------------------------
         if k == 0:
@@ -218,6 +220,8 @@ def sim_trade(i, P, off, o, h, l, c, sc, iv, dl, hmm, held, entry, eiv, espot, c
         mk = hmm[j]
         ck = c[j]
         why = -1
+        if P[36] < 9.0 and h[j] >= e * (1.0 + P[36]) - 1e-9:
+            return max(e * (1.0 + P[36]), o[j]), 4, k
         if P[10] == 1.0:
             lv_t = P[8]
             if P[34] < 9.0 and hk >= P[9]:
@@ -274,7 +278,7 @@ def sim_trade(i, P, off, o, h, l, c, sc, iv, dl, hmm, held, entry, eiv, espot, c
                     if pt < P[27]:
                         why = 12
         if why >= 0:
-            if k + 1 < n:
+            if k + 1 < n and P[38] == 0.0:
                 return o[j + 1], why, k
             return ck, why, k
         if h[j] > peak:

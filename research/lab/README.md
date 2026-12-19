@@ -62,3 +62,8 @@ No market data, trade files or results are kept in the repository.
   walk-forward), `v24_robust.py` (exhaustive 1-3 family changes; bootstrap-bagged selection) and `v24_stats.py`
   (holdout bootstrap, walk-forward, CSCV probability of backtest overfitting, White's reality check and Hansen's
   SPA, deflated Sharpe). Results go to the scratchpad, not the repository.
+- `v25_*.py`: the v25 study (Dec 2026): `v25_aux.py` aligns BANKNIFTY / SENSEX index closes and option-chain
+  series (at-the-money call and put, their IVs, the synthetic futures basis, open interest at the five strikes
+  either side, the opposite right at the trade's strike) to each trade's minutes; `v25_study.py` tests add-on
+  exits from them, a two-lot split under two exits, fill-at-close and later square-off; `v25_spread.py` tests turning
+  winners into vertical spreads. `v24_engine.py` gained TP, EOD and FILL (defaults leave every exit unchanged).

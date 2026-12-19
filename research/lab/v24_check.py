@@ -58,6 +58,9 @@ def main():
     r = v23.Base()
     r.ltp_level, r.ltp_min = 0.5, 120
     ok &= compare("late TP .5 / 120", D, E.default(LTP_LV=0.5, LTP_MIN=120), r)
+    r = v23.Base()
+    r.tp = 0.6
+    ok &= compare("fixed take-profit +60%", D, E.default(TP=0.6), r, labels=False)  # lab calls it TP, engine LATE_TP
     import numpy as np
     t0 = time.time()
     n = 200
