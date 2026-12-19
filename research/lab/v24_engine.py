@@ -97,7 +97,7 @@ def pack(trades) -> dict:
     dte = np.array([int(t["dte"]) for t in trades], dtype=np.int64)
     pdlv = np.full(n_tr, np.nan)
     for i, t in enumerate(trades):
-        L = pdl.get(t["d"])
+        L = t["_pdl"] if "_pdl" in t else pdl.get(t["d"])   # _pdl: another market's previous-session levels
         if L is not None:
             v = L[0] if ce[i] else L[1]
             es = espot[i]

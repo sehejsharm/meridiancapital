@@ -70,3 +70,8 @@ No market data, trade files or results are kept in the repository.
 - `v26_select.py`: the v26 trade-selection study (Dec 2026): entry-time features (intraday, option chain, BANKNIFTY,
   daily regime, the system's own recent results), one-feature skip rules and walk-forward models against v22
   prospect final's exits, with a random-skip placebo.
+- `v26_sizing.py`: the v26 sizing options (Dec 2026, information only): ten lot rules on v22 prospect final's trades
+  from a Rs 2,00,000 account, drawdowns with and without Rs 1 slippage and month-block bootstrap.
+- `v27_pool.py`: the v27 pooled exit tuning (Dec 2026): v24's exit families tuned on every real option path before
+  the cut-off (NIFTY entry variants, BANKNIFTY, SENSEX), tested on the system's actual NIFTY trades and yearly
+  walk-forward. `v24_engine.pack` takes a trade's own previous-session levels (`_pdl`) for other markets.
