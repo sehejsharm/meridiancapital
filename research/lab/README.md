@@ -48,3 +48,8 @@ No market data, trade files or results are kept in the repository.
   (a copy with its credentials blanked, never committed) through the 737 trades under the lab's fill conventions and
   compares each exit with a lab rule (`v21` = `v22g.Green()`, `pkg` = `v22r.Package()`). `LOTS=2` replays a two-lot
   position; mode `v22off` runs v22 with both new exits switched off.
+- `v23.py` / `v23_cross.py`: the v23 study (Dec 2026, asked for by the owner): improvements over "v22 prospect final"
+  (= `v22r.Package`, the version in the v22 program). `v23.Base` is that version; `v23.gate` is the all-at-once gate
+  (net, profit factor, Sharpe, Sortino higher, both halves, with Rs 1 slippage, drawdown per lot, on the account and
+  in a month-block bootstrap no deeper, 4 of 6 years); `v23.p1` gives the 2021-24 numbers candidates are chosen on;
+  `v23_cross.py` runs a candidate on BANKNIFTY and SENSEX. Each agent's rules are in `v23_<family>.py`.
