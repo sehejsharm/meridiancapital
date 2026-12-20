@@ -45,7 +45,8 @@ held paused it for 65–76 ms under load; with startup's objects frozen it takes
 The journal (`events`) reaches about a million lines a year (365 days are kept), so reads of it must not
 grow with it. Measured on a year of data (20 Dec 2026), three traps, each now avoided in `shared/db.py`:
 a text search (`LIKE '%…%'`) walks every line when nothing matches, so a repeated one reads only the
-lines since its last call (`newest_event_containing`); a filter on one algorithm with a date range must
+lines since its last call (`newest_event_containing`, and `events_containing` for Reports' SLIPPAGE and
+ENTER BUY lines, whose ids it remembers); a filter on one algorithm with a date range must
 be read from the ts index (`+algo_id` steers the planner, which otherwise walks all of the algorithm's
 lines); and a long period's newest lines are read newest first, not by sorting the whole period. A
 polled endpoint should not recompute all-time figures it does not show (`/api/trades?summary=false`).

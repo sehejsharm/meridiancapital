@@ -110,6 +110,17 @@ def test_removed_lines_moved_dates_and_a_replaced_database(tmp_db):
     assert tmp_db.events_containing(TEXTS, limit=20000) == _plain(tmp_db, 20000)
 
 
+def test_lines_retention_removed_are_forgotten(tmp_db):
+    _fill_days(tmp_db, 0, 4)
+    tmp_db.events_containing(TEXTS, limit=20000)
+    tmp_db.delete_events([e["id"] for e in tmp_db.events(limit=100000, date_to=_day(1))])   # the oldest two days
+    _fill_days(tmp_db, 4, 5)
+    assert tmp_db.events_containing(TEXTS, limit=20000) == _plain(tmp_db, 20000)
+    low = min(e["id"] for e in tmp_db.events(limit=100000))
+    kept = [i for x in tmp_db._containing[TEXTS][1] for i in x]
+    assert kept and min(kept) >= low
+
+
 def test_a_text_with_like_wildcards_matches_only_itself(tmp_db):
     _line(tmp_db, f"{_day(0)}T10:00:00", "fill at 50%_off")
     _line(tmp_db, f"{_day(0)}T10:00:01", "fill at 50 off")

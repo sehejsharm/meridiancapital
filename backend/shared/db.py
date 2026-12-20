@@ -796,13 +796,17 @@ class Database:
             seen, ids = self._containing.get(texts, (0, [array("q") for _ in texts]))
             if ids is not None:
                 with self.conn() as c:
-                    top = int(c.execute("SELECT IFNULL(MAX(id), 0) FROM events").fetchone()[0])
+                    # Two subqueries: MIN and MAX together in one would read the whole table.
+                    low, top = (int(v) for v in c.execute("SELECT (SELECT IFNULL(MIN(id), 0) FROM events), "
+                                                          "(SELECT IFNULL(MAX(id), 0) FROM events)").fetchone())
                     if top < seen:                   # the database was replaced (a restore): read it all again
                         seen, ids = 0, [array("q") for _ in texts]
                     if top > seen:
                         flags = ", ".join("message LIKE ? ESCAPE '\\'" for _ in texts)
                         holds = " OR ".join("message LIKE ? ESCAPE '\\'" for _ in texts)
-                        ids = [array("q", x) for x in ids]       # a new copy: readers outside the lock keep theirs
+                        # A new copy (readers outside the lock keep theirs), without the lines retention removed
+                        # (app/retention.py removes the oldest).
+                        ids = [array("q", (i for i in x if i >= low)) for x in ids]
                         for r in c.execute(f"SELECT id, {flags} FROM events WHERE id > ? AND id <= ? AND ({holds})",
                                            [*likes, seen, top, *likes]):
                             for k in range(len(texts)):
