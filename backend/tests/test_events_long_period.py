@@ -25,13 +25,14 @@ def _journal(db, days=60, per_day=200):
             algo = "og" if i % 3 else "paper"
             level = "error" if i % 97 == 0 else "info"
             etype = "order.placed" if i % 50 == 0 else "program.output"
-            rows.append((f"{day}T{9 + i // 60:02d}:{i % 60:02d}:00", level, "program", f"line {d}/{i}", algo, etype))
+            fp = f"f{i % 5}" if etype == "program.output" else None      # repeats collapse; orders never do
+            rows.append((f"{day}T{9 + i // 60:02d}:{i % 60:02d}:00", level, "program", f"line {d}/{i}", algo, etype, fp))
     # Written last, dated early: as after the clock was set back. Ids and dates need not agree.
     for i in range(30):
         rows.append((f"{(START + timedelta(days=10)).isoformat()}T12:00:{i:02d}", "error", "program",
-                     f"late line {i}", "og", "program.output"))
+                     f"late line {i}", "og", "program.output", "late"))
     with db.conn() as c:
-        c.executemany("INSERT INTO events(ts, level, source, message, algo_id, type) VALUES(?,?,?,?,?,?)", rows)
+        c.executemany("INSERT INTO events(ts, level, source, message, algo_id, type, fp) VALUES(?,?,?,?,?,?,?)", rows)
 
 
 def _plain(db, limit, **kw):
@@ -133,3 +134,46 @@ def test_the_reliability_pages_journal_read_uses_the_ts_index(tmp_db):
         with tmp_db.conn() as c:
             plan = " ".join(r[3] for r in c.execute("EXPLAIN QUERY PLAN " + sql[0]))
     assert "idx_events_ts" in plan, plan
+
+
+GROUP_PERIODS = PERIODS[:5]
+
+
+@pytest.mark.parametrize("period", GROUP_PERIODS)
+def test_collapsed_groups_match_the_full_grouping(tmp_db, monkeypatch, period):
+    """Grouped from the newest lines (thresholds lowered to reach that path on a small journal) and grouped
+    over the whole period give the same groups, counts, first lines and order."""
+    _journal(tmp_db)
+    monkeypatch.setattr(dbmod, "GROUPS_NEWEST_FIRST_MIN_ROWS", 400)
+    for filt in FILTERS:
+        for limit in (1, 5, 50, 300):
+            monkeypatch.setattr(dbmod, "GROUPS_NEWEST_FIRST_MIN_DAYS", 3)
+            got = tmp_db.event_groups(limit=limit, **period, **filt)
+            monkeypatch.setattr(dbmod, "GROUPS_NEWEST_FIRST_MIN_DAYS", 10**9)
+            want = tmp_db.event_groups(limit=limit, **period, **filt)
+            assert got == want, (period, filt, limit)
+
+
+def test_a_late_line_dated_long_ago_keeps_its_days_count(tmp_db):
+    _journal(tmp_db)
+    groups = tmp_db.event_groups(limit=200, date_from=START.isoformat(), date_to=LAST)
+    late = groups[0]                    # the newest ids, dated day 10: first, counted over its own day
+    assert late["fp"] == "late" and late["count"] == 30 and late["first_ts"].startswith((START + timedelta(days=10)).isoformat())
+
+
+def test_a_year_of_groups_is_read_from_the_newest_lines(tmp_db):
+    _journal(tmp_db)
+    sql: list[str] = []
+    with tmp_db.conn() as c:
+        c.set_trace_callback(sql.append)
+    try:
+        tmp_db.event_groups(limit=200, date_from=START.isoformat(), date_to=LAST)
+    finally:
+        with tmp_db.conn() as c:
+            c.set_trace_callback(None)
+    grouped = [q for q in sql if "GROUP BY" in q]
+    assert len(grouped) == 2 and "ORDER BY id DESC LIMIT 50000)" in grouped[0], grouped
+    # The exact counts are read over the picked groups' days only: from day 10 (the late lines' group), not
+    # from the period's start.
+    assert f"ts >= '{(START + timedelta(days=10)).isoformat()}'" in grouped[1]
+    assert f"ts >= '{START.isoformat()}'" not in grouped[1]

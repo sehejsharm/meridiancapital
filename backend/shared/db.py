@@ -360,6 +360,17 @@ NEWEST_FIRST_FACTOR = 10           # how many of the newest lines to look throug
 NEWEST_FIRST_MIN_ROWS = 5000
 
 
+# Database.event_groups() over a long period does the same: a short one is cheap through the ts index (30 days
+# of journal grouped: 77 ms a year in), a long one is not (a year: 970 ms).
+GROUPS_NEWEST_FIRST_MIN_DAYS = 31
+GROUPS_NEWEST_FIRST_FACTOR = 250      # lines looked through per group wanted: repeats collapse many into one
+GROUPS_NEWEST_FIRST_MIN_ROWS = 20000
+# A journal group: one algorithm's IST day of lines with the same type and fingerprint (event_groups()).
+_GROUP_KEY = "algo_id, substr(ts, 1, 10), COALESCE(type, ''), COALESCE(fp, 'id:' || id)"
+_GROUP_COLUMNS = ("algo_id AS g_algo, substr(ts, 1, 10) AS g_day, COALESCE(type, '') AS g_type, "
+                  "COALESCE(fp, 'id:' || id) AS g_fp")
+
+
 def _span_days(date_from: str | None, date_to: str | None) -> int:
     """Calendar days from ``date_from`` to ``date_to`` inclusive (open ends: the journal's start, today)."""
     if not date_from:
@@ -634,20 +645,26 @@ class Database:
         a line with no fingerprint is a group of one. Each row is the group's newest line, with ``count``,
         ``first_ts``/``last_ts`` and ``first_id``. ``before_id`` pages back: the last page's smallest
         group id (a group's id is its newest line's)."""
-        where, args = self._event_where(levels=levels, algo_id=algo_id, day=day, date_from=date_from,
-                                        date_to=date_to, types=types, text=text)
-        sql = ("SELECT MAX(id) AS last_id, MIN(id) AS first_id, COUNT(*) AS n, MIN(ts) AS first_ts, "
-               "MAX(ts) AS last_ts FROM events")
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += " GROUP BY algo_id, substr(ts, 1, 10), COALESCE(type, ''), COALESCE(fp, 'id:' || id)"
-        if before_id is not None:
-            sql += " HAVING MAX(id) < ?"
-            args.append(before_id)
-        sql += " ORDER BY last_id DESC LIMIT ?"
-        args.append(limit)
+        filters = {"levels": levels, "algo_id": algo_id, "types": types, "text": text}
+        groups = None
+        if before_id is None and (date_from or date_to) and not day \
+                and _span_days(date_from, date_to) > GROUPS_NEWEST_FIRST_MIN_DAYS:
+            groups = self._newest_groups(limit, date_from, date_to, filters)
+        if groups is None:
+            where, args = self._event_where(day=day, date_from=date_from, date_to=date_to, **filters)
+            sql = ("SELECT MAX(id) AS last_id, MIN(id) AS first_id, COUNT(*) AS n, MIN(ts) AS first_ts, "
+                   "MAX(ts) AS last_ts FROM events")
+            if where:
+                sql += " WHERE " + " AND ".join(where)
+            sql += f" GROUP BY {_GROUP_KEY}"
+            if before_id is not None:
+                sql += " HAVING MAX(id) < ?"
+                args.append(before_id)
+            sql += " ORDER BY last_id DESC LIMIT ?"
+            args.append(limit)
+            with self.conn() as c:
+                groups = c.execute(sql, args).fetchall()
         with self.conn() as c:
-            groups = c.execute(sql, args).fetchall()
             ids = [int(g["last_id"]) for g in groups]
             rows = {}
             for i in range(0, len(ids), 500):
@@ -663,6 +680,38 @@ class Database:
             d.update(count=int(g["n"]), first_ts=g["first_ts"], last_ts=g["last_ts"], first_id=int(g["first_id"]))
             out.append(d)
         return out
+
+    def _newest_groups(self, limit: int, date_from: str | None, date_to: str | None, filters: dict) -> list | None:
+        """event_groups() over a long period, from the journal's newest lines; None when they cannot say.
+
+        Grouping a year of journal for its newest 200 groups took 970 ms (measured 20 Dec 2026). A group's id is
+        its newest line's, and every line newer than the oldest one read is read, so a group with any line
+        among the newest has its true id there, and a group with none ranks below all of those. With enough
+        groups among the newest lines, those are the answer; their counts and first lines are then read over
+        their own days only (a group is one day's), so they are exact."""
+        where, args = self._event_where(date_from=date_from, date_to=date_to, **filters)
+        window = max(GROUPS_NEWEST_FIRST_FACTOR * limit, GROUPS_NEWEST_FIRST_MIN_ROWS)
+        with self.conn() as c:
+            picked = c.execute(
+                f"SELECT MAX(id) AS last_id, {_GROUP_COLUMNS} FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) "
+                f"WHERE {' AND '.join(where)} GROUP BY g_algo, g_day, g_type, g_fp ORDER BY last_id DESC LIMIT ?",
+                [window, *args, limit]).fetchall()
+        if len(picked) < limit:
+            return None
+        try:
+            days = sorted({date.fromisoformat(p["g_day"]) for p in picked})
+        except (TypeError, ValueError):
+            return None
+        want = {(p["g_algo"], p["g_day"], p["g_type"], p["g_fp"]) for p in picked}
+        where, args = self._event_where(date_from=days[0].isoformat(), date_to=days[-1].isoformat(), **filters)
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT MAX(id) AS last_id, MIN(id) AS first_id, COUNT(*) AS n, MIN(ts) AS first_ts, MAX(ts) AS last_ts, "
+                f"{_GROUP_COLUMNS} FROM events WHERE {' AND '.join(where)} GROUP BY g_algo, g_day, g_type, g_fp",
+                args).fetchall()
+        groups = sorted((r for r in rows if (r["g_algo"], r["g_day"], r["g_type"], r["g_fp"]) in want),
+                        key=lambda r: r["last_id"], reverse=True)
+        return groups if len(groups) == len(want) else None
 
     def untyped_events(self, limit: int = 2000) -> list[dict]:
         """Journal lines written before lines carried a type, oldest first (for the backfill)."""
