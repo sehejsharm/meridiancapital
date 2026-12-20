@@ -10,10 +10,12 @@ User=meridian
 Group=meridian
 WorkingDirectory=/opt/meridian/backend
 EnvironmentFile=/etc/meridian/meridian.env
+# --no-access-log: uvicorn's own line per request repeated the app's JSON access line
+# (app/telemetry.py, with the request id and duration) at a second write to the journal each.
 ExecStart=/opt/meridian/backend/.venv/bin/uvicorn app.main:app \
     --host 127.0.0.1 --port 8080 \
     --proxy-headers --forwarded-allow-ips="127.0.0.1" \
-    --log-level info
+    --log-level info --no-access-log
 Restart=always
 RestartSec=5
 
