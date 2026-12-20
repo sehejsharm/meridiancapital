@@ -15,6 +15,7 @@ import sqlite3
 import threading
 import time
 import weakref
+from array import array
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -363,6 +364,10 @@ NEWEST_FIRST_MIN_ROWS = 5000
 NEWEST_FIRST_MAX_ROWS = 50000
 
 
+# Database.events_containing() remembers this many matching lines at most (8 bytes each); past that the texts
+# are not rare, and it searches as events() does from then on.
+CONTAINING_MAX_IDS = 200_000
+
 # Database.event_groups() over a long period does the same: a short one is cheap through the ts index (30 days
 # of journal grouped: 77 ms a year in), a long one is not (a year: 970 ms).
 GROUPS_NEWEST_FIRST_MIN_DAYS = 31
@@ -396,6 +401,10 @@ class Database:
         # newest_event_containing(): how far each search has read, and what it found.
         self._newest: dict[tuple[str, str], tuple[int, int | None]] = {}
         self._newest_lock = threading.Lock()
+        # events_containing(): how far each set of texts has been read, and the ids of the lines holding each
+        # (None: too many to remember).
+        self._containing: dict[tuple[str, ...], tuple[int, list[array] | None]] = {}
+        self._containing_lock = threading.Lock()
         self.init()
 
     def _slot(self) -> _Slot:
@@ -770,6 +779,52 @@ class Database:
                     hit = int(row["id"]) if row is not None else None
             self._newest[key] = (top, hit)
         return _event_row(row) if row is not None else None
+
+    def events_containing(self, texts: tuple[str, ...], *, algo_id: str | None = None, date_from: str | None = None,
+                          date_to: str | None = None, limit: int = 200) -> list[list[dict]]:
+        """For each of ``texts``, what ``events(text=..., algo_id=..., date_from=..., date_to=..., limit=...)`` gives:
+        the period's lines containing it, newest first. For texts few lines hold (Reports' SLIPPAGE and
+        ENTER BUY lines).
+
+        A text search reads every line of the period: a year of journal, about 225 ms a text (measured 20 Dec
+        2026), on every Reports page. Which lines hold each text is remembered instead: a line's text never
+        changes and ids only grow, so each call reads only the lines written since the last one, then fetches
+        the remembered lines by id, filtered by period and algorithm as the plain search would be."""
+        texts = tuple(texts)
+        likes = ["%" + _like_escape(t) + "%" for t in texts]
+        with self._containing_lock:
+            seen, ids = self._containing.get(texts, (0, [array("q") for _ in texts]))
+            if ids is not None:
+                with self.conn() as c:
+                    top = int(c.execute("SELECT IFNULL(MAX(id), 0) FROM events").fetchone()[0])
+                    if top < seen:                   # the database was replaced (a restore): read it all again
+                        seen, ids = 0, [array("q") for _ in texts]
+                    if top > seen:
+                        flags = ", ".join("message LIKE ? ESCAPE '\\'" for _ in texts)
+                        holds = " OR ".join("message LIKE ? ESCAPE '\\'" for _ in texts)
+                        ids = [array("q", x) for x in ids]       # a new copy: readers outside the lock keep theirs
+                        for r in c.execute(f"SELECT id, {flags} FROM events WHERE id > ? AND id <= ? AND ({holds})",
+                                           [*likes, seen, top, *likes]):
+                            for k in range(len(texts)):
+                                if r[k + 1]:
+                                    ids[k].append(r[0])
+                if sum(len(x) for x in ids) > CONTAINING_MAX_IDS:
+                    ids = None                       # not rare texts: searched as before from now on
+                self._containing[texts] = (top, ids)
+        if ids is None:
+            return [self.events(limit=limit, algo_id=algo_id, date_from=date_from, date_to=date_to, text=t)
+                    for t in texts]
+        where, args = self._event_where(algo_id=algo_id, date_from=date_from, date_to=date_to)
+        cond = "".join(f" AND {w}" for w in where)
+        wanted = sorted({i for x in ids for i in x}, reverse=True)
+        rows: dict[int, dict] = {}
+        with self.conn() as c:
+            for i in range(0, len(wanted), 500):
+                chunk = wanted[i:i + 500]
+                for r in c.execute(f"SELECT * FROM events WHERE id IN ({','.join('?' * len(chunk))}){cond}",
+                                   [*chunk, *args]):
+                    rows[int(r["id"])] = _event_row(r)
+        return [[rows[i] for i in sorted(x, reverse=True) if i in rows][:limit] for x in ids]
 
     def events_following(self, algo_id: str, after_id: int, limit: int = 60) -> list[dict]:
         """One algorithm's events after ``after_id``, oldest first: a printed block in order."""

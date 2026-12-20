@@ -167,9 +167,11 @@ def summarise(rows: list[dict]) -> dict:
 
 def report(db, algo_id: str | None, start: str, end: str, trades: list[dict] | None = None) -> dict:
     """The period's fills and their summary. Asked of the journal by text, so the 2,000-line
-    log cap of the report never drops one."""
-    kw = {"algo_id": algo_id, "date_from": start, "date_to": end, "limit": 20000}
-    events = db.events(text="SLIPPAGE", **kw) + db.events(text="ENTER BUY", **kw)
+    log cap of the report never drops one. Which lines hold the two texts is remembered between
+    pages (Database.events_containing): searching a year of journal for them took 450 ms a page."""
+    slip, entries = db.events_containing(("SLIPPAGE", "ENTER BUY"), algo_id=algo_id, date_from=start, date_to=end,
+                                         limit=20000)
+    events = slip + entries
     rows = rows_from(events, trades)
     return {"rows": rows, "summary": summarise(rows)}
 
