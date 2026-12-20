@@ -1,5 +1,7 @@
 /** Mirrors the snapshot contract published by the engine (engine/runner.py). */
 
+import type { SlippageReport } from "./slippage.ts";
+
 export type EnginePhase =
   | "MARKET CLOSED"
   | "IN POSITION"
@@ -792,6 +794,8 @@ export interface ReportPayload {
   events: EventRow[];
   /** How many events the period has; `events` is the newest few the page lists. */
   events_total?: number;
+  /** Every real fill against the price the program acted on (backend/app/slippage.py); absent on an older server. */
+  slippage?: SlippageReport | null;
 }
 
 // ── engine room ──────────────────────────────────────────────────────────────
