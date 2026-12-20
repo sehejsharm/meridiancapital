@@ -17,7 +17,7 @@ class AckRequest(BaseModel):
 
 
 @router.get("")
-async def get_reliability(
+def get_reliability(
     days: int = Query(30, ge=1, le=120),
     algo: str | None = Query(None, max_length=80),
 ) -> dict:
@@ -60,7 +60,7 @@ async def acknowledge(body: AckRequest, request: Request, principal: Principal =
 
 
 @router.get("/alerts")
-async def alert_channels() -> dict:
+def alert_channels() -> dict:
     """Which alert channels are configured (never the secrets themselves), and the escalation state:
     the policy, the open critical alerts with their next reminder, and the recently closed."""
     return {"channels": notify.channels(), "kinds": sorted(notify.TITLES),
@@ -99,7 +99,7 @@ async def host() -> dict:
 
 
 @router.get("/close-check")
-async def get_close_check(day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")) -> dict:
+def get_close_check(day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")) -> dict:
     """The after-close check for one day (the latest when no day is named)."""
     c = ctx()
     found = c.db.kv_get(close_check.key(day) if day else close_check.K_LATEST, None)

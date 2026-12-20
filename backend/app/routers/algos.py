@@ -187,7 +187,7 @@ def _require_owner_for_live(principal: Principal, step: bool) -> None:
 
 
 @router.get("")
-async def list_algos(principal: Principal = Depends(require_auth)) -> dict:
+def list_algos(principal: Principal = Depends(require_auth)) -> dict:
     db = ctx().db
     return {"algos": [_for(principal, _algo_view(db, a)) for a in db.algos()]}
 
@@ -313,7 +313,7 @@ async def upload_algo(
 
 
 @router.get("/{algo_id}")
-async def get_algo(algo_id: str, principal: Principal = Depends(require_auth)) -> dict:
+def get_algo(algo_id: str, principal: Principal = Depends(require_auth)) -> dict:
     db = ctx().db
     algo = db.algo(algo_id)
     if not algo:
@@ -334,7 +334,7 @@ def _safe_version(v: dict) -> dict:
 
 
 @router.get("/{algo_id}/versions/{version_id}")
-async def get_version(algo_id: str, version_id: int, _owner: Principal = Depends(require_owner)) -> dict:
+def get_version(algo_id: str, version_id: int, _owner: Principal = Depends(require_owner)) -> dict:
     """One version's record and full gate report: the owner's. Never its code."""
     db = ctx().db
     v = db.version_meta(version_id)
@@ -717,7 +717,7 @@ async def set_shadow(
 
 
 @router.get("/{algo_id}/shadow")
-async def shadow_comparison(algo_id: str) -> dict:
+def shadow_comparison(algo_id: str) -> dict:
     db = ctx().db
     algo = db.algo(algo_id)
     if not algo:

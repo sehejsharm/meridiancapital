@@ -197,7 +197,7 @@ async def reset_request(body: ResetBody, request: Request) -> dict:
 
 # ── the partner's own security ───────────────────────────────────────────────
 @router.get("/security")
-async def security(who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def security(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
     with db.conn() as c:
         r = c.execute("SELECT created_ms, password_changed_ms FROM fund_logins WHERE investor_id = ?",
@@ -278,7 +278,7 @@ def _fund_names(db, ids: list[int]) -> dict[int, str]:
 
 
 @router.get("/me")
-async def me(who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def me(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
     inv = models.investor_row(db, who.investor_id)
     ids = views.investor_fund_ids(db, who.investor_id)
@@ -294,12 +294,12 @@ async def me(who: InvestorPrincipal = Depends(require_investor)) -> dict:
 
 
 @router.get("/accounts")
-async def accounts(who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def accounts(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     return {"accounts": views.accounts(_db(), who.investor_id)}
 
 
 @router.get("/nav")
-async def nav(fund_id: int, who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def nav(fund_id: int, who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
     if fund_id not in views.investor_fund_ids(db, who.investor_id):
         raise HTTPException(status_code=404, detail="no such account")
@@ -307,7 +307,7 @@ async def nav(fund_id: int, who: InvestorPrincipal = Depends(require_investor)) 
 
 
 @router.get("/transactions")
-async def transactions(who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def transactions(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
     rows = models.transactions(db, investor_id=who.investor_id)
     names = _fund_names(db, sorted({t["fund_id"] for t in rows}))
@@ -317,13 +317,13 @@ async def transactions(who: InvestorPrincipal = Depends(require_investor)) -> di
 
 
 @router.get("/statements")
-async def list_statements(who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def list_statements(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     return {"statements": [{"period": p, "url": f"/api/investor/statements/{p}.pdf"}
                            for p in statements.periods(_db(), who.investor_id)]}
 
 
 @router.get("/statements/{period}.pdf")
-async def statement_pdf(period: str, who: InvestorPrincipal = Depends(require_investor)) -> Response:
+def statement_pdf(period: str, who: InvestorPrincipal = Depends(require_investor)) -> Response:
     db = _db()
     if period not in statements.periods(db, who.investor_id):
         raise HTTPException(status_code=404, detail="no statement for that month")
@@ -333,7 +333,7 @@ async def statement_pdf(period: str, who: InvestorPrincipal = Depends(require_in
 
 
 @router.get("/updates")
-async def updates(who: InvestorPrincipal = Depends(require_investor)) -> dict:
+def updates(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
     ids = set(views.investor_fund_ids(db, who.investor_id))
     names = _fund_names(db, sorted(ids))

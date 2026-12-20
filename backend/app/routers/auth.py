@@ -316,7 +316,7 @@ async def renew(request: Request, principal: Principal = Depends(require_auth)) 
 
 
 @router.get("/me")
-async def me(principal: Principal = Depends(require_auth)) -> dict:
+def me(principal: Principal = Depends(require_auth)) -> dict:
     # "role" is what the dashboard gates on: a Founder is shown everything the owner is.
     # "account" says which kind of account it is (the PIN account, or an operator account).
     return {"operator": principal.subject, "display_name": operators.display_name(ctx().db, principal.subject),
@@ -392,7 +392,7 @@ def _actor_label(principal: Principal) -> str:
 
 
 @router.get("/devices")
-async def list_devices(principal: Principal = Depends(require_auth)) -> dict:
+def list_devices(principal: Principal = Depends(require_auth)) -> dict:
     return devices.listing(ctx().db, current=principal.device)
 
 
@@ -549,7 +549,7 @@ async def passkey_authenticate(body: AuthenticateRequest, request: Request):
 
 
 @router.get("/passkeys")
-async def list_passkeys(principal: Principal = Depends(require_auth)) -> dict:
+def list_passkeys(principal: Principal = Depends(require_auth)) -> dict:
     return {"passkeys": ctx().db.passkeys()}
 
 
@@ -582,7 +582,7 @@ def _own_hash(principal: Principal) -> str:
 
 
 @router.get("/totp")
-async def totp_state(principal: Principal = Depends(require_auth)) -> dict:
+def totp_state(principal: Principal = Depends(require_auth)) -> dict:
     return {**totp.state(ctx().db, principal.subject), "restricted": principal.restricted}
 
 

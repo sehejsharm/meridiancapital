@@ -182,7 +182,7 @@ def _daily_balances(c, today: str) -> list[dict]:
 
 
 @router.get("/reports/eod")
-async def eod_report(date: str | None = None, algo: str | None = Query(None, max_length=80)) -> dict:
+def eod_report(date: str | None = None, algo: str | None = Query(None, max_length=80)) -> dict:
     db = ctx().db
     if not algo:
         key = f"report:eod:{date}" if date else "report:eod:latest"
@@ -196,14 +196,14 @@ async def eod_report(date: str | None = None, algo: str | None = Query(None, max
 
 
 @router.get("/runs")
-async def runs(
+def runs(
     limit: int = Query(25, ge=1, le=200), algo: str | None = Query(None, max_length=80)
 ) -> dict:
     return {"runs": ctx().db.recent_runs(limit, algo_id=algo)}
 
 
 @router.get("/commands")
-async def commands(
+def commands(
     limit: int = Query(50, ge=1, le=200), algo: str | None = Query(None, max_length=80)
 ) -> dict:
     return {"commands": ctx().db.recent_commands(limit, algo_id=algo)}

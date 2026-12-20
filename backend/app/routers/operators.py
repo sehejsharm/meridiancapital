@@ -69,7 +69,7 @@ def _audit(request: Request, principal: Principal, action: str, detail: str = ""
 
 
 @router.get("")
-async def list_operators(_owner: Principal = Depends(require_owner)) -> dict:
+def list_operators(_owner: Principal = Depends(require_owner)) -> dict:
     return {"operators": operators.listing_with_security(ctx().db), "roles": _role_catalogue()}
 
 
@@ -79,7 +79,7 @@ def _role_catalogue() -> list[dict]:
 
 
 @roles_router.get("/rbac")
-async def my_permissions(principal: Principal = Depends(require_auth)) -> dict:
+def my_permissions(principal: Principal = Depends(require_auth)) -> dict:
     """This account's desk role and permissions, and every role's, for the dashboard."""
     perms = ["enroll"] if principal.restricted else rbac.perms_of(principal.desk_role)
     return {"role": principal.desk_role, "role_label": rbac.ROLE_LABEL.get(principal.desk_role, principal.desk_role),

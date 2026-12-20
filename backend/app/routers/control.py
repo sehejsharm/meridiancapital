@@ -421,7 +421,7 @@ def _calendar(db) -> dict:
 
 
 @router.get("/holidays")
-async def list_holidays() -> dict:
+def list_holidays() -> dict:
     return _calendar(ctx().db)
 
 
@@ -454,7 +454,7 @@ def _specials(db) -> dict:
 
 
 @router.get("/special-sessions")
-async def list_special_sessions() -> dict:
+def list_special_sessions() -> dict:
     return _specials(ctx().db)
 
 
@@ -616,7 +616,7 @@ def _exit_target(c, algo_id: str):
 
 
 @router.get("/exit-settings")
-async def get_exit_settings(algo_id: str) -> dict:
+def get_exit_settings(algo_id: str) -> dict:
     """The exit figures the program will start with: built in, or replaced by its settings file."""
     c = ctx()
     algo, sup, built_in = _exit_target(c, algo_id)

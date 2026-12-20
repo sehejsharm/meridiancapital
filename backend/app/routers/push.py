@@ -31,7 +31,7 @@ class UnsubscribeRequest(BaseModel):
 
 
 @router.get("")
-async def push_status() -> dict:
+def push_status() -> dict:
     return webpush.status(ctx().db)
 
 

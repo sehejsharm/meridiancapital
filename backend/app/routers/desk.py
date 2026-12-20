@@ -43,7 +43,7 @@ async def market_nifty() -> dict:
 
 
 @router.get("/market/chain")
-async def market_chain() -> dict:
+def market_chain() -> dict:
     """The option chain around the traded contract, with volume, OI and Greeks."""
     c = ctx()
     out = market.option_chain(c.db)
@@ -89,7 +89,7 @@ def market_flow() -> dict:
 
 
 @router.get("/market/expiry-outlook")
-async def market_expiry_outlook(algo: str | None = Query(None, max_length=80)) -> dict:
+def market_expiry_outlook(algo: str | None = Query(None, max_length=80)) -> dict:
     """Whether the program can trade today and on the coming days, given its own expiry window."""
     from app import ledger, program_config
 
@@ -113,7 +113,7 @@ async def market_expiry_outlook(algo: str | None = Query(None, max_length=80)) -
 
 
 @router.get("/ticker")
-async def ticker() -> dict:
+def ticker() -> dict:
     """Latest NIFTY spot for the deck's strip.
 
     First choice is whichever engine most recently published one: the engines
@@ -153,8 +153,8 @@ async def ticker() -> dict:
                 "source_algo": best["algo_id"], "source": "engine", "delayed": False,
                 "server_time": now_ist().isoformat(timespec="seconds"), "live": True}
 
-    # Nothing live: the last price on the chart's public feed, clearly labelled.
-    chart = await asyncio.to_thread(market.nifty_chart, c.db)
+    # Nothing live: the last price on the chart's public feed, clearly labelled (already on a worker thread).
+    chart = market.nifty_chart(c.db)
     bars = chart.get("bars") or []
     last = bars[-1] if bars else None
     return {

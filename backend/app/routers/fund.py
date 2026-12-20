@@ -163,7 +163,7 @@ class DecideBody(BaseModel):
 
 # ── who am I (the control center shows what this role may do) ────────────────
 @router.get("/me")
-async def me(principal: Principal = Depends(READ)) -> dict:
+def me(principal: Principal = Depends(READ)) -> dict:
     db = _db()
     role = governance.role_of(db, principal)
     return {"subject": principal.subject, "role": role, "role_label": governance.ROLE_LABEL[role],
@@ -172,13 +172,13 @@ async def me(principal: Principal = Depends(READ)) -> dict:
 
 # ── overview ─────────────────────────────────────────────────────────────────
 @router.get("/overview")
-async def overview(_p: Principal = Depends(READ)) -> dict:
+def overview(_p: Principal = Depends(READ)) -> dict:
     return views.overview(_db())
 
 
 # ── funds ────────────────────────────────────────────────────────────────────
 @router.get("/funds")
-async def list_funds(include_deleted: bool = False, include_test: bool = True,
+def list_funds(include_deleted: bool = False, include_test: bool = True,
                      _p: Principal = Depends(READ)) -> dict:
     db = _db()
     return {"funds": [views.fund_summary(db, f) | {"deleted": _deleted(f)}
@@ -205,7 +205,7 @@ async def create_fund(body: FundBody, request: Request, principal: Principal = D
 
 
 @router.get("/funds/{fund_id}")
-async def get_fund(fund_id: int, _p: Principal = Depends(READ)) -> dict:
+def get_fund(fund_id: int, _p: Principal = Depends(READ)) -> dict:
     db = _db()
     f = models.get_fund(db, fund_id)
     if f is None or f.get("deleted_at"):
@@ -309,7 +309,7 @@ async def remove_algo(fund_id: int, algo_id: str, request: Request, principal: P
 
 
 @router.get("/funds/{fund_id}/nav")
-async def fund_nav(fund_id: int, start: str | None = Query(None, alias="from", max_length=10),
+def fund_nav(fund_id: int, start: str | None = Query(None, alias="from", max_length=10),
                    end: str | None = Query(None, alias="to", max_length=10),
                    _p: Principal = Depends(READ)) -> dict:
     db = _db()
@@ -345,7 +345,7 @@ async def crystallize(fund_id: int, body: CrystallizeBody, request: Request,
 
 
 @router.get("/fees")
-async def fees(fund_id: int | None = None, _p: Principal = Depends(READ)) -> dict:
+def fees(fund_id: int | None = None, _p: Principal = Depends(READ)) -> dict:
     db = _db()
     funds = models.list_funds(db) if fund_id is None else [models.get_fund(db, fund_id)]
     if None in funds:
@@ -363,7 +363,7 @@ def _with_kyc(db, inv: dict) -> dict:
 
 
 @router.get("/investors")
-async def list_investors(include_deleted: bool = False, include_test: bool = True,
+def list_investors(include_deleted: bool = False, include_test: bool = True,
                          principal: Principal = Depends(READ)) -> dict:
     db = _db()
     rows = models.list_investors(db, with_contact=governance.can(db, principal, "contact"),
@@ -394,7 +394,7 @@ async def create_investor(body: InvestorBody, request: Request, principal: Princ
 
 
 @router.get("/investors/{investor_id}")
-async def get_investor(investor_id: int, principal: Principal = Depends(READ)) -> dict:
+def get_investor(investor_id: int, principal: Principal = Depends(READ)) -> dict:
     db = _db()
     inv = models.get_investor(db, investor_id, with_contact=governance.can(db, principal, "contact"))
     if inv is None or inv["deleted"]:
@@ -588,7 +588,7 @@ async def revoke_login(investor_id: int, request: Request, principal: Principal 
 
 
 @router.get("/investors/{investor_id}/statement")
-async def statement_pdf(investor_id: int, period: str = Query(max_length=7),
+def statement_pdf(investor_id: int, period: str = Query(max_length=7),
                         _p: Principal = Depends(READ)) -> Response:
     db = _db()
     try:
@@ -600,7 +600,7 @@ async def statement_pdf(investor_id: int, period: str = Query(max_length=7),
 
 
 @router.get("/statements")
-async def statements_list(period: str = Query(max_length=7), _p: Principal = Depends(READ)) -> dict:
+def statements_list(period: str = Query(max_length=7), _p: Principal = Depends(READ)) -> dict:
     """Every investor with a capital account in a real fund gets a statement for the month,
     whatever their status; the others are listed with the reason they have none."""
     db = _db()
@@ -612,7 +612,7 @@ async def statements_list(period: str = Query(max_length=7), _p: Principal = Dep
 
 # ── partner security requests ────────────────────────────────────────────────
 @router.get("/security-requests")
-async def security_requests(_p: Principal = Depends(READ)) -> dict:
+def security_requests(_p: Principal = Depends(READ)) -> dict:
     db = _db()
     names = {i["id"]: i["name"] for i in models.list_investors(db, include_deleted=True)}
     return {"requests": [r | {"investor_name": names.get(r["investor_id"], "")}
@@ -635,7 +635,7 @@ async def decide_security_request(request_id: int, body: DecideBody, request: Re
 
 # ── capital flows ────────────────────────────────────────────────────────────
 @router.get("/transactions")
-async def list_transactions(fund_id: int | None = None, investor_id: int | None = None,
+def list_transactions(fund_id: int | None = None, investor_id: int | None = None,
                             include_voided: bool = False, _p: Principal = Depends(READ)) -> dict:
     db = _db()
     rows = models.transactions(db, fund_id=fund_id, investor_id=investor_id, include_voided=include_voided)
@@ -734,7 +734,7 @@ async def delete_transaction(tx_id: int, body: ReasonBody, request: Request,
 
 # ── letters ──────────────────────────────────────────────────────────────────
 @router.get("/updates")
-async def list_updates(_p: Principal = Depends(READ)) -> dict:
+def list_updates(_p: Principal = Depends(READ)) -> dict:
     return {"updates": models.updates(_db())}
 
 
@@ -816,7 +816,7 @@ async def delete_update(letter_id: int, body: ReasonBody, request: Request,
 
 # ── roles and the audit trail ────────────────────────────────────────────────
 @router.get("/roles")
-async def list_roles(_p: Principal = Depends(ROLES_READ)) -> dict:
+def list_roles(_p: Principal = Depends(ROLES_READ)) -> dict:
     return {"roles": governance.list_roles(_db()),
             "available": [{"role": r, "label": governance.ROLE_LABEL[r]} for r in governance.ROLES]}
 
@@ -833,7 +833,7 @@ async def set_role(subject: str, body: RoleBody, request: Request, principal: Pr
 
 
 @router.get("/audit")
-async def audit_trail(limit: int = Query(200, ge=1, le=1000), _p: Principal = Depends(AUDIT)) -> dict:
+def audit_trail(limit: int = Query(200, ge=1, le=1000), _p: Principal = Depends(AUDIT)) -> dict:
     """The control center's own entries in the audit log (fund.* and partner sign-in events)."""
     db = _db()
     with db.conn() as c:
@@ -844,7 +844,7 @@ async def audit_trail(limit: int = Query(200, ge=1, le=1000), _p: Principal = De
 
 # ── analytics ────────────────────────────────────────────────────────────────
 @router.get("/analytics")
-async def get_analytics(scope: str = Query("firm", max_length=100),
+def get_analytics(scope: str = Query("firm", max_length=100),
                         start: str | None = Query(None, alias="from", max_length=10),
                         end: str | None = Query(None, alias="to", max_length=10),
                         rf: float = Query(0.0, ge=0.0, le=1.0), basis: str = Query("gross", pattern="^(gross|net)$"),

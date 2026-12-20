@@ -70,12 +70,12 @@ def _payload() -> dict:
 
 
 @router.get("")
-async def get_tuning() -> dict:
+def get_tuning() -> dict:
     return _payload()
 
 
 @router.get("/programs")
-async def program_configs() -> dict:
+def program_configs() -> dict:
     """Each uploaded program's configuration: what it logged at its last startup,
     what its active code says, and where the two (or the built-in's) disagree."""
     c = ctx()
