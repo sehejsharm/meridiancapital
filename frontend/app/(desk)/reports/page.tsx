@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { LazyMarkedChart } from "@/components/LazyMarkedChart";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { SavedViews } from "@/components/SavedViews";
+import { SlippageCard } from "@/components/SlippageCard";
 import { TaxPnl } from "@/components/TaxPnl";
 import { TearSheetCard } from "@/components/TearSheetCard";
 import { ErrorState } from "@/components/Async";
@@ -346,6 +347,8 @@ export default function ReportsPage() {
               </>
             )}
           </Card>
+
+          <SlippageCard slip={report.slippage} />
 
           {/* The period's log lives on the Journal (filters, collapsed repeats, paging), not embedded here. */}
           <Card title="Event log" subtitle={`${(report.events_total ?? report.events.length).toLocaleString("en-IN")} entries in this period`}>

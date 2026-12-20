@@ -2,8 +2,8 @@
 
 The report is built once as a payload and then rendered into either format, so
 the two can never disagree about the numbers. Everything the results page
-shows is in here: the summary, the per-trade blotter, the equity marks and the
-event log, because a report that omits the losing detail is not a record.
+shows is in here: the summary, the per-trade blotter, the slippage on every real
+fill (app/slippage.py), the equity marks and the event log, because a report that omits the losing detail is not a record.
 
 The PDF is written directly rather than through a reporting library. It is a
 small, fixed layout — a cover block and monospaced tables — and hand-writing it
@@ -18,6 +18,7 @@ import io
 from datetime import datetime
 
 from app import ledger
+from app import slippage
 from app import metrics_core as core
 from engine.clock import now_ist
 
@@ -224,6 +225,9 @@ def build_payload(db, algo_id: str | None, start: str | None, end: str | None, t
         # so it ends exactly at the period's net.
         "pnl_curve": pnl_curve,
         "events": events,
+        # Every real fill's slippage, from the program's own SLIPPAGE (and older entry) lines,
+        # asked of the journal apart so the 2,000-line log cap never drops one.
+        "slippage": slippage.report(db, algo_id, start, end, every),
     }
 
 
@@ -276,6 +280,17 @@ def to_csv(payload: dict) -> str:
     for t in payload["trades"]:
         w.writerow([t.get(c, "") for c in TRADE_COLUMNS])
     w.writerow([])
+
+    slip = payload.get("slippage")
+    if slip is not None:
+        w.writerow(["SLIPPAGE"])
+        for line in slippage.lines(slip):
+            w.writerow([line])
+        if slip["rows"]:
+            w.writerow([label for _k, label in slippage.COLUMNS])
+            for r in slip["rows"]:
+                w.writerow(["" if r.get(k) is None else r.get(k) for k, _label in slippage.COLUMNS])
+        w.writerow([])
 
     w.writerow(["EQUITY MARKS"])
     w.writerow(["Timestamp", "Equity", "Realised Today", "Peak Equity", "Day P&L"])
@@ -394,6 +409,22 @@ def _report_lines(payload: dict) -> list[str]:
         )
     if not payload["trades"]:
         lines.append("(no trades in this period)")
+
+    slip = payload.get("slippage")
+    if slip is not None:
+        lines += ["", "SLIPPAGE (negative is worse than the reference price)", "-" * 92]
+        lines += [_fit(x, 92) for x in slippage.lines(slip)]
+        if slip["rows"]:
+            lines.append(f"{'Time':<17}{'Fill':<16}{'Reason':<12}{'Contract':<22}{'Ref':>8}{'Fill':>8}{'/unit':>7}")
+            for r in slip["rows"][:300]:
+                contract = r.get("tsym") or " ".join(str(v) for v in (r.get("strike"), r.get("side")) if v)
+                lines.append(
+                    f"{_fit(r['ts'][:16].replace('T', ' '), 16):<17}"
+                    f"{_fit(slippage.TYPE_LABEL.get(r['type'], r['type']), 15):<16}"
+                    f"{_fit(r.get('reason') or '', 11):<12}"
+                    f"{_fit(contract, 21):<22}"
+                    f"{r['ref']:>8.2f}{r['fill']:>8.2f}{r['per_unit']:>+7.2f}"
+                )
 
     lines += ["", "EVENT LOG", "-" * 92]
     for e in payload["events"][:400]:
