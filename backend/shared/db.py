@@ -361,6 +361,9 @@ class Database:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
+        # newest_event_containing(): how far each search has read, and what it found.
+        self._newest: dict[tuple[str, str], tuple[int, int | None]] = {}
+        self._newest_lock = threading.Lock()
         self.init()
 
     def _slot(self) -> _Slot:
@@ -650,6 +653,36 @@ class Database:
                 (algo_id, f"%{contains}%", limit),
             ).fetchall()
         return [_event_row(r) for r in rows]
+
+    def newest_event_containing(self, algo_id: str, contains: str) -> dict | None:
+        """One algorithm's newest journal line containing ``contains``: ``find_events(algo_id, contains)[0]``,
+        reading only what was written since the last call.
+
+        A text search cannot use an index, so it walked back through the algorithm's lines until one matched.
+        For a text the journal does not hold (a program that never prints it), that was every line the
+        algorithm ever wrote, on every call: about 130 ms a year in (measured 20 Dec 2026), asked by the Desk
+        every minute and by the status path while a position is open. Line ids only grow (AUTOINCREMENT), so
+        what was read once is not read again: each call reads the lines after the last one it saw."""
+        key = (algo_id, contains)
+        like = f"%{contains}%"
+        with self._newest_lock:
+            seen, hit = self._newest.get(key, (0, None))
+            with self.conn() as c:
+                top = int(c.execute("SELECT IFNULL(MAX(id), 0) FROM events").fetchone()[0])
+                if top < seen:                       # the database was replaced (a restore): read it all again
+                    seen, hit = 0, None
+                if top > seen:
+                    r = c.execute("SELECT id FROM events WHERE algo_id = ? AND id > ? AND id <= ? AND message LIKE ? "
+                                  "ORDER BY id DESC LIMIT 1", (algo_id, seen, top, like)).fetchone()
+                    if r is not None:
+                        hit = int(r[0])
+                row = c.execute("SELECT * FROM events WHERE id = ?", (hit,)).fetchone() if hit is not None else None
+                if hit is not None and row is None:  # removed since (journal retention): the next newest, if any
+                    row = c.execute("SELECT * FROM events WHERE algo_id = ? AND id <= ? AND message LIKE ? "
+                                    "ORDER BY id DESC LIMIT 1", (algo_id, top, like)).fetchone()
+                    hit = int(row["id"]) if row is not None else None
+            self._newest[key] = (top, hit)
+        return _event_row(row) if row is not None else None
 
     def events_following(self, algo_id: str, after_id: int, limit: int = 60) -> list[dict]:
         """One algorithm's events after ``after_id``, oldest first: a printed block in order."""

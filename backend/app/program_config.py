@@ -262,10 +262,9 @@ def running_config(db, algo_id: str, since: str | None = None) -> dict | None:
     ``since``: the current run's start (``run_started``). A startup block older than that belongs to an earlier
     run: in the seconds after a start, before the process prints its own, the last run's numbers would be read
     as this run's and set against newer code (a false "does not match")."""
-    hits = db.find_events(algo_id, BLOCK_START, limit=1)
-    if not hits:
+    header = db.newest_event_containing(algo_id, BLOCK_START)
+    if header is None:
         return None
-    header = hits[0]
     if since and str(header.get("ts") or "") < since:
         return None
     following = db.events_following(algo_id, header["id"], limit=MAX_BLOCK_LINES)
