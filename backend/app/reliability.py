@@ -208,12 +208,18 @@ def classify_api(message: str) -> str | None:
     return None
 
 
+# Above every journal line's timestamp (an ISO date and time). A closed range is what makes the planner read
+# the period from the ts index: open-ended it scanned the whole journal, or every line of one algorithm
+# (66 and 50 ms for 30 days a year in, against 25 and 23; measured 20 Dec 2026).
+TS_CEILING = "9999-12-31"
+
+
 def journal_since(db, since: str, algo_id: str | None = None) -> list[dict]:
-    sql = ("SELECT id, ts, level, source, message, algo_id FROM events WHERE ts >= ? "
+    sql = ("SELECT id, ts, level, source, message, algo_id FROM events WHERE ts >= ? AND ts < ? "
            "AND (level IN ('warn','error','critical') OR message LIKE '%differ by up to%')")
-    args: list = [since]
+    args: list = [since, TS_CEILING]
     if algo_id:
-        sql += " AND algo_id = ?"
+        sql += " AND +algo_id = ?"
         args.append(algo_id)
     with db.conn() as c:
         return [dict(r) for r in c.execute(sql + " ORDER BY id", args).fetchall()]

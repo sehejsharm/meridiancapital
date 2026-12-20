@@ -354,6 +354,24 @@ def _migrate(conn: sqlite3.Connection) -> None:
 _TICK_TRADES: dict[tuple[str, int], tuple[tuple, list[dict]]] = {}
 
 
+# Database.events() over a long period reads the journal's newest lines first (see there).
+NEWEST_FIRST_MIN_DAYS = 7          # shorter periods: the ts index is already cheap (a day: under 1 ms)
+NEWEST_FIRST_FACTOR = 10           # how many of the newest lines to look through, per line wanted
+NEWEST_FIRST_MIN_ROWS = 5000
+
+
+def _span_days(date_from: str | None, date_to: str | None) -> int:
+    """Calendar days from ``date_from`` to ``date_to`` inclusive (open ends: the journal's start, today)."""
+    if not date_from:
+        return 1_000_000
+    try:
+        lo = date.fromisoformat(date_from[:10])
+        hi = date.fromisoformat(date_to[:10]) if date_to else now_ist().date()
+    except ValueError:
+        return 0
+    return (hi - lo).days + 1
+
+
 class Database:
     """Safe across threads and processes: each thread keeps its own connection (see conn())."""
 
@@ -532,7 +550,11 @@ class Database:
             where.append(f"level IN ({','.join('?' * len(levels))})")
             args.extend(levels)
         if algo_id:
-            where.append("algo_id = ?")
+            # With a closed date range, the ts index must answer: offered algo_id's index (there are no statistics
+            # to say otherwise), the planner walked back through every line the algorithm ever wrote looking for
+            # the period's (one day of one algorithm: 56-200 ms a year in, against 2 ms; measured 20 Dec 2026).
+            # "+" only steers the plan; the rows are the same.
+            where.append("+algo_id = ?" if (day or (date_from and date_to)) else "algo_id = ?")
             args.append(algo_id)
         if types:
             # "order" or "order.*" is the whole area; "order.rejected" is one type.
@@ -568,6 +590,18 @@ class Database:
         where, args = self._event_where(after_id=after_id, before_id=before_id, levels=levels, algo_id=algo_id,
                                         day=day, date_from=date_from, date_to=date_to, types=types, text=text,
                                         fp=fp)
+        if (date_from or date_to) and not day and after_id is None and before_id is None \
+                and _span_days(date_from, date_to) > NEWEST_FIRST_MIN_DAYS:
+            # A long period (Reports defaults to the whole history): its newest lines are usually among the
+            # journal's newest. Read those first; if enough of them match, they are the answer exactly (every
+            # other match has a smaller id). A year of journal sorted for its newest 2,000 took 400 ms; this
+            # takes 2 ms (measured 20 Dec 2026). Otherwise the ts index below, as before.
+            probe = (f"SELECT * FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) WHERE {' AND '.join(where)} "
+                     "ORDER BY id DESC LIMIT ?")
+            with self.conn() as c:
+                rows = c.execute(probe, [max(NEWEST_FIRST_FACTOR * limit, NEWEST_FIRST_MIN_ROWS), *args, limit]).fetchall()
+            if len(rows) == limit:
+                return [_event_row(r) for r in rows]
         sql = "SELECT * FROM events"
         if where:
             sql += " WHERE " + " AND ".join(where)
