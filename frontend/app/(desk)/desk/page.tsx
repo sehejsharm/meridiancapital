@@ -131,7 +131,8 @@ function Deck() {
           apiGet<{ intraday?: EquityPoint[]; session_date?: string; recorded?: boolean }>(
             `/equity?limit=600&daily=0${q}`,
           ),
-          apiGet<{ trades: TradeRow[] }>(`/trades?limit=80${q}`),
+          // The rows only: the headline figures and reconciliation (summary) are the Trades page's.
+          apiGet<{ trades: TradeRow[] }>(`/trades?limit=80&summary=0${q}`),
         ]);
         setEquity(e.intraday ?? []);
         setEquityDay(e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded) } : null);

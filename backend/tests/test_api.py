@@ -283,6 +283,27 @@ def test_the_blotter_lists_trades_by_when_they_were_placed(client, auth):
     assert [t["session_date"] for t in rows][:3] == ["2026-10-12", "2026-10-09", "2026-10-08"]
 
 
+def test_the_desks_rows_only_read_matches_the_full_one(client, auth):
+    """summary=false (the Desk's recent trades, every 30 s) returns the same rows, reconciled the same way,
+    without the headline figures and reconciliation that reconcile every trade ever made."""
+    from app.deps import ctx
+
+    db = ctx().db
+    algo = "gk-rows"
+    db.add_equity_sample("2026-10-12", 50000.0, 0.0, 50000.0, 0.0, algo_id=algo)
+    db.add_equity_sample("2026-10-13", 50730.0, 0.0, 50730.0, 0.0, algo_id=algo)   # gross 850 - charges 120
+    for hh, gross in (("10", 400.0), ("11", -150.0), ("13", 600.0)):
+        db.add_trade({"entry_ts": f"2026-10-12T{hh}:30", "exit_ts": f"2026-10-12 {hh}:50", "session_date": "2026-10-12",
+                      "mode": "live", "gross": gross, "charges": 50.0, "net": gross - 50.0, "qty": 65,
+                      "entry_prem": 100.0, "exit_prem": 110.0, "algo_id": algo})
+    for limit in (2, 3, 10):          # cutting through the day, exactly all, and more than there are
+        full = client.get("/api/trades", params={"limit": limit, "algo": algo}, headers=auth).json()
+        rows = client.get("/api/trades", params={"limit": limit, "algo": algo, "summary": "0"}, headers=auth).json()
+        assert rows == {"trades": full["trades"]}, limit
+        assert "stats" in full and "reconciliation" in full
+    assert sum(t["charges_angel"] for t in rows["trades"]) == pytest.approx(120.0)
+
+
 def test_equity_endpoint_returns_both_series(client, auth):
     body = client.get("/api/equity", headers=auth).json()
     assert "intraday" in body and "daily" in body

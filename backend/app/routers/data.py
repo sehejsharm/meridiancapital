@@ -50,9 +50,14 @@ def trades(
     limit: int = Query(200, ge=1, le=1000),
     session_date: str | None = None,
     algo: str | None = None,
+    summary: bool = Query(True, description="false: the rows only, without the headline figures and the reconciliation"),
 ) -> dict:
     """Every trade (or one algorithm's, for its own desk), with Angel's own charges and net beside the recorded ones;
-    the headline figures are over real-money trades, from Angel's numbers."""
+    the headline figures are over real-money trades, from Angel's numbers.
+
+    ``summary=false`` (the Desk's recent trades, every 30 seconds) leaves out ``stats`` and ``reconciliation``:
+    they reconcile every trade ever made (5,000 at most) once there are more trades than the rows asked for.
+    A year in, 80 rows took 20-29 ms with them and take 6 ms without (measured 20 Dec 2026)."""
     c = ctx()
     picked = c.db.trades(limit=limit, session_date=session_date, algo_id=algo)
     # A day's Angel charges are worked out over all of that day's trades. If the
@@ -67,7 +72,9 @@ def trades(
             whole += [t for t in c.db.trades(limit=1000, session_date=oldest, algo_id=algo) if t.get("id") not in have]
     wanted = {t.get("id") for t in picked}
     rows = [t for t in ledger.reconcile(c.db, whole) if t.get("id") in wanted]
-    every = rows if session_date is None and len(rows) < limit else ledger.reconcile(c.db, c.db.trades(limit=5000, algo_id=algo))
+    every = None
+    if summary:
+        every = rows if session_date is None and len(rows) < limit else ledger.reconcile(c.db, c.db.trades(limit=5000, algo_id=algo))
     # Newest first by when the trade was placed: a trade imported late (a
     # program's log read after a restart) is not a newer trade.
     rows.sort(key=lambda t: (t.get("entry_ts") or t.get("exit_ts") or "").replace(" ", "T"), reverse=True)
@@ -75,6 +82,8 @@ def trades(
 
     for t in rows:                       # delta and IV at entry, delta at exit, for the blotter's columns
         t["greeks"] = trade_greeks.brief(c.db, t)
+    if every is None:
+        return {"trades": rows}
     # What the headline's figures were matched against (Angel's ledger per day, the
     # program's money log per trade, the after-close trade-book check) and when.
     return {"trades": rows, "stats": ledger.stats(every), "reconciliation": ledger.reconciliation_summary(c.db, every)}

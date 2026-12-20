@@ -26,6 +26,8 @@ test("the desk renders one algorithm's card and reads only its own figures", () 
   const src = readFileSync(new URL("../app/(desk)/desk/page.tsx", import.meta.url), "utf8");
   assert.equal((src.match(/<AlgoCard\b/g) ?? []).length, 1, "one card per desk");
   assert.ok(!src.includes("list.map((algo)"), "no grid of every algorithm");
-  assert.ok(src.includes("/equity?limit=600&daily=0${q}") && src.includes("/trades?limit=80${q}"), "curve and trades scoped");
+  assert.ok(src.includes("/equity?limit=600&daily=0${q}") && src.includes("/trades?limit=80&summary=0${q}"), "curve and trades scoped");
+  // The desk's list needs the rows only: the summary reconciles every trade ever made, every half minute.
+  assert.ok(!/\/trades\?limit=80\$\{q\}/.test(src), "the desk does not ask for the trades summary");
   assert.ok(src.includes("useAlgoSnapshot("), "its own snapshot, not the headline one");
 });
