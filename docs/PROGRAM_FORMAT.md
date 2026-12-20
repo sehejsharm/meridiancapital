@@ -231,6 +231,7 @@ forms:
 | `Refusing to start: ...` | refusal |
 | `END OF DAY ...` | session end |
 | `KEY : value` lines in the startup block | settings (info) |
+| `SLIPPAGE entry\|exit [REASON] <tsym>: <reference> <price>, fill <price>, worse\|better\|same ...` | slippage on a real fill (Reports) |
 
 - **At startup, print a settings block:** version, mode, entry window, every risk and exit setting,
   for example:
@@ -239,6 +240,16 @@ forms:
   - `drawdown halt -30%`
 
   The owner reads this to confirm what is running.
+- **Print one `SLIPPAGE` line for every real fill** (not in paper: a paper fill is not a real one).
+  Reports reads them into its Slippage card and the CSV/PDF downloads, and flags any fill worse
+  than ₹0.50 a unit. Measure an entry against the LTP read just before the order, your own sell
+  against the LTP you decided on, and Angel's resting stop or target against its trigger or limit
+  (reason `SL@EXCH` / `TP@EXCH`). The exact form (`backend/app/slippage.py` parses it):
+  - `SLIPPAGE entry NIFTY08DEC2625700PE: LTP before the order 204.05, fill 204.10, worse by Rs 0.05 a unit (Rs 3.25 on 65 qty), 1.1s after that price was read`
+  - `SLIPPAGE exit EOD NIFTY08DEC2625700PE: decision LTP 228.90, fill 228.70, worse by Rs 0.20 a unit (Rs 13.00 on 65 qty), 2.4s after that price was read`
+  - `SLIPPAGE exit SL@EXCH NIFTY08DEC2625700PE: stop trigger 150.00, fill 150.00, same`
+
+  The amounts in brackets and the age are optional. The sign is read from the two prices, not the words.
 - **Don't print** a full status board every few seconds. The status file is for that. Print events.
 - Print a traceback on a crash (the default). Never print credentials or full API responses
   (Angel's library echoes request headers on errors; catch and summarise).
@@ -317,7 +328,7 @@ reviewed.
 - [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)
 - [ ] `*trades*.csv` appended on each close; `paper` in the name for paper
 - [ ] Reads `gk50k_control.json` via `control_state()`
-- [ ] Startup settings block printed; events printed in the Journal forms
+- [ ] Startup settings block printed; events printed in the Journal forms, a `SLIPPAGE` line per real fill
 - [ ] Every guard in section 8 present, as named constants
 - [ ] `--selftest` passes
 - [ ] Backtested on real data; 3 paper sessions before live
