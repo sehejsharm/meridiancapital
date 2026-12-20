@@ -448,3 +448,11 @@ def test_the_hourly_timer_runs_only_in_market_hours_at_low_priority():
     assert "--hourly" in service and "Nice=19" in service and "IOSchedulingClass=idle" in service
     install = (DEPLOY / "install.sh").read_text()
     assert "meridian-backup-hourly.timer" in install and "enable --now meridian-backup-hourly.timer" in install
+
+
+def test_every_backup_and_restore_job_yields_to_the_trader():
+    """The nightly backup and the restore test catch up at boot (Persistent=true), and install.sh may start a
+    restore test: any of them can run during market hours, so none may compete with the trader or the API."""
+    for name in ("meridian-backup.service", "meridian-backup-hourly.service", "meridian-restore-test.service"):
+        service = (DEPLOY / name).read_text()
+        assert "Nice=19" in service and "IOSchedulingClass=idle" in service, name

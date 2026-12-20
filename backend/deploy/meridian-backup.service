@@ -5,4 +5,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 User=root
+# Normally after market close, but Persistent=true runs a missed one at boot, which may be in
+# market hours: the trader and the API come first, as for the hourly backup.
+Nice=19
+IOSchedulingClass=idle
 ExecStart=/bin/bash /opt/meridian/backend/deploy/backup.sh
