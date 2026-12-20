@@ -358,6 +358,9 @@ _TICK_TRADES: dict[tuple[str, int], tuple[tuple, list[dict]]] = {}
 NEWEST_FIRST_MIN_DAYS = 7          # shorter periods: the ts index is already cheap (a day: under 1 ms)
 NEWEST_FIRST_FACTOR = 10           # how many of the newest lines to look through, per line wanted
 NEWEST_FIRST_MIN_ROWS = 5000
+# ...and at most this many: a search that finds too few among them (a rare text, 20,000 lines wanted) has read
+# them for nothing before the ts index answers (200,000 lines: 39 ms; 50,000: 10 ms; measured 20 Dec 2026).
+NEWEST_FIRST_MAX_ROWS = 50000
 
 
 # Database.event_groups() over a long period does the same: a short one is cheap through the ts index (30 days
@@ -610,7 +613,8 @@ class Database:
             probe = (f"SELECT * FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) WHERE {' AND '.join(where)} "
                      "ORDER BY id DESC LIMIT ?")
             with self.conn() as c:
-                rows = c.execute(probe, [max(NEWEST_FIRST_FACTOR * limit, NEWEST_FIRST_MIN_ROWS), *args, limit]).fetchall()
+                window = min(max(NEWEST_FIRST_FACTOR * limit, NEWEST_FIRST_MIN_ROWS), NEWEST_FIRST_MAX_ROWS)
+                rows = c.execute(probe, [window, *args, limit]).fetchall()
             if len(rows) == limit:
                 return [_event_row(r) for r in rows]
         sql = "SELECT * FROM events"

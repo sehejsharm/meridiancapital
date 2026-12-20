@@ -177,3 +177,20 @@ def test_a_year_of_groups_is_read_from_the_newest_lines(tmp_db):
     # from the period's start.
     assert f"ts >= '{(START + timedelta(days=10)).isoformat()}'" in grouped[1]
     assert f"ts >= '{START.isoformat()}'" not in grouped[1]
+
+
+def test_a_rare_text_over_a_long_period_reads_a_bounded_window_first(tmp_db, monkeypatch):
+    """Reports asks for every SLIPPAGE line of the period (20,000 at most): too few among the newest lines,
+    so the ts index answers; the window read first is capped, not ten times the 20,000 asked for."""
+    _journal(tmp_db)
+    monkeypatch.setattr(dbmod, "NEWEST_FIRST_MAX_ROWS", 3000)
+    sql: list[str] = []
+    with tmp_db.conn() as c:
+        c.set_trace_callback(sql.append)
+    try:
+        got = [e["id"] for e in tmp_db.events(limit=20000, text="late line", date_from=START.isoformat(), date_to=LAST)]
+    finally:
+        with tmp_db.conn() as c:
+            c.set_trace_callback(None)
+    assert got == _plain(tmp_db, 20000, text="late line", date_from=START.isoformat(), date_to=LAST) and len(got) == 30
+    assert "ORDER BY id DESC LIMIT 3000)" in sql[0], sql[0]
