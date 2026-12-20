@@ -35,6 +35,32 @@ echo "== database"
 ls -la "${DATA_DIR}"/*.db* 2>/dev/null | awk '{printf "  %10.1f MB  %s\n", $5/1048576, $9}'
 
 echo
+echo "== one database write on this disk (a throwaway file in /var/tmp; ms per write)"
+# Every write the desk makes (a status, a journal line, a figure) is one commit. With
+# synchronous=FULL each commit waits for the disk to confirm; NORMAL waits only at checkpoints
+# (WAL mode: never corrupts, but a power cut can lose the last few seconds of writes).
+"${APP_DIR}/backend/.venv/bin/python" - <<'PY' 2>/dev/null || echo "  could not measure"
+import os, shutil, sqlite3, tempfile, time
+d = tempfile.mkdtemp(dir="/var/tmp")
+try:
+    c = sqlite3.connect(os.path.join(d, "t.db"), isolation_level=None)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+    for mode in ("FULL", "NORMAL"):
+        c.execute(f"PRAGMA synchronous={mode}")
+        times = []
+        for i in range(60):
+            t = time.perf_counter()
+            c.execute("INSERT INTO t (v) VALUES (?)", ("x" * 200,))
+            times.append((time.perf_counter() - t) * 1000)
+        times.sort()
+        print(f"  synchronous={mode:6s}  median {times[30]:6.2f}   worst {times[-1]:6.2f}")
+    c.close()
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+PY
+
+echo
 echo "== API response times, measured on this VM (best / worst of 3, ms)"
 set -a
 # shellcheck disable=SC1090
