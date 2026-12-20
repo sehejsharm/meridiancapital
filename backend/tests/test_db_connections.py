@@ -123,3 +123,23 @@ def test_every_query_path_is_tracked(db):
         cursors = [c.execute("SELECT 1"), c.executemany("UPDATE kv SET rev=rev WHERE key=?", [("k",)]),
                    c.executescript("SELECT 1;"), c.cursor()]
         assert all(cur in c.cursors for cur in cursors)
+
+
+def test_a_block_finished_on_another_thread_frees_the_thread_it_began_on(db):
+    """A generator holding a block can be resumed on another worker thread. The slot it took
+    belongs to the thread it began on, which must not be left thinking it is still in use."""
+    def lines():
+        with db.conn() as c:
+            yield c.execute("SELECT 1").fetchone()[0]
+            yield 2
+
+    g = lines()
+    assert next(g) == 1                      # begun here
+    t = threading.Thread(target=lambda: list(g))
+    t.start()
+    t.join()                                 # ended there
+    with db.conn() as a:
+        pass
+    with db.conn() as b:
+        pass
+    assert a is b, "this thread reuses a connection again"

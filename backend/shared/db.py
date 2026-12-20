@@ -268,12 +268,17 @@ def _connect(path: Path) -> sqlite3.Connection:
 _FORKED_AWAY: list[sqlite3.Connection] = []
 
 
-class _Slot(threading.local):
-    """One thread's reusable connection to one database."""
+class _Slot:
+    """One thread's reusable connection to one database. A plain object held in a thread-local, so a
+    block that ends on another thread (a generator resumed elsewhere) still puts back the slot of the
+    thread it began on."""
 
-    conn: _Connection | None = None
-    in_use = False
-    pid = 0
+    __slots__ = ("conn", "in_use", "pid")
+
+    def __init__(self) -> None:
+        self.conn: _Connection | None = None
+        self.in_use = False
+        self.pid = 0
 
 
 def _settled(c: _Connection) -> bool:
@@ -355,8 +360,14 @@ class Database:
     def __init__(self, path: Path | str):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._slot = _Slot()
+        self._local = threading.local()
         self.init()
+
+    def _slot(self) -> _Slot:
+        slot = getattr(self._local, "slot", None)
+        if slot is None:
+            slot = self._local.slot = _Slot()
+        return slot
 
     def init(self) -> None:
         key = str(self.path.resolve())
@@ -382,7 +393,7 @@ class Database:
         block that raised, or left a transaction or a statement open, has its connection closed
         (rolling back, as a close always did) or its cursors closed, and the next block starts clean.
         A block opened inside another on the same thread gets a connection of its own, as before."""
-        slot = self._slot
+        slot = self._slot()
         if slot.in_use:
             c = _connect(self.path)
             try:
