@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 
 from app import exit_rules, program_config, programs, research
 from app.ledger import money_log
 from app import session_close
-from app.program_status import has_figures, program_snapshot, read_status
+from app.program_status import find_status_file, has_figures, program_snapshot, read_status
 from app.program_trades import TradeLogs
 from shared import event_types
 from shared.db import snapshot_key
@@ -24,12 +25,13 @@ from shared.redact import redact as redact_text
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 POLL_SECONDS = 2.0
-# The status file (the deck's figures) is looked at this often; the journal, trades and chain
-# every POLL_SECONDS. Checked every 2 s with the rest, a figure the program had written sat
-# here up to 2 s before the deck could show it. A look that finds nothing new costs one
-# directory listing and one small read. Measured from the program writing its file to a
-# dashboard's socket: 0.9-1.6 s median, 3 s worst before; 0.08 s median, 0.13 s worst now.
-STATUS_POLL_SECONDS = 0.1
+# The status file (the deck's figures) is checked this often: one stat() of the file on the event loop
+# (under a microsecond), and it is read the moment that changes. Checked every 2 s with the journal, a
+# figure the program had written sat here up to 2 s; read every 0.1 s, 50 ms on average.
+STATUS_POLL_SECONDS = 0.02
+# ...and every running program's status is read this often all the same: that is how a program that
+# has just started, or a status file it has just created, is found (a stat needs a file to look at).
+STATUS_READ_SECONDS = 0.1
 MAX_LINES_PER_POLL = 200
 MAX_BYTES_PER_POLL = 256 * 1024
 # The built-in engine adds a point to the equity curve once a minute; so does this.
@@ -92,13 +94,19 @@ class ProgramOutput:
         self._rules: dict[str, dict] = {}   # algo -> the running program's exit rule set
         self._entries: dict[tuple, dict] = {}   # (algo, opened, tsym) -> the open trade's channel from its ENTER line
         self._task: asyncio.Task | None = None
+        # algo -> (its status file, that file's (inode, size, mtime) when it was last read). Replaced,
+        # never changed in place: the event loop reads it while a worker thread may be making the next.
+        self._watched: dict[str, tuple[str, tuple[int, int, int]]] = {}
 
     def pump(self) -> int:
         """Move any new complete lines into the event log. Returns lines moved."""
         moved = 0
         self.ingest_trades()
+        live = set()
         for algo_id, sup in self.fleet.all().items():
             running = sup.state.running and sup.is_program(sup.state.pid)
+            if running:
+                live.add(algo_id)
             if not running and algo_id not in self._offsets:
                 continue
             if running:
@@ -154,6 +162,7 @@ class ProgramOutput:
             # more of it (or the program has exited) it is complete in the journal.
             if algo_id in self._eod_pending and (filed == 0 or not running):
                 self.close_session(algo_id)
+        self._keep_watching(live)
         return moved
 
     def close_session(self, algo_id: str) -> bool:
@@ -333,6 +342,7 @@ class ProgramOutput:
         if sup.program_path is None:
             return False
         try:
+            self._note_status_file(algo_id, sup.program_path.parent)
             raw = read_status(sup.program_path.parent, sup.state.pid)
             if raw is None or raw.get("ts") == self._status_ts.get(algo_id):
                 return False
@@ -510,26 +520,62 @@ class ProgramOutput:
             except asyncio.CancelledError:
                 pass
 
+    def _note_status_file(self, algo_id: str, folder) -> None:
+        """Remember which status file a program writes and how it stood when read: stat first, read
+        after, so what is read is never older than what is remembered."""
+        path = find_status_file(folder)
+        watched = dict(self._watched)
+        try:
+            st = os.stat(path) if path is not None else None
+        except OSError:
+            st = None
+        if st is None:
+            watched.pop(algo_id, None)
+        else:
+            watched[algo_id] = (str(path), (st.st_ino, st.st_size, st.st_mtime_ns))
+        self._watched = watched
+
+    def _keep_watching(self, live: set[str]) -> None:
+        if any(a not in live for a in self._watched):
+            self._watched = {a: v for a, v in self._watched.items() if a in live}
+
+    def status_files_changed(self) -> bool:
+        """Whether a running program's status file changed since it was last read: one stat() each.
+        Cheap enough for the event loop; a file that cannot be looked at counts as changed."""
+        for path, seen in self._watched.values():
+            try:
+                st = os.stat(path)
+            except OSError:
+                return True
+            if (st.st_ino, st.st_size, st.st_mtime_ns) != seen:
+                return True
+        return False
+
     def publish_statuses(self) -> int:
         """The fast round: only the running programs' status files. Returns snapshots published."""
         published = 0
+        live = set()
         for algo_id, sup in self.fleet.all().items():
             if sup.state.running and sup.is_program(sup.state.pid):
+                live.add(algo_id)
                 published += bool(self.publish_status(algo_id, sup))
+        self._keep_watching(live)
         return published
 
     async def _loop(self) -> None:
-        # One loop, one thread at a time: the status every STATUS_POLL_SECONDS, everything else
-        # (which also publishes the status) every POLL_SECONDS. Two loops would race on the same state.
-        every = max(1, round(POLL_SECONDS / STATUS_POLL_SECONDS))
-        n = 0
+        # One loop, one worker thread at a time: everything (the status included) every POLL_SECONDS,
+        # the status every STATUS_READ_SECONDS, and in between as soon as its file changes. A status
+        # already published is not published again. Two loops would race on the same state.
+        pumped = read = float("-inf")
         while True:
             try:
-                if n % every == 0:
+                now = time.monotonic()
+                if now - pumped >= POLL_SECONDS:
+                    pumped = read = now
                     await asyncio.to_thread(self.pump)
-                else:
+                elif now - read >= STATUS_READ_SECONDS or self.status_files_changed():
+                    read = now
                     await asyncio.to_thread(self.publish_statuses)
             except Exception as e:  # following output must never take the API down
                 self.db.add_event("warn", f"program output follower: {e}", source="api")
-            n += 1
             await asyncio.sleep(STATUS_POLL_SECONDS)

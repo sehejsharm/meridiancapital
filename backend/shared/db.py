@@ -8,11 +8,13 @@ is restarted, and survives a crash of either side without losing a trade record.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -231,12 +233,59 @@ _init_lock = threading.Lock()
 _initialised: set[str] = set()
 
 
+class _Connection(sqlite3.Connection):
+    """A connection that remembers the cursors it hands out (weakly), so the pool below can close
+    any a caller left open before the connection is used again. Every query goes through cursor():
+    the C execute() would make its cursor without it."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+
+    def cursor(self, factory: Any = sqlite3.Cursor) -> sqlite3.Cursor:  # type: ignore[override]
+        cur = super().cursor(factory)
+        self.cursors.add(cur)
+        return cur
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:  # type: ignore[override]
+        return self.cursor().execute(sql, parameters)
+
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:  # type: ignore[override]
+        return self.cursor().executemany(sql, parameters)
+
+    def executescript(self, script: str, /) -> sqlite3.Cursor:  # type: ignore[override]
+        return self.cursor().executescript(script)
+
+
 def _connect(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
+    conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None, factory=_Connection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+_FORKED_AWAY: list[sqlite3.Connection] = []
+
+
+class _Slot(threading.local):
+    """One thread's reusable connection to one database."""
+
+    conn: _Connection | None = None
+    in_use = False
+    pid = 0
+
+
+def _settled(c: _Connection) -> bool:
+    """Put a connection back as a fresh one would be: no statement still open (an open one keeps its
+    read snapshot, so the next query would see the database as it was), no transaction. False when
+    that cannot be done, and the connection is then closed instead of reused."""
+    try:
+        for cur in list(c.cursors):
+            cur.close()
+        return not c.in_transaction
+    except Exception:
+        return False
 
 
 # Columns added after the first release. CREATE TABLE IF NOT EXISTS will not add
@@ -301,11 +350,12 @@ _TICK_TRADES: dict[tuple[str, int], tuple[tuple, list[dict]]] = {}
 
 
 class Database:
-    """Per-call connections keep this safe across threads and processes."""
+    """Safe across threads and processes: each thread keeps its own connection (see conn())."""
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._slot = _Slot()
         self.init()
 
     def init(self) -> None:
@@ -323,11 +373,41 @@ class Database:
 
     @contextmanager
     def conn(self) -> Iterator[sqlite3.Connection]:
-        c = _connect(self.path)
+        """A connection for one block of work: the calling thread's own, reused from block to block.
+
+        Every call used to open a connection and close it after. Opening is cheap, but the first query
+        on a new connection reads the whole schema, and closing tears the connection down: together
+        about 0.13 ms on every call against 0.002 ms for the query itself, and two thirds of the API's
+        CPU under load (measured 20 Dec 2026). A reused connection behaves as a fresh one would: a
+        block that raised, or left a transaction or a statement open, has its connection closed
+        (rolling back, as a close always did) or its cursors closed, and the next block starts clean.
+        A block opened inside another on the same thread gets a connection of its own, as before."""
+        slot = self._slot
+        if slot.in_use:
+            c = _connect(self.path)
+            try:
+                yield c
+            finally:
+                c.close()
+            return
+        c = slot.conn
+        if c is None or slot.pid != os.getpid():
+            if c is not None:
+                # Made before this process was forked from its parent: never used or closed here.
+                _FORKED_AWAY.append(c)
+            c = slot.conn = _connect(self.path)      # type: ignore[assignment]
+            slot.pid = os.getpid()
+        slot.in_use = True
+        ok = False
         try:
             yield c
+            ok = True
         finally:
-            c.close()
+            slot.in_use = False
+            if not (ok and _settled(c)):
+                slot.conn = None
+                with contextlib.suppress(Exception):
+                    c.close()
 
     # ── key/value (engine snapshot + operator settings) ──────────────────────
     def kv_set(self, key: str, value: Any) -> int:

@@ -31,6 +31,12 @@ their deploys can all fail without touching it.
                                          SQLite (WAL) /var/lib/meridian — the bus and the record
 ```
 
+Each thread keeps one SQLite connection per database and reuses it (`Database.conn()` in
+`shared/db.py`): a fresh connection reads the whole schema on its first query, which cost about
+0.13 ms a call against 0.002 ms for a small query, and two thirds of the API's CPU under load. A
+block that raised, or left a transaction or a statement open, gets a clean connection next time;
+a block opened inside another gets one of its own.
+
 ## Frontend (`frontend/`)
 
 Next.js 16 App Router (read `node_modules/next/dist/docs/` before relying on an API; see
@@ -61,11 +67,16 @@ to the audit log (`/api/audit/presentation`).
 
 `lib/useLive.ts` / `lib/LiveContext.tsx`: the desk layout opens
 `wss://<api>/ws/live?ticket=…` directly (Vercel cannot hold a socket). Caddy sends it to the
-**feed process** (`meridian-feed`, `app/feed_main.py`), so a busy API never slows the feed: one
-Python process tops out near 100 requests a second, and when the API served the feed itself a
-flood of reads slowed the heartbeat to 2–5 s. The API publishes the system status to the
-database once a second (`app/feed.py`); the feed process reads it, with snapshots and events,
-and pushes the latest snapshot (`rev`) and new events (`id > last_seen`). A status older than
+**feed process** (`meridian-feed`, `app/feed_main.py`), so a busy API never slows the feed: when
+the API served the feed itself a flood of reads slowed the heartbeat to 2–5 s. The API publishes
+the system status to the database once a second (`app/feed.py`); the feed process reads it, with
+snapshots and events, and pushes the latest snapshot (`rev`) and new events (`id > last_seen`).
+It asks SQLite every 20 ms whether anything was committed (`PRAGMA data_version`, microseconds,
+no lock) and reads only then, or once a second regardless. The program follower checks a running
+program's status file every 20 ms (one `stat()`) and reads it the moment it changes, and reads
+every running program's status every 0.1 s regardless (that is how a new program or a new status
+file is found). From the program writing its file to the dashboard's socket: about 25 ms median,
+under 0.13 s worst (measured with the real follower and feed). A status older than
 30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
 ones, and the dashboard reads the API directly. With the feed process down, Caddy uses the
 API's own copy of `/ws/live`. If the socket fails, the client

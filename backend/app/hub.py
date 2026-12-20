@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 import time
 from typing import Any
 
@@ -19,11 +20,15 @@ from fastapi import WebSocket
 from app.log_redact import redact_events
 from shared.db import K_SNAPSHOT, Database
 
-# How often the hub looks for a new snapshot or journal line. It was 1 s, so a figure waited up
-# to a second here on its way to the deck. A look costs a few indexed reads (measured: the
-# follower and the feed together at 0.1 s use about 1% more of a core than at 1-2 s); the
-# heartbeat stays once a second whatever this is (HEARTBEAT_SECONDS below).
-POLL_SECONDS = 0.1
+# How often the hub asks SQLite whether anything at all was committed since it last looked
+# (PRAGMA data_version: about 1.5 microseconds, no lock taken, no table read). Only when something was
+# does it read the snapshot, the journal and the status. It used to read all three every 0.1 s
+# (every 1 s before that), so a new figure waited 50 ms on average here and the reads ran ten times
+# a second whether or not anything had changed.
+CHECK_SECONDS = 0.02
+# ...and it reads them at least this often whatever SQLite says: the API's own copy of the feed takes
+# its status from the running processes, not the database. The heartbeat is separate (below).
+POLL_SECONDS = 1.0
 # The status carries the server's clock and each process's uptime, so its text
 # differed every second and it was pushed every second: 1.6 KB a second to every
 # open dashboard, each one replacing the status at the top of the page and
@@ -75,6 +80,8 @@ class Hub:
         self._last_status: str = ""
         self._status_sent_at = 0.0
         self._error_logged_at = float("-inf")
+        self._watch: sqlite3.Connection | None = None     # used only on the event loop's thread
+        self._version: int | None = None
 
     async def start(self) -> None:
         self._last_event_id = max((e["id"] for e in self.db.events(limit=1)), default=0)
@@ -85,6 +92,30 @@ class Hub:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+        self._close_watch()
+
+    def _close_watch(self) -> None:
+        if self._watch is not None:
+            with contextlib.suppress(Exception):
+                self._watch.close()
+            self._watch = None
+
+    def _changed(self) -> bool | None:
+        """Whether anything was committed to the database, by any connection in any process, since the
+        last call. None when SQLite cannot say (busy, or no file behind this database): the caller then
+        reads on its own schedule. Runs on the event loop's thread: it takes no lock and never waits
+        (busy_timeout 0), so it cannot hold the loop up."""
+        try:
+            if self._watch is None:
+                self._watch = sqlite3.connect(str(self.db.path), isolation_level=None)
+                self._watch.execute("PRAGMA busy_timeout=0")
+            version = self._watch.execute("PRAGMA data_version").fetchone()[0]
+        except Exception:
+            self._close_watch()
+            return None
+        changed = version != self._version
+        self._version = version
+        return changed
 
     async def connect(self, ws: WebSocket) -> None:
         # The hello (the full state) goes first, and only then does the socket join the broadcast
@@ -102,12 +133,15 @@ class Hub:
         async with self._lock:
             self.clients.discard(ws)
 
-    async def _full_state(self) -> dict:
-        key = await asyncio.to_thread(self.snapshot_key)
-        snapshot = await asyncio.to_thread(self.db.kv_get, key, None)
-        status = await asyncio.to_thread(self.status_provider)
-        events = await asyncio.to_thread(self.db.events, 60)
+    def _read_full_state(self) -> dict:
+        snapshot = self.db.kv_get(self.snapshot_key(), None)
+        status = self.status_provider()
+        events = self.db.events(60)
         return {"snapshot": snapshot, "status": status, "events": redact_events(list(reversed(events)))}
+
+    async def _full_state(self) -> dict:
+        # One trip to a worker thread for the whole hello (it was four, one after another).
+        return await asyncio.to_thread(self._read_full_state)
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         async with self._lock:
@@ -151,44 +185,56 @@ class Hub:
         status = self.status_provider()
         return rev, snap, new_events, status, json.dumps(stable_status(status), default=str, sort_keys=True)
 
+    async def _tick(self) -> bool:
+        """Read and push whatever is new. True when anything was sent."""
+        sent = False
+        # Every database read of the tick in one trip to a worker thread.
+        rev, snap, new_events, status, encoded = await asyncio.to_thread(self._read_tick)
+        if rev != self._last_rev:
+            self._last_rev = rev
+            if snap:
+                await self.broadcast({"type": "snapshot", "data": snap})
+                sent = True
+
+        if new_events:
+            self._last_event_id = max(e["id"] for e in new_events)
+            await self.broadcast({"type": "events", "data": redact_events(list(reversed(new_events)))})
+            sent = True
+
+        due = time.monotonic() - self._status_sent_at >= STATUS_REFRESH_SECONDS
+        # None: the feed process before the API has published one (app/feed.py). Nothing
+        # is sent rather than a blank that would wipe the dashboard's status.
+        if status is not None and (encoded != self._last_status or due):
+            self._last_status = encoded
+            self._status_sent_at = time.monotonic()
+            await self.broadcast({"type": "status", "data": status})
+            sent = True
+        return sent
+
     async def _poll(self) -> None:
-        idle = 0.0
+        last_read = float("-inf")
+        last_sent = time.monotonic()
         while True:
             try:
                 if self.clients:
-                    sent = False
-                    # Every database read of the second in one trip to a worker thread.
-                    rev, snap, new_events, status, encoded = await asyncio.to_thread(self._read_tick)
-                    if rev != self._last_rev:
-                        self._last_rev = rev
-                        if snap:
-                            await self.broadcast({"type": "snapshot", "data": snap})
-                            sent = True
-
-                    if new_events:
-                        self._last_event_id = max(e["id"] for e in new_events)
-                        await self.broadcast({"type": "events", "data": redact_events(list(reversed(new_events)))})
-                        sent = True
-
-                    due = time.monotonic() - self._status_sent_at >= STATUS_REFRESH_SECONDS
-                    # None: the feed process before the API has published one (app/feed.py). Nothing
-                    # is sent rather than a blank that would wipe the dashboard's status.
-                    if status is not None and (encoded != self._last_status or due):
-                        self._last_status = encoded
-                        self._status_sent_at = time.monotonic()
-                        await self.broadcast({"type": "status", "data": status})
-                        sent = True
-
-                    idle = 0.0 if sent else idle + POLL_SECONDS
-                    if idle >= HEARTBEAT_SECONDS:
-                        idle = 0.0
+                    now = time.monotonic()
+                    changed = self._changed()
+                    # A commit: read now. SQLite cannot say: read every 0.1 s, as before this check.
+                    # Neither: read once a second all the same (a status that lives outside the database).
+                    if changed or (changed is None and now - last_read >= 0.1) or now - last_read >= POLL_SECONDS:
+                        last_read = now
+                        if await self._tick():
+                            last_sent = time.monotonic()
+                    if time.monotonic() - last_sent >= HEARTBEAT_SECONDS:
+                        last_sent = time.monotonic()
                         await self.broadcast({"type": "ping", "ts": time.time()})
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # The feed carries on next second; the cause is written down, once a minute at most.
+                # The feed carries on at the next check; the cause is written down, once a minute at most.
                 now = time.monotonic()
                 if now - self._error_logged_at >= _ERROR_LOG_SEC:
                     self._error_logged_at = now
-                    log.exception("live feed: a poll failed; retrying every second")
-            await asyncio.sleep(POLL_SECONDS)
+                    log.exception("live feed: a poll failed; retrying")
+                last_read = time.monotonic()      # a failing read is retried on the slow schedule, not 50 times a second
+            await asyncio.sleep(CHECK_SECONDS)

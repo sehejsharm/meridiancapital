@@ -356,14 +356,15 @@ def test_greeks_are_absent_rather_than_wrong_without_a_premium():
 
 
 def test_the_fast_round_publishes_only_the_status_and_on_a_fresh_figure(fleet, tmp_db):  # noqa: F811
-    """The deck's figures are looked at every STATUS_POLL_SECONDS (0.1 s), not every 2 s
-    with the journal: a figure used to sit up to 2 s on the VM before the deck saw it."""
+    """The deck's figures are checked every STATUS_POLL_SECONDS (0.02 s), not every 2 s with the journal:
+    a figure used to sit up to 2 s on the VM before the deck saw it. The feed asks SQLite every
+    CHECK_SECONDS whether anything was committed, and reads only then."""
     from app import hub, program_output
     from app.program_output import ProgramOutput
 
-    assert program_output.STATUS_POLL_SECONDS <= 0.1
-    assert hub.POLL_SECONDS <= 0.1
-    assert hub.HEARTBEAT_SECONDS >= 1.0, "the heartbeat does not speed up with the poll"
+    assert program_output.STATUS_POLL_SECONDS <= 0.02
+    assert hub.CHECK_SECONDS <= 0.02
+    assert hub.HEARTBEAT_SECONDS >= 1.0, "the heartbeat does not speed up with the checks"
 
     register(tmp_db, "og", STATUS_PROGRAM, mode="live")
     assert fleet.start("og")["ok"] is True
@@ -372,6 +373,65 @@ def test_the_fast_round_publishes_only_the_status_and_on_a_fresh_figure(fleet, t
         assert wait_for(lambda: follower.publish_statuses() == 1), "a fresh status is published"
         assert tmp_db.kv_get(snapshot_key("og"), None)["account"]["equity"] == 51234.5
         assert follower._offsets == {}, "the fast round leaves the output and trades to pump()"
-        assert follower.publish_statuses() == 0, "the same status is not published twice"
+        assert "og" in follower._watched, "and its status file is watched from now on"
+        # The program rewrites its file every 0.1 s: the watch notices without reading it.
+        assert wait_for(follower.status_files_changed, timeout=5.0)
     finally:
         fleet.stop("og", force=True)
+    follower.publish_statuses()
+    assert follower._watched == {}, "a stopped program's file is no longer watched"
+
+
+class _Sup:
+    """A running program as the follower sees it, writing into a folder of the test's own."""
+
+    def __init__(self, folder):
+        from types import SimpleNamespace
+
+        self.program_path = folder / "program.py"
+        self.state = SimpleNamespace(running=True, pid=4242, mode="live", started_ts=None, adopted=False)
+
+    def is_program(self, pid=None):
+        return True
+
+
+def test_a_status_file_is_read_only_when_it_changes(tmp_db, tmp_path, monkeypatch):
+    from app import program_output
+    from app.program_output import ProgramOutput
+
+    folder = tmp_path / "og"
+    folder.mkdir()
+
+    def write(ts, equity):          # the way a program writes it: a whole new file put in place
+        tmp = folder / "gk50k_status.json.tmp"
+        tmp.write_text(json.dumps(dict(FLAT, ts=ts, equity=equity)))
+        os.replace(tmp, folder / "gk50k_status.json")
+
+    reads = []
+    real = program_output.read_status
+    monkeypatch.setattr(program_output, "read_status", lambda *a: reads.append(1) or real(*a))
+
+    class Fleet:
+        def all(self):
+            return {"og": sup}
+
+    sup = _Sup(folder)
+    follower = ProgramOutput(tmp_db, Fleet())
+    write("2026-12-20T10:00:00", 50000.0)
+    assert follower.status_files_changed() is False, "nothing is watched before the first read"
+    assert follower.publish_statuses() == 1
+    assert len(reads) == 1
+    for _ in range(50):
+        assert follower.status_files_changed() is False, "an unchanged file is not read again"
+    assert len(reads) == 1
+
+    write("2026-12-20T10:00:01", 50100.0)
+    assert follower.status_files_changed() is True
+    assert follower.publish_statuses() == 1
+    assert tmp_db.kv_get(snapshot_key("og"), None)["account"]["equity"] == 50100.0
+    assert follower.status_files_changed() is False
+
+    (folder / "gk50k_status.json").unlink()
+    assert follower.status_files_changed() is True, "a file that went away is looked into once"
+    follower.publish_statuses()
+    assert follower._watched == {} and follower.status_files_changed() is False, "and then left alone"

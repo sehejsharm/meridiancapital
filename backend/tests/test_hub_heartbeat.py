@@ -207,3 +207,77 @@ def test_a_failing_poll_is_logged_not_swallowed(tmp_db, monkeypatch, caplog):
         asyncio.run(scenario())
     errors = [r for r in caplog.records if r.name == "meridian.hub"]
     assert len(errors) == 1, "logged once a minute at most, not every second"
+
+
+# ── the feed reads when something was committed, not on a timer ──────────────
+def test_the_feed_reads_when_something_is_committed_and_otherwise_rests(tmp_db, monkeypatch):
+    """It read the snapshot, the journal and the status ten times a second whether or not anything
+    had changed, so a new figure also waited 50 ms on average. It now asks SQLite every
+    CHECK_SECONDS whether anything was committed (PRAGMA data_version) and reads then."""
+    import time
+
+    from shared.db import K_SNAPSHOT
+
+    monkeypatch.setattr(hub_mod, "POLL_SECONDS", 30.0)        # the slow schedule never comes here
+    monkeypatch.setattr(hub_mod, "HEARTBEAT_SECONDS", 30.0)
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+    reads = []
+    real = h._read_tick
+    h._read_tick = lambda: reads.append(1) or real()
+    ws = FakeSocket()
+
+    async def scenario():
+        await h.start()
+        await h.connect(ws)
+        await asyncio.sleep(0.3)
+        quiet = len(reads)
+        t0 = time.monotonic()
+        await asyncio.to_thread(tmp_db.kv_set, K_SNAPSHOT, {"equity": 1.0})   # the follower's write
+        while not any(m["type"] == "snapshot" for m in ws.sent) and time.monotonic() - t0 < 5:
+            await asyncio.sleep(0.002)
+        took = time.monotonic() - t0
+        await h.stop()
+        return quiet, took
+
+    quiet, took = asyncio.run(scenario())
+    assert quiet <= 1, f"{quiet} reads in 0.3 s with nothing committed (one at the start at most)"
+    assert any(m["type"] == "snapshot" and m["data"] == {"equity": 1.0} for m in ws.sent)
+    assert took < 0.5, f"a committed figure took {took:.3f} s to go out"
+
+
+def test_when_sqlite_cannot_say_the_feed_reads_on_a_timer(tmp_db, monkeypatch):
+    monkeypatch.setattr(hub_mod, "POLL_SECONDS", 30.0)
+    monkeypatch.setattr(hub_mod, "HEARTBEAT_SECONDS", 30.0)
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+    h._changed = lambda: None
+    reads = []
+    real = h._read_tick
+    h._read_tick = lambda: reads.append(1) or real()
+
+    async def scenario():
+        await h.start()
+        await h.connect(FakeSocket())
+        await asyncio.sleep(0.55)
+        await h.stop()
+
+    asyncio.run(scenario())
+    assert len(reads) >= 3, "every 0.1 s, as before the check"
+
+
+def test_the_check_never_waits_on_a_lock(tmp_db):
+    """It runs on the feed's event loop: a writer holding the database must not hold the loop."""
+    import sqlite3
+    import time
+
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {})
+    assert h._changed() is True and h._changed() is False
+    writer = sqlite3.connect(str(tmp_db.path), isolation_level=None)
+    writer.execute("BEGIN EXCLUSIVE")
+    try:
+        t0 = time.monotonic()
+        h._changed()
+        assert time.monotonic() - t0 < 0.2
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    h._close_watch()
