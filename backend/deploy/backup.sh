@@ -69,6 +69,10 @@ BACKUP_DIR="${MERIDIAN_BACKUP_DIR:-$DATA_DIR/backups}"
 KEEP_DAYS="${MERIDIAN_BACKUP_KEEP_DAYS:-30}"
 HOURLY_KEEP_HOURS="${MERIDIAN_BACKUP_HOURLY_KEEP_HOURS:-48}"
 PREFIX="meridian"
+# Compression level: the nightly copy is made after the close and kept 30 days; the hourly ones run while
+# the trader does, so they take the fastest level (a year of data: 2.5 s of CPU against 6.5, files 14% larger;
+# measured 20 Dec 2026). gunzip reads either.
+GZIP_LEVEL=6
 REMOTE="$(setting MERIDIAN_BACKUP_REMOTE)"
 URL="$(setting MERIDIAN_BACKUP_URL)"
 PASSPHRASE="$(setting MERIDIAN_BACKUP_PASSPHRASE)"
@@ -76,7 +80,7 @@ PASSPHRASE="$(setting MERIDIAN_BACKUP_PASSPHRASE)"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --remote) REMOTE="${2:-}"; shift 2 ;;
-        --hourly) PREFIX="meridian-hourly"; shift ;;
+        --hourly) PREFIX="meridian-hourly"; GZIP_LEVEL=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -125,7 +129,7 @@ dst.close()
 if check != "ok":
     sys.exit(f"integrity check failed: {check}")
 PYEOF
-gzip -f -- "$snap"
+gzip "-$GZIP_LEVEL" -f -- "$snap"
 
 # The engine's crash-recovery files are small and matter on a restore. Globbed,
 # never parsed from `ls`; links and names that could read as options are skipped.

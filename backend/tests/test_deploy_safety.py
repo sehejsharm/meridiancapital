@@ -450,6 +450,12 @@ def test_the_hourly_timer_runs_only_in_market_hours_at_low_priority():
     assert "meridian-backup-hourly.timer" in install and "enable --now meridian-backup-hourly.timer" in install
 
 
+def test_market_hours_copies_compress_at_the_fastest_level_and_the_nightly_at_the_default():
+    script = (DEPLOY / "backup.sh").read_text()
+    assert 'GZIP_LEVEL=6' in script and '--hourly) PREFIX="meridian-hourly"; GZIP_LEVEL=1; shift ;;' in script
+    assert 'gzip "-$GZIP_LEVEL" -f -- "$snap"' in script
+
+
 def test_every_backup_and_restore_job_yields_to_the_trader():
     """The nightly backup and the restore test catch up at boot (Persistent=true), and install.sh may start a
     restore test: any of them can run during market hours, so none may compete with the trader or the API."""
