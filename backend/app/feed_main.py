@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Query, WebSocket, status
 
-from app import feed
+from app import feed, gc_tuning
 from app.config import settings
 from app.hub import Hub
 from app.routers.ws import serve_live
@@ -66,9 +66,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                     snapshot_key=lambda: feed.published_key(db))
     await state.hub.start()
     watcher = asyncio.create_task(_watch_publisher(), name="meridian-feed-watch")
+    gc_tuning.settle_after_startup()     # startup's objects, frozen: the collector's full passes skip them
     try:
         yield
     finally:
+        gc_tuning.release()
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher

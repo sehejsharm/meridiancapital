@@ -23,6 +23,10 @@ os.environ["MERIDIAN_BUILTIN_RETIRED"] = "0"
 # The API refuses every request but /health without a relay secret (app/main.py).
 # Test clients present it the way the dashboard's relay does (below).
 os.environ.setdefault("MERIDIAN_RELAY_SECRET", "test-relay-" + "r" * 40)
+# The API collects and freezes its startup objects (app/gc_tuning.py): once per process in production,
+# but a test run starts the app hundreds of times, and each full collection of a big test process
+# cost the suite about 40 s. tests/test_gc_tuning.py switches it back on.
+os.environ["MERIDIAN_GC_FREEZE"] = "0"
 
 import pytest  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402

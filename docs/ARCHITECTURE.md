@@ -37,6 +37,11 @@ Each thread keeps one SQLite connection per database and reuses it (`Database.co
 block that raised, or left a transaction or a statement open, gets a clean connection next time;
 a block opened inside another gets one of its own.
 
+Both processes collect once after startup and then freeze what is left (`app/gc_tuning.py`):
+Python's cycle collector stops the process while it works, and a full pass over everything the API
+held paused it for 65–76 ms under load; with startup's objects frozen it takes about 10 ms.
+`MERIDIAN_GC_FREEZE=0` turns it off (the test suite does, because it starts the app hundreds of times).
+
 ## Frontend (`frontend/`)
 
 Next.js 16 App Router (read `node_modules/next/dist/docs/` before relying on an API; see

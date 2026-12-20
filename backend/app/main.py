@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app import crypto_store, edge_limit, errors, escalation, telemetry, tracing, webpush
+from app import crypto_store, edge_limit, errors, escalation, gc_tuning, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.feed import StatusPublisher
@@ -109,9 +109,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await c.upkeep.start()
     # Reconcile immediately so a mid-session restart brings the engine back at once.
     c.sched.tick()
+    # Startup's objects live as long as the process: frozen, so the collector's full passes skip them.
+    gc_tuning.settle_after_startup()
     try:
         yield
     finally:
+        gc_tuning.release()
         await c.upkeep.stop()
         await archiver.stop()
         await notifier.stop()
