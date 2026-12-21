@@ -86,11 +86,14 @@ the API served the feed itself a flood of reads slowed the heartbeat to 2–5 s.
 the system status to the database once a second (`app/feed.py`); the feed process reads it, with
 snapshots and events, and pushes the latest snapshot (`rev`) and new events (`id > last_seen`).
 It asks SQLite every 20 ms whether anything was committed (`PRAGMA data_version`, microseconds,
-no lock) and reads only then, or once a second regardless. The program follower checks a running
-program's status file every 20 ms (one `stat()`) and reads it the moment it changes, and reads
-every running program's status every 0.1 s regardless (that is how a new program or a new status
-file is found). From the program writing its file to the dashboard's socket: about 25 ms median,
-under 0.13 s worst (measured with the real follower and feed). A status older than
+no lock) and reads only then, or once a second regardless; with no dashboard connected it sleeps
+until one connects. The program follower checks a running program's status file every 20 ms (one
+`stat()`) and reads it the moment it changes, and reads every running program's status every 0.1 s
+regardless (that is how a new status file is found); with no program running it wakes only for its
+2-second round, which finds a program that has just started. Idle, the two used to wake 50 times a
+second for nothing: the API and the feed now use about 0.3 s of CPU a minute between them, from
+0.9 s (measured 21 Dec 2026). From the program writing its file to the dashboard's socket: about
+25 ms median, under 0.13 s worst (measured with the real follower and feed). A status older than
 30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
 ones, and the dashboard reads the API directly. With the feed process down, Caddy uses the
 API's own copy of `/ws/live`. If the socket fails, the client
