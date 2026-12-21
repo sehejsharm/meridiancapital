@@ -35,6 +35,11 @@ POLL_SECONDS = 1.0
 # re-rendering all of it. It is pushed when something other than those clocks
 # changes, and otherwise this often, so the clocks in it never go stale.
 STATUS_REFRESH_SECONDS = 15.0
+# With no dashboard connected there is nothing to read or send, so the loop sleeps until one connects
+# (connect() wakes it), and looks again at least this often all the same. Waking every CHECK_SECONDS
+# regardless cost about 130 ms of CPU a minute doing nothing (measured 21 Dec 2026), in each process
+# that runs a hub. The API's own copy of the feed has no dashboards at all while the feed process is up.
+IDLE_CHECK_SECONDS = 1.0
 _VOLATILE = frozenset({"now_ist", "uptime_sec", "restart_backoff_remaining", "published_at"})
 
 
@@ -82,9 +87,11 @@ class Hub:
         self._error_logged_at = float("-inf")
         self._watch: sqlite3.Connection | None = None     # used only on the event loop's thread
         self._version: int | None = None
+        self._joined: asyncio.Event | None = None         # set by connect(); made in start(), on the loop
 
     async def start(self) -> None:
         self._last_event_id = max((e["id"] for e in self.db.events(limit=1)), default=0)
+        self._joined = asyncio.Event()
         self._task = asyncio.create_task(self._poll(), name="meridian-hub")
 
     async def stop(self) -> None:
@@ -128,6 +135,8 @@ class Hub:
             hello = {"type": "hello", "heartbeat": HEARTBEAT_SECONDS, "data": await self._full_state()}
             await asyncio.wait_for(self._send(ws, hello), timeout=HELLO_TIMEOUT_SEC)
             self.clients.add(ws)
+            if self._joined is not None:
+                self._joined.set()                        # the loop may be resting with no one to send to
 
     async def disconnect(self, ws: WebSocket) -> None:
         async with self._lock:
@@ -237,4 +246,14 @@ class Hub:
                     self._error_logged_at = now
                     log.exception("live feed: a poll failed; retrying")
                 last_read = time.monotonic()      # a failing read is retried on the slow schedule, not 50 times a second
+            await self._rest()
+
+    async def _rest(self) -> None:
+        """Until the next check: CHECK_SECONDS with a dashboard connected; with none, until one connects
+        or IDLE_CHECK_SECONDS at most."""
+        if self.clients or self._joined is None:
             await asyncio.sleep(CHECK_SECONDS)
+            return
+        self._joined.clear()                              # no await since the check: connect() cannot slip in
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._joined.wait(), timeout=IDLE_CHECK_SECONDS)
