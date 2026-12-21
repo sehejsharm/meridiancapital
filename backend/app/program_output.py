@@ -97,6 +97,8 @@ class ProgramOutput:
         # algo -> (its status file, that file's (inode, size, mtime) when it was last read). Replaced,
         # never changed in place: the event loop reads it while a worker thread may be making the next.
         self._watched: dict[str, tuple[str, tuple[int, int, int]]] = {}
+        # The programs found running by the last round (pump() or publish_statuses()); read by the loop.
+        self._live: frozenset[str] = frozenset()
 
     def pump(self) -> int:
         """Move any new complete lines into the event log. Returns lines moved."""
@@ -536,6 +538,7 @@ class ProgramOutput:
         self._watched = watched
 
     def _keep_watching(self, live: set[str]) -> None:
+        self._live = frozenset(live)
         if any(a not in live for a in self._watched):
             self._watched = {a: v for a, v in self._watched.items() if a in live}
 
@@ -573,9 +576,17 @@ class ProgramOutput:
                 if now - pumped >= POLL_SECONDS:
                     pumped = read = now
                     await asyncio.to_thread(self.pump)
-                elif now - read >= STATUS_READ_SECONDS or self.status_files_changed():
+                elif self._live and (now - read >= STATUS_READ_SECONDS or self.status_files_changed()):
                     read = now
                     await asyncio.to_thread(self.publish_statuses)
             except Exception as e:  # following output must never take the API down
                 self.db.add_event("warn", f"program output follower: {e}", source="api")
-            await asyncio.sleep(STATUS_POLL_SECONDS)
+            if self._live:
+                await asyncio.sleep(STATUS_POLL_SECONDS)
+            else:
+                # No program running, so no status to look at: rest until the next round, which is also how
+                # a program that has just started is found (it signs in for seconds before its first status).
+                # Checking every STATUS_POLL_SECONDS, and reading on a worker thread every STATUS_READ_SECONDS,
+                # with nothing running cost about 300 ms of CPU a minute (measured 21 Dec 2026): every evening,
+                # night and weekend.
+                await asyncio.sleep(max(STATUS_POLL_SECONDS, pumped + POLL_SECONDS - time.monotonic()))
