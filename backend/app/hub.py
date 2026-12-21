@@ -255,6 +255,5 @@ class Hub:
             await asyncio.sleep(CHECK_SECONDS)
             return
         self._joined.clear()                              # no await since the check: connect() cannot slip in
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(IDLE_CHECK_SECONDS):
-                await self._joined.wait()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._joined.wait(), timeout=IDLE_CHECK_SECONDS)
