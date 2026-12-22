@@ -34,6 +34,7 @@ import { dayLabel, money, signedMoney } from "@/lib/format";
 import { sensitive } from "@/lib/presentation";
 import { useLinkView } from "@/lib/link";
 import { useLiveFeed } from "@/lib/LiveContext";
+import { noSale } from "@/lib/stopState";
 import { homeAlgo } from "@/lib/deskScope";
 import { recordedAt, useAlgoSnapshot } from "@/lib/recorded";
 import type { Algo, AlgoList, EquityPoint, TradeRow } from "@/lib/types";
@@ -151,7 +152,8 @@ function Deck() {
       setBusy(algoId);
       setNotice(null);
       try {
-        await apiPost(`/algos/${algoId}/${action}`, mode ? { mode } : undefined);
+        const answer = await apiPost(`/algos/${algoId}/${action}`, mode ? { mode } : undefined);
+        setNotice(noSale(answer));      // null when the sale is booked or nothing was held
         await loadAlgos();
       } catch (e) {
         setNotice(e instanceof Error ? e.message : `could not ${action} ${algoId}`);

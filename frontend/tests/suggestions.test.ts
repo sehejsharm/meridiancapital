@@ -19,7 +19,7 @@ test("a fresh trade: the stop, the next step and how far away it is", () => {
   assert.equal(v.next, "Break-even at ₹240.00 (+20%): the stop moves up to the entry price");
   assert.equal(v.nextDistance, "₹30.00 away (+14.3%)");            // 30 / 210
   assert.equal(v.late, "Late take-profit switches on in 150 min: then sells at ₹280.00 (+40%) or better");
-  assert.equal(v.close, "Closed at 15:10 whatever happens");
+  assert.equal(v.close, "Sells by 15:10 at the latest");
 });
 
 test("the resting order at Angel is shown when it differs from the rule's level", () => {
@@ -27,6 +27,17 @@ test("the resting order at Angel is shown when it differs from the rule's level"
   assert.equal(v.stop, "₹112.50");
   assert.equal(v.stopNote, "resting at Angel; the rules put it at ₹110.00");
   assert.equal(describePlan(plan, 210, 110.02).stop, "₹110.00");     // within a tick: the same stop
+});
+
+test("a stop is only called resting at Angel when the program has an order there", () => {
+  assert.equal(describePlan(plan, 210, 112.5, true).stopNote, "resting at Angel; the rules put it at ₹110.00");
+  for (const no of [false, null]) {
+    assert.equal(describePlan(plan, 210, 112.5, no).stopNote, "held by the program; the rules put it at ₹110.00");
+  }
+  assert.deepEqual(describePlan(plan, 210, 110, true).exchange, { text: "A stop order is resting at Angel.", ok: true });
+  assert.equal(describePlan(plan, 210, 110, false).exchange?.ok, false);
+  assert.match(describePlan(plan, 210, 110, false).exchange!.text, /only the running program can sell/);
+  assert.equal(describePlan(plan, 210, 110, null).exchange, null);      // paper, or a program that does not say
 });
 
 test("a trailing trade says what is locked in, and a switched-on late take-profit says so", () => {

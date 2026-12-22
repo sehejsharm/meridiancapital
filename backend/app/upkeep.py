@@ -9,6 +9,8 @@
 * **Weekly summary** — after the close on the week's last trading day.
 * **Journal retention** — once a day after the session (``retention``).
 * **Machine warnings** — disk, memory or load over its threshold, once a day.
+* **Server address** — each trading day from 08:30, and again if the server restarts: is it still at the
+  address Angel knows (``server_address``)? Angel refuses every order from another.
 * **Restore-test report** — each new monthly restore-test result (pass or fail, with
   how long the restore took) goes to the alert channel within a tick of the script
   writing it (``backups.restore_report``).
@@ -27,7 +29,7 @@ import os
 import time
 import urllib.request
 
-from app import backups, close_check, health, journal, notify, retention, telemetry, weekly
+from app import backups, close_check, health, journal, notify, retention, server_address, telemetry, weekly
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -36,6 +38,8 @@ HEARTBEAT_EVERY_SEC = 60.0
 HEARTBEAT_TIMEOUT_SEC = 8.0
 RETENTION_AFTER = (16, 0)
 MACHINE_EVERY_SEC = 600.0
+ADDRESS_FROM, ADDRESS_UNTIL = (8, 30), (15, 30)
+ADDRESS_EVERY_SEC = 300.0        # between tries, while the address cannot be read
 K_DONE = "upkeep:done"
 K_RESTORE_REPORTED = "upkeep:restore_reported"
 log = logging.getLogger("meridian.upkeep")
@@ -55,18 +59,20 @@ def _fetch(url: str) -> None:
 
 class Upkeep:
     def __init__(self, db, fleet=None, sender=notify.send, fetch=_fetch, angel=close_check.ask_angel,
-                 dashboard: str = ""):
+                 dashboard: str = "", address=server_address.look_up):
         self.db = db
         self.fleet = fleet
         self.sender = sender
         self.fetch = fetch
         self.angel = angel
         self.dashboard = dashboard
+        self.address = address
         self._task: asyncio.Task | None = None
         self.heartbeat = {"configured": bool(heartbeat_url()), "last_ok": None, "last_try": None,
                           "last_error": None, "sent": 0, "failed": 0}
         self._beat_at = 0.0
         self._machine_at = 0.0
+        self._address_at = float("-inf")
         self._paths = None
         self._journal_typed = False
 
@@ -196,6 +202,28 @@ class Upkeep:
         self.sender("Server needs attention", text, "machine", "critical" if critical else "warn")
         return warnings
 
+    def address_check(self, now) -> dict | None:
+        """Once each trading day from 08:30, and again after a restart of the server: is this still the address
+        Angel knows? One that cannot be read is asked again; the program makes its own check at the start."""
+        if (not ADDRESS_FROM <= (now.hour, now.minute) < ADDRESS_UNTIL
+                or not is_trading_day(now.date(), self._holidays())):
+            return None
+        once = f"{now.date().isoformat()}|{server_address.boot_id()}"
+        if self._done().get("address") == once or time.monotonic() - self._address_at < ADDRESS_EVERY_SEC:
+            return None
+        self._address_at = time.monotonic()
+        real = self.address()
+        if real is None:
+            return None
+        self._mark("address", once)
+        found = server_address.compare(self.db, real, now.date().isoformat())
+        said = server_address.text(found)
+        if said:
+            level = "critical" if found["live"] else "warn"
+            self.db.add_event(level, f"address: {said}", source="api")
+            self.sender("WRONG SERVER ADDRESS", said, "address", level)
+        return found
+
     def backup_watch(self, now) -> list[dict]:
         """A missed backup, a failed off-machine copy or a failed restore test: once a day, from 09:00."""
         day = now.date().isoformat()
@@ -267,6 +295,7 @@ class Upkeep:
             self._guard("heartbeat", lambda: self.beat(now))
         for name, job in (("after-close check", self.after_close), ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
+                          ("server address", self.address_check),
                           ("backup watch", self.backup_watch), ("restore report", self.restore_report),
                           ("feed sample", self.feed_sample), ("option flow", self.option_flow),
                           ("trade paths", self.trade_paths), ("journal types", self.journal_types)):

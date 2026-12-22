@@ -14,7 +14,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
-from app import exit_settings, program_config, program_control, special_sessions
+from app import exit_settings, program_config, program_control, special_sessions, trade_watch
 from app.config import settings
 from app.deps import ctx
 from app.fleet import hold
@@ -341,10 +341,15 @@ async def flatten(
         if not res.get("ok"):
             raise HTTPException(status_code=409, detail=(
                 f"{res.get('detail')} — square off {tsym or 'any open position'} in the Angel One app now"))
-        held = f"It held {tsym} and sold it on its way out" if state == "holding" else (
-            "It was flat" if state == "flat" else "If it held a position it sold it on its way out")
-        return {"ok": True, "detail": f"{_name(algo)} stopped. {held}; check the blotter and the Angel One app. "
-                                      f"It stays off today and armed for the next session."}
+        # Stopped is not sold: a sale is only claimed once it is booked.
+        left = await asyncio.to_thread(trade_watch.wait_for_sale, c.db, algo["id"])
+        if left:
+            return {"ok": True, "open_trade": left.get("tsym"),
+                    "detail": f"{_name(algo)} stopped, but {trade_watch.left_open_text(left)}"}
+        held = f"It held {tsym} and its sale is in the blotter" if state == "holding" else (
+            "It was flat" if state == "flat" else "What it held is unknown: check the Angel One app")
+        return {"ok": True, "open_trade": None, "detail": f"{_name(algo)} stopped. {held}. "
+                                                          f"It stays off today and armed for the next session."}
     _audit(request, principal, "risk.flatten")
     if not c.sup.state.running:
         raise HTTPException(
@@ -516,7 +521,6 @@ async def nuke(
     from shared.db import snapshot_key
 
     flattened: list[dict] = []
-    stopped: list[dict] = []
 
     running = [
         (algo_id, sup)
@@ -527,12 +531,13 @@ async def nuke(
     # 1. Queue an exit everywhere something is open, while the engines still live.
     for algo_id, sup in running:
         if sup.is_program(sup.state.pid):
-            # A standalone program reads no command queue and publishes no
-            # snapshot: nothing can be queued for it, and whether it holds a
-            # position is unknown here — so it is never reported as flat. The
-            # stop below sends it SIGINT, on which it is expected to square off.
+            # A standalone program reads no command queue: the stop below sends it SIGINT, on
+            # which it sells. What it holds comes from its own status, and is unknown (never
+            # "flat") when it has none from this run.
+            state, _tsym = _program_position(c, algo_id, sup)
             flattened.append(
-                {"algo_id": algo_id, "had_position": None, "command_id": None, "program": True}
+                {"algo_id": algo_id, "had_position": {"holding": True, "flat": False}.get(state),
+                 "command_id": None, "program": True}
             )
             continue
         snap = c.db.kv_get(snapshot_key(algo_id), None) or {}
@@ -555,22 +560,30 @@ async def nuke(
     # 2. Give the engines a moment to claim and act on those commands.
     await asyncio.sleep(NUKE_DRAIN_SEC)
 
-    # 3. Bring the fleet down and keep it down.
+    # 3. Bring the fleet down and keep it down. All at once: one after the other, real money waited up to
+    # 95 seconds to be told to sell behind each paper program that was slow to stop.
     c.sched.set_enabled(False)
     for algo_id, _sup in running:
+        c.db.set_algo_fields(algo_id, enabled=0)
+
+    async def stop_one(algo_id: str) -> dict:
         # Off the event loop, so the desk keeps updating through an emergency.
         result = await asyncio.to_thread(
             c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
         )
-        stopped.append({"algo_id": algo_id, **result})
-        c.db.set_algo_fields(algo_id, enabled=0)
+        left = await asyncio.to_thread(trade_watch.wait_for_sale, c.db, algo_id)
+        return {"algo_id": algo_id, **result, "open_trade": (left or {}).get("tsym")}
+
+    stopped = list(await asyncio.gather(*(stop_one(algo_id) for algo_id, _sup in running)))
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
+    unsold = [s for s in stopped if s["open_trade"]]
     c.db.add_event(
         "critical",
         f"emergency stop complete — {len(stopped)} engine(s) down, "
         f"{len(held)} had an open position"
+        + (f", {len(unsold)} with NO SALE ON RECORD ({', '.join(s['open_trade'] for s in unsold)})" if unsold else "")
         + (f", {len(unknown)} program(s) with unknown position" if unknown else "")
         + ", automation disarmed",
         source="api",
@@ -581,17 +594,23 @@ async def nuke(
         "engines_stopped": stopped,
         "exits_queued": flattened,
         "had_open_positions": held,
+        "still_open": [{"algo_id": s["algo_id"], "tsym": s["open_trade"]} for s in unsold],
         "position_unknown": unknown,
         "automation_disarmed": True,
         "detail": " ".join(
             [f"{len(stopped)} engine(s) stopped and automation disarmed."]
+            + (
+                [f"No sale is on record for {', '.join(s['open_trade'] for s in unsold)}: square it off in the "
+                 f"Angel One app now, and cancel any stop order left for it."]
+                if unsold else []
+            )
             + (
                 [f"{len(held)} had an open position — verify in the Angel One app that "
                  f"every exit filled."]
                 if held else []
             )
             + (
-                [f"{len(unknown)} standalone program(s) cannot report a position here — "
+                [f"{len(unknown)} standalone program(s) had reported no position to the desk — "
                  f"check the Angel One app that nothing is left open."]
                 if unknown else []
             )

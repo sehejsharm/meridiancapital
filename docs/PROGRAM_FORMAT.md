@@ -159,7 +159,9 @@ If `equity` is wrong, every investor's capital account is wrong.
     "right": "CE", "strike": 24400, "expiry": "2026-12-22", "tsym": "NIFTY22DEC2624400CE",
     "lots": 2, "qty": 130, "entry": 182.5, "live_premium": 201.0,
     "stop_price": 127.75, "peak_pct": 14.2, "trail_pct": null,
-    "spot": 24470.1, "opened_ts": "2026-12-18T10:41:00"
+    "spot": 24470.1, "opened_ts": "2026-12-18T10:41:00",
+    "exchange_orders": {"sl": {"oid": "2512180001", "qty": 130, "trig": 127.75, "px": 121.35,
+                               "status": "trigger pending"}}
   },
 
   "money": {                            // optional: Angel's own figures
@@ -170,7 +172,13 @@ If `equity` is wrong, every investor's capital account is wrong.
 }
 ```
 
-- `position` must be `null` when flat.
+- `position` must be `null` when flat. Write a status right after a buy fills and right after a sale: the desk
+  alerts when a program stops with a position still on its last status and no sale in the trades file.
+- `live_premium` is the price **read now**, or `null` when it cannot be read. Never repeat the last one: the desk
+  alerts after 30 seconds of `null`, or 3 minutes of the same price, while a position is open.
+- `exchange_orders` (live only): what is resting at Angel for this position now, `{}` when nothing is, with Angel's
+  own `status` for each order. The desk alerts when a real-money position has had no resting stop for 30 seconds.
+  Leave the field out only if the program never places one.
 - The last status written on SIGINT may be `{"ts":..., "pid":..., "state":"STOPPED", "reason":"..."}`
   without figures. The desk keeps the last figures it had.
 
@@ -231,6 +239,9 @@ typed by pattern, so use these forms:
 | `... ORDER FAILED: <reason>` | order failed (error) |
 | `DAILY KILL ...` / `WEEKLY KILL ...` / `KILL SWITCH ...` / `MAX DRAWDOWN ... breached` | kill switch |
 | `PROFIT LOCK ...` | profit lock |
+| `MISMATCH: Angel shows 260, this program holds 130 ...` | position mismatch (error; the desk alerts at once) |
+| `login failed: ...`, or a line with Angel's own code (`AG8001 Invalid Token`) | login lost (error; the desk alerts if it lasts 15 s) |
+| `logged in to Angel` | logged in (closes that alert) |
 | `WARNING: ...` | warning |
 | `ERROR: ...` | error |
 | `Refusing to start: ...` | refusal |

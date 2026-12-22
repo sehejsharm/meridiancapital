@@ -60,6 +60,12 @@ def tmp_db(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_address_lookup(monkeypatch):
+    """The housekeeping asks an outside site for this server's address on a trading morning; tests do not."""
+    monkeypatch.setattr("app.server_address.real_public_ip", lambda timeout=5.0: None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_login_throttle():
     """Keep one test's lockout from leaking into the next.
 

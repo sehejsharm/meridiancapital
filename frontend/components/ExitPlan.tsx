@@ -11,7 +11,7 @@ import type { Position } from "@/lib/types";
 export function ExitPlanCard({ position }: { position: Position | null }) {
   const plan = position?.exit_plan;
   if (!position || !plan) return null;
-  const v = describePlan(plan, position.live_premium, position.stop_price || null);
+  const v = describePlan(plan, position.live_premium, position.stop_price || null, position.exchange_stop);
   const nifty = describeNifty(plan.nifty);
   return (
     <Card
@@ -24,6 +24,7 @@ export function ExitPlanCard({ position }: { position: Position | null }) {
           <dt className="text-2xs uppercase tracking-[0.14em] text-ink-muted">Stop now</dt>
           <dd className="mt-0.5 text-lg font-semibold tabular-nums text-ink">{v.stop}</dd>
           <dd className="text-ink-secondary">{v.stopNote}</dd>
+          {v.exchange && <dd className={v.exchange.ok ? "text-ink-secondary" : "text-critical"}>{v.exchange.text}</dd>}
         </div>
         <div>
           <dt className="text-2xs uppercase tracking-[0.14em] text-ink-muted">Next step</dt>

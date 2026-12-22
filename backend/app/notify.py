@@ -30,7 +30,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 
-from app import escalation, webpush
+from app import escalation, trade_watch, webpush
 from engine.clock import now_ist
 
 POLL_SECONDS = 5.0
@@ -55,6 +55,8 @@ RULES: list[tuple[str, str, re.Pattern]] = [
     ("exit_failed", "critical", re.compile(r"EXIT COULD NOT BE PLACED|IS STILL OPEN — square it off")),
 ]
 CRASH = re.compile(r"^engine stopped \(pid \d+, exit (-?\d+)\)")
+# It ended while the API was down (Supervisor.adopt): urgent unless its last status showed nothing held.
+VANISHED = re.compile(r"^engine gone \(pid \d+, (live|paper)\)")
 AUTOMATION = re.compile(r"^auto start/stop (ARMED|DISARMED) by")
 TITLES = {
     "entry": "Trade entered", "exit": "Trade exited", "kill_daily": "Daily kill switch",
@@ -62,9 +64,11 @@ TITLES = {
     "kill_drawdown": "Drawdown halt", "profit_lock": "Profit lock", "exit_failed": "EXIT FAILED", "stop_hit": "Stop hit",
     "no_data": "NO DATA from the program", "data_back": "Data back",
     "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
+    "vanished": "Stopped while the desk was down",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
+    "address": "WRONG SERVER ADDRESS",
     "backups": "Backups need attention", "restore_test": "Restore test",
 }
 
@@ -84,6 +88,9 @@ def classify(event: dict) -> tuple[str, str] | None:
         m = CRASH.match(msg)
         if m and int(m.group(1)) != 0 and "stopped on request" not in msg:
             return "crash", "critical"
+        m = VANISHED.match(msg)
+        if m:
+            return "vanished", "critical" if m.group(1) == "live" and not msg.endswith("holding nothing") else "warn"
         return None
     if src == "api":
         if AUTOMATION.match(msg):
@@ -178,6 +185,8 @@ class Notifier:
         self.fleet = fleet
         self._task: asyncio.Task | None = None
         self._silent: dict[str, bool] = {}
+        # Whether an open trade is being looked after (app/trade_watch.py).
+        self.watch = trade_watch.TradeWatch(db, fleet, sender) if fleet is not None else None
 
     def _sent(self) -> list[str]:
         return list(self.db.kv_get(SENT_KEY, None) or [])
@@ -201,13 +210,15 @@ class Notifier:
                 escalation.tick(self.db, deliver, deliver_escalation)
             except Exception:
                 pass
+        # Before the check below: these go in the journal, and so the alert centre, with no phone set up.
+        watched = self._watch()
         if not any(channels().values()) and not webpush.subscriptions(self.db) and self.sender is send:
             # Nothing configured: keep the cursor at the head so turning a channel on
             # later does not replay a backlog of old trades.
             head = max((e["id"] for e in self.db.events(limit=1)), default=0)
             self.db.kv_set(CURSOR_KEY, head)
-            return 0
-        sent = 0
+            return watched
+        sent = watched
         cursor = self.db.kv_get(CURSOR_KEY, None)
         if cursor is None:
             cursor = max((e["id"] for e in self.db.events(limit=1)), default=0)
@@ -229,6 +240,16 @@ class Notifier:
         sent += self._holidays()
         sent += self._no_data(names)
         return sent
+
+    def _watch(self) -> int:
+        if self.watch is None:
+            return 0
+        try:
+            return self.watch.tick()
+        except Exception as e:  # said once: a watch that fails quietly is worse than none
+            if self._mark(f"watch:{type(e).__name__}:{now_ist().date()}"):
+                self.db.add_event("error", f"the open-trade watch failed: {type(e).__name__}: {str(e)[:160]}", source="api")
+            return 0
 
     def _no_data(self, names: dict, now=None) -> int:
         """A running program that has written no status for NO_DATA_SEC in market hours, and when it is back.

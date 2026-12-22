@@ -316,6 +316,55 @@ def test_the_nuke_never_reports_a_program_as_flat(client, auth):
     assert not [c for c in ctx().db.recent_commands() if c["action"] == "flatten"]
 
 
+def _program(algo_id, mode, position):
+    """A running uploaded program whose own status says what it holds."""
+    from app.deps import ctx
+    from app.program_status import program_snapshot
+    from engine.clock import now_ist
+    from shared.db import snapshot_key
+
+    c = ctx()
+    c.db.upsert_algo(algo_id, algo_id)
+    c.db.set_algo_fields(algo_id, enabled=1, mode=mode)
+    sup = c.fleet.get(algo_id)
+    sup.state.running, sup.state.mode, sup.state.pid, sup.program = True, mode, 4242, True
+    raw = {"ts": now_ist().replace(tzinfo=None).isoformat(timespec="seconds"), "pid": 4242, "equity": 45000.0,
+           "day_pnl": 0.0, "position": position}
+    c.db.kv_set(snapshot_key(algo_id), program_snapshot(raw, name=algo_id, mode=mode, pid=4242))
+    return sup
+
+
+HELD = {"tsym": "NIFTY29DEC2625500CE", "right": "CE", "strike": 25500, "qty": 65, "lots": 1, "entry": 150.0}
+
+
+def test_the_nuke_says_what_a_program_held_and_whether_it_was_sold(client, auth, monkeypatch):
+    """It called every program's position unknown, though each one's status says what it holds, and it never said
+    that no sale had been booked."""
+    from app import trade_watch
+
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.2)
+    _program("og", "live", HELD)
+    _program("quiet", "paper", None)
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["had_open_positions"] == ["og"] and body["position_unknown"] == []
+    assert body["still_open"] == [{"algo_id": "og", "tsym": HELD["tsym"]}]
+    assert f"No sale is on record for {HELD['tsym']}" in body["detail"] and "Angel One app" in body["detail"]
+
+
+def test_the_nuke_does_not_make_real_money_wait_behind_a_slow_program(client, auth):
+    """Stopped one after the other, each may take 95 seconds. Here each stop waits for the other to have begun."""
+    import threading
+
+    begun = threading.Barrier(2, timeout=5)
+    for algo_id, mode in (("slow", "paper"), ("og", "live")):
+        sup = _program(algo_id, mode, None)
+        stop = sup.stop
+        sup.stop = lambda *a, _stop=stop, **kw: (begun.wait(), _stop(*a, **kw))[1]
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert {s["algo_id"] for s in body["engines_stopped"]} == {"slow", "og"}
+    assert all(s["ok"] for s in body["engines_stopped"])
+
+
 def test_the_nuke_is_safe_with_nothing_running(client, auth):
     r = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth)
     assert r.status_code == 200

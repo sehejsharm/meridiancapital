@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { STOP_WAIT_SEC, stopState } from "../lib/stopState.ts";
+import { STOP_WAIT_SEC, noSale, stopState } from "../lib/stopState.ts";
 
 const running = { running: true, pid: 42, mode: "live" };
 
@@ -32,4 +32,16 @@ test("a stuck program can be reached again, and the card says to check the broke
 
 test("once it is down the note goes", () => {
   assert.equal(stopState({ running: false, pid: null, mode: "live", stopping: { since: 1000, reason: "x" } }, 1012).note, null);
+});
+
+test("a stop that booked no sale is a problem, not good news", () => {
+  const detail = "Stopped, but No sale of NIFTY29DEC2625500CE (65 qty) is on record";
+  assert.equal(noSale({ ok: true, open_trade: "NIFTY29DEC2625500CE", detail }), detail);
+  assert.match(noSale({ ok: true, open_trade: "NIFTY29DEC2625500CE" })!, /check the Angel One app now/);
+});
+
+test("a sale that was booked, nothing held, and a server older than the field say nothing", () => {
+  for (const a of [{ ok: true, open_trade: null, detail: "stopped" }, { ok: true, detail: "stopped" }, undefined, null, "ok"]) {
+    assert.equal(noSale(a), null);
+  }
 });

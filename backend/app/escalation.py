@@ -140,6 +140,25 @@ def _resolve(rows: list[dict], kind: str, text: str, now: datetime) -> None:
             r.update(state="resolved", closed_ts=_stamp(now))
 
 
+def resolve(db, kind: str, name: str, now: datetime | None = None) -> list[str]:
+    """Close the open alerts of one kind about one algorithm, by its whole name: what they warned of has ended,
+    so the reminders stop. Returns the ids closed; never raises."""
+    now = now or _now()
+    heads = (f"{name}:", f"{name} (real money):")
+    try:
+        with _lock:
+            rows = _load(db)
+            done = [r for r in rows if r.get("state") == "open" and r.get("kind") == kind
+                    and str(r.get("text") or "").startswith(heads)]
+            for r in done:
+                r.update(state="resolved", closed_ts=_stamp(now))
+            if done:
+                _save(db, rows)
+        return [r["id"] for r in done]
+    except Exception:
+        return []
+
+
 # ── reading and acknowledging ────────────────────────────────────────────────
 
 def alerts(db, limit: int = 50) -> list[dict]:

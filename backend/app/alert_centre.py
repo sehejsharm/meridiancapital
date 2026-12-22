@@ -10,7 +10,8 @@ Sources (all read-only; nothing is computed here that the desk did not already k
 * ``journal`` — journal lines at level error or critical, collapsed per algorithm, day,
   type and fingerprint (the Journal's own grouping). A group acknowledged and then repeated
   opens again. The upkeep's daily copies of its own warnings ("machine: …", "backups: …")
-  are left to the upkeep source rather than listed twice.
+  are left to the upkeep source rather than listed twice, and the open-trade watch's
+  (app/trade_watch.py) to the reminders, which close by themselves when the trouble ends.
 * ``reconciliation`` — the after-close check's findings (app/close_check.py): an open
   trade, a fill Angel has that the desk does not, a quantity or price that differs.
 
@@ -26,7 +27,7 @@ import threading
 import time
 from datetime import timedelta
 
-from app import desk_tables
+from app import desk_tables, trade_watch
 from engine.clock import now_ist
 
 SOURCES = ("reliability", "upkeep", "journal", "reconciliation", "reminders")
@@ -36,6 +37,7 @@ MAX_DAYS = 30
 JOURNAL_GROUPS = 300
 MAX_NOTE = 500
 _UPKEEP_PREFIXES = ("machine: ", "backups: ")
+_REMINDED_PREFIXES = ("address: ",)       # kept open, with its text, by the reminders
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS alert_acks (
@@ -107,7 +109,8 @@ def _journal(db, since_day: str) -> list[dict]:
     out = []
     for g in groups:
         msg = str(g.get("message") or "")
-        if g.get("source") == "api" and msg.startswith(_UPKEEP_PREFIXES):
+        if g.get("source") == "api" and (msg.startswith(_UPKEEP_PREFIXES + _REMINDED_PREFIXES)
+                                         or trade_watch.is_watch_line(msg)):
             continue
         day = str(g.get("ts") or "")[:10]
         ident = g.get("fp") or f"id:{g.get('first_id') or g.get('id')}"
@@ -150,7 +153,8 @@ def _reminders(db) -> list[dict]:
         if a.get("kind") == "crash_loop":
             continue  # listed under Crashes already; acknowledging it there stops these reminders too
         n = int(a.get("renotified") or 0)
-        detail = f"re-sent {n} time{'s' if n != 1 else ''}" + ("; escalated to the second channel" if a.get("escalated") else "")
+        sent = f"re-sent {n} time{'s' if n != 1 else ''}" + ("; escalated to the second channel" if a.get("escalated") else "")
+        detail = " ".join(f"{str(a.get('text') or '')[:400]} ({sent})".split())
         out.append({"key": f"reminder:{a['id']}", "source": "reminders", "kind": f"reminder.{a.get('kind')}",
                     "level": "critical", "title": str(a.get("title") or "")[:240], "detail": detail,
                     "ts": str(a.get("first_ts") or ""), "algo_id": None, "rev": 0, "link": "/reliability",

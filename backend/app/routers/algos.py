@@ -18,7 +18,7 @@ from app.algo_store import MAX_SOURCE_BYTES, run_gate, sha256, slugify
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow
+from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow, trade_watch
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
@@ -618,7 +618,11 @@ async def stop_algo(
     res = await asyncio.to_thread(ctx().fleet.stop, algo_id, reason=f"manual:{principal.subject}")
     if not res.get("ok"):
         raise HTTPException(status_code=409, detail=res.get("detail"))
-    return res
+    # Stopped is not sold: say so when no sale was booked, while it can still be sold in the app.
+    left = await asyncio.to_thread(trade_watch.wait_for_sale, ctx().db, algo_id)
+    if left:
+        res = {**res, "detail": f"Stopped, but {trade_watch.left_open_text(left)}"}
+    return {**res, "open_trade": (left or {}).get("tsym")}
 
 
 @router.delete("/{algo_id}")

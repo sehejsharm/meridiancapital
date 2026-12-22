@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app import child_env
@@ -23,7 +24,7 @@ from app.config import settings
 from app.program_output import redact
 from engine.clock import now_ist
 from engine.config import DATA_DIR
-from shared.db import K_MODE, Database
+from shared.db import K_MODE, Database, snapshot_key
 
 DEFAULT_ALGO = "gk50k"
 
@@ -51,6 +52,7 @@ PROGRAM_STOP_GRACE_SEC = 75.0
 TERM_GRACE_SEC = 15.0
 KILL_GRACE_SEC = 5.0
 STOP_POLL_SEC = 0.5
+HELD_NOTHING = "holding nothing"      # what app/notify.py tells a quiet end from an urgent one by
 OUTPUT_TAIL_LINES = 20
 OUTPUT_TAIL_BYTES = 8192
 
@@ -63,6 +65,20 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _ist(epoch: float) -> str:
+    return (datetime.fromtimestamp(epoch, timezone.utc).replace(tzinfo=None)
+            + timedelta(hours=5, minutes=30)).isoformat(timespec="seconds")
+
+
+def _boot_time() -> float | None:
+    """When this machine started, or None if it does not say."""
+    try:
+        with open("/proc/uptime", encoding="utf-8") as f:
+            return time.time() - float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _tail(path: Path, max_bytes: int = OUTPUT_TAIL_BYTES, max_lines: int = OUTPUT_TAIL_LINES) -> list[str]:
@@ -257,17 +273,23 @@ class Supervisor:
     # ── discovery ────────────────────────────────────────────────────────────
     def adopt(self) -> None:
         if not self.pidfile.exists():
+            self._close_unseen_runs()
             return
         try:
             pid = int(self.pidfile.read_text().strip())
         except (ValueError, OSError):
             self.pidfile.unlink(missing_ok=True)
+            self._close_unseen_runs()
             return
         if _alive(pid) and _is_engine(pid):
             self.state.running = True
             self.state.pid = pid
             self.state.adopted = True
             self.state.started_ts = self.pidfile.stat().st_mtime
+            # Its row in the run history, so that its end is written there. It never was after an API restart:
+            # the run stayed open, and every later day counted as uptime and as a full paper session.
+            self.state.run_id = (self._open_run(pid) or {}).get("id")
+            self._close_unseen_runs()
             # A standalone program keeps its status file and trade log beside
             # itself. Without its path the follower cannot read them, and the
             # deck froze for the rest of the session after an API restart while
@@ -288,8 +310,64 @@ class Supervisor:
                 source="supervisor", algo_id=self.algo_id,
             )
         else:
+            self._note_vanished(pid)
             self.pidfile.unlink(missing_ok=True)
             self.stopfile.unlink(missing_ok=True)
+
+    def _open_run(self, pid: int) -> dict | None:
+        """The run history's row for a process, while it has no end. The newest, as the system reuses pids."""
+        return next((r for r in reversed(self.db.open_runs(self.algo_id)) if r["pid"] == pid), None)
+
+    def _last_heard(self, pid: int) -> tuple[str, str]:
+        """When a process that has gone was last known to be alive, and what its last status showed it holding."""
+        times, holding = [], "what it held is not known: check the Angel One app"
+        snap = self.db.kv_get(snapshot_key(self.algo_id), None)
+        if isinstance(snap, dict) and (snap.get("engine") or {}).get("pid") == pid and snap.get("ts"):
+            times.append(str(snap["ts"])[:19])
+            pos = snap.get("position")
+            holding = HELD_NOTHING if not isinstance(pos, dict) else (
+                f"holding {pos.get('tsym')} ({pos.get('qty')} qty): check in the Angel One app now whether that "
+                f"position and its stop order are still there")
+        for path in (self.outfile, self.pidfile):
+            try:
+                times.append(_ist(path.stat().st_mtime))
+            except OSError:
+                pass
+        return max(times, default=now_ist().isoformat(timespec="seconds")), holding
+
+    def _note_vanished(self, pid: int) -> None:
+        """The process ended with no API there to see it: this server restarted, or it died while the API was down.
+        That used to be dropped without a word: no journal line, no alert, its run left open as if it still ran.
+        A restart of the server kills a program without letting it sell (F15, docs/RISK_REGISTER.md)."""
+        asked = self._read_stopfile(pid, None)
+        seen, holding = self._last_heard(pid)
+        run = self._open_run(pid)
+        mode = (run or {}).get("mode") or self._stored_mode()
+        if asked is not None:
+            level, why = "info", f"stopped on request ({asked.reason}); it exited while the API was down"
+            message = f"engine stopped (pid {pid}, exit unknown): {why}"
+        else:
+            boot = _boot_time()
+            why = "it ended while the API was down" + (
+                f"; this server restarted at {_ist(boot)[11:]}" if boot and _ist(boot) > seen else "")
+            level = "warn" if holding == HELD_NOTHING else "error"
+            message = (f"engine gone (pid {pid}, {'live' if mode == 'live' else 'paper'}): {why}. Last heard from "
+                       f"{seen[:10]} {seen[11:]}, {holding}")
+        if run is not None:
+            self.db.end_run(run["id"], None, why, stopped_ts=max(seen, str(run["started_ts"])))
+        self._close_unseen_runs()
+        self.db.add_event(level, message, source="supervisor", algo_id=self.algo_id)
+
+    def _close_unseen_runs(self) -> None:
+        """End the runs whose end was never written, but for the one in hand: at the start of the next run, or the
+        close of their own day. An open run counts as running to this day."""
+        for r in self.db.open_runs(self.algo_id):
+            if r["id"] == self.state.run_id:
+                continue
+            start = str(r["started_ts"])
+            end = min(x for x in (r.get("next_start"), f"{start[:10]}T15:30:00", now_ist().isoformat(timespec="seconds")) if x)
+            self.db.end_run(r["id"], None, "its end was not seen: the API had restarted during the run",
+                            stopped_ts=max(end, start))
 
     def refresh(self) -> None:
         """Reap the child or notice an adopted engine has gone."""

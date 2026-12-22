@@ -1,0 +1,406 @@
+"""Is an open trade being looked after? What the desk says when it is not (app/trade_watch.py).
+
+The figures are made up; the program lines are in the programs' own wording. A clock the test moves by hand
+stands in for the time between passes.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app import escalation, notify, trade_watch
+from app.program_status import program_snapshot
+from shared.db import snapshot_key
+from shared.event_types import classify_line
+
+DAY = "2026-12-22"                      # a trading Tuesday
+CE = "NIFTY29DEC2625500CE"
+STOP = {"sl": {"oid": "1", "qty": 130, "trig": 84.0, "px": 80.0, "status": "trigger pending"}}
+
+
+class Outbox:
+    """The real sender's two halves: what the phone gets, and what stays open until acknowledged."""
+
+    def __init__(self, db):
+        self.db, self.sent = db, []
+
+    def __call__(self, title, text, kind="info", level="info"):
+        self.sent.append(SimpleNamespace(title=title, text=text, kind=kind, level=level))
+        escalation.record(kind, level, title, text, db=self.db)
+        return {}
+
+    def kinds(self):
+        return [m.kind for m in self.sent]
+
+
+class Desk:
+    """One program, its status and its lines, and the watch over it."""
+
+    def __init__(self, db, mode="live", name="ganesh (21)"):
+        self.db, self.mode = db, mode
+        db.upsert_algo("og", name)
+        self.sup = SimpleNamespace(state=SimpleNamespace(running=True, mode=mode, pid=4242, started_ts=None))
+        self.out = Outbox(db)
+        self.t = 0.0
+        self.at = datetime.fromisoformat(f"{DAY}T11:00:00")
+        self.price = 150.0
+        self.start_watch()
+
+    def start_watch(self):
+        """What an API restart does: a new watch over the same database."""
+        self.watch = trade_watch.TradeWatch(self.db, self, self.out, clock=lambda: self.t)
+        self.watch.tick(self.at)
+
+    def all(self):
+        return {"og": self.sup}
+
+    def status(self, position=None, pid=None, **over):
+        """The program writes its status now."""
+        pos = None if position is None else {
+            "tsym": CE, "right": "CE", "strike": 25500, "qty": 130, "lots": 2, "entry": 140.0,
+            "opened_ts": f"{DAY}T10:31:00", "live_premium": self.price, "stop_price": 84.0,
+            "exchange_orders": STOP, **position}
+        raw = {"ts": self.at.isoformat(), "pid": pid or 4242, "equity": 200000.0, "cash": 200000.0, "day_pnl": 0.0,
+               "position": pos, **over}
+        self.db.kv_set(snapshot_key("og"), program_snapshot(raw, name="og", mode=self.mode, pid=pid or 4242))
+
+    def run(self, seconds, position=None, moving=True, silent=False, step=5, **over):
+        """Time passes: the program writes a status before each pass, unless it is ``silent``."""
+        for _ in range(int(seconds / step)):
+            self.t += step
+            self.at += timedelta(seconds=step)
+            if moving:
+                self.price = round(self.price + 0.05, 2)
+            if not silent:
+                self.status(position, **over)
+            self.watch.tick(self.at)
+
+    def says(self, message, level="info"):
+        self.db.add_event(level, f"[{self.at:%H:%M:%S}] {message}", source="program", algo_id="og")
+
+    def stop(self):
+        self.sup.state.running, self.sup.state.pid = False, None
+
+    def book_sale(self):
+        self.db.add_trade({
+            "entry_ts": f"{DAY}T10:31:04", "exit_ts": self.at.isoformat(), "session_date": DAY, "mode": self.mode,
+            "side": "CE", "strike": 25500, "expiry": "2026-12-29", "tsym": CE, "lots": 2, "qty": 130, "entry_prem": 140.0,
+            "exit_prem": 150.0, "gross": 1300.0, "charges": 90.0, "net": 1210.0, "reason": "MANUAL", "algo_id": "og"})
+
+    def open_now(self):
+        return [a["kind"] for a in escalation.open_alerts(self.db)]
+
+
+@pytest.fixture
+def desk(tmp_db):
+    return Desk(tmp_db)
+
+
+# ── a healthy session says nothing ───────────────────────────────────────────
+def test_a_normal_trade_raises_nothing(desk):
+    desk.run(60)
+    desk.run(1800, {}, step=15)
+    desk.book_sale()
+    desk.run(900, step=15, equity=201210.0)
+    desk.stop()
+    desk.run(120, silent=True)
+    assert desk.out.sent == []
+
+
+# ── the trade is left with nobody managing it ────────────────────────────────
+def test_a_program_that_stops_with_a_trade_open_is_said_once_and_until_the_sale_is_booked(desk):
+    desk.run(60, {})
+    desk.stop()
+    desk.run(15, silent=True)
+    assert desk.out.sent == [], "a sale takes a few seconds to be booked"
+    desk.run(300, silent=True)
+    said, = desk.out.sent
+    assert (said.kind, said.level) == ("unmanaged", "critical")
+    assert CE in said.text and "130 qty" in said.text and "Angel One app" in said.text
+    assert "ganesh (21) (real money)" in said.text
+    assert desk.open_now() == ["unmanaged"]
+
+    desk.start_watch()                                     # the API restarts: known already
+    desk.run(120, silent=True)
+    assert len(desk.out.sent) == 1
+
+    desk.book_sale()                                       # the trade log turns up late
+    desk.run(10, silent=True)
+    assert desk.out.kinds() == ["unmanaged", "unmanaged_over"]
+    assert desk.open_now() == [], "the reminders stop with it"
+    desk.run(120, silent=True)
+    assert len(desk.out.sent) == 2
+
+
+def test_midnight_is_not_a_sale(desk):
+    """The status is yesterday's the next morning. That is no word on the trade, so nothing is closed or said."""
+    desk.run(30, {})
+    desk.stop()
+    desk.run(60, silent=True)
+    desk.at = datetime.fromisoformat("2026-12-23T08:00:00")
+    desk.run(60, silent=True)
+    assert desk.out.kinds() == ["unmanaged"] and desk.open_now() == ["unmanaged"]
+
+
+def test_on_paper_it_is_a_warning(tmp_db):
+    desk = Desk(tmp_db, mode="paper")
+    desk.run(30, {})
+    desk.stop()
+    desk.run(60, silent=True)
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("unmanaged", "warn")]
+    assert "real money" not in desk.out.sent[0].text and desk.open_now() == []
+
+
+def test_a_restart_with_the_trade_open_asks_for_a_look(desk):
+    """The scheduler has a crashed program back within 15 seconds: not left alone, but worth checking."""
+    desk.run(30, {})
+    desk.stop()
+    desk.run(10, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, 5151
+    desk.run(5, silent=True)
+    assert desk.out.kinds() == ["resumed"] and "position and its stop" in desk.out.sent[0].text
+    desk.run(120, {}, pid=5151)
+    assert desk.out.kinds() == ["resumed"], "once the new run shows the trade, there is nothing to add"
+
+
+# ── the option's price ───────────────────────────────────────────────────────
+def test_a_missing_price_is_said_after_30_seconds_and_closed_when_it_is_back(desk):
+    desk.run(60, {})
+    desk.run(25, {"live_premium": None})
+    assert desk.out.sent == []
+    desk.run(60, {"live_premium": None})
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("no_price", "critical")]
+    assert CE in desk.out.sent[0].text and "15:10" in desk.out.sent[0].text
+    desk.run(60, {})
+    assert desk.out.kinds() == ["no_price", "no_price_over"] and desk.open_now() == []
+
+
+def test_a_price_that_comes_and_goes_is_one_alert(desk):
+    desk.run(60, {"live_premium": None})
+    for _ in range(6):
+        desk.run(10, {})
+        desk.run(40, {"live_premium": None})
+    assert desk.out.kinds() == ["no_price"]
+
+
+def test_a_frozen_price_is_a_missing_price(desk):
+    desk.run(60, {})
+    desk.run(170, {}, moving=False)
+    assert desk.out.sent == []
+    desk.run(30, {}, moving=False)
+    assert desk.out.kinds() == ["no_price"] and "has not moved" in desk.out.sent[0].text
+
+
+@pytest.mark.parametrize("at", [f"{DAY}T15:31:00", f"{DAY}T09:05:00", "2026-12-20T11:00:00", "2026-12-25T11:00:00"],
+                         ids=["after the close", "before the open", "a Sunday", "Christmas, a listed holiday"])
+def test_no_price_is_expected_while_the_market_is_shut(desk, at):
+    desk.db.add_holiday("2026-12-25", "Christmas")
+    desk.at = datetime.fromisoformat(at)
+    desk.run(600, {"live_premium": None}, step=20)
+    assert "no_price" not in desk.out.kinds() and "no_stop" not in desk.out.kinds()
+
+
+# ── the stop at the exchange ─────────────────────────────────────────────────
+def test_a_trade_with_no_stop_at_the_exchange_is_said(desk):
+    desk.run(25, {"exchange_orders": {}})
+    assert desk.out.sent == [], "placing one after a buy takes seconds"
+    desk.run(30, {"exchange_orders": {}})
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("no_stop", "critical")]
+    desk.run(60, {})
+    assert desk.out.kinds() == ["no_stop", "no_stop_over"] and desk.open_now() == []
+
+
+def test_a_refused_stop_order_is_no_stop(desk):
+    refused = {"sl": {**STOP["sl"], "status": "rejected"}}
+    desk.run(60, {"exchange_orders": refused})
+    assert desk.out.kinds() == ["no_stop"]
+
+
+@pytest.mark.parametrize("mode,orders", [("live", None), ("paper", {})], ids=["does not say", "paper"])
+def test_a_program_that_reports_no_exchange_orders_is_not_accused(tmp_db, mode, orders):
+    desk = Desk(tmp_db, mode=mode)
+    desk.run(120, {"exchange_orders": orders})
+    assert desk.out.sent == []
+
+
+# ── what the program says about its broker ───────────────────────────────────
+@pytest.mark.parametrize("line", [
+    "order book: {'status': False, 'message': 'Invalid Token', 'errorcode': 'AG8001', 'data': None}",
+    "positions failed: Token Expired AG8002",
+    "rmsLimit: AB1010 session expired",
+    "login failed: Invalid totp",
+])
+def test_a_dead_login_is_its_own_type_and_is_said_while_a_trade_is_open(desk, line):
+    assert classify_line(f"[11:00:00] {line}") == "broker.session"
+    desk.run(30, {})
+    desk.says(line, "error")
+    desk.run(10, {})
+    assert desk.out.sent == [], "one that logs straight back in is no emergency"
+    desk.run(20, {})
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("login", "critical")]
+    assert "cannot sell" in desk.out.sent[0].text and CE in desk.out.sent[0].text
+    desk.says("price stream connected")
+    desk.run(10, {})
+    assert desk.open_now() == ["login"], "the price stream is not the login"
+    desk.says("logged in to Angel")
+    desk.run(10, {})
+    assert desk.out.kinds() == ["login", "login_over"] and desk.open_now() == []
+
+
+def test_a_program_that_logs_back_in_at_once_is_left_alone(desk):
+    desk.run(30, {})
+    desk.says("Invalid Token AG8001", "error")
+    desk.run(5, {})
+    desk.says("login ok")
+    desk.run(60, {})
+    assert desk.out.sent == []
+
+
+def test_a_dead_login_with_nothing_held_is_a_warning(desk):
+    desk.run(30)
+    desk.says("Invalid Token AG8001", "error")
+    desk.run(600)
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("login", "warn")]
+
+
+def test_once_the_trade_is_gone_a_dead_login_is_no_longer_urgent(desk):
+    """The exchange's own stop sold it: the reminders to sell by hand must end, though the login is still dead."""
+    desk.run(30, {})
+    desk.says("Invalid Token AG8001", "error")
+    desk.run(30, {})
+    assert desk.open_now() == ["login"]
+    desk.run(600)
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("login", "critical"), ("login", "warn")]
+    assert desk.open_now() == []
+
+
+def test_failing_requests_matter_while_a_trade_is_open(desk):
+    line = "Error occurred while making a POST request to rmsLimit: Read timed out. (read timeout=7)"
+    desk.run(30)
+    for _ in range(5):
+        desk.says(line, "error")
+    desk.run(30)
+    assert desk.out.sent == [], "flat: the reliability page counts these"
+    desk.run(30, {})
+    for _ in range(2):
+        desk.says(line, "error")
+    desk.run(10, {})
+    assert desk.out.sent == [], "two in five minutes is a normal day"
+    desk.says(line, "error")
+    desk.run(120, {})
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("api_errors", "warn")]
+
+
+def test_a_position_that_does_not_match_is_critical(desk):
+    desk.run(30, {})
+    desk.says("POSITION MISMATCH: Angel shows 260, this program holds 130", "error")
+    desk.run(30, {})
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("mismatch", "critical")]
+    assert "bought or sold twice" in desk.out.sent[0].text
+
+
+def test_a_program_that_refused_to_start_from_this_address_is_heard_after_it_has_gone(desk):
+    desk.stop()
+    desk.says(" IP MISMATCH — orders will be rejected by Angel (AG7002)", "error")
+    desk.run(10, silent=True)
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("wrong_ip", "critical")]
+    assert "section 18" in desk.out.sent[0].text
+    desk.says(" IP MISMATCH — orders will be rejected by Angel (AG7002)", "error")
+    desk.run(10, silent=True)
+    assert len(desk.out.sent) == 1, "the scheduler tries it again all morning"
+
+
+# ── the balance moves while it holds nothing ─────────────────────────────────
+def test_a_balance_that_moves_with_nothing_held_is_said_once_a_day(desk):
+    desk.run(700, step=10)
+    desk.run(400, step=10, equity=190900.0)
+    assert [(m.kind, m.level) for m in desk.out.sent] == [("balance", "warn")]
+    assert "-9,100.00" in desk.out.sent[0].text and "does not know of" in desk.out.sent[0].text
+    desk.run(400, step=10, equity=200000.0)
+    assert len(desk.out.sent) == 1
+
+
+def test_a_trades_own_money_settling_is_not_a_moved_balance(desk):
+    desk.run(120, {}, step=10)
+    desk.book_sale()
+    for equity in (201300.0, 201210.0, 201212.5):           # the sale, then Angel's charges, then their correction
+        desk.run(200, step=10, equity=equity)
+    desk.run(1200, step=20, equity=201212.5)
+    assert desk.out.sent == []
+
+
+def test_a_balance_misread_once_is_not_a_moved_balance(desk):
+    desk.run(700, step=10)
+    desk.run(60, step=10, equity=150000.0)
+    desk.run(600, step=10)
+    assert desk.out.sent == []
+
+
+# ── the watch only watches ───────────────────────────────────────────────────
+def test_it_starts_stops_and_orders_nothing(desk):
+    desk.run(60, {"live_premium": None, "exchange_orders": {}})
+    desk.stop()
+    desk.run(60, silent=True)
+    assert desk.out.sent and desk.db.recent_commands() == []
+    src = open(trade_watch.__file__, encoding="utf-8").read()
+    for word in (".start(", ".stop(", "enqueue_command", "set_algo_fields", "set_mode", "SmartConnect", "placeOrder"):
+        assert word not in src, word
+
+
+def test_the_notifier_runs_it_with_no_phone_set_up(tmp_db, monkeypatch):
+    """The alert centre must have it either way. A failure of the watch is said, once a day."""
+    for k in ("MERIDIAN_TELEGRAM_BOT_TOKEN", "MERIDIAN_TELEGRAM_CHAT_ID", "MERIDIAN_ALERT_WEBHOOK"):
+        monkeypatch.delenv(k, raising=False)
+    desk = Desk(tmp_db)
+    desk.run(5, {})
+    desk.stop()
+    tmp_db.add_event("critical", "TRADE LEFT OPEN · the journal copy", source="api", algo_id="og")
+    from app import alert_centre
+
+    assert not any("journal copy" in a["title"] for a in alert_centre.collect(tmp_db)), "listed by its reminder alone"
+
+    n = notify.Notifier(tmp_db, fleet=desk)
+    seen = []
+    monkeypatch.setattr(n.watch, "tick", lambda: seen.append(1) or 0)
+    n.tick()
+    assert seen == [1]
+    monkeypatch.setattr(n.watch, "tick", lambda: 1 / 0)
+    n.tick()
+    n.tick()
+    assert sum("open-trade watch failed" in e["message"] for e in tmp_db.events(limit=50)) == 1
+
+
+def test_the_alert_centre_says_which_trade_and_what_to_do(desk, monkeypatch):
+    from app import alert_centre
+
+    desk.run(30, {})
+    desk.stop()
+    desk.run(60, silent=True)
+    row = next(a for a in alert_centre.collect(desk.db) if a["source"] == "reminders")
+    assert row["title"] == "TRADE LEFT OPEN"
+    assert CE in row["detail"] and "Angel One app" in row["detail"] and "re-sent 0 times" in row["detail"]
+
+
+def test_resolving_is_by_the_whole_name(tmp_db):
+    for name in ("ganesh", "ganesh (21)", "ganesh (21) (real money)"):
+        escalation.record("no_stop", "critical", "NO STOP", f"{name}: no stop", db=tmp_db)
+    escalation.record("login", "critical", "LOGIN", "ganesh: gone", db=tmp_db)
+    assert len(escalation.resolve(tmp_db, "no_stop", "ganesh")) == 1
+    assert {a["text"] for a in escalation.open_alerts(tmp_db)} == {
+        "ganesh (21): no stop", "ganesh (21) (real money): no stop", "ganesh: gone"}
+    assert len(escalation.resolve(tmp_db, "no_stop", "ganesh (21)")) == 2
+
+
+# ── after a stop: sold, or only stopped ──────────────────────────────────────
+def test_waiting_for_the_sale(desk, monkeypatch):
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.3)
+    monkeypatch.setattr(trade_watch, "now_ist", lambda: desk.at)
+    assert trade_watch.wait_for_sale(desk.db, "og") is None, "no status, nothing to wait for"
+    desk.status({})
+    left = trade_watch.wait_for_sale(desk.db, "og")
+    assert left["tsym"] == CE and CE in trade_watch.left_open_text(left)
+    desk.book_sale()
+    assert trade_watch.wait_for_sale(desk.db, "og") is None

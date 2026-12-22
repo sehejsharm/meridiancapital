@@ -266,3 +266,41 @@ last hour, and how often the feed was fresh in market hours, from the API's own 
 (they start again when the API restarts). Tracing is off; `docs/adr/` and `app/tracing.py`
 say how to turn on OpenTelemetry later without code changes (`MERIDIAN_OTEL_ENABLED=1` plus
 the packages and an exporter: an owner decision).
+
+## 18. "WRONG SERVER ADDRESS"
+
+Angel takes orders only from the one address registered for the API key and refuses every order from another,
+sales included (`AG7002`). A program that names its address (`PUBLIC_IP`) does not start from a different one. The
+desk checks from 08:30 each trading day, and again if the server restarts, so there is time before 09:05.
+
+1. **A position is open:** the program cannot sell it. Sell it in the Angel One app and cancel its stop order there.
+2. On the VM, `curl -s https://api.ipify.org` shows the address it is at now.
+3. **The VM lost its reserved address** (the usual cause): in Oracle, Instance → Attached VNICs → primary VNIC →
+   IPv4 Addresses → Edit → *Reserved public IP* → the old one. Nothing else then has to change.
+4. **The old address is gone for good:** register the new one at smartapi.angelone.in → My Apps → edit the app, and
+   check on Angel's page how often it lets you change it. Then set `ANGEL_PUBLIC_IP` in `/etc/meridian/meridian.env`,
+   change `PUBLIC_IP` in the program and upload it, point the hostname at the new address, and
+   `sudo systemctl restart meridian-api`.
+5. Start the program and read its first lines in the Journal: it says whether the address matches.
+
+## 19. An alert about the open trade
+
+The desk cannot sell for a program, and does not ask Angel while one runs (a second login would end the
+program's). It watches what the program writes and says when a trade has lost something it needs. For every one
+of these, the Angel One app is the truth: look there first. Each alert is sent once per trade, the critical ones
+again every 15 minutes until acknowledged (section 15), and most close by themselves when the trouble ends.
+
+| Alert | It means | Do this |
+|---|---|---|
+| **TRADE LEFT OPEN** | The program is not running and no sale of its trade is on record | Position there: square it off, then cancel any stop order left for it. Position gone: the exchange's stop sold it. Only then start the program again |
+| **Stopped while the desk was down** | The program ended while the API was down, usually because the server restarted. It got no chance to sell | The same. If it was armed it starts again by itself: check that its card shows the trade |
+| **Started again with a trade open** | It crashed and was restarted while holding | Check that the position and one stop order for the same quantity are there |
+| **NO PRICE for the open trade** | The option's price has been missing for 30 seconds, or the same for 3 minutes. The program's own exits, the 15:10 one included, wait for a price; the stop at the exchange does not | Watch the price in the app. Past the stop, or near 15:10: sell there, then press Stop |
+| **NO STOP AT THE EXCHANGE** | No stop order has been resting for 30 seconds | Look in the order book. None there: stay with the trade, or sell |
+| **ANGEL LOGIN LOST** | Angel ended or refused the program's login, so it cannot sell. Logging in to the API with the same key elsewhere does this | Sell in the app when it is time to. Stop and start the program only once it is flat |
+| **Angel is not answering** | Three failed requests in five minutes while holding | Section 2 |
+| **POSITION MISMATCH** | The program says Angel's position is not the one it recorded: bought or sold twice | More than it recorded: sell the extra. **Negative quantity (short):** buy it back at once, a short option has no limit on its loss. Cancel the stop order, then press Stop |
+| **Balance moved with no trade** | The balance changed while the program says it holds nothing | Your own deposit, withdrawal or trade: nothing to do, but the program's limits and lot size now count it. Otherwise look for a position it does not know of |
+
+If you sell in the app while the program still runs, cancel its stop order **first** or straight after, or it can
+sell again and leave the account short. Then press Stop.
