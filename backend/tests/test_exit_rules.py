@@ -50,7 +50,8 @@ def test_the_replay_gives_the_research_engines_exit_on_real_paths(trade):
         assert got["exit_time"] == want["exit_time"], (trade["label"], key)
         assert got["exit"] == pytest.approx(want["exit"], abs=0.011), (trade["label"], key)
         # The fixture's prices are rounded to the paisa; on 65 units that is under a rupee.
-        assert got["net"] == pytest.approx(want["net"], abs=1.0), (trade["label"], key)
+        # The research engine's figures have STT at 0.10%; since 1 April 2026 it is 0.15% of the sale.
+        assert got["net"] == pytest.approx(want["net"] - 0.0005 * want["exit"] * X.LOT, abs=1.0), (trade["label"], key)
 
 
 def test_the_fixture_covers_every_kind_of_exit():
@@ -67,9 +68,9 @@ def test_a_hand_worked_path():
     r = X.replay(X.V8, 100.0, "10:30", bars)
     assert (r["exit_time"], r["exit"], r["reason"], r["peak_pct"], r["hold_min"]) == ("10:33", 104.0, "TRAIL", 25.0, 3)
     # Gross (104 - 100) x 65 = 260.00. Charges: 40 brokerage; exchange 13,260 x 0.0003503 = 4.6450;
-    # SEBI 0.0133; stamp 6,500 x 0.00003 = 0.1950; STT 6,760 x 0.001 = 6.7600;
-    # GST 18% of (40 + 4.6450 + 0.0133) = 8.0385. Total 59.65.
-    assert r["gross"] == 260.0 and r["charges"] == 59.65 and r["net"] == 200.35
+    # SEBI 0.0133; stamp 6,500 x 0.00003 = 0.1950; STT 6,760 x 0.0015 = 10.1400;
+    # GST 18% of (40 + 4.6450 + 0.0133) = 8.0385. Total 63.03.
+    assert r["gross"] == 260.0 and r["charges"] == 63.03 and r["net"] == 196.97
 
 
 def test_the_late_take_profit_fills_at_its_level_or_at_the_market_when_it_switches_on():

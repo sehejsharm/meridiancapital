@@ -130,7 +130,7 @@ def exit_reason(entry: float, peak: float, price: float, minutes_held: float, no
 def charges_estimate(entry: float, exit_: float, qty: int) -> float:
     """Brokerage + STT + exchange + GST + stamp. Replace with Angel's figures when available."""
     turnover = (entry + exit_) * qty
-    return round(40.0 + 0.0010 * exit_ * qty + 0.0005 * turnover, 2)
+    return round(40.0 + 0.0015 * exit_ * qty + 0.0005 * turnover, 2)      # STT on the sale: 0.15% since 1 Apr 2026
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -199,7 +199,8 @@ READ_WAIT_SEC = 15.0
 # Reads that spend their time waiting on outside sites (the news feeds, the public index chart and
 # market series), not on this machine's CPU: holding a slot while they wait would slow everything
 # else and protect nothing, so they skip the queue.
-NETWORK_READS = frozenset({"/api/news", "/api/market/nifty", "/api/desk/metrics", "/api/ticker"})
+NETWORK_READS = frozenset({"/api/news", "/api/market/nifty", "/api/desk/metrics", "/api/desk/early-signs",
+                           "/api/ticker"})
 
 
 def _relay_refusal(request: Request) -> Response | None:

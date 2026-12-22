@@ -11,6 +11,7 @@ import {
   rollingSortino, rollingWinRate, underwater, type Bucket,
 } from "@/lib/analytics";
 import { BacktestCard } from "@/components/BacktestCard";
+import { EarlySignsCard } from "@/components/EarlySignsCard";
 import { ExpectationCard } from "@/components/ExpectationCard";
 import { ResearchCard } from "@/components/ResearchCard";
 import { apiGet } from "@/lib/client-api";
@@ -157,6 +158,8 @@ export default function AnalyticsPage() {
           )}
         </Card>
       </div>
+
+      <EarlySignsCard />
 
       <ExpectationCard />
 

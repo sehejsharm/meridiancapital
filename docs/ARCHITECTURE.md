@@ -197,7 +197,7 @@ its own for every request (five of them were more than half of a small request's
 | `auth` | `/api/auth` | login, device/claim, renew, me, verify, ws-ticket, logout, sessions/revoke-all, devices (list/approve/deny/delete), passkeys (available, register, authenticate, list, delete) |
 | `operators` | `/api/operators` | list, add, `me` (rename, password), per-operator password/disable/enable/delete |
 | `data` | `/api` | status, snapshot, trades, events, equity, reports/eod, runs, commands, audit, audit/presentation, replay |
-| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/metrics, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
+| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/{metrics,early-signs}, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
 | `control` | `/api/control` | engine start/stop/restart, mode, halt, resume, flatten, sell-now, reload-scrip, schedule, holidays, special-sessions, nuke, exit-settings (get/set/reset) |
 | `algos` | `/api/algos` | list, upload, gate-catalogue, get, versions, patch, diff, activate, mode, start, switch, stop, delete, shadow |
 | `tuning` | `/api/tuning` | get, programs, set, reset |
