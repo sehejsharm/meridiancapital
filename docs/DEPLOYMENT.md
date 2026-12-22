@@ -383,8 +383,9 @@ another in the same region, so after the move none of those change.
    `PUBLIC_IP` all stay as they are.**
 
    *Only if the old IP was ephemeral rather than reserved:* whitelist the new IP at
-   Angel, set `ANGEL_PUBLIC_IP` to it, change it inside each program `import` listed and
-   upload them again, and point the hostname at it.
+   Angel, set `ANGEL_PUBLIC_IP` to it, and point the hostname at it. A program that reads
+   `ANGEL_PUBLIC_IP` (Ganesh Kavach from v21.1) needs nothing more; change the address inside
+   each other program `import` listed and upload it again.
 6. **Check** `curl -s https://<hostname>/health` from your laptop, sign in, and confirm
    the blotter and journal show your history. Run a paper session first.
 7. **Clean up** once you are satisfied: delete the bundle on all three machines (it holds

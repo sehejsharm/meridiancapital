@@ -304,6 +304,29 @@ Each guard is checked by the program itself, before every entry (and the daily o
 Guard values go in **named constants at the top of the file** (UPPER_CASE), so they can be read and
 reviewed.
 
+### When Angel misbehaves
+
+Angel's API times out, answers late and ends sessions. Each of these has to be handled, and tested with a
+fake broker, before real money:
+
+- **An order's answer is lost.** Never send it again blind: look for it in the order list first (give every
+  order its own tag). If it cannot be found out, take no new trade and say so.
+- **The order list or position book lags or cannot be read.** An empty answer is not "nothing held". Do not
+  buy then; an open trade must still be able to sell.
+- **A stop order fills in part.** Track what Angel holds, and sell the rest.
+- **The program is killed between an order and its record.** Write the intent down before sending; look for it
+  on restart.
+- **The state file is cut off.** Write to a temporary file, then rename; keep the previous copy. If neither can
+  be read, take no new trade that day.
+- **A slow request** (balance, candles) must not hold up the check on the open trade's price.
+- **One wrong price** must not sell the trade: confirm a jump with a second reading.
+- **The session ends.** Log in again.
+- **After every exit** check for a few minutes that Angel holds nothing and nothing is short.
+
+Say it in the log when an open trade is not protected; the desk turns these words into an alert on the
+phone (`backend/app/notify.py`): `NO PRICE from Angel for …`, `NO STOP IS RESTING AT ANGEL`,
+`ANGEL LOGIN LOST`, `ENTRY UNVERIFIED …`, `STOP EXIT FAILED …`, `IS STILL OPEN — square it off`.
+
 ---
 
 ## 9. Self-test, money harness, backtest
@@ -333,6 +356,7 @@ reviewed.
 - [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s; a second one changes nothing
 - [ ] Flat by its own cut-off time, before 15:25
 - [ ] Restarts safely with an open position
+- [ ] Every case in section 8, "When Angel misbehaves", tested against a fake broker
 - [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)
 - [ ] `*trades*.csv` appended on each close; `paper` in the name for paper
 - [ ] Reads `gk50k_control.json` via `control_state()`
