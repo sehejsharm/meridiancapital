@@ -391,6 +391,7 @@ class Supervisor:
 
     def _stop_process(self, stop: _Stop, reason: str, trigger: str) -> dict:
         pid = stop.pid
+        live = self.state.mode == "live"
         grace = STOP_GRACE_SEC
         self.state.stop_requested = str(reason or "stop")[:120]
         if self.is_program(pid):
@@ -445,7 +446,7 @@ class Supervisor:
             time.sleep(0.5)
             self.refresh()
             if not self.state.running:
-                return {"ok": True, "detail": "engine stopped after SIGTERM"}
+                return self._cut_off(pid, live, "engine stopped after SIGTERM")
 
         if stop.force:
             self.db.add_event("error", f"engine unresponsive — SIGKILL pid {pid}", source="supervisor", algo_id=self.algo_id)
@@ -455,8 +456,19 @@ class Supervisor:
                 pass
             time.sleep(1.0)
             self.refresh()
-            return {"ok": True, "detail": "engine killed"}
-        return {"ok": False, "detail": "engine did not stop; retry with force=true"}
+            return self._cut_off(pid, live, "engine killed")
+        return {"ok": False, "detail": "it has not stopped yet. If it still holds a trade in a minute, close that "
+                                       "trade in the Angel One app, then use Emergency stop"}
+
+    def _cut_off(self, pid: int, live: bool, detail: str) -> dict:
+        """It is down, but it was made to go. With real money, what it held may
+        not be sold, and "stopped" on its own would say the opposite."""
+        if not live:
+            return {"ok": True, "detail": detail}
+        risk = "A trade may still be open: check the Angel One app now."
+        self.db.add_event("critical", f"the program (pid {pid}) WAS CUT OFF before it finished stopping. {risk}",
+                          source="supervisor", algo_id=self.algo_id)
+        return {"ok": True, "cut_off": True, "detail": f"It did not finish stopping in time and was cut off. {risk}"}
 
     def is_program(self, pid: int | None = None) -> bool:
         if self.program_path is not None:

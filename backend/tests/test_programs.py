@@ -255,6 +255,32 @@ def test_a_second_stop_waits_for_the_first_instead_of_interrupting_the_sale(flee
     assert any("waiting for it, not interrupting it" in m for m in said)
 
 
+# Takes no notice of Ctrl-C: only SIGTERM ends it, and nothing is sold on the way.
+STUCK = PROGRAM.replace(
+    "def trade(dry_run=True):\n",
+    "def trade(dry_run=True):\n    import signal; signal.signal(signal.SIGINT, signal.SIG_IGN)\n",
+)
+
+
+@pytest.mark.parametrize("mode", ["live", "paper"])
+def test_a_program_cut_off_while_stopping_is_not_simply_called_stopped(fleet, tmp_db, monkeypatch, mode):
+    """"Stopped" was the whole answer, with a real trade perhaps still open and nobody told."""
+    from app import notify, programs, supervisor
+
+    monkeypatch.setattr(supervisor, "PROGRAM_STOP_GRACE_SEC", 1.0)
+    register(tmp_db, "stuck", STUCK, mode=mode)
+    assert fleet.start("stuck")["ok"] is True
+    here = programs.program_path("stuck").parent
+    assert wait_for(lambda: (here / "argv.txt").exists())
+    time.sleep(0.3)
+    res = fleet.stop("stuck", reason="test")
+    alerts = [notify.classify(e) for e in tmp_db.events(50, algo_id="stuck")]
+    real = mode == "live"
+    assert res["ok"] is True, "it is down"
+    assert bool(res.get("cut_off")) is real and ("check the Angel One app" in res["detail"]) is real
+    assert (("cut_off", "critical") in alerts) is real
+
+
 def test_a_stop_after_an_api_restart_does_not_interrupt_the_sale_either(fleet, tmp_db):
     """The API that sent the first Ctrl-C is gone; the one that adopted the program must know it was sent."""
     from app.supervisor import Supervisor

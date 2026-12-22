@@ -362,6 +362,34 @@ def test_the_nuke_says_which_program_did_not_stop(client, auth, monkeypatch):
     assert "z-live did NOT stop" in body["detail"]
 
 
+CUT_OFF = {"ok": True, "cut_off": True,
+           "detail": "It did not finish stopping in time and was cut off. A trade may still be open: check the Angel One app now."}
+
+
+def test_a_program_that_was_cut_off_is_named_by_the_nuke_and_by_its_stop_button(client, auth, monkeypatch):
+    """It is down, so both said "stopped": the one thing to do, look in Angel, was nowhere."""
+    _two_programs(client, monkeypatch, lambda algo_id, **_: CUT_OFF if algo_id == "z-live" else {"ok": True, "detail": "stopped"})
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["cut_off"] == ["z-live"] and body["did_not_stop"] == []
+    assert "z-live did not finish in time and was cut off: a trade may still be open" in body["detail"]
+    r = client.post("/api/algos/z-live/stop", headers=auth)
+    assert r.status_code == 409 and "A trade may still be open" in r.json()["detail"]
+    assert client.post("/api/algos/a-paper/stop", headers=auth).status_code == 200
+
+
+def test_real_money_does_not_move_while_the_last_ones_trade_may_be_open(client, auth, monkeypatch):
+    """Two programs' trades on one account cannot be told apart: the new one could sell or double the old one's."""
+    c = _two_programs(client, monkeypatch, lambda algo_id, **_: CUT_OFF)
+    started = []
+    monkeypatch.setattr(c.fleet, "start", lambda algo_id, **_: started.append(algo_id) or {"ok": True})
+    vid = c.db.add_version("a-paper", "print('x')", "sha", "tester")
+    c.db.set_algo_fields("a-paper", active_version=vid)
+    r = client.post("/api/algos/a-paper/switch", json={"confirm": True}, headers=auth)
+    assert r.status_code == 409 and "real money was not moved" in r.json()["detail"], r.text
+    assert started == [] and c.db.algo("a-paper")["mode"] == "paper"
+    assert not c.db.algo("z-live")["enabled"]
+
+
 def test_the_nuke_is_safe_with_nothing_running(client, auth):
     r = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth)
     assert r.status_code == 200

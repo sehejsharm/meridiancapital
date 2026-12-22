@@ -106,7 +106,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("risk.halt", re.compile(r"\bin a row\b.*\bpausing\b|\bhalting\b|\bpausing new entries\b", re.I)),
     ("risk.unprotected", re.compile(r"\bNO STOP IS RESTING\b|\bno stop could be left\b|\bNO PRICE from\b|\bLOGIN LOST\b|"
                                     r"\bCANNOT LOG IN\b|\bIS STILL OPEN\b|\bSTOP EXIT (?:FAILED|ERROR)\b|"
-                                    r"^SERVER STOPPING with\b|\bSTATE FILE COULD NOT BE\b")),
+                                    r"^SERVER STOPPING with\b|\bSTATE FILE COULD NOT BE\b|\bWAS CUT OFF\b")),
     # What the broker holds is not what the program thinks it holds, or is not known.
     ("risk.mismatch", re.compile(r"\bMISMATCH\b|^UNTRACKED\b|\bSTILL SHOWS -?\d+ of\b|\bBUY IT BACK\b|\bUNVERIFIED\b|"
                                  r"\bcannot confirm what is held\b|\bNOT A MULTIPLE OF LOT\b|\bLOT SIZE CONFLICT\b|"

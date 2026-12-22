@@ -124,7 +124,7 @@ async def engine_stop(
     c.db.set_algo_fields(c.sup.algo_id, enabled=0)
     res = await asyncio.to_thread(c.sup.stop, reason=body.reason, force=body.force,
                                   trigger=f"manual:{principal.subject}")
-    if not res.get("ok"):
+    if not res.get("ok") or res.get("cut_off"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=res.get("detail"))
     return res
 
@@ -573,6 +573,7 @@ async def nuke(
     results = list(await asyncio.gather(*(down(algo_id, sup) for algo_id, sup in running)))
     stopped = [r for r in results if r.get("ok")]
     failed = [r["algo_id"] for r in results if not r.get("ok")]
+    cut_off = [r["algo_id"] for r in results if r.get("cut_off")]
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
@@ -582,6 +583,7 @@ async def nuke(
         f"{len(held)} had an open position"
         + (f", {len(unknown)} program(s) with unknown position" if unknown else "")
         + (f", DID NOT STOP: {', '.join(failed)}" if failed else "")
+        + (f", CUT OFF before it finished: {', '.join(cut_off)}" if cut_off else "")
         + ", automation disarmed",
         source="api",
     )
@@ -590,6 +592,7 @@ async def nuke(
         "ok": not failed,
         "engines_stopped": stopped,
         "did_not_stop": failed,
+        "cut_off": cut_off,
         "exits_queued": flattened,
         "had_open_positions": held,
         "position_unknown": unknown,
@@ -599,6 +602,11 @@ async def nuke(
             + (
                 [f"{', '.join(failed)} did NOT stop: close anything it holds in the Angel One app now."]
                 if failed else []
+            )
+            + (
+                [f"{', '.join(cut_off)} did not finish in time and was cut off: a trade may still be open, "
+                 f"so check the Angel One app now."]
+                if cut_off else []
             )
             + (
                 [f"{len(held)} had an open position — verify in the Angel One app that "

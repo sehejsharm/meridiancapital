@@ -12,6 +12,9 @@ interface NukeResult {
   /** Standalone programs: they report no position, so it is unknown. Absent
    *  from control planes older than this field. */
   position_unknown?: string[];
+  /** Still running, and stopped by force before it finished selling: both named in `detail`. */
+  did_not_stop?: string[];
+  cut_off?: string[];
   automation_disarmed: boolean;
   detail: string;
 }
@@ -49,6 +52,8 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
       setBusy(false);
     }
   }, [phrase, onDone]);
+
+  const unfinished = (result?.did_not_stop?.length ?? 0) + (result?.cut_off?.length ?? 0) > 0;
 
   return (
     <section
@@ -133,7 +138,9 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
 
       {result && (
         <div className="mt-4 space-y-2 border-t border-critical/40 pt-4 text-xs">
-          <p className="font-semibold text-ink">{result.detail}</p>
+          <p role="alert" className={`font-semibold ${unfinished ? "text-critical" : "text-ink"}`}>
+            {result.detail}
+          </p>
           {result.had_open_positions.length > 0 && (
             <p className="text-critical">
               Verify in the Angel One app that the exit filled for:{" "}

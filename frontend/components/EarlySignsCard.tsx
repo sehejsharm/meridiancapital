@@ -2,7 +2,7 @@
 
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
-import { SIGN_WORD, closerLine, signsHeadline, type EarlySigns } from "@/lib/earlySigns";
+import { SIGN_WORD, closerLine, signText, signsHeadline, type EarlySigns } from "@/lib/earlySigns";
 import { pnlClass, signedMoney } from "@/lib/format";
 import { useResource } from "@/lib/useResource";
 
@@ -30,7 +30,7 @@ export function EarlySignsCard() {
             <li key={s.key} className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-semibold text-ink">{s.label}</div>
-                <p className="mt-0.5 leading-relaxed text-ink-secondary">{s.text}</p>
+                <p className="mt-0.5 leading-relaxed text-ink-secondary">{signText(s.text)}</p>
               </div>
               <Badge tone={TONE[s.state]}>{SIGN_WORD[s.state]}</Badge>
             </li>

@@ -85,7 +85,7 @@ TITLES = {
     "holding": "CHECK THE POSITION IN ANGEL", "untracked": "A trade the program did not make",
     "state_file": "STATE FILE PROBLEM", "ip_changed": "SERVER ADDRESS CHANGED",
     "no_data": "NO DATA from the program", "data_back": "Data back",
-    "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
+    "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
@@ -108,6 +108,8 @@ def classify(event: dict) -> tuple[str, str] | None:
         m = CRASH.match(msg)
         if m and int(m.group(1)) != 0 and "stopped on request" not in msg:
             return "crash", "critical"
+        if "WAS CUT OFF before it finished stopping" in msg:       # said only with real money (app/supervisor.py)
+            return "cut_off", "critical"
         return None
     if src == "api":
         if AUTOMATION.match(msg):

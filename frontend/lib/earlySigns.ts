@@ -35,11 +35,19 @@ export function signsHeadline(signs: Sign[]): string {
   return n === 0 ? "none showing" : `${n} showing`;
 }
 
+/** A line must not break between the sign and the amount: "−" alone at a line's end is easily missed. */
+const keepSign = (s: string) => s.replace(/([+−])(?=₹)/g, "$1\u2060");
+
+/** The server writes "Rs -45" (its messages also go to phones); the desk writes −₹45. */
+export function signText(text: string): string {
+  return keepSign(text.replace(/Rs -(?=\d)/g, "−₹").replace(/Rs (?=\d)/g, "₹"));
+}
+
 export function closerLine(g: CloserGroup): string {
   if (!g.trades) return "no trades yet";
   const parts = [`${g.trades} trade${g.trades === 1 ? "" : "s"}`];
   if (g.win_rate !== null) parts.push(`${Math.round(100 * g.win_rate)}% won`);
   if (g.profit_factor !== null) parts.push(`profit factor ${g.profit_factor.toFixed(2)}`);
-  if (g.average_per_lot !== null) parts.push(`${signedMoney(g.average_per_lot)} a trade per lot`);
+  if (g.average_per_lot !== null) parts.push(`${keepSign(signedMoney(g.average_per_lot))} a trade per lot`);
   return parts.join(" · ");
 }
