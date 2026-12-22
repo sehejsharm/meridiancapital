@@ -6,7 +6,8 @@ sign used to be that refusal, at 09:05, while registering a new address takes lo
 before the open. This compares the address this server's traffic leaves from with every address written down for it:
 
 * ``ANGEL_PUBLIC_IP`` in the server's settings;
-* the ``PUBLIC_IP`` an uploaded program carries in its own code (parsed, never run);
+* the ``PUBLIC_IP`` an uploaded program carries in its own code (parsed, never run), unless it also reads the
+  settings and those are right;
 * with neither written down, the one seen the last time this was asked.
 
 No address is ever put in a message, the journal or the database: the last one is kept as a fingerprint.
@@ -65,6 +66,11 @@ def declared_in(source: str) -> str | None:
     return None
 
 
+def reads_settings(source: str) -> bool:
+    """Whether the program also takes the address from the server's settings (v23 does)."""
+    return "ANGEL_PUBLIC_IP" in source
+
+
 def _fingerprint(address: str) -> str:
     return hashlib.sha256(address.encode()).hexdigest()[:16]
 
@@ -88,7 +94,7 @@ def compare(db, real: str, day: str) -> dict:
         named = cached_fact(db, meta, "address", declared_in)
         if named == real:
             right = True
-        elif named:
+        elif named and not (settings_ip == real and cached_fact(db, meta, "address_settings", reads_settings)):
             wrong.append(algo.get("name") or algo["id"])
             live = live or real_money
     seen = db.kv_get(K_SEEN, None) or {}
@@ -108,4 +114,4 @@ def text(found: dict) -> str | None:
         return None
     return (f"{what} Angel takes orders only from the address registered for the API key and refuses the rest, sales "
             f"included (AG7002); a program that names another address does not start. Put it right before 09:05: "
-            f"docs/RUNBOOK.md, section 18.")
+            f"docs/RUNBOOK.md, section 19.")

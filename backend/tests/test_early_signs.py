@@ -1,32 +1,106 @@
-"""The risk register's early signs of trouble, read by the desk, and the program judged by its own trades (S12).
+"""Early signs that the strategy is going wrong, and the program's own results apart from hand-closed trades.
 
-Before, both were left to memory: the register names what would show first for each way of losing the account, and no
-screen showed it; and "Live against the backtest" counted trades a person had closed, about which a backtest says
-nothing. On a record where hand-closed winners cover the program's own losses, it read "inside the band".
+Figures are worked by hand in the comments.
 """
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta
 
 import pytest
 
-from app import close_check, early_signs, metrics_core, quarterly, trade_watch, upkeep
+from app import close_check, desk_metrics, early_signs, metrics_core, quarterly, trade_watch, upkeep
 from shared.db import snapshot_key
 from tests.test_desk import auth, client  # noqa: F401 - the API fixtures
 
-ALGO, NOW = "og", datetime(2026, 12, 22, 16, 0)          # a trading Tuesday, after the close
+
+def t(net, reason="TRAIL", lots=1, mode="live", day="2026-11-10"):
+    return {"mode": mode, "net": net, "reason": reason, "lots": lots, "session_date": day,
+            "entry_ts": f"{day}T11:02:00", "exit_ts": f"{day}T13:40:00"}
 
 
-def vix(*closes):
-    """Yahoo's answer, the last close on 22 Dec 2026."""
-    first = datetime(2026, 12, 22, 9, 15) - timedelta(days=len(closes) - 1)
-    stamps = [int((first + timedelta(days=i) - datetime(1970, 1, 1)).total_seconds()) - 19_800 for i in range(len(closes))]
-    return lambda url: json.dumps({"chart": {"result": [{"timestamp": stamps, "indicators": {"quote": [{"close": list(closes)}]}}]}}).encode()
+def state(signs, key):
+    return next(s["state"] for s in signs if s["key"] == key)
 
 
-def trades(db, *nets, reason="TRAIL", start=date(2026, 9, 1), algo=ALGO, mode="live"):
+def test_a_trade_a_person_closed_is_counted_apart():
+    c = early_signs.closers([t(1000), t(-600, "SL@EXCH"), t(400, "EOD", lots=2), t(900, "STOPPED"), t(50, "MANUAL"),
+                             t(-200, "OUTSIDE"), t(9999, mode="paper")])
+    # Program: 1000 - 600 + 400 = 800 over three; per lot (1000 - 600 + 200) / 3 = 200; PF 1400 / 600.
+    assert (c["program"]["trades"], c["program"]["net"], c["program"]["average_per_lot"]) == (3, 800.0, 200.0)
+    assert c["program"]["profit_factor"] == pytest.approx(2.3333, abs=1e-4)
+    # By hand: 900 + 50 - 200 = 750 over three, 250 each.
+    assert (c["hand"]["trades"], c["hand"]["net"], c["hand"]["average_per_lot"]) == (3, 750.0, 250.0)
+
+
+@pytest.mark.parametrize("trades, wanted", [
+    ([t(-10)] * 59, "waiting"),                              # not enough to say anything
+    ([t(-10)] * 60, "watch"),
+    ([t(-100)] * 40 + [t(10)] * 60, "ok"),                   # only the last sixty count
+    ([t(-10, lots=2)] * 30 + [t(6)] * 30, "ok"),             # a lot: 30 x -5 + 30 x 6 = +30, not 30 x -10 + 180
+])
+def test_the_average_of_the_last_sixty_trades(trades, wanted):
+    assert state(early_signs.signs(trades, None, None, []), "average") == wanted
+
+
+@pytest.mark.parametrize("dd, vix, per_unit, wanted", [
+    (19.9, 12.1, -0.99, ("ok", "ok", "ok")),
+    (20.0, 12.0, -1.0, ("watch", "watch", "watch")),
+    (-25.0, 9.5, -3.0, ("watch", "watch", "watch")),         # a drawdown is one whatever its sign
+    (None, None, None, ("waiting", "waiting", "waiting")),
+])
+def test_drawdown_quiet_market_and_slippage(dd, vix, per_unit, wanted):
+    fills = [{"per_unit": per_unit}] * 6 if per_unit is not None else [{"per_unit": -9.0}] * 4
+    signs = early_signs.signs([], dd, vix, fills)
+    assert tuple(state(signs, k) for k in ("drawdown", "quiet", "slippage")) == wanted
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """India VIX as Yahoo would give it, without asking Yahoo."""
+    vix = {"2026-11-10": 11.4}
+    monkeypatch.setattr(desk_metrics, "daily_closes", lambda sym="", fetch=None, ttl=0: dict(vix))
+    return vix
+
+
+def test_a_sign_is_sent_when_it_appears_and_not_every_day(tmp_db, quiet):
+    sent = []
+    u = upkeep.Upkeep(tmp_db, sender=lambda *a: sent.append(a) or {})
+    assert u.early_signs(datetime(2026, 11, 10, 15, 30)) is None, "before the close"
+    assert u.early_signs(datetime(2026, 11, 10, 15, 40)) == ["quiet"]
+    assert u.early_signs(datetime(2026, 11, 10, 15, 50)) is None, "once a day"
+    assert u.early_signs(datetime(2026, 11, 11, 15, 40)) == [], "still there: not said again"
+    quiet["2026-11-12"] = 13.0
+    assert u.early_signs(datetime(2026, 11, 12, 15, 40)) == []
+    quiet["2026-11-13"] = 11.9
+    assert u.early_signs(datetime(2026, 11, 13, 15, 40)) == [], "it came and went within days"
+    quiet["2026-11-16"] = 14.0
+    assert u.early_signs(datetime(2026, 11, 16, 15, 40)) == []
+    quiet["2026-11-26"] = 11.0
+    assert u.early_signs(datetime(2026, 11, 26, 15, 40)) == ["quiet"], "back after a real absence"
+    assert [a[2:] for a in sent] == [("early_sign", "warn")] * 2 and "Nothing was changed." in sent[0][1]
+    assert u.early_signs(datetime(2026, 11, 28, 15, 40)) is None, "a Saturday"
+
+
+def test_the_page_is_served_from_what_is_recorded(client, auth, quiet):  # noqa: F811
+    from app.deps import ctx
+    from tests.test_upkeep import trade
+
+    db = ctx().db
+    db.upsert_algo("og", "ganesh kavach")
+    trade(db)                                                # 150 -> 180 on 65, 70 charges: +1,880
+    db.kv_set(snapshot_key("og"), {"account": {"drawdown_pct": 21.5}})
+    body = client.get("/api/desk/early-signs", headers=auth).json()
+    assert state(body["signs"], "drawdown") == "watch" and state(body["signs"], "average") == "waiting"
+    assert body["closers"]["program"]["trades"] == 1 and body["closers"]["program"]["net"] == 1880.0
+    assert client.get("/api/desk/early-signs").status_code == 401
+
+
+# ── who closed a trade, everywhere the program is judged (S12) ───────────────
+NOW = datetime(2026, 12, 22, 16, 0)          # a trading Tuesday, after the close
+
+
+def trades(db, *nets, reason="TRAIL", start=date(2026, 9, 1), algo="og", mode="live"):
     for i, net in enumerate(nets):
         day = (start + timedelta(days=i)).isoformat()
         db.add_trade({"entry_ts": f"{day}T10:30:00", "exit_ts": f"{day}T13:00:00", "session_date": day, "mode": mode, "side": "CE",
@@ -35,30 +109,23 @@ def trades(db, *nets, reason="TRAIL", start=date(2026, 9, 1), algo=ALGO, mode="l
                       "algo_id": algo})
 
 
-def line(db, day, message, *, level="error", source="program", algo=ALGO):
+def line(db, day, message, *, level="error", source="program", algo="og"):
     i = db.add_event(level, message, source=source, algo_id=algo)
     with db.conn() as c:
         c.execute("UPDATE events SET ts = ? WHERE id = ?", (f"{day}T11:00:00", i))
 
 
-def ran(db, day, start="09:05:00", stop="15:25:00", code=0, reason="stopped on request (scheduler); process exited"):
-    i = db.start_run(4242, "live", "scheduler", algo_id=ALGO)
+def ran(db, day, stop="15:25:00", code=0, reason="stopped on request (scheduler); process exited"):
+    i = db.start_run(4242, "live", "scheduler", algo_id="og")
     with db.conn() as c:
         c.execute("UPDATE engine_runs SET started_ts=?, stopped_ts=?, exit_code=?, reason=? WHERE id=?",
-                  (f"{day}T{start}", f"{day}T{stop}", code, reason, i))
+                  (f"{day}T09:05:00", f"{day}T{stop}", code, reason, i))
 
 
-def test_a_mismatch_a_program_prints_is_filed_where_the_sign_looks():
-    """The sign reads warnings and worse only."""
-    from app.program_output import classify
-    assert classify("MISMATCH: Angel shows 260, this program holds 130") in ("warn", "error", "critical")
+def sign(db, key):
+    return next(s for s in early_signs.build(db, now=NOW)["signs"] if s["key"] == key)
 
 
-def sign(db, key, now=NOW, fetch=None):
-    return next(s for s in early_signs.report(db, now, fetch or vix(15.2, 14.8))["signs"] if s["id"] == key)
-
-
-# ── who closed a trade ───────────────────────────────────────────────────────
 def test_only_the_programs_own_exits_count_as_its_own():
     own = ("STOP", "TRAIL", "EOD", "SL@EXCH", "TP@EXCH", "FAILED_BRK", "", None)
     assert all(metrics_core.closed_by_program({"reason": r}) for r in own)
@@ -83,187 +150,83 @@ def test_a_trade_closed_by_hand_is_not_held_against_the_backtest(client, auth): 
     assert "10 trade(s) closed by the program; 3 closed by hand left out" in text
 
 
-# ── each sign ────────────────────────────────────────────────────────────────
-def test_the_average_trade_is_judged_from_sixty_of_the_programs_own(tmp_db):
-    assert sign(tmp_db, "edge")["state"] == "early"
-    trades(tmp_db, *[-100.0] * 59)
-    trades(tmp_db, *[9000.0] * 5, reason="MANUAL", start=date(2026, 11, 15))
-    s = sign(tmp_db, "edge")
-    assert s["state"] == "early" and s["now"] == "59 trades, −₹100 each on average: 60 are needed"
-    trades(tmp_db, -100.0, start=date(2026, 12, 1))
-    assert sign(tmp_db, "edge")["state"] == "on"
-    trades(tmp_db, 7000.0, start=date(2026, 12, 2))
-    assert sign(tmp_db, "edge")["state"] == "clear"
+# ── the signs read from what the desk has seen ───────────────────────────────
+def test_the_programs_own_loss_is_not_hidden_by_trades_closed_by_hand(tmp_db, quiet):
+    trades(tmp_db, *[-200.0] * 9)
+    trades(tmp_db, 5000.0, reason="STOPPED", start=date(2026, 10, 1))
+    assert sign(tmp_db, "own")["state"] == "waiting"
+    trades(tmp_db, -200.0, start=date(2026, 11, 1))
+    s = sign(tmp_db, "own")
+    assert s["state"] == "watch" and "The 10 real-money trades the program closed itself come to Rs -2,000" in s["text"]
 
 
-def test_the_average_counts_from_the_date_on_record(tmp_db):
-    trades(tmp_db, *[-100.0] * 60)
-    trades(tmp_db, 500.0, 700.0, start=date(2026, 12, 1))
-    tmp_db.kv_set("research:expectation", {"mean": 290, "sd": 3000, "since": "2026-12-01"})
-    s = sign(tmp_db, "edge")
-    assert s["state"] == "early" and s["now"].startswith("2 trades since 1 Dec, +₹600 each")
-
-
-@pytest.mark.parametrize(("close", "state"), [(12.0, "on"), (11.4, "on"), (12.01, "clear")])
-def test_a_quiet_market_is_india_vix_at_twelve_or_lower(tmp_db, close, state):
-    s = sign(tmp_db, "quiet", fetch=vix(14.0, close))
-    assert s["state"] == state and s["now"] == f"India VIX {close:.2f} on 22 Dec"
-
-
-def test_a_vix_that_cannot_be_read_is_not_called_clear(tmp_db):
-    def down(url):
-        raise OSError("unreachable")
-
-    assert sign(tmp_db, "quiet", fetch=down)["state"] == "unknown"
-
-
-def test_a_difference_with_angel_is_a_sign_for_thirty_days(tmp_db):
+def test_a_difference_with_angel_is_a_sign_for_thirty_days(tmp_db, quiet):
     trades(tmp_db, 100.0)
-    assert sign(tmp_db, "mismatch")["state"] == "clear"
-    line(tmp_db, "2026-11-20", "MISMATCH: Angel shows 260, this program holds 130")          # 32 days ago
-    line(tmp_db, "2026-12-20", "MISMATCH: Angel shows 260, this program holds 130", algo="paper-one")
-    line(tmp_db, "2026-12-20", "IP MISMATCH: orders will be refused")                         # another matter
+    differs = "MISMATCH: Angel shows 260, this program holds 130"
+    assert sign(tmp_db, "position")["state"] == "ok"
+    line(tmp_db, "2026-11-20", differs)                                                    # 32 days ago
+    line(tmp_db, "2026-12-20", differs, algo="paper-one")
+    line(tmp_db, "2026-12-20", " IP MISMATCH — orders will be rejected by Angel (AG7002)")    # another matter
     tmp_db.kv_set(close_check.key("2026-12-15"), {"findings": [{"kind": "price", "level": "warn", "text": "50 paise off"}]})
-    assert sign(tmp_db, "mismatch")["state"] == "clear"
-    tmp_db.kv_set(close_check.key("2026-12-16"), {"findings": [{"kind": "quantity", "level": "critical", "text": "recorded 130, Angel has 260"}]})
-    s = sign(tmp_db, "mismatch")
-    assert s["state"] == "on" and s["level"] == "critical" and "1 day in the last 30, the latest 16 Dec: recorded 130" in s["now"]
-    line(tmp_db, "2026-12-21", "MISMATCH: Angel shows 260, this program holds 130")
-    assert "2 days in the last 30, the latest 21 Dec" in sign(tmp_db, "mismatch")["now"]
+    assert sign(tmp_db, "position")["state"] == "ok"
+    tmp_db.kv_set(close_check.key("2026-12-16"), {"findings": [{"kind": "quantity", "level": "critical", "text": "130, Angel has 260"}]})
+    s = sign(tmp_db, "position")
+    assert s["state"] == "watch" and "on 1 day of the last 30, last on 2026-12-16" in s["text"]
+    line(tmp_db, "2026-12-21", differs)
+    assert "on 2 days of the last 30, last on 2026-12-21" in sign(tmp_db, "position")["text"]
 
 
-@pytest.mark.parametrize(("equity", "state"), [(160_200.0, "clear"), (160_000.0, "on"), (200_000.0, "clear")])
-def test_the_fall_from_the_highest_balance(tmp_db, equity, state):
-    trades(tmp_db, 100.0)
-    tmp_db.kv_set(snapshot_key(ALGO), {"ts": "2026-12-22T15:20:00", "engine": {"mode": "live"}, "guards": {"drawdown_stop": 0.3},
-                                       "account": {"equity": equity, "peak_equity": 200_000.0}})
-    s = sign(tmp_db, "drawdown")
-    assert s["state"] == state and s["now"].endswith("% below it on 22 Dec; the program takes no new trade from 30%")
-
-
-def test_a_paper_balance_is_not_the_accounts(tmp_db):
-    trades(tmp_db, 100.0)
-    tmp_db.kv_set(snapshot_key(ALGO), {"ts": "2026-12-22T15:20:00", "engine": {"mode": "paper"},
-                                       "account": {"equity": 100.0, "peak_equity": 200_000.0}})
-    assert sign(tmp_db, "drawdown")["state"] == "unknown"
-
-
-def test_an_open_trade_the_desk_had_to_warn_about_is_a_sign_for_a_week(tmp_db):
+def test_an_open_trade_left_alone_is_a_sign_for_a_week(tmp_db, quiet):
     trades(tmp_db, 100.0)
     said = f"{trade_watch.TITLES['no_stop']} · Og (real money): no stop order for 30 seconds"
     line(tmp_db, "2026-12-15", said, level="critical", source="api")
     line(tmp_db, "2026-12-21", "WARNING: something else", level="warn", source="api")
-    line(tmp_db, "2026-12-21", said, level="critical", source="program")        # a program cannot say it for the desk
-    assert sign(tmp_db, "watch")["state"] == "clear"
+    line(tmp_db, "2026-12-21", said, level="critical", source="program")          # a program cannot say it for the desk
+    assert sign(tmp_db, "open_trade")["state"] == "ok"
     line(tmp_db, "2026-12-16", said, level="critical", source="api")
-    line(tmp_db, "2026-12-18", f"{trade_watch.TITLES['login']} · Og (real money): logged out", level="critical", source="api")
-    s = sign(tmp_db, "watch")
-    assert s["state"] == "on" and s["now"] == "2 alerts in the last 7 days: ANGEL LOGIN LOST, NO STOP AT THE EXCHANGE"
+    line(tmp_db, "2026-12-18", "ANGEL LOGIN LOST and logging in again failed")     # what v23 says itself
+    s = sign(tmp_db, "open_trade")
+    assert s["state"] == "watch" and s["text"].startswith("2 alerts in the last 7 days")
 
 
-@pytest.mark.parametrize(("worse", "fills", "state"), [(1.2, 9, "early"), (1.2, 10, "on"), (1.0, 10, "clear"), (-0.5, 10, "clear")])
-def test_slippage_above_a_rupee_a_unit(tmp_db, worse, fills, state):
+def test_a_trading_day_without_a_run_is_a_day_missed(tmp_db, quiet):
     trades(tmp_db, 100.0)
-    for i in range(fills):
-        line(tmp_db, f"2026-12-{i + 1:02d}", f"SLIPPAGE exit EOD NIFTY29DEC2625500CE: decision LTP 200.00, fill {200 - worse:.2f}, "
-                                             "worse by Rs 1 a unit (Rs 65.00 on 65 qty)", level="info")
-    s = sign(tmp_db, "slippage")
-    assert s["state"] == state and f"last {fills} fills: ₹{abs(worse):.2f} a unit {'worse' if worse > 0 else 'better'}" in s["now"]
-
-
-def test_the_programs_own_loss_is_not_hidden_by_trades_closed_by_hand(tmp_db):
-    trades(tmp_db, *[-200.0] * 9)
-    trades(tmp_db, 5000.0, reason="STOPPED", start=date(2026, 10, 1))
-    assert sign(tmp_db, "own")["state"] == "early"
-    trades(tmp_db, -200.0, start=date(2026, 11, 1))
-    s = sign(tmp_db, "own")
-    assert s["state"] == "on" and s["now"] == "10 trades closed by the program: −₹2,000; 1 closed by hand: +₹5,000"
-
-
-def test_a_trading_day_without_a_run_is_missed(tmp_db):
-    trades(tmp_db, 100.0)
-    assert sign(tmp_db, "missed")["state"] == "unknown"
+    assert sign(tmp_db, "running")["state"] == "waiting"
     for day in ("2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21", "2026-12-22"):
         ran(tmp_db, day)
-    s = sign(tmp_db, "missed")
-    assert s["state"] == "clear" and s["now"] == "up 100.0% of market hours", "a weekend is no missed day"
+    s = sign(tmp_db, "running")
+    assert s["state"] == "ok" and "up for 100.0% of market hours" in s["text"], "a weekend is no missed day"
     with tmp_db.conn() as c:
         c.execute("DELETE FROM engine_runs WHERE started_ts LIKE '2026-12-17%'")
-    s = sign(tmp_db, "missed")
-    assert s["state"] == "on" and "1 trading day without a run, the latest 17 Dec" in s["now"]
+    s = sign(tmp_db, "running")
+    assert s["state"] == "watch" and "1 day of trading passed without a run" in s["text"]
     tmp_db.add_holiday("2026-12-17", "a holiday")
-    assert sign(tmp_db, "missed")["state"] == "clear"
+    assert sign(tmp_db, "running")["state"] == "ok"
 
 
-def test_time_down_after_a_crash_counts_and_a_stop_that_was_asked_for_does_not(tmp_db):
+def test_time_down_after_a_crash_counts_and_a_stop_that_was_asked_for_does_not(tmp_db, quiet):
     trades(tmp_db, 100.0)
     ran(tmp_db, "2026-12-21", stop="11:00:00", reason="stopped on request (operator); process exited")
-    assert sign(tmp_db, "missed")["state"] == "clear"
+    assert sign(tmp_db, "running")["state"] == "ok"
     ran(tmp_db, "2026-12-22", stop="11:00:00", code=1, reason="process exited")
-    assert sign(tmp_db, "missed")["state"] == "on"
+    assert sign(tmp_db, "running")["state"] == "watch"
 
 
-def test_one_sign_that_cannot_be_read_does_not_hide_the_others(tmp_db, monkeypatch):
+def test_one_sign_that_cannot_be_read_does_not_hide_the_others(tmp_db, quiet, monkeypatch):
     trades(tmp_db, 100.0)
-    monkeypatch.setattr(early_signs, "slipped", lambda *a: 1 / 0)
-    found = early_signs.report(tmp_db, NOW, vix(11.0))
-    assert [s["id"] for s in found["signs"]] == ["edge", "quiet", "mismatch", "drawdown", "watch", "slippage", "own", "missed"]
-    by = {s["id"]: s for s in found["signs"]}
-    assert by["slippage"]["state"] == "unknown" and "ZeroDivisionError" in by["slippage"]["now"]
-    assert by["quiet"]["state"] == "on" and found["on"] == 1
+    monkeypatch.setattr(early_signs, "open_trade_sign", lambda *a: 1 / 0)
+    signs = early_signs.build(tmp_db, now=NOW)["signs"]
+    assert [s["key"] for s in signs] == ["average", "drawdown", "quiet", "slippage", "own", "position", "open_trade", "running"]
+    assert sign(tmp_db, "open_trade")["state"] == "waiting" and "ZeroDivisionError" in sign(tmp_db, "open_trade")["text"]
+    assert sign(tmp_db, "quiet")["state"] == "watch"
 
 
-# ── said once ────────────────────────────────────────────────────────────────
-def found(day, **states):
-    return {"as_of": f"{day}T16:00:00", "signs": [{"id": k, "state": v} for k, v in states.items()]}
-
-
-def test_a_sign_is_said_once_until_it_has_been_off_for_a_week(tmp_db):
-    def new(day, **states):
-        return [s["id"] for s in early_signs.turned_on(tmp_db, found(day, **states))]
-
-    assert new("2026-12-01", quiet="on", edge="early") == ["quiet"]
-    assert new("2026-12-02", quiet="on") == []
-    assert new("2026-12-03", quiet="clear") == []
-    assert new("2026-12-04", quiet="on", own="on") == ["own"], "off for a day and on again is the same news"
-    assert new("2026-12-11", quiet="unknown") == [] and new("2026-12-18", quiet="on") == [], "not read is not over"
-    assert new("2026-12-29", quiet="on") == ["quiet"]
-
-
-class Outbox(list):
-    def __call__(self, title, text, kind="info", level="info"):
-        self.append((kind, level, title, text))
-        return {"telegram": True}
-
-
-def test_the_desk_says_it_after_the_close_once_a_day(tmp_db, monkeypatch):
-    monkeypatch.setattr("app.desk_metrics._fetch", vix(11.8))
-    out = Outbox()
-    u = upkeep.Upkeep(tmp_db, sender=out, angel=lambda db, day: {"ok": False, "reason": "no"})
-    trades(tmp_db, *[-200.0] * 10)
-    assert u.early_signs(datetime(2026, 12, 22, 15, 39)) is None
-    assert u.early_signs(datetime(2026, 12, 22, 15, 45)) is None, "the after-close check comes first: its findings count"
-    u.after_close(datetime(2026, 12, 22, 15, 45))
-    assert [s["id"] for s in u.early_signs(datetime(2026, 12, 22, 15, 45))] == ["quiet", "own"]
-    assert u.early_signs(datetime(2026, 12, 22, 15, 46)) is None
-    [(kind, level, title, text)] = [m for m in out if m[0] == "early_sign"]
-    assert level == "warn" and "India VIX 11.80" in text and "10 trades closed by the program: −₹2,000" in text
-    assert any(e["message"].startswith("early signs of trouble: A quiet market") for e in tmp_db.events(limit=20))
-    assert u.early_signs(datetime(2026, 12, 23, 16, 50)) == [], "on again the next day is not said again"
-    assert u.early_signs(datetime(2026, 12, 26, 16, 50)) is None, "a Saturday"
-
-
-def test_the_weekly_message_names_the_signs_that_are_on_and_goes_out_without_them(tmp_db, monkeypatch):
-    monkeypatch.setattr("app.desk_metrics._fetch", vix(11.8))
-    out = Outbox()
-    upkeep.Upkeep(tmp_db, sender=out).weekly_summary(datetime(2026, 12, 18, 16, 0))
-    assert "Early signs of trouble: A quiet market (see Reliability)" in out[0][3]
-    monkeypatch.setattr(early_signs, "report", lambda *a, **k: 1 / 0)
-    upkeep.Upkeep(tmp_db, sender=out).weekly_summary(datetime(2026, 12, 25, 16, 0))
-    assert out[1][0] == "weekly" and "Early signs" not in out[1][3]
-
-
-def test_the_page_can_ask_and_a_stranger_cannot(client, auth):  # noqa: F811
-    got = client.get("/api/reliability/early-signs", headers=auth)
-    assert got.status_code == 200 and len(got.json()["signs"]) == 8 and len(got.json()["not_read"]) == 2
-    assert client.get("/api/reliability/early-signs").status_code == 401
+def test_what_was_said_when_it_happened_is_not_sent_again_after_the_close(tmp_db, quiet):
+    sent = []
+    trades(tmp_db, 100.0)
+    line(tmp_db, "2026-12-22", "MISMATCH: Angel shows 260, this program holds 130")
+    quiet.clear()
+    quiet["2026-12-22"] = 15.0
+    u = upkeep.Upkeep(tmp_db, sender=lambda *a: sent.append(a) or {})
+    assert sign(tmp_db, "position")["state"] == "watch"
+    assert u.early_signs(datetime(2026, 12, 22, 15, 45)) == [] and sent == []

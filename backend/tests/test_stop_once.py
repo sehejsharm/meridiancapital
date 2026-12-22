@@ -143,7 +143,7 @@ def test_a_stop_that_failed_can_be_forced_without_starting_over(fleet, tmp_db, m
     monkeypatch.setattr(supervisor, "TERM_GRACE_SEC", 0.5)
     here = _start(fleet, tmp_db, DEAF)
     res = fleet.stop("og", reason="manual:op")
-    assert res["ok"] is False and "force" in res["detail"]
+    assert res["ok"] is False and "Emergency stop" in res["detail"]
     assert fleet.is_running("og") is True
     res = fleet.stop("og", reason="emergency stop by op", force=True)
     assert res["ok"] is True

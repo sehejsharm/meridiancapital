@@ -373,6 +373,8 @@ CONTAINING_MAX_IDS = 200_000
 GROUPS_NEWEST_FIRST_MIN_DAYS = 31
 GROUPS_NEWEST_FIRST_FACTOR = 250      # lines looked through per group wanted: repeats collapse many into one
 GROUPS_NEWEST_FIRST_MIN_ROWS = 20000
+_EVENT_INSERT = "INSERT INTO events(ts, level, source, message, extra, algo_id, type, fp) VALUES(?,?,?,?,?,?,?,?)"
+
 # A journal group: one algorithm's IST day of lines with the same type and fingerprint (event_groups()).
 _GROUP_KEY = "algo_id, substr(ts, 1, 10), COALESCE(type, ''), COALESCE(fp, 'id:' || id)"
 _GROUP_COLUMNS = ("algo_id AS g_algo, substr(ts, 1, 10) AS g_day, COALESCE(type, '') AS g_type, "
@@ -521,6 +523,28 @@ class Database:
         (shared/redact.py), so a credential or an address a program printed never reaches the table, the
         live tape or the archive. The line's structured type is inferred when the caller gives none
         (shared/event_types.py). Neither step can stop the line being written."""
+        values = self._event_values(level, message, extra, source, algo_id, type)
+        with self.conn() as c:
+            cur = c.execute(_EVENT_INSERT, values)
+        return int(cur.lastrowid)
+
+    def add_events(self, lines: list[dict]) -> int:
+        """File several journal lines, in order, in one save; each is the arguments add_event() takes.
+        Returns how many. All of them wait for the disk once, not once each: a program prints in bursts
+        (its start, an exit, the end of the day), and a burst of 100 lines took 100 waits. If the save
+        fails, none is filed."""
+        rows = [self._event_values(**line) for line in lines]
+        if rows:
+            with self.conn() as c:
+                c.execute("BEGIN IMMEDIATE")
+                c.executemany(_EVENT_INSERT, rows)
+                c.execute("COMMIT")
+        return len(rows)
+
+    @staticmethod
+    def _event_values(level: str, message: str, extra: dict | None = None, source: str = "engine",
+                      algo_id: str = SYSTEM_ALGO, type: str | None = None) -> tuple:  # noqa: A002
+        """The row add_event() describes, redacted and typed."""
         message = safe_redact(message)
         if extra:
             try:
@@ -532,21 +556,8 @@ class Database:
             fp = event_types.fingerprint(etype, message)
         except Exception:
             etype, fp = None, None
-        with self.conn() as c:
-            cur = c.execute(
-                "INSERT INTO events(ts, level, source, message, extra, algo_id, type, fp) VALUES(?,?,?,?,?,?,?,?)",
-                (
-                    now_ist().isoformat(timespec="seconds"),
-                    level,
-                    source,
-                    message,
-                    json.dumps(extra, default=str) if extra else None,
-                    algo_id,
-                    etype,
-                    fp,
-                ),
-            )
-        return int(cur.lastrowid)
+        return (now_ist().isoformat(timespec="seconds"), level, source, message,
+                json.dumps(extra, default=str) if extra else None, algo_id, etype, fp)
 
     @staticmethod
     def _event_where(
@@ -1171,20 +1182,12 @@ class Database:
             )
         return int(cur.lastrowid)
 
-    def end_run(self, run_id: int, exit_code: int | None, reason: str, stopped_ts: str | None = None) -> None:
+    def end_run(self, run_id: int, exit_code: int | None, reason: str) -> None:
         with self.conn() as c:
             c.execute(
                 "UPDATE engine_runs SET stopped_ts=?, exit_code=?, reason=? WHERE id=?",
-                (stopped_ts or now_ist().isoformat(timespec="seconds"), exit_code, reason[:300], run_id),
+                (now_ist().isoformat(timespec="seconds"), exit_code, reason[:300], run_id),
             )
-
-    def open_runs(self, algo_id: str) -> list[dict]:
-        """The algorithm's runs with no end on record, oldest first, each with when the next one began."""
-        with self.conn() as c:
-            return [dict(r) for r in c.execute(
-                """SELECT r.*, (SELECT MIN(n.started_ts) FROM engine_runs n
-                                WHERE n.algo_id = r.algo_id AND n.id > r.id) AS next_start
-                   FROM engine_runs r WHERE r.algo_id = ? AND r.stopped_ts IS NULL ORDER BY r.id""", (algo_id,))]
 
     def run_mode_at(self, algo_id: str, ts: str) -> str | None:
         """The mode of the run that was up at ``ts`` ("2026-12-22 10:41:00", with or without seconds), if any."""

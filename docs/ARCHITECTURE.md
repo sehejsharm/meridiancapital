@@ -177,6 +177,10 @@ Caddy for TLS. Python 3.11.
 
 ### Request path
 
+Steps 1 and 3, the rate limits, the read queue and the access log are one class (`RequestPath` in
+`app/main.py`). Do not add `@app.middleware("http")`: each one starts a task and a message channel of
+its own for every request (five of them were more than half of a small request's cost).
+
 1. **Relay lock** (`app/main.py`): every path except `/health` needs a valid
    `X-Meridian-Relay` HMAC of the shared secret; without `MERIDIAN_RELAY_SECRET` it fails
    closed (403) while the scheduler keeps running.
@@ -184,7 +188,7 @@ Caddy for TLS. Python 3.11.
    lockout, device approval `app/devices.py`, passkeys `app/passkeys.py`, step-up for owner
    writes); investor tokens with scope `investor` (`app/fund/investors.py`); one-minute WS
    tickets.
-3. **Security headers** and ETag/304 middleware; slow requests logged.
+3. **Security headers** and ETag/304 on the way out; slow requests logged.
 
 ### Routers (`app/routers/`)
 
@@ -193,7 +197,7 @@ Caddy for TLS. Python 3.11.
 | `auth` | `/api/auth` | login, device/claim, renew, me, verify, ws-ticket, logout, sessions/revoke-all, devices (list/approve/deny/delete), passkeys (available, register, authenticate, list, delete) |
 | `operators` | `/api/operators` | list, add, `me` (rename, password), per-operator password/disable/enable/delete |
 | `data` | `/api` | status, snapshot, trades, events, equity, reports/eod, runs, commands, audit, audit/presentation, replay |
-| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/metrics, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
+| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/{metrics,early-signs}, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
 | `control` | `/api/control` | engine start/stop/restart, mode, halt, resume, flatten, sell-now, reload-scrip, schedule, holidays, special-sessions, nuke, exit-settings (get/set/reset) |
 | `algos` | `/api/algos` | list, upload, gate-catalogue, get, versions, patch, diff, activate, mode, start, switch, stop, delete, shadow |
 | `tuning` | `/api/tuning` | get, programs, set, reset |
@@ -227,8 +231,7 @@ Caddy for TLS. Python 3.11.
   `replay.py`, `chain_flow.py` (minute snapshots of the chain), `market.py`, `feeds.py`
   (news, ticker), `metrics_core.py` (the one definition of every performance figure: desk
   metrics, Blotter headline, reports, tear sheet, weekly, quarterly, fund analytics),
-  `shared/costs.py`
-  (charges, with each securities tax rate and its date), `trade_paths.py` (each trade's path stored on close, backfilled), `backtests.py`
+  `trade_paths.py` (each trade's path stored on close, backfilled), `backtests.py`
   (imported backtests and live-vs-backtest by day), `marketdata/` (one provider chain:
   program feed → recorded bars → vendor slot → Yahoo if enabled).
 - **Fund accounting** (`app/fund/`): `models.py`, `nav.py`, `accounting.py`, `fees.py`,
@@ -240,8 +243,8 @@ Caddy for TLS. Python 3.11.
   removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
   `trade_watch.py` (is an open trade being looked after?), `early_signs.py` (the risk register's
   early signs), `server_address.py` (the address Angel knows, checked before the open),
-  `backups.py`, `upkeep.py` (outside heartbeat, close check, early signs, weekly summary,
-  retention, machine warnings), `build.py`, `hub.py`, `config.py`.
+  `backups.py`, `upkeep.py` (outside heartbeat, close check, early signs, server address, weekly
+  summary, retention, machine warnings), `build.py`, `hub.py`, `config.py`.
 - **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
   `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget
   `shared/ratelimit.py`), `gate.py` + `gate_runner.py` (acceptance gate, run in a
@@ -270,10 +273,10 @@ The real-money trader is an operator-uploaded Python **program** stored in
 detached process (`start_new_session=True`), so an API restart or redeploy never kills a
 process holding a position; a new API **adopts** running processes by pidfile after checking
 `/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit. It is
-sent once per stop: a second Stop, an Emergency stop or the 15:25 stop joins the one under way
-(`supervisor.StopUnderWay`, kept beside the pidfile over an API restart), because a second
-interrupt would land inside the sale and leave the trade open with no stop at the broker. From
-v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
+sent once per process: a second Stop, an Emergency stop or the session's end waits for the stop in
+hand (remembered over an API restart), because a second interrupt would land inside the sale and
+leave the trade open with no stop at the broker. Starts are taken one at a time, so two at once
+cannot put two copies, or two algorithms on real money, on one account. From v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
 interrupt a program but cannot square off for it. Real money and paper run side by side,
 same code path, different flag. A change to a program is delivered as a file for the owner
 to upload and must pass its self-test, money harness and backtest equivalence.
@@ -281,15 +284,16 @@ to upload and must pass its self-test, money harness and backtest equivalence.
 The desk asks Angel nothing while a program runs: a second login would end the program's. So
 `trade_watch.py` watches an open trade through what the program writes (status, journal lines,
 trade log) and says when it has lost its program, its price, its stop at the exchange, its login
-or its place in the program's record (`docs/RUNBOOK.md`, section 19). It only reads.
+or its place in the program's record (`docs/RUNBOOK.md`, section 18). It only reads. What a program
+notices itself (`notify.py`, `RULES`) and what the desk sees of the same trouble are one alert.
 
 Failure modes:
 
 | What fails | What happens |
 |---|---|
-| API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them. |
+| API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. |
 | A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. If it comes back without the trade it held, TRADE FORGOTTEN is raised. |
-| VM reboots | Programs are killed without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. |
+| VM reboots | Programs end without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
 | Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |
@@ -303,7 +307,10 @@ Failure modes:
 | `install.sh` | Idempotent provisioning and update (`git pull && sudo bash backend/deploy/install.sh`); never rewrites values in `/etc/meridian/meridian.env`; refuses inside market hours or while an algorithm runs unless `--force` (`market-hours.sh`). |
 | `market-hours.sh` | `update_blocked_reason`: a running algorithm, or a weekday 09:00–15:30 IST that is not an NSE holiday. |
 | `configure.sh` | Owner-only settings: outside heartbeat, Telegram alerts, off-VM backup target and passphrase. |
-| `backup.sh` + `meridian-backup.{service,timer}` | Nightly (22:30 IST) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `backup.sh` + `meridian-backup.{service,timer}`, `meridian-backup-hourly.{service,timer}` | Nightly (22:30 IST) and hourly (09:00–16:00 IST, weekdays) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `gently.py` | How `backup.sh` writes: 256 KB at a time, each confirmed by the disk, which then rests for twice as long. In one go, a year of data held up every other write on the VM, the trading program's included, for up to 7.7 s each hour (2.4 ms now). Anything new that writes a lot during the session should go through it. |
+| `apt-daily.timer.conf`, `apt-daily-upgrade.timer.conf` | Ubuntu's own daily updates, moved from 11:30–12:30 IST to just after midnight. Snaps, which looked four times a day at any hour, follow at 01:30–02:30 IST (a line in `install.sh`). |
+| `meridian-sysctl.conf` | How much unwritten data the machine may hold in memory: 8 MB, not a fifth of it. One large write by any other program (900 MB on a 48 MB/s disk) stopped every other save on the VM, the trading program's included, for 19.5 s; now 0.35 s at worst. |
 | `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
 | `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
 | `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |

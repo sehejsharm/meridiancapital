@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from app import program_status, slippage
+from app import notify, program_status, slippage
 from shared.event_types import classify_line
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "docs" / "templates" / "meridian_program_template.py"
@@ -113,7 +113,8 @@ def test_random_stop_in_the_middle_of_trouble_never_claims_a_sale_it_did_not_mak
         if code == 0:
             assert sim.angel.held == 0 and working(sim, T) == [], story
         else:
-            assert code == 3 and any(m.startswith("ERROR: stopped") or "may still be waiting" in m for m in sim.lines), story
+            assert code == 3 and any(m.startswith("ERROR: stopped") or "MAY STILL BE RESTING" in m for m in sim.lines), story
+            assert "critical" in {(notify.classify({"message": m, "source": "program"}) or ("", ""))[1] for m in sim.lines[-6:]}, story
 
 
 # ── a trade closed by a person ───────────────────────────────────────────────
@@ -332,6 +333,84 @@ def test_paper_sends_nothing_and_goes_through_the_same_steps(T, tmp_path):
         assert [r["reason"] for r in sim.trades()] == ["EOD"] and not any("SLIPPAGE" in m for m in sim.lines)
 
 
+# ── the server going down, its disk full ─────────────────────────────────────
+@pytest.mark.parametrize("seed", range(30))
+def test_the_server_going_down_in_the_middle_of_trouble(T, tmp_path, seed):
+    """Whatever the program was doing: the account is not short, and a trade still held is either under a stop at the
+    exchange or said to be open."""
+    rnd = random.Random(seed)
+    with T.simulation(tmp_path) as sim:
+        trouble(T, sim, rnd, rnd.choice(["14:56", "14:57", "14:59"]))
+        sim.angel.kill_in, sim.angel.faults = -1, [f for f in sim.angel.faults if f != "killed"]
+        code, story = sim.stop("SERVER_STOPPING"), "\n".join(sim.lines[-25:])
+        assert never_short(sim), story
+        if code == 0:
+            assert sim.angel.held == 0 and working(sim, T) == [], story
+        elif any("SERVER STOPPING with" in m for m in sim.lines):
+            assert [int(o["quantity"]) for o in working(sim, T)] == [sim.angel.held], story
+        else:
+            assert any(m.startswith("ERROR: stopped") or "MAY STILL BE RESTING" in m for m in sim.lines), story
+
+
+def test_a_paper_trade_is_kept_when_the_server_goes_down(T, tmp_path):
+    with T.simulation(tmp_path, live=False) as sim:
+        sim.run(60)
+        assert sim.stop("SERVER_STOPPING") == 3 and sim.status()["position"]["qty"] == 130
+        assert not any(notify.classify({"message": m, "source": "program"}) == ("unprotected", "critical") for m in sim.lines)
+
+
+def test_with_the_disk_full_it_still_sells_and_writes_the_trade_down_later(T, tmp_path, monkeypatch):
+    with T.simulation(tmp_path) as sim:
+        sim.run(60)
+        full = [True]
+        real_json, real_open = T.write_json_atomic, open
+
+        def write(path, data, keep=False):
+            if full[0]:
+                raise OSError(28, "No space left on device")
+            real_json(path, data, keep)
+
+        def open_(*a, **k):
+            if full[0]:
+                raise OSError(28, "No space left on device")
+            return real_open(*a, **k)
+
+        monkeypatch.setattr(T, "write_json_atomic", write)
+        monkeypatch.setattr(T, "open", open_, raising=False)
+        until(sim, "15:12:00")
+        assert sim.angel.held == 0 and sim.trades() == [] and len(sim.t.s.unrecorded) == 1
+        assert notify.classify({"message": next(m for m in sim.lines if "STATE FILE" in m), "source": "program"})[0] == "state_file"
+        full[0] = False
+        sim.run(10)
+        assert [r["reason"] for r in sim.trades()] == ["EOD"] and sim.t.s.unrecorded == []
+
+
+def test_a_buy_that_cannot_be_written_down_is_not_sent(T, tmp_path, monkeypatch):
+    with T.simulation(tmp_path) as sim:
+        def full(*_a, **_k):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(T, "write_json_atomic", full)
+        sim.run(60)
+        assert sim.angel.book == []
+
+
+def test_a_print_that_fails_does_not_end_the_program_and_is_printed_later(T, monkeypatch):
+    printed, full = [], [True]
+
+    def print_(line, flush=False):
+        if full[0]:
+            raise OSError(28, "No space left on device")
+        printed.append(line)
+
+    monkeypatch.setattr(T, "print", print_, raising=False)
+    T.say("one")
+    T.say("two")
+    full[0] = False
+    T.say("three")
+    assert printed == ["\none", "two", "three"]
+
+
 # ── what the desk makes of it ────────────────────────────────────────────────
 def test_the_desk_reads_the_status_and_the_lines(T, tmp_path):
     with T.simulation(tmp_path) as sim:
@@ -468,8 +547,8 @@ def _held(folder: Path) -> int:
     return sum(q for _, q, _ in json.loads((folder / "book.json").read_text())[1])
 
 
-@pytest.mark.parametrize("signals", [[signal.SIGINT], [signal.SIGTERM], [signal.SIGINT, signal.SIGTERM] * 5000],
-                         ids=["Stop", "server going down", "again and again until it is gone"])
+@pytest.mark.parametrize("signals", [[signal.SIGINT], [signal.SIGINT, signal.SIGTERM] * 5000],
+                         ids=["Stop", "again and again until it is gone"])
 def test_as_a_process_a_stop_sells_once_and_exits_0(program, signals):
     folder, start = program
     proc = start()
@@ -483,6 +562,24 @@ def test_as_a_process_a_stop_sells_once_and_exits_0(program, signals):
     book, deals = json.loads((folder / "book.json").read_text())
     assert [q for _, q, _ in deals] == [130, -130] and not [o for o in book if o["status"] not in ("complete", "cancelled")]
     assert "STOPPED" in (folder / "algo_trades.csv").read_text()
+
+
+def test_as_a_process_the_server_going_down_leaves_the_trade_under_its_stop(program):
+    """Selling means taking the stop off the exchange first, and the network may be gone before the sale is answered."""
+    folder, start = program
+    proc = start()
+    assert _wait(lambda: _holding(folder, proc)), (folder / "out.txt").read_text()
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(20) == 3, (folder / "out.txt").read_text()
+    book, _ = json.loads((folder / "book.json").read_text())
+    assert _held(folder) == 130 and [o["status"] for o in book] == ["complete", "trigger pending"]
+    said = next(line for line in (folder / "out.txt").read_text().splitlines() if "SERVER STOPPING with" in line)
+    assert notify.classify({"message": said, "source": "program"}) == ("unprotected", "critical")
+    again = start()
+    assert _wait(lambda: _holding(folder, again)), (folder / "out.txt").read_text()
+    again.send_signal(signal.SIGINT)
+    assert again.wait(20) == 0 and _held(folder) == 0
+    assert (folder / "algo_trades.csv").read_text().count("SIMCE") == 1
 
 
 def test_as_a_process_killed_between_the_buy_and_its_reply_it_does_not_buy_again(program):

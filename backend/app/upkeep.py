@@ -6,9 +6,8 @@
   is the one failure the desk cannot report about itself: the VM or the API
   being down. Nothing is sent unless the address is set.
 * **After-close check** — once, from 15:35 on a trading day (``close_check``).
-* **Early signs** — after that check, the risk register's early signs of trouble (``early_signs``). One that has
-  turned on is said once.
-* **Weekly summary** — after the close on the week's last trading day, with the signs that are on.
+* **Early signs** — once a day after the close: one that has just appeared is sent once (``early_signs``).
+* **Weekly summary** — after the close on the week's last trading day.
 * **Journal retention** — once a day after the session (``retention``).
 * **Machine warnings** — disk, memory or load over its threshold, once a day.
 * **Server address** — each trading day from 08:30, and again if the server restarts: is it still at the
@@ -30,9 +29,9 @@ import logging
 import os
 import time
 import urllib.request
+from datetime import date
 
-from app import (backups, close_check, early_signs, health, journal, notify, retention, server_address, telemetry,
-                 weekly)
+from app import backups, close_check, early_signs, health, journal, notify, retention, server_address, telemetry, weekly
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -41,10 +40,11 @@ HEARTBEAT_EVERY_SEC = 60.0
 HEARTBEAT_TIMEOUT_SEC = 8.0
 RETENTION_AFTER = (16, 0)
 MACHINE_EVERY_SEC = 600.0
-SIGNS_AFTER, SIGNS_ANYWAY = (15, 40), (16, 45)      # after the after-close check, whose findings are one of them
 ADDRESS_FROM, ADDRESS_UNTIL = (8, 30), (15, 30)
 ADDRESS_EVERY_SEC = 300.0        # between tries, while the address cannot be read
 K_DONE = "upkeep:done"
+K_SIGNS = "upkeep:early_signs"           # {sign: the last day it was there}
+SIGN_AGAIN_DAYS = 10                     # one that comes and goes (VIX around 12) is not sent again sooner
 K_RESTORE_REPORTED = "upkeep:restore_reported"
 log = logging.getLogger("meridian.upkeep")
 
@@ -152,20 +152,26 @@ class Upkeep:
                         else ("warn" if result["status"] == "check" else "info"))
         return result
 
-    def early_signs(self, now) -> list[dict] | None:
-        """Once each trading day after the close: which of the register's early signs has turned on?"""
-        day, at = now.date().isoformat(), (now.hour, now.minute)
-        done = self._done()
-        if (at < SIGNS_AFTER or done.get("early_signs") == day or not is_trading_day(now.date(), self._holidays())
-                or done.get("close_check") != day and at < SIGNS_ANYWAY):
+    def early_signs(self, now) -> list[str] | None:
+        """Look for the early signs once a trading day, after the close; say so when one appears."""
+        day = now.date().isoformat()
+        if not is_trading_day(now.date(), self._holidays()) or (now.hour, now.minute) < close_check.RUN_AFTER \
+                or self._done().get("early_signs") == day:
             return None
         self._mark("early_signs", day)
-        new = early_signs.turned_on(self.db, early_signs.report(self.db, now))
+        here = [s for s in early_signs.build(self.db, now=now)["signs"]
+                if s["state"] == "watch" and s["key"] not in early_signs.ALREADY_SAID]
+        seen = dict(self.db.kv_get(K_SIGNS, None) or {})
+        new = [s for s in here if s["key"] not in seen
+               or (now.date() - date.fromisoformat(seen[s["key"]])).days > SIGN_AGAIN_DAYS]
+        self.db.kv_set(K_SIGNS, {**seen, **{s["key"]: day for s in here}})
+        for s in new:
+            self.db.add_event("warn", f"early sign: {s['label'].lower()}. {s['text']}", source="api")
         if new:
-            said = [f"{s['title']}: {s['now']}. {s['do']}" for s in new]
-            self.db.add_event("warn", "early signs of trouble: " + " | ".join(said), source="api")
-            self.sender("Early sign of trouble", "\n".join(said), "early_sign", "warn")
-        return new
+            self.sender("Early sign" if len(new) == 1 else "Early signs",
+                        "\n".join(f"{s['label']}: {s['text']}" for s in new) + "\nNothing was changed.",
+                        "early_sign", "warn")
+        return [s["key"] for s in new]
 
     def weekly_summary(self, now) -> dict | None:
         if not weekly.due(now, self._holidays()):
@@ -175,12 +181,7 @@ class Upkeep:
             return None
         s = weekly.summary(self.db, now.date())
         self._mark("weekly", wk)
-        try:
-            signs = [x["title"] for x in early_signs.report(self.db, now)["signs"] if x["state"] == "on"]
-        except Exception:                 # the week's figures go out whatever happens to the signs
-            log.exception("the early signs could not be read for the weekly message")
-            signs = None
-        went = self.sender("Week in review", weekly.text(s, self.dashboard, signs), "weekly", "info")
+        went = self.sender("Week in review", weekly.text(s, self.dashboard), "weekly", "info")
         sent = any(v is True for v in (went or {}).values())
         self.db.add_event("info", f"week in review: {s['trades']} real-money trade(s), net Rs {s['net']:,.2f}"
                           + ("" if sent else " (no alert channel is set up, so it was not sent to a phone)"),

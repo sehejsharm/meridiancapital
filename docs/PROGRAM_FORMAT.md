@@ -8,8 +8,8 @@ comes from the dashboard's own code (`backend/app/programs.py`, `supervisor.py`,
 Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of this format. For how orders are
 sent and followed, the reference is the template (section 8.1).
 
-**New in v1.1** (programs written to v1 still run): section 8.1 on orders, SIGTERM handled like SIGINT, exit code 3 when
-a Stop could not sell, two copies of the state file, `equity` left empty until it is known, the reason `OUTSIDE`.
+**New in v1.1** (programs written to v1 still run): section 8.1 on orders, what to do on SIGTERM and on a full disk, exit
+code 3 when a trade is left open, two copies of the state file, `equity` left empty until it is known, the reason `OUTSIDE`.
 
 ---
 
@@ -41,7 +41,7 @@ a Stop could not sell, two copies of the state file, `equity` left empty until i
   `numpy`. Anything else must be installed on the server by the owner first. The dashboard lists
   missing packages after upload.
 - It is uploaded on the dashboard's **Algorithms** page. Every upload becomes a new version of
-  that algorithm.
+  that algorithm **and switches it off**: press Start once, or it will not run the next morning.
 
 ---
 
@@ -61,7 +61,8 @@ a Stop could not sell, two copies of the state file, `equity` left empty until i
 ### 2.2 Stop
 - The server stops it at **15:25 IST** (and the desk can stop it any time) by sending **SIGINT**
   (Ctrl-C), **once per stop**. Stop pressed twice, Emergency stop after Stop, and the 15:25 stop
-  while one is under way all wait for the first; none of them interrupts the program again.
+  while one is under way all wait for the first; none of them interrupts the program again. Let a
+  further signal change nothing anyway.
 - Handle SIGINT by **setting a flag** that the main loop acts on, as the template does. An exception
   raised in the middle of an order leaves you not knowing whether it was placed.
   Ignore both signals once everything is done: a late one would turn a clean exit into a crash.
@@ -72,11 +73,13 @@ a Stop could not sell, two copies of the state file, `equity` left empty until i
   4. exit with code 0.
 - **If it could not sell**, or does not know what became of its last order: keep `position` in the last status, print an
   `ERROR:` line that says so, and exit with code **3**. Exit code 0 means flat, with nothing left waiting at the exchange.
-- It has **75 seconds**. After that it gets SIGTERM, then SIGKILL, which could leave a position open. Give up in time to
-  say so yourself (the template: after 55 seconds).
-- **Handle SIGTERM exactly like SIGINT.** It is also what a program gets when the server goes down. Do not count on that
-  sale: the network may already be gone. The stop resting at the exchange and the state file are what protect the
-  position then. Never reboot the server with a trade open.
+- It has **150 seconds** (aim for under 75). After that it gets SIGTERM, then, for a forced stop, SIGKILL, which could
+  leave a position open. Give up in time to say so yourself (the template: after 55 seconds).
+- **SIGTERM on its own** means the server is shutting down, and the network may go first. Selling takes the stop off the
+  exchange first, so do not start that then: leave an open trade under its resting stop (sell only if none rests there),
+  keep it in the state file and in the last status, print `SERVER STOPPING with <qty> <tsym> open ...` and exit with code
+  3. The program is started again when the server is back and must pick the trade up. Never reboot the server with a
+  trade open all the same.
 - **Your own strategy must be flat before 15:25.** Ganesh Kavach flattens at 15:10. Treat SIGINT
   as the emergency path, not the normal exit.
 
@@ -86,8 +89,8 @@ a Stop could not sell, two copies of the state file, `equity` left empty until i
   position, never open a second one.
 - It can be killed at any moment, between an order and its reply too. So the state file is written atomically and flushed
   to disk, the copy before it is kept, and an order is written there **before** it is sent (section 8.1).
-- If the state file and its copy are both damaged, **refuse to start** (exit code 2). Never carry on with an empty one:
-  that forgets an open position.
+- If the state file and its copy are both damaged, **refuse to start** (exit code 2), or take no new trade that day.
+  Never carry on with an empty one: that forgets an open position.
 
 ### 2.4 One live algorithm at a time
 - All algorithms share **one Angel account** (`ANGEL_*` credentials). Angel reports positions
@@ -272,7 +275,13 @@ typed by pattern, so use these forms:
 | `... ORDER FAILED: <reason>` | order failed (error) |
 | `DAILY KILL ...` / `WEEKLY KILL ...` / `KILL SWITCH ...` / `MAX DRAWDOWN ... breached` | kill switch |
 | `PROFIT LOCK ...` | profit lock |
-| `MISMATCH: Angel shows 260, this program holds 130 ...` | position mismatch (error; the desk alerts at once) |
+| `MISMATCH: Angel shows 260, this program holds 130 ...` | position mismatch (error; phone alert) |
+| `NO PRICE from Angel for <tsym> ...`, then `the price of <tsym> is readable again` | phone alert, and its end |
+| `NO STOP IS RESTING AT ANGEL ...` | phone alert |
+| `ANGEL LOGIN LOST ...`, then `logged in to Angel again` | phone alert, and its end |
+| `ENTRY UNVERIFIED ...`, `... cannot confirm what is held`, `ORDER(S) MAY STILL BE RESTING ...` | phone alert: look in the Angel app |
+| `STOP EXIT FAILED ...`, `... IS STILL OPEN — square it off` | phone alert: a trade is still open |
+| `STATE FILE COULD NOT BE ...` | phone alert |
 | `WARNING: SELL 130 <tsym> NOT CONFIRMED (<why>): looking for it ...` | warning: an order that was never answered (section 8.1) |
 | `login failed: ...`, or a line with Angel's own code (`AG8001 Invalid Token`) | login lost (error; the desk alerts if it lasts 15 s) |
 | `logged in to Angel` | logged in (closes that alert) |
@@ -280,16 +289,19 @@ typed by pattern, so use these forms:
 | `ERROR: ...` | error |
 | `Refusing to start: ...` | refusal |
 | `END OF DAY ...` | session end |
-| `KEY : value` lines in the startup block | settings (info) |
+| `[HH:MM:SS]   KEY : value` lines in the startup block, **indented** by two spaces or more | settings (info) |
 | `SLIPPAGE entry\|exit [REASON] <tsym>: <reference> <price>, fill <price>, worse\|better\|same ...` | slippage on a real fill (Reports) |
 
 - **At startup, print a settings block:** version, mode, entry window, every risk and exit setting,
   for example:
-  - `version    : MyAlgo v1`
-  - `entries 10:15–14:00, flat by 15:10`
-  - `drawdown halt -30%`
 
-  The owner reads this to confirm what is running.
+      [09:06:41]   version    : MyAlgo v1
+      [09:06:41]   daily kill : Rs 12,000
+      [09:06:41]   entries 10:15–14:00, flat by 15:10
+      [09:06:41]   drawdown halt -30%
+
+  The owner reads this to confirm what is running. Without the indent, `daily kill : …` is filed as a kill
+  switch that has gone off.
 - **Print one `SLIPPAGE` line for every real fill** (not in paper: a paper fill is not a real one).
   Reports reads them into its Slippage card and the CSV/PDF downloads, and flags any fill worse
   than ₹0.50 a unit. Measure an entry against the LTP read just before the order, your own sell
@@ -374,6 +386,7 @@ and write only the strategy.
 10. **One odd price decides nothing.** A price more than 15% away from the last one counts once it has been read twice. (F10)
 11. **Compare with Angel's position list** every 15 seconds while nothing is on its way. Fewer than expected: somebody
     else sold (`OUTSIDE`). More, or fewer than none: print `MISMATCH:` and leave it to a person.
+12. **After every exit** keep comparing for a few minutes: nothing may still be held, and nothing may be short.
 
 What code cannot remove: if a sale is never answered *and* the order list is down, nobody can tell whether that sale is
 still waiting. The template waits 50 seconds, sells what the position list still shows, and cancels the first order as soon
@@ -385,8 +398,21 @@ as it can see it. If both should fill, the account is short until a person buys 
 |---|---|
 | `PRODUCT`: `INTRADAY` (Angel squares off a forgotten position) or `CARRYFORWARD` (it stays open overnight) | `INTRADAY` |
 | `ORDER_KINDS`: priced or market orders. Angel's April 2026 notice bars algorithms from market orders (`docs/COMPLIANCE.md`) | `LIMIT` 3% through the last price, `MARKET` after a refusal |
-| When the server goes down: sell, or hold with the stop resting at the exchange | sell |
+| When the server goes down: hold with the stop resting at the exchange, or sell | hold; sells only if no stop rests there |
 | How far a price may jump before it needs a second reading, and how far below its trigger the stop may sell | 15%, 5% |
+
+### 8.2 When the server's disk is full
+
+Every write then fails with an error, **a `print` included**: what is printed goes to a file. An error nobody
+catches ends the program with its trade open, and the next start ends the same way. The template handles each of
+these; a program of your own must too, and test it:
+
+- **Printing** (`say`): catch the error, keep the line, print it later. Libraries that print or log need the same.
+- **The status file:** go without it.
+- **The state file:** try again on every pass, and take **no new trade** until it is saved.
+- **The trades file** (`append_trade`): a row whole or not at all, kept in the state until it is written. One that is
+  still not written when the program is stopped is printed with its figures.
+- **Exits, the stop and SIGINT work as always.** They never wait for the disk.
 
 ---
 
@@ -419,12 +445,15 @@ as it can see it. If both should fill, the account is short until a person buys 
 - [ ] Accepts `--paper` / `--live` and reads `MERIDIAN_TRADING_MODE`; paper never places real orders
 - [ ] No credentials in the file; reads `ANGEL_*` from the environment; refuses live if missing
 - [ ] All files are relative to its own folder
-- [ ] SIGINT and SIGTERM → cancel resting orders, sell, record, final status, exit 0 within 75 s; exit 3 with `position` kept
-      if it could not sell
+- [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s; a second one changes nothing; exit 3
+      with `position` kept if it could not sell
+- [ ] SIGTERM on its own → an open trade is left under its stop at the exchange and taken up by the next run
 - [ ] Flat by its own cut-off time, before 15:25
 - [ ] Restarts safely with an open position, and after being killed between an order and its reply
 - [ ] Refuses to start on a damaged state file; keeps a second copy
-- [ ] Orders follow section 8.1: written down before they are sent, looked up by tag, never sent twice blind
+- [ ] Orders follow section 8.1: written down before they are sent, looked up by tag, never sent twice blind; every fault
+      in it tested against a fake broker
+- [ ] Keeps managing and selling its trade when every write fails, prints included (section 8.2)
 - [ ] Angel's library log is switched off
 - [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)
 - [ ] `*trades*.csv` appended on each close; `paper` in the name for paper

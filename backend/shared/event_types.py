@@ -39,6 +39,8 @@ SEVERITY: dict[str, str] = {
     "risk.halt": "warn",
     "risk.profit_lock": "ok",
     "risk.mismatch": "error",
+    # an open trade the program cannot watch, cannot sell, or that has no stop at the exchange
+    "risk.unprotected": "critical",
     # strategy decisions
     "signal.skipped": "info",
     "signal.waiting": "info",
@@ -91,6 +93,7 @@ _CONFIG_CONST = re.compile(r"^[A-Z][A-Z0-9_]{2,}\s*[:=]\s*\S+\s*$")
 _CONFIG_LINES = (
     re.compile(r"^entries \d{2}:\d{2}\s*[–-]\s*\d{2}:\d{2}, flat by \d{2}:\d{2}"),
     re.compile(r"^drawdown halt -?\d"),
+    re.compile(r"^EXIT SETTINGS\b"),               # which exit settings are in use, not an exit
     re.compile(r"^(?:config|settings|parameters)\b.*\b(?:loaded|read)\b", re.I),
 )
 
@@ -102,11 +105,19 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
                                     r"\bkill switch (?:hit|tripped|triggered|engaged)\b", re.I)),
     ("risk.profit_lock", re.compile(r"^PROFIT LOCK\b")),
     ("risk.halt", re.compile(r"\bin a row\b.*\bpausing\b|\bhalting\b|\bpausing new entries\b", re.I)),
-    ("risk.mismatch", re.compile(r"\bMISMATCH\b")),
+    ("risk.unprotected", re.compile(r"\bNO STOP IS RESTING\b|\bno stop could be left\b|\bNO PRICE from\b|\bLOGIN LOST\b|"
+                                    r"\bCANNOT LOG IN\b|\bIS STILL OPEN\b|\bSTOP EXIT (?:FAILED|ERROR)\b|"
+                                    r"^SERVER STOPPING with\b|\bSTATE FILE COULD NOT BE\b|\bWAS CUT OFF\b")),
+    # What the broker holds is not what the program thinks it holds, or is not known.
+    ("risk.mismatch", re.compile(r"\bMISMATCH\b|^UNTRACKED\b|\bSTILL SHOWS -?\d+ of\b|\bBUY IT BACK\b|\bUNVERIFIED\b|"
+                                 r"\bcannot confirm what is held\b|\bNOT A MULTIPLE OF LOT\b|\bLOT SIZE CONFLICT\b|"
+                                 r"\bCLOSED OUTSIDE THE BOT\b|\bNOT in Angel's position book\b|"
+                                 r"\bEXIT ORDERS MAY STILL BE RESTING\b")),
     ("order.failed", re.compile(r"\bORDER FAILED\b|\bCOULD NOT BE PLACED\b|\border (?:placement )?failed\b", re.I)),
     ("order.rejected", re.compile(r"\bREJECTED\b|\border rejected\b|\brejected by Angel\b", re.I)),
     ("order.unconfirmed", re.compile(r"\bNOT CONFIRMED\b|\bunconfirmed\b", re.I)),
-    ("order.filled", re.compile(r"\bFILLED\b|\bfilled \d+ of \d+\b|\bcomplete(?:d)? @", re.I)),
+    # "not filled after 10s" and "cancelled: filled 0 of 130" are cancellations, not fills.
+    ("order.filled", re.compile(r"(?<!\bnot )\bFILLED\b(?! 0 of\b)|\bcomplete(?:d)? @", re.I)),
     ("order.cancelled", re.compile(r"\bcancell?ed\b|\bcancell?ing\b", re.I)),
     ("order.placed", re.compile(r"\border placed\b|\bplacing (?:a |an )?(?:buy|sell|order)\b|\border id\b", re.I)),
     ("trade.entry", re.compile(r"^ENTER\b")),

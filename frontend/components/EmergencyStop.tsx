@@ -17,6 +17,9 @@ interface NukeResult {
   paper?: string[];
   /** Stopped, with no sale on record of what they held with real money. Absent from older ones. */
   still_open?: { algo_id: string; tsym: string }[];
+  /** Still running, and stopped by force before it finished selling: both named in `detail`. */
+  did_not_stop?: string[];
+  cut_off?: string[];
   automation_disarmed: boolean;
   detail: string;
 }
@@ -55,6 +58,8 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
     }
   }, [phrase, onDone]);
 
+  const unfinished =
+    (result?.did_not_stop?.length ?? 0) + (result?.cut_off?.length ?? 0) + (result?.still_open?.length ?? 0) > 0;
   const held = (result?.had_open_positions ?? []).filter((id) => !result?.paper?.includes(id));
 
   return (
@@ -125,6 +130,12 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
               Cancel
             </button>
           </div>
+          {busy && (
+            <p role="status" className="max-w-[60ch] text-xs text-ink-secondary">
+              Each program is selling what it holds and stopping. That takes a few seconds, or up to three
+              minutes when Angel is slow. Don&apos;t sell the same trade by hand meanwhile: it could be sold twice.
+            </p>
+          )}
         </div>
       )}
 
@@ -136,7 +147,9 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
 
       {result && (
         <div className="mt-4 space-y-2 border-t border-critical/40 pt-4 text-xs">
-          <p className="font-semibold text-ink">{result.detail}</p>
+          <p role="alert" className={`font-semibold ${unfinished ? "text-critical" : "text-ink"}`}>
+            {result.detail}
+          </p>
           {(result.still_open?.length ?? 0) > 0 && (
             <p role="alert" className="font-semibold text-critical">
               No sale on record:{" "}

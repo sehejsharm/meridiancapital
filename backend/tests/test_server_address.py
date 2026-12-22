@@ -70,7 +70,7 @@ def test_a_program_that_names_another_address_is_said_before_it_refuses_to_start
     u.address_check(MORNING)
     said, = out.sent
     assert (said["kind"], said["level"]) == ("address", "critical")
-    assert "ganesh og" in said["text"] and "section 18" in said["text"]
+    assert "ganesh og" in said["text"] and "section 19" in said["text"]
     line, = tmp_db.events(limit=10)
     assert line["level"] == "critical" and line["message"].startswith("address: ")
     for text in (said["text"], line["message"], str(tmp_db.kv_get(server_address.K_SEEN, None))):

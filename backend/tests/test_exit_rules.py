@@ -45,13 +45,13 @@ def test_the_stop_never_moves_down_as_the_peak_rises():
 def test_the_replay_gives_the_research_engines_exit_on_real_paths(trade):
     bars = [(b[0], b[1]) for b in trade["bars"]]
     for key, rs in (("v8", X.V8), ("v9", X.V9), ("v10", X.V10), ("arm25", X.ARM25)):
-        # The study charged every trade STT at 0.10%, the rate of 2025, whatever the trade's own day.
-        got = X.replay(rs, trade["entry"], trade["entry_time"], bars, day="2025-01-01")
+        got = X.replay(rs, trade["entry"], trade["entry_time"], bars)
         want = trade["expected"][key]
         assert got["exit_time"] == want["exit_time"], (trade["label"], key)
         assert got["exit"] == pytest.approx(want["exit"], abs=0.011), (trade["label"], key)
         # The fixture's prices are rounded to the paisa; on 65 units that is under a rupee.
-        assert got["net"] == pytest.approx(want["net"], abs=1.0), (trade["label"], key)
+        # The research engine's figures have STT at 0.10%; since 1 April 2026 it is 0.15% of the sale.
+        assert got["net"] == pytest.approx(want["net"] - 0.0005 * want["exit"] * X.LOT, abs=1.0), (trade["label"], key)
 
 
 def test_the_fixture_covers_every_kind_of_exit():
@@ -65,7 +65,7 @@ def test_the_fixture_covers_every_kind_of_exit():
 def test_a_hand_worked_path():
     # Bought at 100.00 at 10:30. +25% at 10:32 (stop to 105), back to 104 at 10:33: sold at 104.
     bars = [("10:31", 110.0), ("10:32", 125.0), ("10:33", 104.0), ("10:34", 150.0)]
-    r = X.replay(X.V8, 100.0, "10:30", bars, day="2026-12-22")
+    r = X.replay(X.V8, 100.0, "10:30", bars)
     assert (r["exit_time"], r["exit"], r["reason"], r["peak_pct"], r["hold_min"]) == ("10:33", 104.0, "TRAIL", 25.0, 3)
     # Gross (104 - 100) x 65 = 260.00. Charges: 40 brokerage; exchange 13,260 x 0.0003503 = 4.6450;
     # SEBI 0.0133; stamp 6,500 x 0.00003 = 0.1950; STT 6,760 x 0.0015 = 10.1400;

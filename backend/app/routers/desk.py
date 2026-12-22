@@ -77,6 +77,14 @@ async def desk_metrics() -> dict:
     return await asyncio.to_thread(dm.build, ctx().db)
 
 
+@router.get("/desk/early-signs")
+async def desk_early_signs() -> dict:
+    """The early signs that the strategy is going wrong, and who closed each real-money trade."""
+    from app import early_signs
+
+    return await asyncio.to_thread(early_signs.build, ctx().db)
+
+
 @router.get("/market/flow")
 def market_flow() -> dict:
     """The day's option flow: premium traded per minute in calls and puts, and positioning by strike."""

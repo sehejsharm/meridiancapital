@@ -335,12 +335,12 @@ def rules_on_trade(db, trade: dict, rulesets=exit_rules.STANDARD, day_candles: d
         return out
     last_min = p["bars"][-1][0]
     for rs in rulesets:
-        r = exit_rules.replay(rs, entry, out["entry_time"], p["bars"], day=trade.get("session_date"))
+        r = exit_rules.replay(rs, entry, out["entry_time"], p["bars"])
         if r is None:
             continue
         if qty != exit_rules.LOT:
             gross = (r["exit"] - entry) * qty
-            ch = exit_rules.charges(entry, r["exit"], qty, trade.get("session_date"))
+            ch = exit_rules.charges(entry, r["exit"], qty)
             r = {**r, "gross": round(gross, 2), "charges": round(ch, 2), "net": round(gross - ch, 2)}
         # A path that stops at the live exit cannot say what a rule still holding would have done.
         r["decided"] = p["complete"] or not (r["reason"] == "EOD" and last_min < LAST_BAR)

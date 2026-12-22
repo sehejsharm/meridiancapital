@@ -28,14 +28,6 @@ from engine.contract import missing_members
 from shared.db import Database
 
 
-def hold(sup, held: bool = True) -> None:
-    """The operator's stop, kept for the rest of the day (``Supervisor.hold_for_today``)."""
-    if hasattr(sup, "hold_for_today"):
-        sup.hold_for_today(held)
-    else:
-        sup.state.manual_override = held
-
-
 class Fleet:
     """Owns the per-algorithm supervisors and keeps them in step with the registry."""
 
@@ -210,9 +202,9 @@ class Fleet:
         if not sup:
             return {"ok": False, "detail": "no such algorithm"}
         if manual:
-            # Noted before the wait, not after it. A program can take a minute to sell, and the scheduler
-            # looking in as it exits found an armed program that was down, and started it again.
-            hold(sup)
+            # Before the process is told, not after it has gone: the scheduler ticks
+            # meanwhile, and a program it found down and still armed was started again.
+            sup.hold_for_today()
         return sup.stop(reason=reason, force=force)
 
     def refresh(self) -> None:

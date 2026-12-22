@@ -31,6 +31,7 @@ import argparse
 import contextlib
 import copy
 import csv
+import io
 import json
 import logging
 import os
@@ -85,7 +86,7 @@ MAX_BUY_REFUSALS = 3           # a day
 READ_TIMEOUT, ORDER_TIMEOUT = 4.0, 10.0
 LOGIN_GAP_SEC = 30.0           # between tries to log in again
 BALANCE_SEC, BALANCE_OLD_SEC = 15.0, 300.0   # read this often; older than this, no new trade is sized on it
-STOP_SELL_SEC = 55.0           # after the desk's Stop, which allows 75 seconds
+STOP_SELL_SEC = 55.0           # after the desk's Stop, which allows 150 seconds
 
 # ── files, all beside this program (its folder is the working directory) ───
 HERE = Path(__file__).resolve().parent
@@ -113,9 +114,26 @@ def market_open(t: datetime) -> bool:
     return "09:15" <= hhmm(t) < "15:30"
 
 
+_UNPRINTED: list[str] = []     # said while nothing could be printed; printed later, with the time it was said
+
+
+def say(line: str) -> None:
+    """Print one line. What is printed goes to a file on the server, so with the server's disk full a print fails:
+    an error here must never end the program, least of all with a trade open."""
+    _UNPRINTED.append(line)
+    del _UNPRINTED[:-200]
+    try:
+        while _UNPRINTED:
+            print(_UNPRINTED[0], flush=True)
+            del _UNPRINTED[0]
+    except OSError:
+        if not _UNPRINTED[0].startswith("\n"):
+            _UNPRINTED[0] = "\n" + _UNPRINTED[0]      # half of it may be there already
+
+
 def log(msg: str) -> None:
     """Every printed line goes to the desk's Journal. Use the forms in the spec (ENTER, EXIT, ...)."""
-    print(f"[{now_ist():%H:%M:%S}] {msg}", flush=True)
+    say(f"[{now_ist():%H:%M:%S}] {msg}")
 
 
 def trades_file(mode: str) -> Path:
@@ -200,6 +218,7 @@ class State:
     sit_out_day: str = ""
     sit_out_next: bool = False
     handled_exit_ids: list[str] = field(default_factory=list)
+    unrecorded: list[dict] = field(default_factory=list)    # closed trades not in the trades file yet
     position: dict | None = None
     intent: dict | None = None     # the order sent, or about to be, until it is known what became of it
     loose: list[dict] = field(default_factory=list)       # orders left behind before Angel's list said that they ended
@@ -358,14 +377,23 @@ def write_status(s: State, *, spot=None, view="", halted=False, live_premium=Non
     })
 
 
-def append_trade(mode: str, row: dict) -> None:
-    path = trades_file(mode)
-    new = not path.exists()
-    with path.open("a", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=TRADE_FIELDS)
-        if new:
-            w.writeheader()
-        w.writerow({k: row.get(k, "") for k in TRADE_FIELDS})
+def append_trade(mode: str, row: dict) -> bool:
+    """One row, whole or not at all: half a row would be booked as a wrong trade. False when it could not be."""
+    text = io.StringIO()
+    w = csv.DictWriter(text, fieldnames=TRADE_FIELDS)
+    try:
+        with open(trades_file(mode), "ab", buffering=0) as fh:
+            size = fh.tell()
+            if size == 0:
+                w.writeheader()
+            w.writerow({k: row.get(k, "") for k in TRADE_FIELDS})
+            data = text.getvalue().encode("utf-8")
+            if fh.write(data) == len(data):
+                return True
+            fh.truncate(size)
+    except OSError:
+        pass
+    return False
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -609,14 +637,18 @@ class Reader(threading.Thread):
                 self.cash, self.cash_at = got, began
 
 
-STOP_REQUESTED = False
+STOP_REQUESTED = False         # sell, then end
+SERVER_STOPPING = False        # end; an open trade stays under its stop at the exchange
 
 
 def _on_stop(signum, frame) -> None:
-    """The desk's Stop (SIGINT, once per stop), and the server going down (SIGTERM). Only a flag: an exception raised
-    here could land inside an order and leave it unknown whether it was placed."""
-    global STOP_REQUESTED
-    STOP_REQUESTED = True
+    """SIGINT is the desk's Stop, sent once per stop. SIGTERM on its own is the server shutting down. Only a flag: an
+    exception raised here could land inside an order and leave it unknown whether it was placed."""
+    global STOP_REQUESTED, SERVER_STOPPING
+    if signum == signal.SIGINT:
+        STOP_REQUESTED = True
+    else:
+        SERVER_STOPPING = True
 
 
 def slippage_line(kind: str, why: str, tsym: str, ref_name: str, ref: float, fill: float, qty: int,
@@ -655,8 +687,10 @@ class Trader:
             self.part(self.manage, now)
         self.part(self.loose_ends)
         self.part(self.compare)
+        if self.s.unrecorded:
+            self.part(self.record)
         self.view = ""
-        if not (self.s.position or self.s.intent or self.s.loose or STOP_REQUESTED):
+        if not (self.s.position or self.s.intent or self.s.loose or STOP_REQUESTED or SERVER_STOPPING):
             self.part(self.enter, now)
         self.part(self.status)
 
@@ -683,7 +717,7 @@ class Trader:
             save_state(self.s)
             return True
         except OSError as e:
-            self.say("disk", f"ERROR: the state file cannot be written ({e.strerror}): no new trade until it can")
+            self.say("disk", f"STATE FILE COULD NOT BE SAVED ({e.strerror}): no new trade until it can be")
             return False
 
     def equity(self) -> float:
@@ -963,20 +997,25 @@ class Trader:
         s.consec_losses = s.consec_losses + 1 if net < 0 else 0
         s.sit_out_next = s.sit_out_next or s.consec_losses >= CONSEC_LOSS_HALT
         opened = datetime.fromisoformat(p["opened_ts"])
-        try:
-            append_trade(self.mode, {
-                "entry_ts": opened.strftime("%Y-%m-%d %H:%M:%S"), "exit_ts": now.strftime("%Y-%m-%d %H:%M:%S"),
-                "view": p.get("view", ""), "right": p["right"], "strike": p["strike"], "expiry": p["expiry"],
-                "tsym": p["tsym"], "lots": qty // LOT_SIZE, "qty": qty, "entry_prem": p["entry"], "exit_prem": price,
-                "spot_entry": p.get("spot"), "spot_exit": self.reader.spot, "peak_pct": p["peak_pct"], "gross": gross,
-                "charges": charges, "net": net, "reason": why,
-                "hold_min": round((now - opened).total_seconds() / 60, 1), "equity": s.equity,
-            })
-        except OSError as e:
-            log(f"ERROR: the trade could not be written to the trades file ({e.strerror})")
+        s.unrecorded.append({
+            "entry_ts": opened.strftime("%Y-%m-%d %H:%M:%S"), "exit_ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "view": p.get("view", ""), "right": p["right"], "strike": p["strike"], "expiry": p["expiry"],
+            "tsym": p["tsym"], "lots": qty // LOT_SIZE, "qty": qty, "entry_prem": p["entry"], "exit_prem": price,
+            "spot_entry": p.get("spot"), "spot_exit": self.reader.spot, "peak_pct": p["peak_pct"], "gross": gross,
+            "charges": charges, "net": net, "reason": why,
+            "hold_min": round((now - opened).total_seconds() / 60, 1), "equity": s.equity,
+        })
         s.position, self.refusals = None, 0
-        self.save()
+        self.record()                 # before its EXIT line: the desk reads the trade list when that line arrives
         log(f"EXIT {why} {p['right']} {p['strike']} @ {price:.2f} net {net:+,.2f}")
+
+    def record(self) -> None:
+        """Write the closed trades that the trades file does not have yet; kept in the state until they are there."""
+        while self.s.unrecorded and append_trade(self.mode, self.s.unrecorded[0]):
+            del self.s.unrecorded[0]
+        if self.s.unrecorded:
+            self.say("no row", "ERROR: the closed trade could not be written to the trades file: trying again", 300)
+        self.save()
 
     # ── our stop at the exchange ──
     def rest_stop(self) -> None:
@@ -1144,21 +1183,61 @@ class Trader:
         s = self.s
         return not s.position and not s.loose and (not s.intent or bool(s.intent.get("given_up")))
 
+    def protected(self) -> bool:
+        """Whether an open trade can be left alone: our stop for all of it waits at the exchange. A paper one always can."""
+        p, st = self.s.position, (self.s.position or {}).get("stop") or {}
+        if not p or p["leaving"] or self.s.intent or self.in_doubt():
+            return False
+        return not self.live or st.get("reply") == "sent" and st["qty"] == p["qty"] and not st.get("ended") \
+            and st["status"] not in FINAL
+
+    def ending(self, since: float) -> int | None:
+        """After each pass since the program was told to end: its exit code, or None to go on.
+
+        On Stop it sells. When the server goes down the network may go before a sale is answered, and selling first takes
+        the stop off the exchange: a trade with its stop there is left to it, and the next run takes it up (F15)."""
+        global STOP_REQUESTED
+        if not STOP_REQUESTED and self.protected():
+            return self.leave()
+        if self.finished() or time.time() - since >= STOP_SELL_SEC:
+            return self.goodbye()
+        if not self.s.intent:
+            STOP_REQUESTED = True         # the server is going down and nothing at the exchange protects the trade: sell
+        return None
+
+    def leave(self) -> int:
+        p = self.s.position
+        self.save()
+        self.part(self.status, "STOPPED", "the server is shutting down")
+        if self.live:
+            log(f"SERVER STOPPING with {p['qty']} {p['tsym']} open: left under its stop order {p['stop']['oid']} at the exchange. "
+                "The next run takes it up. If the server does not come back, sell it in the Angel One app")
+        else:
+            log("the server is shutting down: the paper trade is kept for the next run")
+        return 3
+
     def goodbye(self) -> int:
         """The last words. Exit code 3 and the position still in the status: the desk says the trade is open."""
         s, open_ = self.s, self.s.position
-        self.save()
+        for _ in range(5):            # with the disk full, a moment longer for the record of a sale
+            self.record()
+            if not s.unrecorded:
+                break
+            pause(1.0)
+        for row in s.unrecorded:      # its figures at least reach the log
+            log(f"ERROR: TRADE NOT IN THE TRADES FILE (it could not be written): {json.dumps(row)}")
         if open_:
-            self.status("STOPPED", "stopped with the trade still open")
-            log(f"ERROR: stopped, and {open_['qty']} {open_['tsym']} could NOT be sold. Sell it in the Angel One app now")
+            self.part(self.status, "STOPPED", "stopped with the trade still open")
+            log(f"ERROR: stopped, and {open_['qty']} {open_['tsym']} could NOT be sold: it IS STILL OPEN — square it off in the "
+                "Angel One app now")
         else:
-            write_status(s, state="STOPPED", reason="SIGINT")
+            self.part(lambda: write_status(s, state="STOPPED", reason="stopped on request"))
         if s.intent:
             log(f"ERROR: stopped without knowing what became of the order {s.intent['side']} {s.intent['qty']} "
-                f"{s.intent['tsym']}. Check the Angel One app now")
+                f"{s.intent['tsym']}: cannot confirm what is held. Check the Angel One app now")
         for x in s.loose:
-            log(f"ERROR: the order {x['side']} {x['qty']} {x['tsym']} {x['oid']} may still be waiting at the exchange. Cancel "
-                "it in the Angel One app")
+            log(f"ERROR: AN ORDER MAY STILL BE RESTING at the exchange: {x['side']} {x['qty']} {x['tsym']}, order id {x['oid']}. "
+                "Cancel it in the Angel One app")
         log("stopped")
         return 0 if not (open_ or s.intent or s.loose) else 3
 
@@ -1173,7 +1252,7 @@ def startup_block(mode: str) -> None:
                  f"drawdown halt -{MAX_DRAWDOWN_STOP:.0%}",
                  f"max trades : {MAX_TRADES_DAY} a day",
                  f"orders     : {' then '.join(ORDER_KINDS)}, {PRODUCT}, stop limit {STOP_LIMIT_BAND:.0%} below its trigger"):
-        print(line, flush=True)
+        log(f"  {line}")        # indented: that is what files "daily kill : ..." as a setting, not as a kill switch
 
 
 def pause(seconds: float) -> None:
@@ -1221,14 +1300,14 @@ def run(mode: str) -> int:
     asked = 0.0
     while True:
         t.step(now_ist())
-        if STOP_REQUESTED:
+        if STOP_REQUESTED or SERVER_STOPPING:
             asked = asked or time.time()
-            if t.finished() or time.time() - asked >= STOP_SELL_SEC:
-                code = t.goodbye()
+            code = t.ending(asked)
+            if code is not None:
                 for signum in (signal.SIGINT, signal.SIGTERM):       # a late one must not turn this exit into a crash
                     signal.signal(signum, signal.SIG_IGN)
                 return code
-        pause(0.5 if STOP_REQUESTED else LOOP_SEC)
+        pause(0.5 if asked else LOOP_SEC)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1392,7 +1471,7 @@ def simulation(folder, at: str = "2026-12-18T14:55:00", live: bool = True):
     names = dict(
         time=clock, now_ist=clock.now, log=lines.append, angel_login=lambda: (angel, angel.generateSession()), HERE=here,
         STATE_FILE=here / f"sim_state_{mode}.json", STATUS_FILE=here / "sim_status.json", CONTROL_FILE=here / "gk50k_control.json",
-        STOP_REQUESTED=False, ENTRY_START="09:15", ENTRY_CUTOFF="15:00", FORCE_CLOSE="15:10", MAX_TRADES_DAY=1, LOT_SIZE=65,
+        STOP_REQUESTED=False, SERVER_STOPPING=False, ENTRY_START="09:15", ENTRY_CUTOFF="15:00", FORCE_CLOSE="15:10", MAX_TRADES_DAY=1, LOT_SIZE=65,
         signal_view=lambda closes, now: "CE", size_position=lambda equity, premium: 2,
         choose_contract=lambda spot, right, now: {"tsym": angel.TSYM, "token": "1", "right": right, "strike": 24400,
                                                   "expiry": "2026-12-22"},
@@ -1415,13 +1494,14 @@ def simulation(folder, at: str = "2026-12-18T14:55:00", live: bool = True):
                 start()
             clock.sleep(LOOP_SEC)
 
-    def stop() -> int:
-        """The desk's Stop, to the exit code."""
-        g["STOP_REQUESTED"], asked = True, clock.time()
+    def stop(told: str = "STOP_REQUESTED") -> int:
+        """The desk's Stop (or, with SERVER_STOPPING, the server going down), to the exit code."""
+        g[told], asked = True, clock.time()
         while True:
             sim.t.step(clock.now())
-            if sim.t.finished() or clock.time() - asked >= STOP_SELL_SEC:
-                return sim.t.goodbye()
+            code = sim.t.ending(asked)
+            if code is not None:
+                return code
             clock.sleep(0.5)
 
     def trades() -> list[dict]:
@@ -1510,6 +1590,20 @@ def order_checks(ck) -> None:
         sim.angel.down.add("placeOrderFullResponse")
         code = sim.stop()
         ck("orders: a Stop that could not sell says so", code == 3 and sim.status()["position"]["qty"] == 130)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
+        code, waiting = sim.stop("SERVER_STOPPING"), [o for o in sim.angel.book if o["status"] == "trigger pending"]
+        ck("orders: the server going down leaves the trade under its stop (F15)", code == 3 and sim.angel.held == 130
+           and len(waiting) == 1 and sim.status()["position"]["qty"] == 130)
+        g["SERVER_STOPPING"] = False
+        sim.start()
+        sim.run(60)
+        ck("orders: and the next run takes it up", bool(sim.t.s.position) and len(sim.angel.fills("BUY")) == 1
+           and sim.stop() == 0 and sim.angel.held == 0 and len(sim.trades()) == 1)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.angel.faults = ["", "refused", "refused", "refused", "refused"]      # the buy fills; every stop is refused
+        sim.run(4)
+        ck("orders: with no stop at the exchange it sells (F15)", sim.stop("SERVER_STOPPING") == 0 and sim.angel.held == 0)
 
 
 def selftest() -> int:

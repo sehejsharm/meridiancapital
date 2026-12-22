@@ -8,15 +8,13 @@ second one, and refuses to start an engine while another is alive.
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import child_env
@@ -24,7 +22,7 @@ from app.config import settings
 from app.program_output import redact
 from engine.clock import now_ist
 from engine.config import DATA_DIR
-from shared.db import K_MODE, Database, snapshot_key
+from shared.db import K_MODE, Database
 
 DEFAULT_ALGO = "gk50k"
 
@@ -45,14 +43,12 @@ def outfile_for(algo_id: str) -> Path:
 STOP_GRACE_SEC = 25.0
 # A program squares off on Ctrl-C before it exits: cancel its resting exit
 # orders, confirm, sell, book. On a slow broker day that takes longer than an
-# engine's shutdown, and cutting it short with SIGTERM would leave the booking
-# half done.
-PROGRAM_STOP_GRACE_SEC = 75.0
+# engine's shutdown, and cutting it short with SIGTERM leaves the trade open
+# with nothing watching it. 75 s was too short: against a broker that answers
+# late or not at all, the program needed up to 104 s to finish its sale.
+PROGRAM_STOP_GRACE_SEC = 150.0
 # After SIGTERM, before SIGKILL (which only a forced stop sends).
 TERM_GRACE_SEC = 15.0
-KILL_GRACE_SEC = 5.0
-STOP_POLL_SEC = 0.5
-HELD_NOTHING = "holding nothing"      # what app/notify.py tells a quiet end from an urgent one by
 OUTPUT_TAIL_LINES = 20
 OUTPUT_TAIL_BYTES = 8192
 
@@ -65,20 +61,6 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
-
-
-def _ist(epoch: float) -> str:
-    return (datetime.fromtimestamp(epoch, timezone.utc).replace(tzinfo=None)
-            + timedelta(hours=5, minutes=30)).isoformat(timespec="seconds")
-
-
-def _boot_time() -> float | None:
-    """When this machine started, or None if it does not say."""
-    try:
-        with open("/proc/uptime", encoding="utf-8") as f:
-            return time.time() - float(f.read().split()[0])
-    except (OSError, ValueError, IndexError):
-        return None
 
 
 def _tail(path: Path, max_bytes: int = OUTPUT_TAIL_BYTES, max_lines: int = OUTPUT_TAIL_LINES) -> list[str]:
@@ -129,23 +111,6 @@ class StagingOnly(ValueError):
 
 
 @dataclass
-class StopUnderWay:
-    """One stop, shared by everyone who asks for it while it lasts.
-
-    A program gets one Ctrl-C per stop. Its handler cancels the stop order at the exchange and then sells, so a
-    second Ctrl-C lands inside the sale and ends the program there: the trade open and nothing resting at the
-    broker. Whoever asks later waits with the first caller; each step up (SIGTERM, SIGKILL) is taken once.
-    """
-    pid: int
-    asked_ts: float
-    reason: str
-    grace_until: float
-    force: bool = False
-    term_ts: float | None = None
-    kill_ts: float | None = None
-
-
-@dataclass
 class SupervisorState:
     running: bool = False
     pid: int | None = None
@@ -163,6 +128,16 @@ class SupervisorState:
     # Why a stop was asked for, until the process is gone: the run's record then
     # says the exit was requested, so a signal's exit code is not read as a crash.
     stop_requested: str = ""
+
+
+@dataclass
+class _Stop:
+    """One stop in hand. Whoever asks again meanwhile waits for this one."""
+
+    pid: int
+    force: bool = False
+    done: threading.Event = field(default_factory=threading.Event)
+    result: dict | None = None
 
 
 class Supervisor:
@@ -184,18 +159,21 @@ class Supervisor:
         # strategy module: its path, and the arguments that select each mode.
         self.program_path: Path | None = None
         self.program_args: dict[str, list[str]] = {}
-        # Held for the short steps that change what is running (never while waiting for a process to go): requests,
+        # Held for the short steps that change what is running, never while waiting for a process to go: requests,
         # the scheduler and the live feed all reach this object from their own threads. Without it two starts at
         # once each found nothing running and each started a copy, on one Angel account.
         self._lock = threading.RLock()
-        self._stop_now: StopUnderWay | None = None
+        self._stop_lock = threading.Lock()
+        self._stop: _Stop | None = None
+        # The process last told to stop: {"pid", "ts"} and, once SIGTERM has gone too, "term". Also in the database.
+        self._asked: dict = {}
         self._init(db)
 
     def _init(self, db: Database):
         self.db = db
         self.proc: subprocess.Popen | None = None
         self.state = SupervisorState(mode=self.desired_mode())
-        self.state.manual_override = self._held_today()
+        self.state.manual_override = self.db.kv_get(self._hold_key, None) == now_ist().date().isoformat()
         self.adopt()
 
     # ── mode ─────────────────────────────────────────────────────────────────
@@ -231,65 +209,31 @@ class Supervisor:
         self.state.mode = mode
 
     # ── the operator's stop, for the rest of the day ─────────────────────────
+    @property
     def _hold_key(self) -> str:
         return f"stopped_for_today:{self.algo_id}"
 
-    def _held_today(self) -> bool:
-        return self.db.kv_get(self._hold_key(), None) == now_ist().date().isoformat()
-
     def hold_for_today(self, held: bool = True) -> None:
-        """Keep the scheduler from bringing this back today, or let it. Written down: "off for today" used to live
-        in memory only, so an API restart later that day started the program again."""
+        """Keep the scheduler from bringing this back today, or let it. Written down: "off for today" used to
+        live in memory only, so an API restart later that day started the program again."""
         was, self.state.manual_override = self.state.manual_override, held
         if held or was:
-            self.db.kv_set(self._hold_key(), now_ist().date().isoformat() if held else None)
-
-    # ── a stop already sent, over an API restart ─────────────────────────────
-    @property
-    def stopfile(self) -> Path:
-        return self.pidfile.with_suffix(".stopping")
-
-    def _write_stopfile(self, stop: StopUnderWay) -> None:
-        try:
-            self.stopfile.write_text(json.dumps(asdict(stop)), encoding="utf-8")
-        except OSError:
-            pass   # a full disk must not hold up a stop; this process still remembers it
-
-    def _read_stopfile(self, pid: int, started_ts: float | None) -> StopUnderWay | None:
-        """The stop this very process was already sent, or None."""
-        try:
-            raw = json.loads(self.stopfile.read_text(encoding="utf-8"))
-            stop = StopUnderWay(**{k: raw.get(k) for k in StopUnderWay.__dataclass_fields__})
-            if stop.pid != pid or (started_ts and stop.asked_ts < started_ts - 5.0):
-                return None
-        except (OSError, ValueError, TypeError, AttributeError):
-            return None
-        # Nobody has been watching since the restart: its time to finish starts again from the next caller.
-        stop.grace_until = 0.0
-        stop.term_ts = stop.kill_ts = None
-        stop.force = False
-        return stop
+            self.db.kv_set(self._hold_key, now_ist().date().isoformat() if held else None)
 
     # ── discovery ────────────────────────────────────────────────────────────
     def adopt(self) -> None:
         if not self.pidfile.exists():
-            self._close_unseen_runs()
             return
         try:
             pid = int(self.pidfile.read_text().strip())
         except (ValueError, OSError):
             self.pidfile.unlink(missing_ok=True)
-            self._close_unseen_runs()
             return
         if _alive(pid) and _is_engine(pid):
             self.state.running = True
             self.state.pid = pid
             self.state.adopted = True
             self.state.started_ts = self.pidfile.stat().st_mtime
-            # Its row in the run history, so that its end is written there. It never was after an API restart:
-            # the run stayed open, and every later day counted as uptime and as a full paper session.
-            self.state.run_id = (self._open_run(pid) or {}).get("id")
-            self._close_unseen_runs()
             # A standalone program keeps its status file and trade log beside
             # itself. Without its path the follower cannot read them, and the
             # deck froze for the rest of the session after an API restart while
@@ -301,73 +245,13 @@ class Supervisor:
                 path = program_path(self.algo_id)
                 if str(path) in cmdline:
                     self.program_path = path
-            self._stop_now = self._read_stopfile(pid, self.state.started_ts)
-            if self._stop_now is not None:
-                self.state.stop_requested = self._stop_now.reason
+            self._asked = self.db.kv_get(self._asked_key, None) or {}
             self.db.add_event(
-                "info", f"API adopted running engine pid {pid}"
-                + (f"; it is already being stopped ({self._stop_now.reason})" if self._stop_now else ""),
-                source="supervisor", algo_id=self.algo_id,
+                "info", f"API adopted running engine pid {pid}", source="supervisor",
+                algo_id=self.algo_id,
             )
         else:
-            self._note_vanished(pid)
             self.pidfile.unlink(missing_ok=True)
-            self.stopfile.unlink(missing_ok=True)
-
-    def _open_run(self, pid: int) -> dict | None:
-        """The run history's row for a process, while it has no end. The newest, as the system reuses pids."""
-        return next((r for r in reversed(self.db.open_runs(self.algo_id)) if r["pid"] == pid), None)
-
-    def _last_heard(self, pid: int) -> tuple[str, str]:
-        """When a process that has gone was last known to be alive, and what its last status showed it holding."""
-        times, holding = [], "what it held is not known: check the Angel One app"
-        snap = self.db.kv_get(snapshot_key(self.algo_id), None)
-        if isinstance(snap, dict) and (snap.get("engine") or {}).get("pid") == pid and snap.get("ts"):
-            times.append(str(snap["ts"])[:19])
-            pos = snap.get("position")
-            holding = HELD_NOTHING if not isinstance(pos, dict) else (
-                f"holding {pos.get('tsym')} ({pos.get('qty')} qty): check in the Angel One app now whether that "
-                f"position and its stop order are still there")
-        for path in (self.outfile, self.pidfile):
-            try:
-                times.append(_ist(path.stat().st_mtime))
-            except OSError:
-                pass
-        return max(times, default=now_ist().isoformat(timespec="seconds")), holding
-
-    def _note_vanished(self, pid: int) -> None:
-        """The process ended with no API there to see it: this server restarted, or it died while the API was down.
-        That used to be dropped without a word: no journal line, no alert, its run left open as if it still ran.
-        A restart of the server kills a program without letting it sell (F15, docs/RISK_REGISTER.md)."""
-        asked = self._read_stopfile(pid, None)
-        seen, holding = self._last_heard(pid)
-        run = self._open_run(pid)
-        mode = (run or {}).get("mode") or self._stored_mode()
-        if asked is not None:
-            level, why = "info", f"stopped on request ({asked.reason}); it exited while the API was down"
-            message = f"engine stopped (pid {pid}, exit unknown): {why}"
-        else:
-            boot = _boot_time()
-            why = "it ended while the API was down" + (
-                f"; this server restarted at {_ist(boot)[11:]}" if boot and _ist(boot) > seen else "")
-            level = "warn" if holding == HELD_NOTHING else "error"
-            message = (f"engine gone (pid {pid}, {'live' if mode == 'live' else 'paper'}): {why}. Last heard from "
-                       f"{seen[:10]} {seen[11:]}, {holding}")
-        if run is not None:
-            self.db.end_run(run["id"], None, why, stopped_ts=max(seen, str(run["started_ts"])))
-        self._close_unseen_runs()
-        self.db.add_event(level, message, source="supervisor", algo_id=self.algo_id)
-
-    def _close_unseen_runs(self) -> None:
-        """End the runs whose end was never written, but for the one in hand: at the start of the next run, or the
-        close of their own day. An open run counts as running to this day."""
-        for r in self.db.open_runs(self.algo_id):
-            if r["id"] == self.state.run_id:
-                continue
-            start = str(r["started_ts"])
-            end = min(x for x in (r.get("next_start"), f"{start[:10]}T15:30:00", now_ist().isoformat(timespec="seconds")) if x)
-            self.db.end_run(r["id"], None, "its end was not seen: the API had restarted during the run",
-                            stopped_ts=max(end, start))
 
     def refresh(self) -> None:
         """Reap the child or notice an adopted engine has gone."""
@@ -399,9 +283,7 @@ class Supervisor:
         self.state.last_stop_reason = reason
         self.state.run_id = None
         self.proc = None
-        self._stop_now = None
         self.pidfile.unlink(missing_ok=True)
-        self.stopfile.unlink(missing_ok=True)
         crashed = code not in (0, None)
         self.state.stdout_tail = _tail(self.outfile) if crashed else []
         # The last line of a traceback is the exception itself, which is the one
@@ -476,6 +358,8 @@ class Supervisor:
             if out is not None:
                 out.close()
 
+        self._asked = {}                           # a recycled pid must not look like one already told to stop
+        self.db.kv_set(self._asked_key, None)
         self.proc = proc
         self.state.running = True
         self.state.pid = proc.pid
@@ -485,8 +369,6 @@ class Supervisor:
         self.state.last_start_error = ""
         self.hold_for_today(False)
         self.state.stop_requested = ""
-        self._stop_now = None
-        self.stopfile.unlink(missing_ok=True)
         self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
                                               version_id=getattr(self, "version_id", None))
         self.pidfile.write_text(str(proc.pid))
@@ -496,116 +378,137 @@ class Supervisor:
         )
         return {"ok": True, "pid": proc.pid, "mode": mode}
 
+    @property
+    def _asked_key(self) -> str:
+        return f"stop_asked:{self.algo_id}"
+
     def stop(self, reason: str = "manual", force: bool = False, trigger: str = "manual") -> dict:
-        """Stop the engine and wait for it to go. Safe to call while another stop is waiting (``StopUnderWay``)."""
-        why = str(reason or "stop")[:120]
-        with self._lock:
-            self.refresh()
-            if not self.state.running or not self.state.pid:
-                return {"ok": True, "detail": "engine was not running"}
-            pid = self.state.pid
-            stop = self._stop_now if self._stop_now is not None and self._stop_now.pid == pid else None
+        """Stop the process and wait for it to end.
+
+        A process that is already being stopped is never signalled again: a
+        program told to stop is selling, and a second Ctrl-C landing in the
+        middle of that sale killed it with the trade open and its resting stop
+        cancelled. Stop pressed twice, Emergency stop after Stop, and the
+        session's end during a Stop all did exactly that. Each now waits for
+        the stop in hand and gets its answer.
+        """
+        self.refresh()
+        pid = self.state.pid
+        if not self.state.running or not pid:
+            return {"ok": True, "detail": "engine was not running"}
+
+        with self._stop_lock:
+            stop = self._stop if self._stop is not None and self._stop.pid == pid else None
+            joined = stop is not None
             if stop is None:
-                stop, gone = self._begin_stop(pid, why, reason, force, trigger)
-                if gone:
-                    return gone
+                stop = self._stop = _Stop(pid)
+            stop.force = stop.force or force
+        if joined:
+            self.db.add_event(
+                "info", f"already being stopped (pid {pid}) — asked again ({reason}); waiting for it, not interrupting it",
+                source="supervisor", algo_id=self.algo_id,
+            )
+            stop.done.wait(PROGRAM_STOP_GRACE_SEC + 60)
+            return dict(stop.result or {"ok": False, "detail": "still stopping"})
+        try:
+            stop.result = self._stop_process(stop, reason, trigger)
+            return dict(stop.result)
+        finally:
+            with self._stop_lock:
+                self._stop = None
+            stop.done.set()
+
+    def _stop_process(self, stop: _Stop, reason: str, trigger: str) -> dict:
+        pid = stop.pid
+        live = self.state.mode == "live"
+        grace = STOP_GRACE_SEC
+        self.state.stop_requested = str(reason or "stop")[:120]
+        if self.is_program(pid):
+            grace = PROGRAM_STOP_GRACE_SEC
+            asked = self._asked if self._asked.get("pid") == pid else (self.db.kv_get(self._asked_key, None) or {})
+            if asked.get("pid") == pid:
+                # Told before this API started, or by a stop that ran out of
+                # time: it knows. Only what is left of its time is waited out.
+                self._asked = asked
+                grace = 0.0 if asked.get("term") else max(5.0, grace - (time.time() - float(asked.get("ts") or 0)))
+                self.db.add_event(
+                    "info", f"program (pid {pid}) was already told to stop — waiting for it, not interrupting it "
+                            f"— {reason}", source="supervisor", algo_id=self.algo_id,
+                )
             else:
-                self._join_stop(stop, why, reason, force, trigger)
-        while True:
-            time.sleep(STOP_POLL_SEC)
+                # A program never reads the engine's command queue. SIGINT is the
+                # Ctrl-C a program is written to handle — it saves its state and
+                # reports before exiting — so it gets that first. Told before
+                # anything is written down: a busy database must not hold up a stop.
+                try:
+                    os.kill(pid, signal.SIGINT)
+                except ProcessLookupError:
+                    self._mark_stopped(None, "already gone")
+                    return {"ok": True, "detail": "program already gone"}
+                self._asked = {"pid": pid, "ts": time.time()}
+                self.db.kv_set(self._asked_key, self._asked)
+                self.db.add_event(
+                    "info", f"stopping program (pid {pid}) with SIGINT — {reason}",
+                    source="supervisor", algo_id=self.algo_id,
+                )
+        else:
+            force = stop.force
+            self.db.enqueue_command("stop", {"reason": reason, "force": force}, issued_by=trigger)
+        deadline = time.time() + grace
+        while time.time() < deadline:
+            time.sleep(0.5)
             self.refresh()
-            if not self.state.running or self.state.pid != pid:
-                how = ("engine killed" if stop.kill_ts else "engine stopped after SIGTERM" if stop.term_ts
-                       else "engine stopped gracefully")
-                return {"ok": True, "detail": how}
-            with self._lock:
-                result = self._step_up(stop)
-            if result is not None:
-                return result
+            if not self.state.running:
+                return {"ok": True, "detail": "engine stopped gracefully"}
 
-    def _begin_stop(self, pid: int, why: str, reason: str, force: bool, trigger: str) -> tuple[StopUnderWay, dict | None]:
-        now = time.time()
-        program = self.is_program(pid)
-        stop = StopUnderWay(pid=pid, asked_ts=now, reason=why, force=force,
-                            grace_until=now + (PROGRAM_STOP_GRACE_SEC if program else STOP_GRACE_SEC))
-        self.state.stop_requested = why
-        if program:
-            # A program never reads the engine's command queue. SIGINT is the
-            # Ctrl-C a program is written to handle — it saves its state and
-            # reports before exiting — so it gets that first.
+        if not (self._asked.get("pid") == pid and self._asked.get("term")):
             self.db.add_event(
-                "info", f"stopping program (pid {pid}) with SIGINT — {reason}",
+                "warn", f"engine did not stop within {grace:.0f}s — sending SIGTERM",
                 source="supervisor", algo_id=self.algo_id,
             )
             try:
-                os.kill(pid, signal.SIGINT)
-            except ProcessLookupError:
-                self._mark_stopped(None, "already gone")
-                return stop, {"ok": True, "detail": "program already gone"}
-            self._write_stopfile(stop)
-        else:
-            self.db.enqueue_command("stop", {"reason": reason, "force": force}, issued_by=trigger)
-        self._stop_now = stop
-        return stop, None
-
-    def _join_stop(self, stop: StopUnderWay, why: str, reason: str, force: bool, trigger: str) -> None:
-        """Someone else asks for a stop that is under way: wait with it, never interrupt again."""
-        now = time.time()
-        stop.force = stop.force or force
-        if not stop.grace_until:
-            # Adopted after an API restart: a full wait from here, since nobody was watching it.
-            stop.grace_until = now + (PROGRAM_STOP_GRACE_SEC if self.is_program(stop.pid) else STOP_GRACE_SEC)
-        if self.is_program(stop.pid):
-            self.db.add_event(
-                "info", f"program (pid {stop.pid}) is already being stopped ({stop.reason}, "
-                f"{max(0, now - stop.asked_ts):.0f}s ago) — {why} waits for the same stop; it is not interrupted "
-                f"again, so a sale in progress is not cut short",
-                source="supervisor", algo_id=self.algo_id,
-            )
-        else:
-            self.db.enqueue_command("stop", {"reason": reason, "force": force}, issued_by=trigger)
-
-    def _step_up(self, stop: StopUnderWay) -> dict | None:
-        """The next step once the last one's time has run out, taken once whoever is waiting. A result ends the wait."""
-        now = time.time()
-        if now < stop.grace_until:
-            return None
-        if stop.term_ts is None:
-            stop.term_ts = now
-            self.db.add_event(
-                "warn", f"engine did not stop within {max(0.0, now - stop.asked_ts):.0f}s — sending SIGTERM",
-                source="supervisor", algo_id=self.algo_id,
-            )
-            try:
-                os.kill(stop.pid, signal.SIGTERM)
+                os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
                 self._mark_stopped(None, "already gone")
                 return {"ok": True, "detail": "engine already gone"}
-            return None
-        if now < stop.term_ts + TERM_GRACE_SEC:
-            return None
-        if not stop.force:
-            return {"ok": False, "detail": "engine did not stop; retry with force=true"}
-        if stop.kill_ts is None:
-            stop.kill_ts = now
-            self.db.add_event("error", f"engine unresponsive — SIGKILL pid {stop.pid}", source="supervisor",
-                              algo_id=self.algo_id)
+            now = time.time()
+            self._asked = {"pid": pid, "ts": self._asked.get("ts") if self._asked.get("pid") == pid else now, "term": now}
+            self.db.kv_set(self._asked_key, self._asked)
+            deadline = now + TERM_GRACE_SEC
+            while time.time() < deadline:
+                time.sleep(0.5)
+                self.refresh()
+                if not self.state.running:
+                    return self._cut_off(pid, live, "engine stopped after SIGTERM")
+
+        if stop.force:
+            self.db.add_event("error", f"engine unresponsive — SIGKILL pid {pid}", source="supervisor", algo_id=self.algo_id)
             try:
-                os.kill(stop.pid, signal.SIGKILL)
+                os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            return None
-        if now < stop.kill_ts + KILL_GRACE_SEC:
-            return None
-        return {"ok": False, "detail": "the engine is still there after SIGKILL; restart the server"}
+            time.sleep(1.0)
+            self.refresh()
+            return self._cut_off(pid, live, "engine killed")
+        return {"ok": False, "detail": "it has not stopped yet. If it still holds a trade in a minute, close that "
+                                       "trade in the Angel One app, then use Emergency stop"}
+
+    def _cut_off(self, pid: int, live: bool, detail: str) -> dict:
+        """It is down, but it was made to go. With real money, what it held may
+        not be sold, and "stopped" on its own would say the opposite."""
+        if not live:
+            return {"ok": True, "detail": detail}
+        risk = "A trade may still be open: check the Angel One app now."
+        self.db.add_event("critical", f"the program (pid {pid}) WAS CUT OFF before it finished stopping. {risk}",
+                          source="supervisor", algo_id=self.algo_id)
+        return {"ok": True, "cut_off": True, "detail": f"It did not finish stopping in time and was cut off. {risk}"}
 
     @property
     def stopping(self) -> dict | None:
         """The stop under way, for the card: since when and why."""
-        stop = self._stop_now
-        if stop is None or not self.state.running or stop.pid != self.state.pid:
+        if not self.state.running or self._asked.get("pid") != self.state.pid:
             return None
-        return {"since": round(stop.asked_ts, 1), "reason": stop.reason}
+        return {"since": round(float(self._asked.get("ts") or 0), 1), "reason": self.state.stop_requested}
 
     def is_program(self, pid: int | None = None) -> bool:
         if self.program_path is not None:

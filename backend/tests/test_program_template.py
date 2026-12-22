@@ -35,6 +35,18 @@ def test_template_supports_the_desk_control_file():
     assert FILE_NAME in src and "control_state(" in src
 
 
+def test_its_startup_settings_are_filed_as_settings(tmp_path):
+    """"daily kill : Rs 12,000" was filed as a kill switch that had gone off, at every start."""
+    from shared import event_types
+
+    copy = tmp_path / "template_copy.py"
+    copy.write_text(_source(), encoding="utf-8")
+    run = subprocess.run([sys.executable, "-c", "import template_copy; template_copy.startup_block('paper')"],
+                         cwd=tmp_path, capture_output=True, text=True, timeout=60, check=True)
+    lines = run.stdout.splitlines()
+    assert len(lines) >= 9 and {event_types.classify_line(x) for x in lines} == {"config.loaded"}, lines
+
+
 def test_template_selftest_passes(tmp_path):
     copy = tmp_path / "template_copy.py"
     copy.write_text(_source(), encoding="utf-8")

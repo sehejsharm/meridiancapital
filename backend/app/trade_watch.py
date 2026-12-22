@@ -25,6 +25,7 @@ stops or changes a program, an order or a limit.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from datetime import datetime
@@ -33,6 +34,8 @@ from app import escalation, special_sessions
 from engine.clock import now_ist
 from shared.db import snapshot_key
 from shared.market_calendar import in_special_session, is_trading_day
+
+log = logging.getLogger("meridian.trade_watch")
 
 UNMANAGED_SEC = 20.0      # the scheduler restarts a crash within 15 s, and a sale is booked within 2 or 3
 NO_PRICE_SEC = 30.0
@@ -54,9 +57,11 @@ TITLES = {
     "unmanaged": "TRADE LEFT OPEN", "resumed": "Started again with a trade open", "forgotten": "TRADE FORGOTTEN",
     "no_price": "NO PRICE for the open trade",
     "no_stop": "NO STOP AT THE EXCHANGE", "login": "ANGEL LOGIN LOST", "api_errors": "Angel is not answering",
-    "mismatch": "POSITION MISMATCH", "wrong_ip": "WRONG SERVER ADDRESS", "balance": "Balance moved with no trade",
+    "balance": "Balance moved with no trade",
     "over": "Back to normal",
 }
+# The same trouble in the words of a program that notices it itself (app/notify.py, RULES): told once, not twice.
+LINE_KIND = {"no_price": "no_price", "login": "login_lost", "no_stop": "unprotected"}
 APP = "Open the Angel One app"
 # A paper program's shadow takes the live program's own contract: "sell it there" would sell the live trade.
 ON_PAPER = "It is a paper trade: nothing of it is at Angel, so sell nothing there."
@@ -128,6 +133,22 @@ def left_open_text(pos: dict, real: bool) -> str:
             f"off, and cancel any stop order left for it.")
 
 
+def after_stop(db, algo_id: str, res: dict) -> dict:
+    """The answer to a stop, with what the program left behind: stopped is not sold. ``open_trade`` is the contract it
+    held with no sale on record, and ``detail`` then says what to do about it."""
+    if not res.get("ok"):
+        return res
+    try:
+        left = wait_for_sale(db, algo_id)
+    except Exception as e:      # it is down whatever the records say
+        log.warning("whether %s sold before it stopped could not be read: %s", algo_id, e)
+        return {**res, "open_trade": None}
+    if left is None:
+        return {**res, "open_trade": None}
+    how = "It did not finish stopping in time and was cut off." if res.get("cut_off") else "Stopped."
+    return {**res, "open_trade": left.get("tsym") or "a trade", "detail": f"{how} {left_open_text(left, left['real'])}"}
+
+
 def forgotten_text(lost: dict, shown: dict | None, now: datetime, paper_run: bool = False) -> str:
     """``lost``: the last run's trade. ``shown``: the one the program shows now, if any, on paper or not."""
     opened = str(lost.get("opened_ts") or "")
@@ -159,10 +180,11 @@ def _who(algo: dict) -> str:
 class TradeWatch:
     """One pass every few seconds, from the notifier's loop."""
 
-    def __init__(self, db, fleet, sender, clock=time.monotonic):
+    def __init__(self, db, fleet, sender, clock=time.monotonic, line_said=None):
         self.db = db
         self.fleet = fleet
         self.sender = sender           # (title, text, kind, level)
+        self.line_said = line_said     # (algo, kinds of app/notify.py) -> whether the program's own line went out
         self.clock = clock
         self._since: dict[tuple[str, str], float] = {}            # (algo, condition) -> when it was first seen
         self._price: dict[str, tuple[object, float]] = {}         # algo -> (last price, when it last changed)
@@ -186,12 +208,18 @@ class TradeWatch:
         key, known = f"{algo['id']}|{kind}", self._open()
         if (known.get(key) or {}).get("about") == about:
             return
+        if kind in LINE_KIND and self.line_said is not None and self.line_said(algo["id"], LINE_KIND[kind]):
+            return                                  # the program said it itself, and that went out
         known[key] = {"about": about, "ts": now_ist().isoformat(timespec="seconds"), "level": level}
         self.db.kv_set(K_OPEN, known)
         text = f"{_who(algo)}: {text}"
         self.db.add_event(level, f"{TITLES[kind]} · {text}", source="api", algo_id=algo["id"])
         self.sender(TITLES[kind], text, kind, level)
         self._sent += 1
+
+    def has_said(self, algo_id: str, line_kind: str) -> bool:
+        """Whether an alert of this watch already tells what a program's line of that kind (app/notify.py) says."""
+        return any(self._said_of(algo_id, kind) is not None for kind, line in LINE_KIND.items() if line == line_kind)
 
     def _clear(self, algo: dict, kind: str, text: str | None = None) -> None:
         """What was said no longer holds. ``text``: worth telling the phone too, not only the reminders."""
@@ -243,15 +271,12 @@ class TradeWatch:
                 if last is not None and _sale_booked(self.db, algo_id, last):
                     last = pos = None
                 self._stopped(algo, snap, pos, about, sold=last is None, lost=lost)
-                # A program that refuses to start says why and is gone before this pass.
-                self._mismatches({**algo, "live": st.mode == "live"}, about, lines.get(algo_id, []), now)
                 continue
             age = _seconds_old(snap.get("ts"), now)
             mine = (snap.get("engine") or {}).get("pid") == algo["pid"]
             fresh = mine and age is not None and age <= FRESH_SEC
             self._running(algo, snap, pos, about, mine, fresh, now, trading, lost)
             self._said(algo, pos if mine else None, about, lines.get(algo_id, []), now)
-            self._mismatches(algo, about, lines.get(algo_id, []), now)
         return self._sent
 
     def _market_open(self, now: datetime) -> bool:
@@ -449,18 +474,3 @@ class TradeWatch:
                 self._raise(algo, "login", now.date().isoformat(),
                             f"Angel has ended or refused its login. It holds nothing; it cannot trade until it is "
                             f"logged in again.\n{lost[1]}", "warn")
-
-    def _mismatches(self, algo: dict, about: str, lines: list[dict], now: datetime) -> None:
-        """What a real-money program says does not match: this server's address, or Angel's position."""
-        for e in lines if algo["live"] else ():
-            said = str(e.get("message") or "")[:200]
-            if e.get("type") != "risk.mismatch":
-                continue
-            if "IP MISMATCH" in said:
-                self._raise(algo, "wrong_ip", now.date().isoformat(),
-                            f"it says Angel will refuse its orders, because this server's address is not the one "
-                            f"registered with Angel. What to do: docs/RUNBOOK.md, section 18.\n{said}", "critical")
-            else:
-                self._raise(algo, "mismatch", f"{about}|{now:%Y-%m-%dT%H}",
-                            f"it reports that Angel's position and its own record differ. It may have bought or sold "
-                            f"twice. {APP}: the position there is the true one.\n{said}", "critical")

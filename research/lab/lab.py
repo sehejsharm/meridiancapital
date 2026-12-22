@@ -19,10 +19,8 @@ from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOT = 65
+STT = 0.0015          # of an option's sale, since 1 April 2026. Every study before 22 December 2026 used 0.0010
 STOP, BE, TRAIL, RUN_AT, RUN_GAP, LATE_MIN, LATE = 0.45, 0.20, 0.20, 0.90, 0.10, 180, 0.40
-# The tax on the option's sale. Every trade is charged today's rate (0.15% since 1 April 2026), as the question is
-# what a rule would earn from now on. Totals published before 22 Dec 2026 used 0.10%: LAB_STT=0.001 gives them back.
-STT = float(os.environ.get("LAB_STT", "0.0015"))
 
 
 def charges(e: float, x: float, q: int = LOT) -> float:

@@ -216,6 +216,48 @@ def test_a_program_gets_longer_to_square_off_than_an_engine(fleet, tmp_db, monke
     assert (here / "stopped.txt").read_text() == "clean", "cut off before it finished squaring off"
 
 
+# Takes no notice of Ctrl-C: only SIGTERM ends it, and nothing is sold on the way.
+STUCK = PROGRAM.replace(
+    "def trade(dry_run=True):\n",
+    "def trade(dry_run=True):\n    import signal; signal.signal(signal.SIGINT, signal.SIG_IGN)\n",
+)
+
+
+@pytest.mark.parametrize("mode", ["live", "paper"])
+def test_a_program_cut_off_while_stopping_is_not_simply_called_stopped(fleet, tmp_db, monkeypatch, mode):
+    """"Stopped" was the whole answer, with a real trade perhaps still open and nobody told."""
+    from app import notify, programs, supervisor
+
+    monkeypatch.setattr(supervisor, "PROGRAM_STOP_GRACE_SEC", 1.0)
+    register(tmp_db, "stuck", STUCK, mode=mode)
+    assert fleet.start("stuck")["ok"] is True
+    here = programs.program_path("stuck").parent
+    assert wait_for(lambda: (here / "argv.txt").exists())
+    time.sleep(0.3)
+    res = fleet.stop("stuck", reason="test")
+    alerts = [notify.classify(e) for e in tmp_db.events(50, algo_id="stuck")]
+    real = mode == "live"
+    assert res["ok"] is True, "it is down"
+    assert bool(res.get("cut_off")) is real and ("check the Angel One app" in res["detail"]) is real
+    assert (("cut_off", "critical") in alerts) is real
+
+
+def test_a_new_run_can_be_stopped_like_the_last_one(fleet, tmp_db):
+    """What was remembered about the last stop must not make the next one do nothing."""
+    from app import programs
+
+    register(tmp_db, "og", PROGRAM)
+    here = programs.program_path("og").parent
+    for _ in range(2):
+        (here / "argv.txt").unlink(missing_ok=True)
+        (here / "stopped.txt").unlink(missing_ok=True)
+        assert fleet.start("og")["ok"] is True
+        assert wait_for(lambda: (here / "argv.txt").exists())
+        time.sleep(0.3)
+        assert fleet.stop("og", reason="test")["ok"] is True
+        assert (here / "stopped.txt").read_text() == "clean"
+
+
 def test_an_api_restart_recognises_a_running_program(fleet, tmp_db):
     """Otherwise the scheduler would start a second copy trading the account."""
     from app.supervisor import _is_engine

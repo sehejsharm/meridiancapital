@@ -32,6 +32,7 @@ from datetime import datetime, timedelta
 
 from app import escalation, trade_watch, webpush
 from engine.clock import now_ist
+from shared.event_types import normalise
 
 POLL_SECONDS = 5.0
 NO_DATA_SEC = 30.0          # a program writes its status every 5 s
@@ -52,23 +53,42 @@ RULES: list[tuple[str, str, re.Pattern]] = [
     ("kill_streak", "warn", re.compile(r"losses in a row — (pausing|sitting out)")),
     ("kill_drawdown", "critical", re.compile(r"\bMAX DRAWDOWN\b.*breached")),
     ("profit_lock", "info", re.compile(r"\bPROFIT LOCK\b")),
-    ("exit_failed", "critical", re.compile(r"EXIT COULD NOT BE PLACED|IS STILL OPEN — square it off")),
+    ("exit_failed", "critical", re.compile(r"EXIT COULD NOT BE PLACED|IS STILL OPEN — square it off|"
+                                           r"\bSTOP EXIT (?:FAILED|ERROR)\b")),
+    # Trouble with an open trade. Each of these used to be a line in the journal that nobody was told about.
+    ("no_price", "critical", re.compile(r"\bNO PRICE from\b")),
+    ("price_back", "info", re.compile(r"\bthe price of \S+ is readable again\b")),
+    ("login_lost", "critical", re.compile(r"\bLOGIN LOST\b|\bCANNOT LOG IN TO ANGEL\b")),
+    ("login_back", "info", re.compile(r"\blogged in to Angel again\b")),
+    ("unprotected", "critical", re.compile(r"\bNO STOP IS RESTING AT\b|\bno stop could be left\b|^\S*\s*SERVER STOPPING with\b")),
+    ("holding", "critical", re.compile(r"\bSTILL SHOWS -?\d+ of\b|\bBUY IT BACK\b|\b(?:ENTRY|P&L) UNVERIFIED\b|"
+                                       r"\bcannot confirm what is held\b|\bNOT A MULTIPLE OF LOT\b|"
+                                       r"\bORDERS? MAY STILL BE RESTING\b|\bMISMATCH: Angel\b|\bMISMATCH: the earlier order\b")),
+    ("untracked", "warn", re.compile(r"\bUNTRACKED\b.*\bthe bot does NOT manage it|\bCLOSED OUTSIDE THE BOT\b")),
+    ("state_file", "critical", re.compile(r"\bSTATE FILE COULD NOT BE\b")),
+    ("ip_changed", "critical", re.compile(r"\bIP MISMATCH\b")),
 ]
+# What a program says again and again while it lasts: sent once, then left to the reminders (app/escalation.py)
+# until it ends or this long has passed.
+REPEATED = frozenset({"unprotected", "no_price", "login_lost", "holding", "untracked", "state_file", "ip_changed"})
+REPEAT_SEC = 1800.0
+# The line that ends one of them: sent only when its alert went out.
+ENDS = {"price_back": "no_price", "login_back": "login_lost"}
 CRASH = re.compile(r"^engine stopped \(pid \d+, exit (-?\d+)\)")
-# It ended while the API was down (Supervisor.adopt): urgent unless its last status showed nothing held.
-VANISHED = re.compile(r"^engine gone \(pid \d+, (live|paper)\)")
 AUTOMATION = re.compile(r"^auto start/stop (ARMED|DISARMED) by")
 TITLES = {
     "entry": "Trade entered", "exit": "Trade exited", "kill_daily": "Daily kill switch",
     "kill_weekly": "Weekly kill switch", "kill_streak": "Losing-streak halt",
     "kill_drawdown": "Drawdown halt", "profit_lock": "Profit lock", "exit_failed": "EXIT FAILED", "stop_hit": "Stop hit",
+    "unprotected": "OPEN TRADE WITHOUT A WATCH", "no_price": "NO PRICE for the open trade", "price_back": "Price back",
+    "login_lost": "ANGEL LOGIN LOST", "login_back": "Logged in to Angel again",
+    "holding": "CHECK THE POSITION IN ANGEL", "untracked": "A trade the program did not make",
+    "state_file": "STATE FILE PROBLEM", "ip_changed": "SERVER ADDRESS CHANGED",
     "no_data": "NO DATA from the program", "data_back": "Data back",
-    "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
-    "vanished": "Stopped while the desk was down",
+    "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
-    "address": "WRONG SERVER ADDRESS", "early_sign": "Early sign of trouble",
     "backups": "Backups need attention", "restore_test": "Restore test",
 }
 
@@ -88,9 +108,8 @@ def classify(event: dict) -> tuple[str, str] | None:
         m = CRASH.match(msg)
         if m and int(m.group(1)) != 0 and "stopped on request" not in msg:
             return "crash", "critical"
-        m = VANISHED.match(msg)
-        if m:
-            return "vanished", "critical" if m.group(1) == "live" and not msg.endswith("holding nothing") else "warn"
+        if "WAS CUT OFF before it finished stopping" in msg:       # said only with real money (app/supervisor.py)
+            return "cut_off", "critical"
         return None
     if src == "api":
         if AUTOMATION.match(msg):
@@ -185,8 +204,9 @@ class Notifier:
         self.fleet = fleet
         self._task: asyncio.Task | None = None
         self._silent: dict[str, bool] = {}
-        # Whether an open trade is being looked after (app/trade_watch.py).
-        self.watch = trade_watch.TradeWatch(db, fleet, sender) if fleet is not None else None
+        self._said: dict[tuple, float] = {}      # (algorithm, kind, line without its numbers) -> when it was sent
+        # Whether an open trade is being looked after, from what the desk sees itself (app/trade_watch.py).
+        self.watch = trade_watch.TradeWatch(db, fleet, sender, line_said=self._line_said) if fleet is not None else None
 
     def _sent(self) -> list[str]:
         return list(self.db.kv_get(SENT_KEY, None) or [])
@@ -211,14 +231,13 @@ class Notifier:
             except Exception:
                 pass
         # Before the check below: these go in the journal, and so the alert centre, with no phone set up.
-        watched = self._watch()
+        sent = self._watch()
         if not any(channels().values()) and not webpush.subscriptions(self.db) and self.sender is send:
             # Nothing configured: keep the cursor at the head so turning a channel on
             # later does not replay a backlog of old trades.
             head = max((e["id"] for e in self.db.events(limit=1)), default=0)
             self.db.kv_set(CURSOR_KEY, head)
-            return watched
-        sent = watched
+            return sent
         cursor = self.db.kv_get(CURSOR_KEY, None)
         if cursor is None:
             cursor = max((e["id"] for e in self.db.events(limit=1)), default=0)
@@ -227,7 +246,7 @@ class Notifier:
         names = self._names()
         for e in events:
             hit = classify(e)
-            if hit:
+            if hit and self._worth_saying(hit[0], e):
                 kind, level = hit
                 algo = names.get(e.get("algo_id"), e.get("algo_id") or "desk")
                 if self._mark(f"event:{e['id']}"):
@@ -240,6 +259,30 @@ class Notifier:
         sent += self._holidays()
         sent += self._no_data(names)
         return sent
+
+    def _worth_saying(self, kind: str, e: dict) -> bool:
+        """False for a repeat of what was just sent, and for the end of something nobody was told about."""
+        algo_id = e.get("algo_id")
+        if kind in ENDS:
+            open_ = [k for k in self._said if k[:2] == (algo_id, ENDS[kind])]
+            for k in open_:
+                del self._said[k]
+            return bool(open_)
+        if kind in REPEATED:
+            said = str(e.get("message") or "")
+            if (self.watch is not None and self.watch.has_said(algo_id, kind)
+                    and (kind != "unprotected" or "NO STOP IS RESTING" in said)):
+                return False
+            key, now = (algo_id, kind, normalise(said)), time.monotonic()
+            if key in self._said and now - self._said[key] < REPEAT_SEC:
+                return False
+            self._said[key] = now
+        return True
+
+    def _line_said(self, algo_id: str, kind: str) -> bool:
+        """Whether the program's own line of this kind was sent lately."""
+        now = time.monotonic()
+        return any(k[:2] == (algo_id, kind) and now - at < REPEAT_SEC for k, at in self._said.items())
 
     def _watch(self) -> int:
         if self.watch is None:

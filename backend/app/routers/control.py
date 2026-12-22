@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field, field_validator
 from app import exit_settings, program_config, program_control, special_sessions, trade_watch
 from app.config import settings
 from app.deps import ctx
-from app.fleet import hold
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from shared.nse_holidays import YEARS_COVERED
 
@@ -103,7 +102,7 @@ class HolidayRequest(BaseModel):
 async def engine_start(request: Request, principal: Principal = Depends(require_auth)) -> dict:
     c = ctx()
     _audit(request, principal, "engine.start")
-    hold(c.sup, False)
+    c.sup.hold_for_today(False)
     # Through the fleet, which refuses a second algorithm on real money.
     res = await asyncio.to_thread(c.fleet.start, c.sup.algo_id, trigger=f"manual:{principal.subject}")
     if not res.get("ok"):
@@ -119,14 +118,13 @@ async def engine_stop(
 ) -> dict:
     c = ctx()
     _audit(request, principal, "engine.stop", f"force={body.force} reason={body.reason}")
-    # Before the wait: the scheduler must not bring it back up while it is still going down.
-    hold(c.sup)
+    # Keep the scheduler from bringing it back up mid-session, from the moment it
+    # is told, and from bringing it up tomorrow: a stop disarms it.
+    c.sup.hold_for_today()
+    c.db.set_algo_fields(c.sup.algo_id, enabled=0)
     res = await asyncio.to_thread(c.sup.stop, reason=body.reason, force=body.force,
                                   trigger=f"manual:{principal.subject}")
-    if res.get("ok"):
-        # Nor tomorrow: a stop disarms it.
-        c.db.set_algo_fields(c.sup.algo_id, enabled=0)
-    else:
+    if not res.get("ok") or res.get("cut_off"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=res.get("detail"))
     return res
 
@@ -342,11 +340,12 @@ async def flatten(
             raise HTTPException(status_code=409, detail=f"{res.get('detail')} — " + (
                 trade_watch.ON_PAPER if sup.state.mode == "paper" else
                 f"open the Angel One app now: if {tsym or 'a position'} is still there, square it off"))
-        # Stopped is not sold: a sale is only claimed once it is booked.
-        left = await asyncio.to_thread(trade_watch.wait_for_sale, c.db, algo["id"])
-        if left:
-            return {"ok": True, "open_trade": left.get("tsym"),
-                    "detail": f"{_name(algo)} stopped, but {trade_watch.left_open_text(left, left['real'])}"}
+        # A sale is only claimed once it is booked.
+        res = await asyncio.to_thread(trade_watch.after_stop, c.db, algo["id"], res)
+        if res.get("cut_off"):
+            raise HTTPException(status_code=409, detail=res.get("detail"))
+        if res.get("open_trade"):
+            return {"ok": True, "open_trade": res["open_trade"], "detail": f"{_name(algo)}: {res['detail']}"}
         held = f"It held {tsym} and its sale is in the blotter" if state == "holding" else (
             "It was flat" if state == "flat" else "What it held is unknown: check the Angel One app")
         return {"ok": True, "open_trade": None, "detail": f"{_name(algo)} stopped. {held}. "
@@ -497,12 +496,16 @@ async def nuke(
 ) -> dict:
     """Stop everything, everywhere, now.
 
-    Ordering is the whole design. Flatten commands are queued to every running
-    engine *before* anything is stopped, because a stopped engine cannot square
+    Ordering is the whole design. Automation is disarmed first, so the scheduler
+    cannot bring anything back up meanwhile. Flatten commands are queued to every
+    running engine *before* it is stopped, because a stopped engine cannot square
     off its own position — killing first would strand live positions with
-    nothing managing them. Only once the exits are queued does the fleet come
-    down, and the halt flag is set so the scheduler cannot bring any of it back
-    up on the next tick.
+    nothing managing them. A program needs no such queue: being told to stop is
+    what makes it sell, so it is told at once.
+
+    Everything is told together, real money first. They used to be told one after
+    another, each only when the one before had ended, so a paper program that was
+    slow to end held back the one holding the real trade.
 
     What this cannot do: guarantee the exits filled. It queues market orders and
     stops the processes that would otherwise keep trading. Anything that does
@@ -521,6 +524,7 @@ async def nuke(
 
     from shared.db import snapshot_key
 
+    c.sched.set_enabled(False)
     flattened: list[dict] = []
 
     running = [
@@ -528,7 +532,8 @@ async def nuke(
         for algo_id, sup in c.fleet.all().items()
         if (sup.refresh() or True) and sup.state.running
     ]
-    # Nothing of these is at Angel: someone told to square a paper trade off there would be selling something else.
+    # Nothing of these is at Angel. A shadow holds the live program's own contract: told to square it off there,
+    # the operator would sell the real trade a second time.
     paper = {algo_id for algo_id, sup in running if sup.state.mode == "paper"}
 
     # 1. Queue an exit everywhere something is open, while the engines still live.
@@ -560,55 +565,75 @@ async def nuke(
             {"algo_id": algo_id, "had_position": had_position, "command_id": command_id}
         )
 
-    # 2. Give the engines a moment to claim and act on those commands.
-    await asyncio.sleep(NUKE_DRAIN_SEC)
+    # 2. Bring the fleet down and keep it down.
+    async def down(algo_id: str, sup) -> dict:
+        if not sup.is_program(sup.state.pid):
+            # Give an engine a moment to claim and act on its flatten command.
+            await asyncio.sleep(NUKE_DRAIN_SEC)
+        try:
+            c.db.set_algo_fields(algo_id, enabled=0)
+            # Off the event loop, so the desk keeps updating through an emergency.
+            result = await asyncio.to_thread(
+                c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
+            )
+        except Exception as exc:                        # one that fails must not keep the others from being reported
+            result = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"[:200]}
+        return {"algo_id": algo_id, **await asyncio.to_thread(trade_watch.after_stop, c.db, algo_id, result)}
 
-    # 3. Bring the fleet down and keep it down. All at once: one after the other, real money waited up to
-    # 95 seconds to be told to sell behind each paper program that was slow to stop.
-    c.sched.set_enabled(False)
-    for algo_id, _sup in running:
-        c.db.set_algo_fields(algo_id, enabled=0)
-
-    async def stop_one(algo_id: str) -> dict:
-        # Off the event loop, so the desk keeps updating through an emergency.
-        result = await asyncio.to_thread(
-            c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
-        )
-        left = await asyncio.to_thread(trade_watch.wait_for_sale, c.db, algo_id)
-        return {"algo_id": algo_id, **result, "open_trade": (left or {}).get("tsym")}
-
-    stopped = list(await asyncio.gather(*(stop_one(algo_id) for algo_id, _sup in running)))
+    running.sort(key=lambda r: r[1].state.mode != "live")
+    results = list(await asyncio.gather(*(down(algo_id, sup) for algo_id, sup in running)))
+    stopped = [r for r in results if r.get("ok")]
+    failed = [r["algo_id"] for r in results if not r.get("ok")]
+    cut_off = [r["algo_id"] for r in results if r.get("cut_off")]
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
     real = [a for a in held if a not in paper]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
-    unsold = [s for s in stopped if s["open_trade"] and s["algo_id"] not in paper]
+    unsold = [r for r in stopped if r.get("open_trade") and r["algo_id"] not in paper]
+    real_failed = [a for a in failed if a not in paper]
     c.db.add_event(
         "critical",
         f"emergency stop complete — {len(stopped)} engine(s) down, "
         f"{len(real)} had an open position"
         + (f", {len(held) - len(real)} a paper trade" if len(held) > len(real) else "")
-        + (f", {len(unsold)} with NO SALE ON RECORD ({', '.join(s['open_trade'] for s in unsold)})" if unsold else "")
+        + (f", {len(unsold)} with NO SALE ON RECORD ({', '.join(r['open_trade'] for r in unsold)})" if unsold else "")
         + (f", {len(unknown)} program(s) with unknown position" if unknown else "")
+        + (f", DID NOT STOP: {', '.join(failed)}" if failed else "")
+        + (f", CUT OFF before it finished: {', '.join(cut_off)}" if cut_off else "")
         + ", automation disarmed",
         source="api",
     )
 
     return {
-        "ok": True,
+        "ok": not failed,
         "engines_stopped": stopped,
+        "did_not_stop": failed,
+        "cut_off": cut_off,
         "exits_queued": flattened,
         "had_open_positions": held,
         "paper": sorted(paper),
-        "still_open": [{"algo_id": s["algo_id"], "tsym": s["open_trade"]} for s in unsold],
+        "still_open": [{"algo_id": r["algo_id"], "tsym": r["open_trade"]} for r in unsold],
         "position_unknown": unknown,
         "automation_disarmed": True,
         "detail": " ".join(
             [f"{len(stopped)} engine(s) stopped and automation disarmed."]
             + (
-                [f"No sale is on record for {', '.join(s['open_trade'] for s in unsold)}. {trade_watch.APP} now: if the "
+                [f"{', '.join(real_failed)} did NOT stop: close anything it holds in the Angel One app now."]
+                if real_failed else []
+            )
+            + (
+                [f"{', '.join(a for a in failed if a in paper)} did NOT stop. It is on paper: nothing of it is at Angel."]
+                if len(failed) > len(real_failed) else []
+            )
+            + (
+                [f"No sale is on record for {', '.join(r['open_trade'] for r in unsold)}. {trade_watch.APP} now: if the "
                  f"position is there, square it off, and cancel any stop order left for it."]
                 if unsold else []
+            )
+            + (
+                [f"{', '.join(cut_off)} did not finish in time and was cut off: a trade may still be open, "
+                 f"so check the Angel One app now."]
+                if cut_off else []
             )
             + (
                 [f"{len(real)} had an open position — verify in the Angel One app that "

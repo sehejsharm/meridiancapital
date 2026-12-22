@@ -7,10 +7,10 @@ import type { Algo } from "@/lib/types";
  * on a slow day. The card went on saying "Stop" meanwhile, which invited a second press. The server now joins
  * a second press to the first; the card says what is happening so nobody needs one.
  *
- * The server gives up waiting after 90 s (75 s to sell, 15 s after SIGTERM). After that the button works
+ * The server gives up waiting after 165 s (150 s to sell, 15 s after SIGTERM). After that the button works
  * again, so a program that is stuck is never out of reach.
  */
-export const STOP_WAIT_SEC = 95;
+export const STOP_WAIT_SEC = 170;
 
 export interface StopState {
   label: string;

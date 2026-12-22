@@ -578,6 +578,14 @@ async def switch_live(
                 detail=f"could not stop '{name}' ({res.get('detail')}) — nothing was switched; it is still trading",
             )
         db.set_algo_fields(other_id, enabled=0)
+        res = await asyncio.to_thread(trade_watch.after_stop, db, other_id, res)
+        if res.get("cut_off") or res.get("open_trade"):
+            # Its trade may still be on the account the next one would trade.
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{name}' is stopped, but real money was not moved. {res.get('detail')} "
+                       "Once nothing is open there, switch again.",
+            )
         db.add_event("critical", f"SWITCH: '{name}' stopped by {who} to move real money to '{algo['name']}'",
                      source="api", algo_id=other_id)
     if me.state.running:
@@ -611,18 +619,17 @@ async def stop_algo(
     if not ctx().db.algo(algo_id):
         raise HTTPException(status_code=404, detail="no such algorithm")
     _audit(request, principal, "algo.stop", algo_id)
-    # Disarmed before the wait, so an API restart while it sells cannot leave it armed for tomorrow.
+    # Disarmed before it is told: the scheduler ticks while it winds up, and would
+    # start an armed program it found down.
     ctx().db.set_algo_fields(algo_id, enabled=0)
-    # Off the event loop: a program gets up to 75s to square off, and the whole
+    # Off the event loop: a program gets up to 150s to square off, and the whole
     # desk (every request, the live feed) used to freeze while it did.
     res = await asyncio.to_thread(ctx().fleet.stop, algo_id, reason=f"manual:{principal.subject}")
-    if not res.get("ok"):
+    # Say so when no sale was booked, while it can still be sold in the app.
+    res = await asyncio.to_thread(trade_watch.after_stop, ctx().db, algo_id, res)
+    if not res.get("ok") or res.get("cut_off"):
         raise HTTPException(status_code=409, detail=res.get("detail"))
-    # Stopped is not sold: say so when no sale was booked, while it can still be sold in the app.
-    left = await asyncio.to_thread(trade_watch.wait_for_sale, ctx().db, algo_id)
-    if left:
-        res = {**res, "detail": f"Stopped, but {trade_watch.left_open_text(left, left['real'])}"}
-    return {**res, "open_trade": (left or {}).get("tsym")}
+    return res
 
 
 @router.delete("/{algo_id}")

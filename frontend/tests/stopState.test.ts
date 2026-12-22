@@ -35,7 +35,7 @@ test("once it is down the note goes", () => {
 });
 
 test("a stop that booked no sale is a problem, not good news", () => {
-  const detail = "Stopped, but No sale of NIFTY29DEC2625500CE (65 qty) is on record";
+  const detail = "Stopped. No sale of NIFTY29DEC2625500CE (65 qty) is on record";
   assert.equal(noSale({ ok: true, open_trade: "NIFTY29DEC2625500CE", detail }), detail);
   assert.match(noSale({ ok: true, open_trade: "NIFTY29DEC2625500CE" })!, /check the Angel One app now/);
 });

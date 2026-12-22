@@ -329,23 +329,83 @@ def test_failing_requests_matter_while_a_trade_is_open(desk):
     assert [(m.kind, m.level) for m in desk.out.sent] == [("api_errors", "warn")]
 
 
-def test_a_position_that_does_not_match_is_critical(desk):
-    desk.run(30, {})
-    desk.says("POSITION MISMATCH: Angel shows 260, this program holds 130", "error")
-    desk.run(30, {})
-    assert [(m.kind, m.level) for m in desk.out.sent] == [("mismatch", "critical")]
-    assert "bought or sold twice" in desk.out.sent[0].text
+# ── told once: the program's own line, or what the desk sees ─────────────────
+class Both(Desk):
+    """The whole notifier: the programs' lines and the watch, in one pass."""
+
+    def start_watch(self):
+        self.n = notify.Notifier(self.db, sender=self.out, fleet=self)
+        self.n.watch.clock = lambda: self.t
+        self.watch = SimpleNamespace(tick=lambda at: self.n.watch.tick(at) + self.lines())
+        self.watch.tick(self.at)
+
+    def lines(self):
+        real, self.n.watch = self.n.watch, SimpleNamespace(tick=lambda: 0, has_said=self.n.watch.has_said)
+        try:
+            return self.n.tick()
+        finally:
+            self.n.watch = real
 
 
-def test_a_program_that_refused_to_start_from_this_address_is_heard_after_it_has_gone(desk):
-    desk.stop()
-    desk.says(" IP MISMATCH — orders will be rejected by Angel (AG7002)", "error")
-    desk.run(10, silent=True)
-    assert [(m.kind, m.level) for m in desk.out.sent] == [("wrong_ip", "critical")]
-    assert "section 18" in desk.out.sent[0].text
-    desk.says(" IP MISMATCH — orders will be rejected by Angel (AG7002)", "error")
-    desk.run(10, silent=True)
-    assert len(desk.out.sent) == 1, "the scheduler tries it again all morning"
+@pytest.fixture
+def both(tmp_db, monkeypatch):
+    monkeypatch.setattr(notify.Notifier, "_holidays", lambda self: 0)
+    monkeypatch.setattr(notify.Notifier, "_no_data", lambda self, names: 0)
+    return Both(tmp_db)
+
+
+NO_PRICE = f"NO PRICE from Angel for {CE} for 31s — the bot cannot check its own exits. The stop order at Angel still protects it"
+NO_STOP = f"NO STOP IS RESTING AT ANGEL for {CE}: this program is watching the price itself"
+
+
+def test_a_program_that_says_it_itself_is_not_said_twice(both):
+    both.run(20, {})
+    both.says(NO_PRICE, "error")
+    both.run(120, {}, live_premium=None)
+    both.run(60, {"live_premium": None})
+    assert both.out.kinds() == ["no_price"]
+    both.says(f"the price of {CE} is readable again: 151.20")
+    both.run(120, {})
+    assert both.out.kinds() == ["no_price", "price_back"] and both.open_now() == []
+
+
+def test_what_the_desk_saw_first_is_not_said_again_by_the_program(both):
+    both.run(20, {})
+    both.run(40, {"exchange_orders": {}})
+    both.says(NO_STOP, "error")
+    both.run(20, {"exchange_orders": {}})
+    assert both.out.kinds() == ["no_stop"]
+    both.says("SERVER STOPPING with 130 open: left under its stop", "error")        # news all the same
+    both.run(10, {"exchange_orders": {}})
+    assert both.out.kinds() == ["no_stop", "unprotected"]
+
+
+def test_v21_says_none_of_it_and_is_watched_all_the_same(both):
+    """The lines came with v23. The version before it goes quiet in the same trouble."""
+    both.run(20, {})
+    both.run(60, {"live_premium": None, "exchange_orders": {}})
+    assert sorted(both.out.kinds()) == ["no_price", "no_stop"]
+
+
+@pytest.mark.parametrize("line", [
+    "MISMATCH: Angel shows 260, this program holds 130: check the Angel One app now",
+    f"ANGEL STILL SHOWS 65 of {CE} after the exit",
+    f"ANGEL SHOWS {CE} SHORT 130 — BUY IT BACK IN THE ANGEL APP NOW. New entries halted for the day.",
+    f"ENTRY UNVERIFIED for {CE}: no answer. New entries halted today — check the Angel app",
+])
+def test_a_position_that_does_not_match_is_critical(both, line):
+    both.run(10, {})
+    both.says(line, "error")
+    both.run(30, {})
+    assert [(m.kind, m.level) for m in both.out.sent] == [("holding", "critical")]
+
+
+def test_a_program_that_refused_to_start_from_this_address_is_heard_after_it_has_gone(both):
+    both.stop()
+    for _ in range(2):              # the scheduler tries it again all morning
+        both.says(" IP MISMATCH — orders will be rejected by Angel (AG7002)", "error")
+        both.run(10, silent=True)
+    assert [(m.kind, m.level) for m in both.out.sent] == [("ip_changed", "critical")]
 
 
 # ── the balance moves while it holds nothing ─────────────────────────────────

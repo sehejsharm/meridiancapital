@@ -17,7 +17,6 @@ import asyncio
 
 from app import special_sessions
 from app.config import settings
-from app.fleet import hold
 from app.supervisor import DEFAULT_ALGO, Supervisor
 from engine.clock import now_ist
 from shared.db import K_SCHEDULE, Database
@@ -109,7 +108,7 @@ class Scheduler:
         if not want:
             # Outside the session window the operator's manual stop is forgotten,
             # so tomorrow starts clean.
-            hold(self.sup, False)
+            self.sup.hold_for_today(False)
 
         if self.db.builtin_retired():
             # Removed from the desk: never started, and stopped if it is somehow up.
@@ -161,7 +160,7 @@ class Scheduler:
 
         if not want and self.sup.state.running:
             res = self.sup.stop(reason="session ended", force=True, trigger="schedule")
-            hold(self.sup, False)
+            self.sup.hold_for_today(False)
             self.last_decision = f"stop: {res.get('detail')}"
             return
 
@@ -196,7 +195,7 @@ class Scheduler:
 
             if not want:
                 # Yesterday's manual stop must not keep it down tomorrow.
-                hold(sup, False)
+                sup.hold_for_today(False)
                 if sup.state.running:
                     res = self.fleet.stop(
                         algo_id, reason="session ended", force=True, manual=False
@@ -208,7 +207,7 @@ class Scheduler:
                 self.fleet_decisions[algo_id] = "not armed"
                 continue
             if sup.state.running:
-                self.fleet_decisions[algo_id] = "being stopped" if getattr(sup, "stopping", None) else "running"
+                self.fleet_decisions[algo_id] = "being stopped" if sup.stopping else "running"
                 continue
             if sup.state.manual_override:
                 self.fleet_decisions[algo_id] = "stopped by operator"
