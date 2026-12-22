@@ -104,16 +104,20 @@ def seal_pending(conn: sqlite3.Connection) -> int:
 
 def append(conn: sqlite3.Connection, ts: str, actor: str, action: str, detail: str, ip: str,
            algo_id: str | None) -> int:
-    """Insert one entry and seal it (and anything unsealed before it), atomically."""
-    conn.execute("BEGIN IMMEDIATE")
+    """Insert one entry and seal it (and anything unsealed before it), atomically. Inside a block that is
+    saved as one (Database.tx) it is part of that save: the change and the line about it, or neither."""
+    own = not conn.in_transaction
+    if own:
+        conn.execute("BEGIN IMMEDIATE")
     try:
         cur = conn.execute("INSERT INTO audit_log(ts, actor, action, detail, ip, algo_id) VALUES(?,?,?,?,?,?)",
                            (ts, actor, action, detail, ip, algo_id))
         new_id = int(cur.lastrowid)
         seal_pending(conn)
-        conn.execute("COMMIT")
+        if own:
+            conn.execute("COMMIT")
     except BaseException:
-        if conn.in_transaction:
+        if own and conn.in_transaction:
             conn.execute("ROLLBACK")
         raise
     return new_id

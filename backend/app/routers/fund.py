@@ -11,6 +11,8 @@ An investor's contact details go only to roles that keep KYC and are never logge
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
 
@@ -46,6 +48,19 @@ def _db():
 
 def _audit(principal: Principal, request: Request, action: str, detail: str) -> None:
     ctx().db.audit(principal.subject, f"fund.{action}", detail, client_ip(request))
+
+
+@contextmanager
+def _books(db) -> Iterator[None]:
+    """One change to the books, its line in the audit log and the partner's new status: saved together, or not at all.
+
+    They were saved one after the other. When a later one failed, the answer said the change was not done while the
+    money was on the books, and entering it again counted it twice."""
+    try:
+        with db.tx():
+            yield
+    except (FundError, LookupError) as exc:
+        raise _bad(exc)
 
 
 def _bad(exc: Exception) -> HTTPException:
@@ -194,13 +209,11 @@ def _deleted(row: dict) -> dict | None:
 @router.post("/funds")
 async def create_fund(body: FundBody, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         f = models.create_fund(db, body.name, body.inception or models.today(), body.terms, principal.subject,
                                body.notes, body.status, is_test=body.is_test)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "fund.create", f"fund {f['id']} inception {f['inception']}"
-                                              + (" (test)" if f["is_test"] else ""))
+        _audit(principal, request, "fund.create", f"fund {f['id']} inception {f['inception']}"
+                                                  + (" (test)" if f["is_test"] else ""))
     return {"fund": f}
 
 
@@ -221,7 +234,7 @@ def _open_commitments(db, fund_id: int) -> Decimal:
 @router.patch("/funds/{fund_id}")
 async def patch_fund(fund_id: int, body: FundPatch, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         cur = models.require_fund(db, fund_id)
         if cur.get("deleted_at"):
             raise LookupError("no such fund")
@@ -231,42 +244,29 @@ async def patch_fund(fund_id: int, body: FundPatch, request: Request, principal:
             if open_ > 0 and len(reason) < 10:
                 raise FundError(f"this fund still has {views.f2(open_):,.2f} of uncalled commitments: call or void "
                                 "them, or close it with an override reason (10 characters at least)")
-        if body.is_test is not None:
-            models.set_test(db, "fund", fund_id, body.is_test)
         f, changed = models.update_fund(db, fund_id, principal.subject, name=body.name, status=body.status,
                                         inception=body.inception, notes=body.notes, terms=body.terms,
-                                        terms_effective=body.terms_effective)
-        if body.status == "closed" and cur["status"] != "closed" and reason:
-            with db.conn() as c:
-                c.execute("UPDATE fund_funds SET close_reason = ? WHERE id = ?", (reason, fund_id))
-            changed.append(f"closed with override: {reason[:200]}")
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    if body.is_test is not None:
-        changed.append(f"is_test={body.is_test}")
-    _audit(principal, request, "fund.update", f"fund {fund_id}: {', '.join(changed) or 'no change'}")
+                                        terms_effective=body.terms_effective, is_test=body.is_test,
+                                        close_reason=reason if body.status == "closed" and cur["status"] != "closed" else None)
+        _audit(principal, request, "fund.update", f"fund {fund_id}: {', '.join(changed) or 'no change'}")
     return {"fund": models.require_fund(db, fund_id) if changed else f}
 
 
 @router.delete("/funds/{fund_id}")
 async def delete_fund(fund_id: int, body: ReasonBody, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         models.soft_delete(db, "fund", fund_id, principal.subject, body.reason)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "fund.delete", f"fund {fund_id}: {body.reason.strip()[:200]}")
+        _audit(principal, request, "fund.delete", f"fund {fund_id}: {body.reason.strip()[:200]}")
     return {"ok": True}
 
 
 @router.post("/funds/{fund_id}/restore")
 async def restore_fund(fund_id: int, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         models.restore(db, "fund", fund_id)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "fund.restore", f"fund {fund_id}")
+        _audit(principal, request, "fund.restore", f"fund {fund_id}")
     return {"ok": True}
 
 
@@ -274,37 +274,31 @@ async def restore_fund(fund_id: int, request: Request, principal: Principal = De
 async def purge_fund(fund_id: int, request: Request, principal: Principal = Depends(ROLES_WRITE)) -> dict:
     """Owner only: removes a test fund (or one no money moved through) and every row naming it."""
     db = _db()
-    try:
+    with _books(db):
         out = models.purge(db, "fund", fund_id)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "fund.purge", f"fund {fund_id} ({'test' if out['row']['is_test'] else 'no money'}): "
-                                             + ", ".join(f"{k} {v}" for k, v in out["removed"].items()))
+        _audit(principal, request, "fund.purge", f"fund {fund_id} ({'test' if out['row']['is_test'] else 'no money'}): "
+                                                 + ", ".join(f"{k} {v}" for k, v in out["removed"].items()))
     return {"ok": True, "removed": out["removed"]}
 
 
 @router.post("/funds/{fund_id}/algos")
 async def add_algo(fund_id: int, body: AlgoBody, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         if models.require_fund(db, fund_id).get("deleted_at"):
             raise LookupError("no such fund")
         f = models.add_algo(db, fund_id, body.algo_id, principal.subject, body.since)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "algo.add", f"fund {fund_id} algorithm {body.algo_id} since "
-                                           f"{next(a['since'] for a in f['algos'] if a['algo_id'] == body.algo_id)}")
+        _audit(principal, request, "algo.add", f"fund {fund_id} algorithm {body.algo_id} since "
+                                               f"{next(a['since'] for a in f['algos'] if a['algo_id'] == body.algo_id)}")
     return {"fund": f}
 
 
 @router.delete("/funds/{fund_id}/algos/{algo_id}")
 async def remove_algo(fund_id: int, algo_id: str, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         f = models.remove_algo(db, fund_id, algo_id)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "algo.remove", f"fund {fund_id} algorithm {algo_id}")
+        _audit(principal, request, "algo.remove", f"fund {fund_id} algorithm {algo_id}")
     return {"fund": f}
 
 
@@ -334,11 +328,12 @@ async def crystallize(fund_id: int, body: CrystallizeBody, request: Request,
             raise FundError("period_end must be between the fund's inception and today")
     except (FundError, LookupError) as exc:
         raise _bad(exc)
-    models.add_crystallization(db, fund_id, day, principal.subject)
-    b = accounting.build(db, fund_id)
-    done = [e for e in b.events if e["date"] == day]
-    total = sum((e["amount"] for e in done), ZERO)
-    _audit(principal, request, "fees.crystallize", f"fund {fund_id} at {day}: {len(done)} account(s), {total}")
+    with _books(db):
+        models.add_crystallization(db, fund_id, day, principal.subject)
+        b = accounting.build(db, fund_id)
+        done = [e for e in b.events if e["date"] == day]
+        total = sum((e["amount"] for e in done), ZERO)
+        _audit(principal, request, "fees.crystallize", f"fund {fund_id} at {day}: {len(done)} account(s), {total}")
     return {"fund_id": fund_id, "period_end": day,
             "crystallized": [{"investor_id": e["investor_id"], "amount": views.f2(e["amount"])} for e in done],
             "total": views.f2(total)}
@@ -378,18 +373,16 @@ def list_investors(include_deleted: bool = False, include_test: bool = True,
 @router.post("/investors")
 async def create_investor(body: InvestorBody, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         if body.status == "active" and not body.is_test:
             raise FundError("a new investor starts as a prospect or onboarding: it becomes active once every KYC "
                             "item is complete (or an override is approved) and the first contribution is booked")
         inv = models.create_investor(db, principal.subject, body.name, body.type, body.contact, body.status,
                                      body.fee_exempt, body.onboarding, body.notes, is_test=body.is_test)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "investor.create",
-           f"investor {inv['id']} ({inv['type']}{', fee exempt' if inv['fee_exempt'] else ''}"
-           f"{', test' if inv['is_test'] else ''})")
-    _advance(db, inv["id"], "checklist", principal, request)
+        _audit(principal, request, "investor.create",
+               f"investor {inv['id']} ({inv['type']}{', fee exempt' if inv['fee_exempt'] else ''}"
+               f"{', test' if inv['is_test'] else ''})")
+        _advance(db, inv["id"], "checklist", principal, request)
     return {"investor": _with_kyc(db, models.get_investor(db, inv["id"], with_contact=True))}
 
 
@@ -419,13 +412,11 @@ async def patch_investor(investor_id: int, body: InvestorPatch, request: Request
     if set(fields) - {"onboarding", "notes"} and not governance.can(db, principal, "books"):
         raise HTTPException(status_code=403, detail="your management role can record the KYC checklist and "
                                                     "notes only")
-    try:
+    with _books(db):
         row = models.require_investor(db, investor_id)
         if row.get("deleted_at"):
             raise LookupError("no such investor")
         is_test = fields.pop("is_test", None)
-        if is_test is not None:
-            models.set_test(db, "investor", investor_id, is_test)
         if fields.get("status") == "active" and row["status"] != "active":
             new_row = models.investor_row(db, investor_id)
             if fields.get("onboarding"):
@@ -433,14 +424,10 @@ async def patch_investor(investor_id: int, body: InvestorPatch, request: Request
                     models.clean_onboarding(fields["onboarding"], json.loads(new_row["onboarding"]),
                                             principal.subject))}
             governance.require_kyc(db, new_row, "making this investor active")
-        inv, changed = models.update_investor(db, investor_id, principal.subject, fields)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    if is_test is not None:
-        changed.append(f"is_test={is_test}")
-    _audit(principal, request, "investor.update", f"investor {investor_id}: {', '.join(changed) or 'no change'}")
-    if fields.get("onboarding"):
-        _advance(db, investor_id, "checklist " + ",".join(sorted(fields["onboarding"])), principal, request)
+        inv, changed = models.update_investor(db, investor_id, principal.subject, fields, is_test=is_test)
+        _audit(principal, request, "investor.update", f"investor {investor_id}: {', '.join(changed) or 'no change'}")
+        if fields.get("onboarding"):
+            _advance(db, investor_id, "checklist " + ",".join(sorted(fields["onboarding"])), principal, request)
     return {"investor": _with_kyc(db, models.get_investor(db, investor_id,
                                                           with_contact=governance.can(db, principal, "contact")))}
 
@@ -450,23 +437,19 @@ async def delete_investor(investor_id: int, body: ReasonBody, request: Request,
                           principal: Principal = Depends(BOOKS)) -> dict:
     """Soft delete: hidden from every list, portal access ended at once (401), the row kept."""
     db = _db()
-    try:
+    with _books(db):
         models.soft_delete(db, "investor", investor_id, principal.subject, body.reason)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    investors.end_sessions(db, investor_id)
-    _audit(principal, request, "investor.delete", f"investor {investor_id}: {body.reason.strip()[:200]}")
+        investors.end_sessions(db, investor_id)
+        _audit(principal, request, "investor.delete", f"investor {investor_id}: {body.reason.strip()[:200]}")
     return {"ok": True}
 
 
 @router.post("/investors/{investor_id}/restore")
 async def restore_investor(investor_id: int, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         models.restore(db, "investor", investor_id)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "investor.restore", f"investor {investor_id}")
+        _audit(principal, request, "investor.restore", f"investor {investor_id}")
     return {"ok": True}
 
 
@@ -474,13 +457,11 @@ async def restore_investor(investor_id: int, request: Request, principal: Princi
 async def purge_investor(investor_id: int, request: Request, principal: Principal = Depends(ROLES_WRITE)) -> dict:
     """Owner only: removes a test investor (or one no money moved for) with its login and every row."""
     db = _db()
-    try:
+    with _books(db):
         out = models.purge(db, "investor", investor_id)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "investor.purge",
-           f"investor {investor_id} ({'test' if out['row']['is_test'] else 'no money'}): "
-           + ", ".join(f"{k} {v}" for k, v in out["removed"].items()))
+        _audit(principal, request, "investor.purge",
+               f"investor {investor_id} ({'test' if out['row']['is_test'] else 'no money'}): "
+               + ", ".join(f"{k} {v}" for k, v in out["removed"].items()))
     return {"ok": True, "removed": out["removed"]}
 
 
@@ -488,12 +469,10 @@ async def purge_investor(investor_id: int, request: Request, principal: Principa
 async def request_override(investor_id: int, body: ReasonBody, request: Request,
                            principal: Principal = Depends(KYC)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         o = governance.request_override(db, investor_id, body.reason, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "kyc.override_requested", f"investor {investor_id} request #{o['id']}: "
-                                                         f"{o['reason'][:200]}")
+        _audit(principal, request, "kyc.override_requested", f"investor {investor_id} request #{o['id']}: "
+                                                             f"{o['reason'][:200]}")
     return {"override": o}
 
 
@@ -501,13 +480,11 @@ async def request_override(investor_id: int, body: ReasonBody, request: Request,
 async def approve_override(investor_id: int, override_id: int, request: Request,
                            principal: Principal = Depends(KYC_APPROVE)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         o = governance.approve_override(db, investor_id, override_id, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "kyc.override_approved",
-           f"investor {investor_id} request #{override_id} asked by {o['requested_by']}, approved by {o['approved_by']}")
-    _advance(db, investor_id, "kyc override", principal, request)
+        _audit(principal, request, "kyc.override_approved",
+               f"investor {investor_id} request #{override_id} asked by {o['requested_by']}, approved by {o['approved_by']}")
+        _advance(db, investor_id, "kyc override", principal, request)
     return {"override": o}
 
 
@@ -515,11 +492,9 @@ async def approve_override(investor_id: int, override_id: int, request: Request,
 async def revoke_override(investor_id: int, override_id: int, request: Request,
                           principal: Principal = Depends(KYC)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         o = governance.revoke_override(db, investor_id, override_id, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "kyc.override_withdrawn", f"investor {investor_id} request #{override_id}")
+        _audit(principal, request, "kyc.override_withdrawn", f"investor {investor_id} request #{override_id}")
     return {"override": o}
 
 
@@ -527,12 +502,10 @@ async def revoke_override(investor_id: int, override_id: int, request: Request,
 async def add_commitment(investor_id: int, body: CommitmentBody, request: Request,
                          principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         c = models.add_commitment(db, investor_id, body.fund_id, body.amount, body.date, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "commitment.add",
-           f"investor {investor_id} fund {body.fund_id}: {c['amount']:.2f} on {c['date']}")
+        _audit(principal, request, "commitment.add",
+               f"investor {investor_id} fund {body.fund_id}: {c['amount']:.2f} on {c['date']}")
     return {"commitment": c}
 
 
@@ -540,13 +513,11 @@ async def add_commitment(investor_id: int, body: CommitmentBody, request: Reques
 async def amend_commitment(commitment_id: int, body: CommitmentPatch, request: Request,
                            principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         before, after = models.amend_commitment(db, commitment_id, body.amount, body.date, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "commitment.amend",
-           f"#{commitment_id} investor {after['investor_id']} fund {after['fund_id']}: {before['amount']} on "
-           f"{before['date']} -> {after['amount']} on {after['date']}")
+        _audit(principal, request, "commitment.amend",
+               f"#{commitment_id} investor {after['investor_id']} fund {after['fund_id']}: {before['amount']} on "
+               f"{before['date']} -> {after['amount']} on {after['date']}")
     return {"commitment": models.commitment_view(after)}
 
 
@@ -554,26 +525,22 @@ async def amend_commitment(commitment_id: int, body: CommitmentPatch, request: R
 async def void_commitment(commitment_id: int, body: ReasonBody, request: Request,
                           principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         r = models.void_commitment(db, commitment_id, principal.subject, body.reason)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "commitment.void", f"#{commitment_id} investor {r['investor_id']} fund {r['fund_id']}: "
-                                                  f"{r['amount']} ({body.reason.strip()[:200]})")
+        _audit(principal, request, "commitment.void", f"#{commitment_id} investor {r['investor_id']} fund {r['fund_id']}: "
+                                                      f"{r['amount']} ({body.reason.strip()[:200]})")
     return {"ok": True}
 
 
 @router.post("/investors/{investor_id}/invite")
 async def invite(investor_id: int, request: Request, principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         if models.require_investor(db, investor_id).get("deleted_at"):
             raise LookupError("no such investor")
         out = investors.issue_invite(db, investor_id, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "investor.invite", f"investor {investor_id}: invite code issued, expires {out['expires']}")
-    _advance(db, investor_id, "invite", principal, request)
+        _audit(principal, request, "investor.invite", f"investor {investor_id}: invite code issued, expires {out['expires']}")
+        _advance(db, investor_id, "invite", principal, request)
     return out
 
 
@@ -582,8 +549,9 @@ async def revoke_login(investor_id: int, request: Request, principal: Principal 
     db = _db()
     if models.investor_row(db, investor_id) is None:
         raise HTTPException(status_code=404, detail="no such investor")
-    removed = investors.revoke_login(db, investor_id)
-    _audit(principal, request, "investor.revoke", f"investor {investor_id}: portal access removed")
+    with _books(db):
+        removed = investors.revoke_login(db, investor_id)
+        _audit(principal, request, "investor.revoke", f"investor {investor_id}: portal access removed")
     return {"ok": True, "removed": removed}
 
 
@@ -623,13 +591,11 @@ def security_requests(_p: Principal = Depends(READ)) -> dict:
 async def decide_security_request(request_id: int, body: DecideBody, request: Request,
                                   principal: Principal = Depends(PARTNER_SECURITY)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         r, inv = investors.decide_reset(db, request_id, body.approve, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "investor.totp_reset_" + ("approved" if body.approve else "declined"),
-           f"investor {r['investor_id']} request #{request_id}"
-           + (f": re-enrolment code issued, expires {inv['expires']}" if inv else ""))
+        _audit(principal, request, "investor.totp_reset_" + ("approved" if body.approve else "declined"),
+               f"investor {r['investor_id']} request #{request_id}"
+               + (f": re-enrolment code issued, expires {inv['expires']}" if inv else ""))
     return {"ok": True, **({"code": inv["code"], "expires": inv["expires"]} if inv else {})}
 
 
@@ -694,12 +660,13 @@ async def add_transaction(body: TransactionBody, request: Request, principal: Pr
         amount, day = _check_transaction(db, body)
     except (FundError, LookupError) as exc:
         raise _bad(exc)
-    tid = models.insert_transaction(db, body.fund_id, body.investor_id, body.type, amount, day, body.note,
-                                    body.algo_id, principal.subject)
     who = f"investor {body.investor_id}" if body.investor_id is not None else "manager"
-    _audit(principal, request, f"tx.{body.type}", f"#{tid} fund {body.fund_id} {who}: {amount} on {day}"
-                                                  + (f" ({body.algo_id})" if body.algo_id else ""))
-    _advance(db, body.investor_id, body.type, principal, request)
+    with _books(db):
+        tid = models.insert_transaction(db, body.fund_id, body.investor_id, body.type, amount, day, body.note,
+                                        body.algo_id, principal.subject)
+        _audit(principal, request, f"tx.{body.type}", f"#{tid} fund {body.fund_id} {who}: {amount} on {day}"
+                                                      + (f" ({body.algo_id})" if body.algo_id else ""))
+        _advance(db, body.investor_id, body.type, principal, request)
     rows = models.transactions(db, fund_id=body.fund_id)
     return {"transaction": models.tx_view(next(t for t in rows if t["id"] == tid))}
 
@@ -709,12 +676,10 @@ async def void_transaction(tx_id: int, request: Request, body: ReasonBody | None
                            principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
     reason = (body.reason if body else "").strip()
-    try:
+    with _books(db):
         r = models.void_transaction(db, tx_id, principal.subject, reason)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "tx.void", f"#{tx_id} fund {r['fund_id']} {r['type']} {r['amount']} on {r['date']}"
-                                          + (f" ({reason[:200]})" if reason else ""))
+        _audit(principal, request, "tx.void", f"#{tx_id} fund {r['fund_id']} {r['type']} {r['amount']} on {r['date']}"
+                                              + (f" ({reason[:200]})" if reason else ""))
     return {"ok": True}
 
 
@@ -723,12 +688,10 @@ async def delete_transaction(tx_id: int, body: ReasonBody, request: Request,
                              principal: Principal = Depends(BOOKS)) -> dict:
     """Soft-deletes a voided transaction (or one in a test fund): hidden from every list, row kept."""
     db = _db()
-    try:
+    with _books(db):
         r = models.delete_transaction(db, tx_id, principal.subject, body.reason)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "tx.delete", f"#{tx_id} fund {r['fund_id']} {r['type']} {r['amount']} on {r['date']} "
-                                            f"({body.reason.strip()[:200]})")
+        _audit(principal, request, "tx.delete", f"#{tx_id} fund {r['fund_id']} {r['type']} {r['amount']} on {r['date']} "
+                                                f"({body.reason.strip()[:200]})")
     return {"ok": True}
 
 
@@ -747,12 +710,10 @@ def _letter_to(u: dict) -> str:
 async def add_update(body: UpdateBody, request: Request, principal: Principal = Depends(LETTERS)) -> dict:
     """A draft: nothing reaches a partner until compliance approves it."""
     db = _db()
-    try:
+    with _books(db):
         u = models.add_update(db, body.title, body.body, body.fund_id, body.date, principal.subject,
                               investor_id=body.investor_id)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "update.add", f"letter {u['id']} draft to {_letter_to(u)} dated {u['date']}")
+        _audit(principal, request, "update.add", f"letter {u['id']} draft to {_letter_to(u)} dated {u['date']}")
     return {"update": u}
 
 
@@ -760,45 +721,37 @@ async def add_update(body: UpdateBody, request: Request, principal: Principal = 
 async def edit_update(letter_id: int, body: UpdatePatch, request: Request,
                       principal: Principal = Depends(LETTERS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         u, changed = models.edit_update(db, letter_id, principal.subject, body.model_dump(exclude_unset=True))
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "update.edit", f"letter {letter_id}: {', '.join(changed) or 'no change'} (back to draft)")
+        _audit(principal, request, "update.edit", f"letter {letter_id}: {', '.join(changed) or 'no change'} (back to draft)")
     return {"update": u}
 
 
 @router.post("/updates/{letter_id}/submit")
 async def submit_update(letter_id: int, request: Request, principal: Principal = Depends(LETTERS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         u = models.submit_update(db, letter_id, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "update.submit", f"letter {letter_id} sent for compliance approval")
+        _audit(principal, request, "update.submit", f"letter {letter_id} sent for compliance approval")
     return {"update": u}
 
 
 @router.post("/updates/{letter_id}/approve")
 async def approve_update(letter_id: int, request: Request, principal: Principal = Depends(LETTERS_APPROVE)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         u = models.approve_update(db, letter_id, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "update.approve", f"letter {letter_id} by {u['created_by']} approved and published to "
-                                                 f"{_letter_to(u)}")
+        _audit(principal, request, "update.approve", f"letter {letter_id} by {u['created_by']} approved and published to "
+                                                     f"{_letter_to(u)}")
     return {"update": u}
 
 
 @router.post("/updates/{letter_id}/unpublish")
 async def unpublish_update(letter_id: int, request: Request, principal: Principal = Depends(LETTERS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         u = models.unpublish_update(db, letter_id, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "update.unpublish", f"letter {letter_id} withdrawn from the portal")
+        _audit(principal, request, "update.unpublish", f"letter {letter_id} withdrawn from the portal")
     return {"update": u}
 
 
@@ -806,11 +759,9 @@ async def unpublish_update(letter_id: int, request: Request, principal: Principa
 async def delete_update(letter_id: int, body: ReasonBody, request: Request,
                         principal: Principal = Depends(LETTERS)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         models.delete_update(db, letter_id, principal.subject, body.reason)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "update.delete", f"letter {letter_id}: {body.reason.strip()[:200]}")
+        _audit(principal, request, "update.delete", f"letter {letter_id}: {body.reason.strip()[:200]}")
     return {"ok": True}
 
 
@@ -824,11 +775,9 @@ def list_roles(_p: Principal = Depends(ROLES_READ)) -> dict:
 @router.post("/roles/{subject}")
 async def set_role(subject: str, body: RoleBody, request: Request, principal: Principal = Depends(ROLES_WRITE)) -> dict:
     db = _db()
-    try:
+    with _books(db):
         governance.grant(db, subject, body.role, principal.subject)
-    except (FundError, LookupError) as exc:
-        raise _bad(exc)
-    _audit(principal, request, "role.grant", f"{subject}: {body.role}")
+        _audit(principal, request, "role.grant", f"{subject}: {body.role}")
     return {"roles": governance.list_roles(db)}
 
 

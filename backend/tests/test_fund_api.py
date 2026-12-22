@@ -206,6 +206,42 @@ def test_writes_are_audited_and_contact_details_sealed_never_logged(client, book
                       headers=owner).json()["investor"]["contact"] == {"email": "new@example.invalid"}
 
 
+def _on_the_books() -> list[str]:
+    """Everything the partner books and the audit log hold."""
+    import sqlite3
+
+    c = sqlite3.connect(f"file:{_db().path}?mode=ro", uri=True)
+    try:
+        return [line for line in c.iterdump() if line.startswith(('INSERT INTO "fund_', 'INSERT INTO "audit_log'))]
+    finally:
+        c.close()
+
+
+def test_a_change_whose_audit_line_cannot_be_saved_is_not_made(client, books, owner, monkeypatch):
+    """The change used to stay, while the answer said it was not done: money entered again was counted twice."""
+    import sqlite3
+
+    from shared import audit_chain
+
+    before, append = _on_the_books(), audit_chain.append
+
+    def full(conn, ts, actor, action, *rest):
+        if action.startswith("fund."):
+            raise sqlite3.OperationalError("database or disk is full")
+        return append(conn, ts, actor, action, *rest)
+
+    monkeypatch.setattr(audit_chain, "append", full)
+    for method, url, body in _writes(books):
+        r = _call(client, method, url, body, owner)
+        assert r.status_code == 503 and "cannot save anything right now" in r.json()["detail"], (method, url, r.text)
+        assert _on_the_books() == before, (method, url)
+    monkeypatch.setattr(audit_chain, "append", append)
+    money = {"investor_id": books["Investor A"], "fund_id": books["fund"], "type": "contribution", "amount": 50_000}
+    assert client.post("/api/fund/transactions", json=money, headers=owner).status_code == 200
+    assert len(_on_the_books()) == len(before) + 2                                      # the money, and the line about it
+    assert client.get("/api/audit/verify", headers=owner).json()["ok"]
+
+
 def test_transactions_are_checked(client, books, owner):
     fid, a = books["fund"], books["Investor A"]
 

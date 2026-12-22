@@ -90,7 +90,7 @@ def issue_invite(db, investor_id: int, by: str) -> dict:
     models.require_investor(db, investor_id)
     code = new_code()
     now = _now_ms()
-    with db.conn() as c:
+    with db.tx() as c:
         c.execute("UPDATE fund_invites SET revoked = 1 WHERE investor_id = ? AND used_ms IS NULL", (investor_id,))
         c.execute("INSERT INTO fund_invites(investor_id, code_hash, created_ms, expires_ms, created_by) "
                   "VALUES(?,?,?,?,?)", (investor_id, _code_hash(code), now, now + INVITE_TTL_MS, by))
@@ -177,7 +177,7 @@ def confirm_activation(db, code: str, totp: str) -> dict:
         raise InvestorAuthError("that authenticator code is not right — check the time on your phone and try again")
     iid = inv["investor_id"]
     now = _now_ms()
-    with db.conn() as c:
+    with db.tx() as c:
         taken = c.execute("SELECT investor_id FROM fund_logins WHERE username = ?",
                           (inv["pending_username"],)).fetchone()
         if taken and taken["investor_id"] != iid:
@@ -277,7 +277,7 @@ def new_recovery_codes(db, investor_id: int) -> list[str]:
         raw = _random_chars(8)
         codes.append(f"{raw[:4]}-{raw[4:]}")
     now = _now_ms()
-    with db.conn() as c:
+    with db.tx() as c:
         c.execute("DELETE FROM fund_recovery_codes WHERE investor_id = ?", (investor_id,))
         for code in codes:
             c.execute("INSERT INTO fund_recovery_codes(investor_id, code_hash, created_ms) VALUES(?,?,?)",
@@ -404,7 +404,7 @@ def end_sessions(db, investor_id: int) -> None:
 
 def revoke_login(db, investor_id: int) -> bool:
     models.ensure(db)
-    with db.conn() as c:
+    with db.tx() as c:
         c.execute("UPDATE fund_invites SET revoked = 1 WHERE investor_id = ? AND used_ms IS NULL", (investor_id,))
         return c.execute("DELETE FROM fund_logins WHERE investor_id = ?", (investor_id,)).rowcount > 0
 

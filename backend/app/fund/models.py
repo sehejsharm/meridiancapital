@@ -438,21 +438,19 @@ def _live_flows(c, column: str, value: int) -> int:
     return n + c.execute(f"SELECT COUNT(*) n FROM fund_commitments WHERE {column} = ?", (value,)).fetchone()["n"]
 
 
-def set_test(db, kind: str, ident: int, is_test: bool) -> None:
+def _set_test(c, kind: str, ident: int, is_test: bool) -> None:
     """Marks a fund or investor as test data (kept out of AUM, NAV totals and reports).
     Refused once real books name it: test and real money never share a fund."""
     table, column = ("fund_funds", "fund_id") if kind == "fund" else ("fund_investors", "investor_id")
-    ensure(db)
-    with db.conn() as c:
-        row = c.execute(f"SELECT is_test FROM {table} WHERE id = ?", (ident,)).fetchone()
-        if row is None:
-            raise LookupError(f"no such {kind}")
-        if bool(row["is_test"]) == bool(is_test):
-            return
-        if _live_flows(c, column, ident):
-            raise FundError(f"this {kind} has commitments or capital flows booked: void them before changing "
-                            "whether it is test data")
-        c.execute(f"UPDATE {table} SET is_test = ? WHERE id = ?", (int(bool(is_test)), ident))
+    row = c.execute(f"SELECT is_test FROM {table} WHERE id = ?", (ident,)).fetchone()
+    if row is None:
+        raise LookupError(f"no such {kind}")
+    if bool(row["is_test"]) == bool(is_test):
+        return
+    if _live_flows(c, column, ident):
+        raise FundError(f"this {kind} has commitments or capital flows booked: void them before changing "
+                        "whether it is test data")
+    c.execute(f"UPDATE {table} SET is_test = ? WHERE id = ?", (int(bool(is_test)), ident))
 
 
 def soft_delete(db, kind: str, ident: int, by: str, reason: str) -> dict:
@@ -463,7 +461,7 @@ def soft_delete(db, kind: str, ident: int, by: str, reason: str) -> dict:
     if len(reason) < 3:
         raise FundError("give a reason for the deletion (kept in the audit trail)")
     ensure(db)
-    with db.conn() as c:
+    with db.tx() as c:
         row = c.execute(f"SELECT * FROM {table} WHERE id = ?", (ident,)).fetchone()
         if row is None:
             raise LookupError(f"no such {kind}")
@@ -503,7 +501,7 @@ def create_fund(db, name: str, inception: str, terms: dict | None, by: str, note
         raise FundError("status must be active or closed")
     inception = parse_date(inception)
     t = clean_terms(terms)
-    with db.conn() as c:
+    with db.tx() as c:
         cur = c.execute("INSERT INTO fund_funds(name, status, inception, notes, created_ts, created_by, is_test) "
                         "VALUES(?,?,?,?,?,?,?)", (name, status, inception, notes or "", _now(), by, int(bool(is_test))))
         fid = int(cur.lastrowid)
@@ -514,8 +512,9 @@ def create_fund(db, name: str, inception: str, terms: dict | None, by: str, note
 
 def update_fund(db, fund_id: int, by: str, name: str | None = None, status: str | None = None,
                 inception: str | None = None, notes: str | None = None, terms: dict | None = None,
-                terms_effective: str | None = None) -> tuple[dict, list[str]]:
-    """Returns the fund and the names of the fields that changed."""
+                terms_effective: str | None = None, is_test: bool | None = None,
+                close_reason: str | None = None) -> tuple[dict, list[str]]:
+    """Returns the fund and the names of the fields that changed. All of them, or none when one is refused."""
     f = require_fund(db, fund_id)
     changed = []
     sets, args = [], []
@@ -546,7 +545,17 @@ def update_fund(db, fund_id: int, by: str, name: str | None = None, status: str 
         sets.append("notes = ?")
         args.append(notes[:4000])
         changed.append("notes")
-    with db.conn() as c:
+    if close_reason:
+        sets.append("close_reason = ?")
+        args.append(close_reason)
+        changed.append(f"closed with override: {close_reason[:200]}")
+    if terms is not None:
+        eff = parse_date(terms_effective, today())
+        new = clean_terms(terms, terms_on(terms_history(db, fund_id), eff))
+    with db.tx() as c:
+        if is_test is not None:
+            _set_test(c, "fund", fund_id, is_test)
+            changed.append(f"is_test={is_test}")
         if sets:
             c.execute(f"UPDATE fund_funds SET {', '.join(sets)} WHERE id = ?", (*args, fund_id))
         if inception is not None:
@@ -556,13 +565,10 @@ def update_fund(db, fund_id: int, by: str, name: str | None = None, status: str 
             if first:
                 c.execute("UPDATE fund_terms SET effective = ? WHERE id = ? AND effective > ?",
                           (parse_date(inception), first["id"], parse_date(inception)))
-    if terms is not None:
-        eff = parse_date(terms_effective, today())
-        new = clean_terms(terms, terms_on(terms_history(db, fund_id), eff))
-        with db.conn() as c:
+        if terms is not None:
             c.execute("INSERT INTO fund_terms(fund_id, effective, terms, created_ts, created_by) VALUES(?,?,?,?,?)",
                       (fund_id, max(eff, f["inception"]), json.dumps(new), _now(), by))
-        changed.append(f"terms from {eff}")
+            changed.append(f"terms from {eff}")
     return require_fund(db, fund_id), changed
 
 
@@ -571,7 +577,7 @@ def add_algo(db, fund_id: int, algo_id: str, by: str, since: str | None = None) 
     if not db.algo(algo_id):
         raise LookupError("no such algorithm")
     since = parse_date(since, f["inception"])
-    with db.conn() as c:
+    with db.tx() as c:
         row = c.execute("SELECT fund_id FROM fund_algos WHERE algo_id = ?", (algo_id,)).fetchone()
         if row:
             raise FundError("this algorithm already belongs to a fund" if row["fund_id"] != fund_id
@@ -725,7 +731,7 @@ def create_investor(db, by: str, name: str, type: str = "individual", contact: d
         raise FundError("status must be one of " + ", ".join(INVESTOR_STATUSES))
     ob = clean_onboarding(onboarding, {}, by)
     ct = clean_contact(contact)
-    with db.conn() as c:
+    with db.tx() as c:
         cur = c.execute("INSERT INTO fund_investors(name, type, status, fee_exempt, onboarding, notes, created_ts, "
                         "created_by, is_test) VALUES(?,?,?,?,?,?,?,?,?)",
                         (name, type, status, int(bool(fee_exempt)), json.dumps(ob), (notes or "")[:4000], _now(), by,
@@ -736,7 +742,7 @@ def create_investor(db, by: str, name: str, type: str = "individual", contact: d
     return get_investor(db, iid, with_contact=True)
 
 
-def update_investor(db, investor_id: int, by: str, fields: dict) -> tuple[dict, list[str]]:
+def update_investor(db, investor_id: int, by: str, fields: dict, is_test: bool | None = None) -> tuple[dict, list[str]]:
     row = investor_row(db, investor_id)
     if row is None:
         raise LookupError("no such investor")
@@ -780,7 +786,11 @@ def update_investor(db, investor_id: int, by: str, fields: dict) -> tuple[dict, 
     if sets:
         sets.append("updated_ts = ?")
         args.append(_now())
-        with db.conn() as c:
+    with db.tx() as c:
+        if is_test is not None:
+            _set_test(c, "investor", investor_id, is_test)
+            changed.append(f"is_test={is_test}")
+        if sets:
             c.execute(f"UPDATE fund_investors SET {', '.join(sets)} WHERE id = ?", (*args, investor_id))
     return get_investor(db, investor_id, with_contact=True), changed
 
@@ -1135,7 +1145,7 @@ def purge(db, kind: str, ident: int) -> dict:
     ensure(db)
     table, column, others = (("fund_funds", "fund_id", PURGE_TABLES_FUND) if kind == "fund"
                              else ("fund_investors", "investor_id", PURGE_TABLES_INVESTOR))
-    with db.conn() as c:
+    with db.tx() as c:
         row = c.execute(f"SELECT * FROM {table} WHERE id = ?", (ident,)).fetchone()
         if row is None:
             raise LookupError(f"no such {kind}")

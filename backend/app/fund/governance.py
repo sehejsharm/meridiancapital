@@ -176,7 +176,7 @@ def request_override(db, investor_id: int, reason: str, by: str) -> dict:
     reason = (reason or "").strip()
     if len(reason) < 10:
         raise models.FundError("give the reason for the override (10 characters at least)")
-    with db.conn() as c:
+    with db.tx() as c:
         c.execute("UPDATE fund_kyc_overrides SET revoked_ts = ?, revoked_by = ? WHERE investor_id = ? "
                   "AND approved_by IS NULL AND revoked_ts IS NULL", (models._now(), by, investor_id))
         cur = c.execute("INSERT INTO fund_kyc_overrides(investor_id, reason, requested_by, requested_ts) "

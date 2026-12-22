@@ -198,7 +198,7 @@ def confirm(db, account: str, code: str) -> list[str]:
 def remove(db, account: str) -> None:
     """The authenticator and its recovery codes go. ``required`` stays as the owner set it."""
     ensure(db)
-    with db.conn() as c:
+    with db.tx() as c:
         c.execute("UPDATE account_totp SET secret = NULL, pending = NULL, pending_ms = NULL, enabled = 0, "
                   "enabled_ms = NULL, last_step = 0 WHERE account = ?", (account.strip(),))
         c.execute("DELETE FROM account_recovery_codes WHERE account = ?", (account.strip(),))
@@ -214,12 +214,10 @@ def set_required(db, account: str, required: bool, by: str) -> dict:
     return state(db, account)
 
 
-def forget(db, account: str) -> None:
-    """An account deleted: nothing of its authenticator is kept."""
-    ensure(db)
-    with db.conn() as c:
-        c.execute("DELETE FROM account_totp WHERE account = ?", (account.strip(),))
-        c.execute("DELETE FROM account_recovery_codes WHERE account = ?", (account.strip(),))
+def forget(c, account: str) -> None:
+    """An account deleted: nothing of its authenticator is kept. Part of the caller's save (Database.tx)."""
+    c.execute("DELETE FROM account_totp WHERE account = ?", (account.strip(),))
+    c.execute("DELETE FROM account_recovery_codes WHERE account = ?", (account.strip(),))
 
 
 # ── checking a code at sign-in ───────────────────────────────────────────────
@@ -310,7 +308,7 @@ def new_recovery_codes(db, account: str) -> list[str]:
     ensure(db)
     # Hashed first (a quarter of a second for the ten), so the old set is not gone before the new one is ready.
     rows = [(account.strip(), _recovery_hash(account, code), now) for code in codes]
-    with db.conn() as c:
+    with db.tx() as c:
         c.execute("DELETE FROM account_recovery_codes WHERE account = ?", (account.strip(),))
         c.executemany("INSERT INTO account_recovery_codes(account, code_hash, created_ms) VALUES(?,?,?)", rows)
     return codes

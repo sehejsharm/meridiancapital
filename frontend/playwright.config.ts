@@ -60,7 +60,7 @@ export default defineConfig({
     { name: "headers", testMatch: /headers\.spec\.ts/, use: { ...desktop } },
     // Header layout at 390–1440 px, the rail's More menu, the splash once per tab, the session
     // warning (sets its own viewport per test).
-    { name: "layout", testMatch: /(layout|session)\.spec\.ts/, use: { ...desktop } },
+    { name: "layout", testMatch: /(layout|session|lost-answer)\.spec\.ts/, use: { ...desktop } },
   ],
   // Started only when not already up (CI and a local run alike), with the shared
   // test-only relay secret. The dashboard must already be built (`npm run build`).

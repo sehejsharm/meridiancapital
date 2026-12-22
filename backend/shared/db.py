@@ -305,6 +305,8 @@ class _Connection(sqlite3.Connection):
         return self.cursor().executemany(sql, parameters)
 
     def executescript(self, script: str, /) -> sqlite3.Cursor:  # type: ignore[override]
+        if self.in_transaction:                 # Python would save the open block so far before running it
+            raise sqlite3.ProgrammingError("a script cannot run inside a block that is saved as one")
         self.timed(script)
         return self.cursor().executescript(script)
 
@@ -330,11 +332,12 @@ class _Slot:
     block that ends on another thread (a generator resumed elsewhere) still puts back the slot of the
     thread it began on."""
 
-    __slots__ = ("conn", "in_use", "pid", "wait_ms")
+    __slots__ = ("conn", "in_use", "pid", "tx", "wait_ms")
 
     def __init__(self) -> None:
         self.conn: _Connection | None = None
         self.in_use = False
+        self.tx: _Connection | None = None      # the connection of the tx() block this thread is in
         self.pid = 0
         self.wait_ms: int | None = None        # set inside brief()
 
@@ -501,8 +504,14 @@ class Database:
         CPU under load (measured 20 Dec 2026). A reused connection behaves as a fresh one would: a
         block that raised, or left a transaction or a statement open, has its connection closed
         (rolling back, as a close always did) or its cursors closed, and the next block starts clean.
-        A block opened inside another on the same thread gets a connection of its own, as before."""
+        A block opened inside another on the same thread gets a connection of its own, as before; inside
+        a tx() block it is part of that one."""
         slot = self._slot()
+        if slot.tx is not None:
+            if not slot.tx.in_transaction:      # SQLite gave the whole block up when one of its writes failed
+                raise sqlite3.OperationalError("the save this belongs to has failed")
+            yield slot.tx
+            return
         wait_ms = slot.wait_ms
         if wait_ms is None:
             wait_ms = BUSY_MS if asyncio._get_running_loop() is None else LOOP_BUSY_MS
@@ -541,6 +550,29 @@ class Database:
                 slot.conn = None
                 with contextlib.suppress(Exception):
                     c.close()
+
+    @contextmanager
+    def tx(self) -> Iterator[sqlite3.Connection]:
+        """conn() for writes that belong together: all of them, or none when the block raises or the process dies.
+
+        In conn() every statement is saved by itself. A fund whose second write failed was left without its fee
+        terms, and charged the usual ones. Whatever the block calls on this thread (conn(), another tx(),
+        audit()) is part of the same save and sees what the block has written. Keep it short, since other
+        writers wait for it, and never ``await`` inside: another request's work would join it
+        (tests/test_all_or_nothing.py checks)."""
+        slot = self._slot()
+        if slot.tx is not None:
+            with self.conn() as c:
+                yield c
+            return
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            slot.tx = c  # type: ignore[assignment]
+            try:
+                yield c
+            finally:
+                slot.tx = None
+            c.execute("COMMIT")
 
     @contextmanager
     def brief(self, seconds: float) -> Iterator[None]:
@@ -1425,7 +1457,7 @@ class Database:
             c.execute(f"UPDATE algos SET {sets} WHERE id=?", (*cols.values(), algo_id))
 
     def delete_algo(self, algo_id: str) -> None:
-        with self.conn() as c:
+        with self.tx() as c:
             c.execute("DELETE FROM algo_versions WHERE algo_id=?", (algo_id,))
             c.execute("DELETE FROM algos WHERE id=?", (algo_id,))
 

@@ -7,6 +7,9 @@ credentials). Never point it at a real deployment.
 | File | What it checks |
 |---|---|
 | `routes.spec.ts` | Every route (`support.ts` `ROUTES`) at 1280, 820 and 390 px: loads signed in (no 4xx/5xx, not bounced to a sign-in page), no console error, no serious/critical axe violation (WCAG 2.0–2.2 A/AA), visual snapshot |
+| `layout.spec.ts` | The header at 390 to 1440 px, the rail's More menu, the splash once per tab |
+| `session.spec.ts` | The warning before a session ends, and "Stay signed in" |
+| `lost-answer.spec.ts` | An action whose answer never comes says that it may have been done, and what to do |
 | `headers.spec.ts` | CSP with `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` on pages, redirects and the relay; HSTS through `next.config.mjs` with `VERCEL=1`; the control plane's headers; a real cross-origin iframe refused |
 | `known-issues.json` | Today's axe violations and console errors per route (findings F-… in `docs/ROADMAP.md`). Anything not listed fails |
 | `global-setup.ts` | Signs in once: desk (relay token + sealed `meridian_session` cookie + the tab marker in sessionStorage) and partner (through `/api/investor/session` with a TOTP code) |

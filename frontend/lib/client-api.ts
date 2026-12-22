@@ -7,6 +7,7 @@ import { EtagCache } from "./etagCache";
 import { keptAnswers } from "./resource";
 import { signInUrl } from "./returnPath";
 import { InFlight } from "./inflight";
+import { answerWasLost, lostAnswerText } from "./lostAnswer";
 import { REQUEST_ID_HEADER, withReference } from "./requestId";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
@@ -38,8 +39,10 @@ async function request<T>(path: string, init?: RequestInit, steppedUp = false): 
   const headers = isGet ? (etag ? { ...given, "If-None-Match": etag } : given) : { ...given, ...csrfHeaders() };
   const ask = (signal?: AbortSignal) =>
     fetch(path, { cache: "no-store", ...init, ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) });
-  // A change is never given up: it may have been done, and its answer says so.
-  const res = isGet ? await answerWithin(readLimitMs(path), ask).catch(noAnswer) : await ask();
+  // A change is never given up: it may have been done, and its answer says so. When none comes, that is said.
+  const res = await (isGet
+    ? answerWithin(readLimitMs(path), ask).catch(noAnswer)
+    : ask().catch(() => { throw new ClientApiError(504, lostAnswerText(path)); }));
   if (res.status === 304 && isGet) {
     // Read the (empty) body so the request completes instead of showing as cancelled.
     await res.arrayBuffer().catch(() => undefined);
@@ -57,6 +60,7 @@ async function request<T>(path: string, init?: RequestInit, steppedUp = false): 
     } catch {
       /* non-JSON error body */
     }
+    if (!isGet && answerWasLost(res.status)) detail = lostAnswerText(path);
     // The session ended (30 minutes, or idle): sign in again and come back to this page.
     if (res.status === 401) window.location.href = signInUrl("desk", here());
     // Code, real money and risk settings want the owner's password within five minutes:

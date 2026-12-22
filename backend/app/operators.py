@@ -341,11 +341,12 @@ def delete(db, name: str) -> dict:
     from app import totp
 
     row = _require(db, name)
-    with db.conn() as c:
+    totp.ensure(db)
+    with db.tx() as c:
         c.execute("DELETE FROM operators WHERE name=?", (row["name"],))
         c.execute("DELETE FROM operator_device_claims WHERE operator=?", (row["name"],))
         _forget_fund_role(c, row["name"])
-    totp.forget(db, row["name"])
+        totp.forget(c, row["name"])
     return public(row)
 
 

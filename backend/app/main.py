@@ -557,8 +557,9 @@ async def not_saved(request: Request, exc: sqlite3.OperationalError) -> JSONResp
         return await unhandled(request, exc)
     rid = getattr(request.state, "request_id", None) or telemetry.request_id(None)
     log.error("not saved, %s: %s (request %s)", _route_of(request.scope), exc, rid)
-    detail = DAMAGED if why is None else (f"The server cannot save anything right now: {why}. This was not done. Stop, "
-                                          f"Flatten and Emergency stop still work.")
+    detail = DAMAGED if why is None else (f"The server cannot save anything right now: {why}. This was not done, or "
+                                          f"only in part: look before you do it again. Stop, Flatten and Emergency "
+                                          f"stop still work.")
     return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={"detail": detail, "request_id": rid})
 
 
