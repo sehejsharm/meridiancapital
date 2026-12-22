@@ -178,7 +178,11 @@ If `equity` is wrong, every investor's capital account is wrong.
 }
 ```
 
-- `position` must be `null` when flat.
+- `position` must be `null` when flat. Anything else there that the desk cannot read is shown as an
+  "Unnamed contract", never as flat.
+- A value that is not what this section says (text for a number, `NaN`, a time that cannot be true)
+  counts as not given: that box stays empty and the rest is shown. An `equity` that is not a number
+  is not recorded for that minute.
 - The last status written on SIGINT may be `{"ts":..., "pid":..., "state":"STOPPED", "reason":"..."}`
   without figures. The desk keeps the last figures it had.
 

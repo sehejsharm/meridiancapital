@@ -9,16 +9,21 @@ same snapshot: this reads the newest one and fills the engine's shape, with a
 safe default for anything the program does not say.
 
 Nothing here calls Angel. It reads what the program already wrote.
+
+A value that is not what docs/PROGRAM_FORMAT.md says counts as not given, and costs only itself: a program
+that writes one odd figure has a bug, and its open position is what the desk must not lose sight of then.
 """
 
 from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from app.program_trades import LARGEST
+from engine.clock import IST, now_ist
 from engine.config import RATE_LIMITS as ENGINE_CAPS
 
 PHASES = {
@@ -28,6 +33,10 @@ PHASES = {
 # A status file this old belongs to a program that has stopped writing: the
 # desk should say nothing rather than show numbers that stopped being true.
 MAX_AGE_SEC = 120.0
+# A status is about 3 KB and is read every second or two; one this large is something else.
+MAX_BYTES = 1_000_000
+FIRST_DAY = datetime(2020, 1, 1)
+FLAT_WORDS = {"", "none", "null", "flat", "no", "-"}
 
 
 STATUS_FILES = "*status*.json"
@@ -54,10 +63,11 @@ def read_status(folder: Path, pid: int | None) -> dict | None:
     if path is None:
         return None
     try:
-        if time.time() - path.stat().st_mtime > MAX_AGE_SEC:
+        st = path.stat()
+        if time.time() - st.st_mtime > MAX_AGE_SEC or st.st_size > MAX_BYTES:
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(raw, dict):
         return None
@@ -74,18 +84,53 @@ def has_figures(raw: dict) -> bool:
     The one it writes on the way out — ``write_status(state="STOPPED", reason=...)``
     — has neither: it says the program stopped, not that the account is at zero.
     """
-    if _num(raw.get("equity")) is not None:
-        return True
-    m = raw.get("money")
-    return isinstance(m, dict) and _num(m.get("balance")) is not None
+    return _equity(raw) is not None
+
+
+def own_equity(raw: dict) -> float | None:
+    """The account's value as the program gives it, or None: what the books may take from a status."""
+    return _num(raw.get("equity"))
+
+
+def _equity(raw: dict) -> float | None:
+    """The account's value to show: the program's, else Angel's own from the same status."""
+    m = _dict(raw.get("money"))
+    return next((v for v in (own_equity(raw), _num(m.get("equity")), _num(m.get("balance"))) if v is not None), None)
+
+
+def status_time(raw: dict) -> str | None:
+    """When the program wrote this, in IST without a zone, or None when what it says cannot be that. The day
+    is kept with the account's value for good: a wrong one put a day into the books that never was."""
+    at = _clock(raw.get("ts"))
+    if at is None or not FIRST_DAY <= at <= now_ist().replace(tzinfo=None) + timedelta(days=1):
+        return None
+    return at.isoformat(timespec="milliseconds" if at.microsecond else "seconds")
+
+
+def _clock(v) -> datetime | None:
+    """A time a program wrote, in IST without a zone, so that any two can be compared; None if it is none
+    (a date alone is not one)."""
+    if not isinstance(v, str) or len(v.strip()) <= len("2026-12-22"):
+        return None
+    try:
+        at = datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+        return at.astimezone(IST).replace(tzinfo=None) if at.tzinfo else at
+    except (ValueError, OverflowError):
+        return None
+
+
+def _no_zone(text: str) -> str:
+    """A time written with its zone, as the format has it: in IST without one. Any other text as it is."""
+    at = _clock(text) if "+" in text or text.endswith("Z") or text.count("-") > 2 else None
+    return at.isoformat(timespec="seconds") if at else text
 
 
 def _num(v) -> float | None:
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return f if f == f and abs(f) != float("inf") else None
+    return f if abs(f) < LARGEST else None               # not for "not a number" either
 
 
 def _int(v, default: int = 0) -> int:
@@ -93,17 +138,27 @@ def _int(v, default: int = 0) -> int:
     return int(f) if f is not None else default
 
 
+def _dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _text(v, most: int = 80) -> str:
+    """A short word or a number a program wrote; "" for anything else."""
+    if isinstance(v, str):
+        return " ".join(v.split())[:most]
+    return str(v) if v and not isinstance(v, bool) and _num(v) is not None else ""
+
+
 def _api(raw: dict) -> dict | None:
     api = raw.get("api")
     if not isinstance(api, dict):
         return None
-    calls = {str(k): _int(v) for k, v in (api.get("calls") or {}).items()}
-    caps = api.get("caps") or {}
-    recent = api.get("recent") or {}
-    cooling = set(api.get("cooling_off") or [])
+    calls = {str(k)[:40]: _int(v) for k, v in _dict(api.get("calls")).items()}
+    caps, recent, throttled = _dict(api.get("caps")), _dict(api.get("recent")), _dict(api.get("throttled"))
+    cooling = {str(k) for k in api["cooling_off"]} if isinstance(api.get("cooling_off"), list) else set()
     window = _num(api.get("window_sec")) or 60.0
     endpoints = []
-    for key in sorted(set(calls) | set(caps)):
+    for key in sorted(set(calls) | set(caps))[:60]:
         cap = _num(caps.get(key)) or _num(ENGINE_CAPS.get(key)) or 0.0
         rate = (_num(recent.get(key)) or 0.0) / window
         endpoints.append({
@@ -112,7 +167,7 @@ def _api(raw: dict) -> dict | None:
             "rate_per_sec": round(rate, 2),
             "utilisation": round(min(rate / cap, 1.0), 3) if cap else 0.0,
             "calls": calls.get(key, 0),
-            "throttled": _int((api.get("throttled") or {}).get(key)),
+            "throttled": _int(throttled.get(key)),
             "cooling_off": key in cooling,
             "account_calls_this_second": None,
         })
@@ -195,10 +250,12 @@ def _greeks(live, spot, strike, expiry, side, ts, qty) -> dict | None:
 
     if not (live and spot and strike) or side not in ("CE", "PE"):
         return None
+    now = _clock(ts)
     try:
         exp = date.fromisoformat(str(expiry)[:10])
-        now = datetime.fromisoformat(ts)
     except ValueError:
+        return None
+    if now is None:
         return None
     g = G.greeks(live, spot, float(strike), G.years_to_expiry(now, exp), side)
     if g is None:
@@ -216,8 +273,10 @@ def _greeks(live, spot, strike, expiry, side, ts, qty) -> dict | None:
 def _position(raw: dict, ts: str) -> dict | None:
     pos = raw.get("position")
     if not isinstance(pos, dict):
-        return None
-    side = str(pos.get("right") or pos.get("side") or "")
+        if not pos or (isinstance(pos, str) and pos.strip().lower() in FLAT_WORDS):
+            return None
+        pos = {}                    # it holds something and does not say what: never shown as flat
+    side = _text(pos.get("right") or pos.get("side"))
     strike = _int(pos.get("strike"))
     qty = _int(pos.get("qty"))
     entry = _num(pos.get("entry")) or _num(pos.get("entry_premium")) or 0.0
@@ -226,12 +285,9 @@ def _position(raw: dict, ts: str) -> dict | None:
     sl = legs.get("sl") if isinstance(legs, dict) else None
     stop = _num(pos.get("stop_price")) or (_num(sl.get("trig")) if isinstance(sl, dict) else None) or 0.0
     stop_pct = round(100 * (1 - stop / entry), 2) if stop and entry else 0.0
-    opened = str(pos.get("opened_ts") or pos.get("ts") or ts)
-    hold = 0.0
-    try:
-        hold = max(0.0, (datetime.fromisoformat(ts) - datetime.fromisoformat(opened)).total_seconds() / 60)
-    except ValueError:
-        pass
+    opened = _no_zone(_text(pos.get("opened_ts") or pos.get("ts"))) or ts
+    at, now = _clock(opened), _clock(ts)
+    hold = max(0.0, (now - at).total_seconds() / 60) if at and now else 0.0
     spot_entry = _num(pos.get("spot"))
     spot = _num(raw.get("spot"))
     move = None
@@ -241,11 +297,11 @@ def _position(raw: dict, ts: str) -> dict | None:
         # Live mark-to-market Greeks, solved from the premium the program itself
         # reads (no Angel request): what the card shows beside the unrealised P&L.
         "greeks": _greeks(live, spot, strike, pos.get("expiry"), side, ts, qty),
-        "tsym": str(pos.get("tsym") or f"NIFTY {strike} {side}".strip()),
+        "tsym": _text(pos.get("tsym")) or (f"NIFTY {strike} {side}".strip() if strike else "Unnamed contract"),
         "side": side,
         "strike": strike,
-        "expiry": str(pos.get("expiry") or "—"),
-        "view": str(raw.get("signal") or ""),
+        "expiry": _text(pos.get("expiry")) or "—",
+        "view": _text(raw.get("signal")),
         "lots": _int(pos.get("lots")),
         "qty": qty,
         "entry_premium": entry,
@@ -270,8 +326,8 @@ def _position(raw: dict, ts: str) -> dict | None:
 def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
                      uptime_sec: float = 0.0) -> dict:
     """The deck's snapshot shape, filled from a program's status file."""
-    ts = str(raw.get("ts") or datetime.now().isoformat(timespec="seconds"))
-    equity = _num(raw.get("equity"))
+    ts = status_time(raw) or now_ist().replace(tzinfo=None).isoformat(timespec="seconds")
+    equity = _equity(raw)
     day = _num(raw.get("day_pnl"))
     start = (equity - day) if equity is not None and day is not None else equity
     realised_today = _num(raw.get("realised_today")) or 0.0
@@ -282,15 +338,15 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
     else:
         state = "unknown"
     bar_close = _num(raw.get("bar_close"))
-    guards = raw.get("guards") if isinstance(raw.get("guards"), dict) else {}
-    phase = str(raw.get("phase") or "")
-    win = raw.get("entry_window") if isinstance(raw.get("entry_window"), dict) else {}
+    guards = _dict(raw.get("guards"))
+    phase = _text(raw.get("phase"))
+    win = _dict(raw.get("entry_window"))
 
     snap = {
         "ts": ts,
         "source": "program",
         "engine": {
-            "version": str(raw.get("version") or "program"),
+            "version": _text(raw.get("version")) or "program",
             "mode": "live" if mode == "live" else "paper",
             "phase": phase if phase in PHASES else "SCANNING",
             "pid": pid or _int(raw.get("pid")),
@@ -302,9 +358,9 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
             "open": bool(raw.get("market_open")),
             "session_date": ts[:10],
             "entry_window": {
-                "start": str(win.get("start") or "—"),
-                "cutoff": str(win.get("cutoff") or "—"),
-                "force_close": str(win.get("force_close") or "—"),
+                "start": _text(win.get("start")) or "—",
+                "cutoff": _text(win.get("cutoff")) or "—",
+                "force_close": _text(win.get("force_close")) or "—",
                 "open_now": phase in ("SCANNING", "IN POSITION"),
             },
         },
@@ -326,7 +382,7 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
             "channel_high": hi,
             "channel_low": lo,
             "lookback": _int(raw.get("lookback"), 90),
-            "view": str(raw.get("signal") or ""),
+            "view": _text(raw.get("signal")),
             "state": state,
             "room_up": round(hi - spot, 2) if hi is not None and spot is not None else None,
             "room_down": round(spot - lo, 2) if lo is not None and spot is not None else None,

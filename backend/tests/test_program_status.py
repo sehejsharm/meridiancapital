@@ -10,12 +10,18 @@ snapshot, and the live feed sends the running program's snapshot.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
+import time
+from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from app import program_output, program_status
 from app.program_status import live_snapshot_key, program_snapshot, read_status
+from engine.clock import now_ist
 from shared.db import snapshot_key
 
 from tests.test_programs import fleet, register, wait_for  # noqa: F401  (fixture)
@@ -168,6 +174,147 @@ def test_junk_in_the_status_never_breaks_the_snapshot():
     assert snap["position"]["unrealised"] is None and snap["position"]["gain_pct"] is None
     assert snap["health"]["api"] is None
     json.dumps(snap)
+
+
+# ── a value that is not what the format says ─────────────────────────────────
+WRONG = [None, "garbage", 7, 0, -5, float("nan"), float("inf"), 1e308, 10 ** 400, [1], [[1]], {"a": 1}, {}, "", "x" * 5000, True,
+         "2026-12-22T10:00:00", "2026-12-22T10:00:00+05:30", "9999-12-31T23:59:59+05:30", "10:15:00"]
+FULL = {**IN_TRADE,
+        "entry_window": {"start": "09:30", "cutoff": "14:00", "force_close": "15:15"},
+        "position": {**IN_TRADE["position"], "expiry": "2026-10-06", "tsym": "N", "opened_ts": "2026-09-29T10:00:00", "spot": 22560.0},
+        "money": {"balance": 51234.5, "equity": 51234.5, "rms": {"net": 1.0}},
+        "feed": {"source": "stream", "stream": {"connected": True, "connects": 1}, "stream_bars": 5},
+        "api": {"calls": {"ltp": 30}, "caps": {"ltp": 10}, "recent": {"ltp": 5}, "throttled": {"ltp": 1},
+                "cooling_off": ["ltp"], "window_sec": 60}}
+
+
+def _paths(value, at=()):
+    for key, inner in value.items():
+        yield (*at, key)
+        if isinstance(inner, dict):
+            yield from _paths(inner, (*at, key))
+
+
+def test_one_wrong_value_costs_only_itself():
+    """One odd request counter took the whole deck with it, the open position included."""
+    for path in _paths(FULL):
+        for wrong in WRONG:
+            raw = copy.deepcopy(FULL)
+            at = raw
+            for key in path[:-1]:
+                at = at[key]
+            at[path[-1]] = wrong
+            snap = program_snapshot(raw, name="og", mode="live", pid=4242)
+            what = f"{'.'.join(path)} = {str(wrong)[:30]}"
+            assert len(json.dumps(snap, allow_nan=False)) < 6000, what        # what a browser can read, and no more
+            if path[0] != "equity":
+                assert snap["account"]["equity"] == 51234.5, what
+            if path[0] != "position":
+                assert (snap["position"]["strike"], snap["position"]["qty"]) == (22600, 130), what
+            if path[0] == "position" and wrong and len(path) == 1:
+                assert snap["position"] is not None, f"{what}: something is held, and it is not shown as flat"
+
+
+def test_a_flat_program_may_say_so_in_words():
+    for flat in (None, "", "none", " None ", "null", "flat", 0, False, [], {}):
+        snap = program_snapshot({**FLAT, "position": flat}, name="og", mode="live", pid=1)
+        assert (snap["position"] is None) == (not isinstance(flat, dict)), flat
+
+
+def test_times_with_and_without_a_zone_go_together():
+    """The status said 10:18 with its zone and the trade 10:00 without one: nothing of either was shown."""
+    for ts, opened in (("2026-09-29T10:18:23+05:30", "2026-09-29T10:00:23"), ("2026-09-29T10:18:23", "2026-09-29T10:00:23+05:30"),
+                       ("2026-09-29T04:48:23Z", "2026-09-29T04:30:23+00:00")):
+        raw = {**FULL, "ts": ts, "position": {**FULL["position"], "opened_ts": opened}}
+        snap = program_snapshot(raw, name="og", mode="live", pid=1)
+        assert (snap["ts"], snap["market"]["session_date"]) == ("2026-09-29T10:18:23", "2026-09-29")
+        assert (snap["position"]["opened_ts"], snap["position"]["hold_min"]) == ("2026-09-29T10:00:23", 18.0)
+        assert snap["position"]["greeks"]["dte"] == 7
+
+
+@pytest.fixture
+def desk(tmp_db, tmp_path):
+    """publish(status) as the running program would have it, and what the books took from it."""
+    tmp_db.upsert_algo("og", "OG")
+    sup = SimpleNamespace(program_path=tmp_path / "og.py", outfile=tmp_path / "out", is_program=lambda _pid: True,
+                          state=SimpleNamespace(pid=77, mode="live", started_ts=time.time(), running=True))
+    out = program_output.ProgramOutput(tmp_db, SimpleNamespace(all=lambda: {"og": sup}, get=lambda _a: sup))
+
+    def publish(**fields):
+        (tmp_path / "og_status.json").write_text(json.dumps({"pid": 77, "state": "RUNNING", "equity": 51234.5, **fields}))
+        out._sampled.clear()                     # the next minute
+        return out.publish_status("og", sup)
+
+    def samples():
+        with tmp_db.conn() as c:
+            return [tuple(r) for r in c.execute("SELECT session_date, equity FROM equity_samples ORDER BY id")]
+
+    return SimpleNamespace(db=tmp_db, publish=publish, samples=samples, out=out, sup=sup, folder=tmp_path,
+                           shown=lambda: tmp_db.kv_get(snapshot_key("og"))["account"]["equity"])
+
+
+def _at(seconds):
+    return (now_ist().replace(tzinfo=None) + timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
+
+
+@pytest.mark.parametrize("wrong", [float("nan"), float("inf"), "n/a", None, 1e308])
+def test_an_account_value_that_is_no_number_is_never_booked_as_nothing(desk, wrong):
+    """It went down as Rs 0.00, and the day's last value is what the partners' NAV is worked out from."""
+    from app.fund import nav
+
+    today = now_ist().date().isoformat()
+    assert desk.publish(ts=_at(-9))
+    desk.publish(ts=_at(-6), equity=wrong, money={"balance": 51234.5, "equity": 51300.0})
+    assert desk.samples() == [(today, 51234.5)] and desk.shown() == 51300.0, "Angel's own, in the same status"
+    desk.publish(ts=_at(-3), equity=wrong)
+    assert desk.samples() == [(today, 51234.5)] and desk.shown() == 51300.0, "no figure at all: the last one stays"
+    assert float(nav.closing_equity(desk.db, "og")[today]) == 51234.5
+    assert desk.publish(ts=_at(0), equity=51400.0) and desk.shown() == 51400.0
+
+
+@pytest.mark.parametrize("wrong", ["garbage", "10:15:00", "22-12-2026 10:15:00", "9999-12-31T23:59:59", 7, None, "", "2026-12-22", "20261222"])
+def test_a_time_that_cannot_be_true_gives_the_books_no_such_day(desk, wrong):
+    """The day stayed in the account's record for good, and the fund overview or the replay failed from then on."""
+    today = now_ist().date().isoformat()
+    assert desk.publish(ts=_at(-9)) and desk.publish(ts=wrong, equity=51000.0)
+    assert {day for day, _ in desk.samples()} == {today} and desk.shown() == 51000.0
+    assert desk.publish(ts=wrong, equity=51111.25) and desk.shown() == 51111.25, "it goes on being shown"
+    assert not desk.out.publish_status("og", desk.sup), "and once per status"
+    assert desk.publish(ts=_at(0)) and desk.shown() == 51234.5
+
+
+def test_a_status_that_cannot_be_shown_is_reported_once(desk, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("no such thing")
+
+    with monkeypatch.context() as m:
+        m.setattr(program_output, "program_snapshot", broken)
+        for n in range(5):
+            assert desk.publish(ts=_at(n - 9)) is False
+    said = [e["message"] for e in desk.db.events(20) if "status file" in e["message"]]
+    assert said == ["could not read og's status file: no such thing"]
+    assert desk.publish(ts=_at(0))
+
+
+def test_something_too_large_to_be_a_status_is_not_read(desk, monkeypatch):
+    """It would be read every second."""
+    monkeypatch.setattr(program_status, "MAX_BYTES", 500)
+    assert desk.publish(ts=_at(-3)) and not desk.publish(ts=_at(0), version="x" * 600)
+
+
+def test_a_chain_with_a_time_that_cannot_be_true_does_not_stop_later_ones(desk):
+    """Kept, no later chain was ever newer: the option chain stood still for good."""
+    from engine.market_feed import K_CHAIN
+
+    def chain(ts):
+        (desk.folder / program_output.CHAIN_FILE).write_text(json.dumps({"ts": ts, "rows": [{"strike": 22600}]}))
+        return desk.out.publish_chain("og", desk.sup)
+
+    first, later = _at(-60)[:19], _at(-1)[:19]
+    assert chain(first) and not chain("9999-12-31T23:59:59") and not chain("garbage") and not chain(first)
+    assert chain(later) and desk.db.kv_get(K_CHAIN)["ts"] == later
+    desk.db.kv_set(K_CHAIN, {"ts": "9999-12-31T23:59:59", "rows": [1]})          # one kept before this rule
+    assert chain(first) and desk.db.kv_get(K_CHAIN)["ts"] == first
 
 
 def test_a_status_file_from_an_earlier_run_is_ignored(tmp_path):

@@ -24,12 +24,21 @@ import json
 import os
 import re
 import time
+from typing import Any
 
 from app import exit_rules, late, program_config, programs, research
 from app.ledger import money_log
 from app import session_close
 from app.file_watch import FileWatch
-from app.program_status import find_status_file, has_figures, is_status_file, program_snapshot, read_status
+from app.program_status import (
+    find_status_file,
+    has_figures,
+    is_status_file,
+    own_equity,
+    program_snapshot,
+    read_status,
+    status_time,
+)
 from app.program_trades import TradeLogs, is_trade_log
 from shared import event_types
 from shared.db import snapshot_key
@@ -166,7 +175,8 @@ class ProgramOutput:
         self._marked: dict[str, int] = {}       # algo -> the position last saved (read_mark())
         self._freed: dict[str, int] = {}        # algo -> how much of its output's beginning was given back
         self._looked: dict[str, float | None] = {}  # algo -> the start of it already looked at (_ended_unread())
-        self._status_ts: dict[str, str] = {}
+        self._status_ts: dict[str, Any] = {}      # algo -> the time of the status last published (or its file's)
+        self._status_trouble: dict[str, str] = {}   # algo -> why its status cannot be shown, once said
         self._board: dict[str, dict] = {}  # algo -> where in a status board it is
         self.trade_logs = TradeLogs(db)
         self._trade_trouble: dict[str, str] = {}   # algo -> why its trade log cannot be read, once said
@@ -543,14 +553,18 @@ class ProgramOutput:
         try:
             self._note_status_file(algo_id, sup.program_path.parent)
             raw = read_status(sup.program_path.parent, sup.state.pid)
-            if raw is None or raw.get("ts") == self._status_ts.get(algo_id):
+            if raw is None:
+                return False
+            # A status that does not say when it was written is told from the last one by its file.
+            written = raw.get("ts") if status_time(raw) else self._watched.get(algo_id)
+            if written == self._status_ts.get(algo_id):
                 return False
             if not has_figures(raw):
                 # Its last words ("STOPPED", no figures). Published, the missing
                 # equity became Rs 0.00 over the session's real closing figures
                 # (6 Nov 2026: "Equity ₹0.00" after a +₹3,847.64 day). The last
                 # status with figures stays the desk's record of the session.
-                self._status_ts[algo_id] = raw.get("ts")
+                self._status_ts[algo_id] = written
                 prev = self.db.kv_get(snapshot_key(algo_id), None)
                 if isinstance(prev, dict) and prev.get("account"):
                     return False
@@ -562,13 +576,16 @@ class ProgramOutput:
             )
             self._attach_exit_plan(algo, sup.state.pid, snap)
             self.db.kv_set(snapshot_key(algo_id), snap, wait_for_disk=False)   # replaced in seconds
-            self._status_ts[algo_id] = raw.get("ts")
+            self._status_ts[algo_id] = written
+            self._status_trouble.pop(algo_id, None)
             try:
                 self.ticks.record(algo_id, snap, sup.state.mode, time.time())
             except Exception:  # a research row must never cost the desk its snapshot
                 pass
             acct = snap["account"]
-            if raw.get("equity") is not None and time.time() - self._sampled.get(algo_id, 0.0) >= EQUITY_SAMPLE_SEC:
+            # Only a value the program gave: one that was "not a number" for a moment went down as Rs 0, and
+            # the day's last value is what the partners' NAV is worked out from.
+            if own_equity(raw) is not None and time.time() - self._sampled.get(algo_id, 0.0) >= EQUITY_SAMPLE_SEC:
                 self.db.add_equity_sample(
                     snap["market"]["session_date"], acct["equity"], acct["realised_today"],
                     acct["peak_equity"], acct["day_pl"], algo_id=algo_id,
@@ -577,8 +594,10 @@ class ProgramOutput:
                 self._sampled[algo_id] = time.time()
             return True
         except Exception as e:
-            late.event(self.db, "warn", f"could not read {algo_id}'s status file: {e}",
-                       source="api", algo_id=algo_id)
+            if self._status_trouble.get(algo_id) != str(e):       # once: it is read every second or two
+                self._status_trouble[algo_id] = str(e)
+                late.event(self.db, "warn", f"could not read {algo_id}'s status file: {e}",
+                           source="api", algo_id=algo_id)
             return False
 
     RULES_RETRY_SEC = 30.0
@@ -597,10 +616,10 @@ class ProgramOutput:
             if path is None or not path.exists() or time.time() - path.stat().st_mtime > CHAIN_FRESH_SEC:
                 return False
             chain = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(chain, dict) or not chain.get("rows") or not chain.get("ts"):
+            # A time that cannot be true is refused: kept, no later chain would ever have been newer.
+            if not isinstance(chain, dict) or not chain.get("rows") or not (written := status_time(chain)):
                 return False
-            current = self.db.kv_get(K_CHAIN, None) or {}
-            if str(current.get("ts") or "") >= str(chain["ts"]):
+            if (status_time(self.db.kv_get(K_CHAIN, None) or {}) or "") >= written:
                 return False
             chain["publisher"] = algo_id
             self.db.kv_set(K_CHAIN, chain)
