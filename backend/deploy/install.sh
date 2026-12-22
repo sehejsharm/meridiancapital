@@ -121,7 +121,7 @@ sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q --upgrade pip wh
 sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q -r "$APP_DIR/backend/requirements.txt"
 # Compiled here, once: the service may not write in this folder, so every start compiled the desk's own code again
 # (a quarter of the time a start takes). Checked by content: an old copy is never run in place of a changed file.
-(cd "$APP_DIR/backend" && sudo -u "$APP_USER" .venv/bin/python -m compileall -q \
+(cd "$APP_DIR/backend" && sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/python" -m compileall -q \
     --invalidation-mode checked-hash app engine oms sandbox scripts shared) \
     || warn "Could not compile the code beforehand: it works the same and starts a little later."
 

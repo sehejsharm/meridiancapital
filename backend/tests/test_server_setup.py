@@ -165,6 +165,15 @@ def test_the_services_always_come_back_and_are_not_the_first_to_go():
     assert "\nOOMPolicy=continue\n" in api and "\nKillMode=process\n" in api
 
 
+def test_caddy_closes_an_idle_connection_before_the_api_does():
+    """An action sent on a connection the API is just closing fails with a 502, and Caddy may not send it again."""
+    unit = (DEPLOY / "meridian-api.service").read_text().replace("\\\n", " ")          # one command over several lines
+    start = re.search(r"^ExecStart=(.+)$", unit, re.M)[1]
+    kept_by_caddy = 120                                              # its default; the Caddyfile sets no other
+    assert "keepalive" not in TEMPLATE
+    assert int(re.search(r"--timeout-keep-alive (\d+) ", start)[1]) > kept_by_caddy
+
+
 def test_no_program_may_pile_up_unwritten_data():
     """Up to a fifth of memory by default, then written in one go while every other save waits: 19.5 s for 900 MB."""
     lines = [x for x in (DEPLOY / "meridian-sysctl.conf").read_text().splitlines() if x and not x.startswith("#")]
