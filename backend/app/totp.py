@@ -26,7 +26,7 @@ import secrets
 import threading
 import time
 
-from app import crypto_store
+from app import crypto_store, late
 from app.security import LoginThrottle
 
 ISSUER = "Meridian Capital desk"
@@ -243,10 +243,7 @@ def check(db, account: str, code: str) -> str | None:
         secret_b32 = None
     step = _match_step(secret_b32, code, int(row["last_step"])) if secret_b32 else None
     if step is not None:
-        with db.conn() as c:
-            cur = c.execute("UPDATE account_totp SET last_step = ? WHERE account = ? AND last_step < ?",
-                            (step, account.strip(), step))
-        if cur.rowcount == 1:
+        if _spend(db, account, step):
             throttle.succeed(key)
             return "totp"
     elif is_recovery_code(code) and use_recovery_code(db, account, code):
@@ -254,6 +251,28 @@ def check(db, account: str, code: str) -> str | None:
         return "recovery"
     throttle.fail(key)
     return None
+
+
+# The newest step each account has used, for while the database cannot take it (_spend()).
+_spent: dict[tuple[str, str], int] = {}
+_spent_lock = threading.Lock()
+
+
+def _spend(db, account: str, step: int) -> bool:
+    """Whether this code had not been used yet; it now has. Kept in memory as well: with the disk full the
+    owner could not sign in to press Stop, and a code taken then must still open the desk only once."""
+    key = (str(db.path), account.strip().lower())
+    with _spent_lock:
+        if _spent.get(key, -1) >= step:
+            return False
+        _spent[key] = step
+    try:
+        with late.trying(db), db.conn() as c:
+            cur = c.execute("UPDATE account_totp SET last_step = ? WHERE account = ? AND last_step < ?",
+                            (step, account.strip(), step))
+        return cur.rowcount == 1
+    except late.FAILED:
+        return True
 
 
 # ── recovery codes ───────────────────────────────────────────────────────────

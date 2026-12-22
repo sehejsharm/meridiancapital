@@ -19,7 +19,7 @@ from app.params import NEW_ALGO_ID
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow
+from app import algo_meta, code_redact, late, log_redact, paper_first, program_control, shadow
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
@@ -584,7 +584,7 @@ async def switch_live(
                 status_code=409,
                 detail=f"could not stop '{name}' ({res.get('detail')}) — nothing was switched; it is still trading",
             )
-        db.set_algo_fields(other_id, enabled=0)
+        fleet.disarm(other_id)
         if res.get("cut_off"):
             # Its trade may still be on the account the next one would trade.
             raise HTTPException(
@@ -622,18 +622,27 @@ async def switch_live(
 async def stop_algo(
     algo_id: str, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
-    if not ctx().db.algo(algo_id):
+    c = ctx()
+    if not c.db.algo(algo_id):
         raise HTTPException(status_code=404, detail="no such algorithm")
-    _audit(request, principal, "algo.stop", algo_id)
-    # Disarmed before it is told: the scheduler ticks while it winds up, and would
-    # start an armed program it found down.
-    ctx().db.set_algo_fields(algo_id, enabled=0)
+    ip = client_ip(request)
+
+    def stop() -> dict:
+        # A stop is given whatever happens to its records (app/late.py): with the disk full it used to end in
+        # its own audit entry, with the program still trading.
+        late.audit(c.db, principal.subject, "algo.stop", algo_id, ip, algo_id=algo_id)
+        # Disarmed before it is told: the scheduler ticks while it winds up, and would
+        # start an armed program it found down.
+        c.fleet.disarm(algo_id)
+        return c.fleet.stop(algo_id, reason=f"manual:{principal.subject}")
+
     # Off the event loop: a program gets up to 150s to square off, and the whole
     # desk (every request, the live feed) used to freeze while it did.
-    res = await asyncio.to_thread(ctx().fleet.stop, algo_id, reason=f"manual:{principal.subject}")
+    res = await asyncio.to_thread(stop)
+    detail = late.answer(c.db, str(res.get("detail")))
     if not res.get("ok") or res.get("cut_off"):
-        raise HTTPException(status_code=409, detail=res.get("detail"))
-    return res
+        raise HTTPException(status_code=409, detail=detail)
+    return {**res, "detail": detail}
 
 
 @router.delete("/{algo_id}")

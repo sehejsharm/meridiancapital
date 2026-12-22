@@ -31,6 +31,7 @@ import unicodedata
 from collections import deque
 from collections.abc import Iterator
 
+from app import late
 from app.config import settings
 
 # Cookie secrets are 32 random bytes in base64url (43 characters); accept a little
@@ -177,11 +178,13 @@ def session_problem(db, payload: dict) -> str | None:
 
 # ── writes ──────────────────────────────────────────────────────────────────
 def touch(db, device_id: str, ip: str) -> None:
+    """When and where from it was last used. Never raises: with the disk full an approved device could neither
+    sign in nor stay signed in for want of this, and so could not press Stop either."""
     row = get(db, device_id)
     now = now_ms()
     if row and row.get("last_ip") == ip and now - int(row.get("last_seen_ms") or 0) < TOUCH_EVERY_MS:
         return
-    with db.conn() as c:
+    with contextlib.suppress(*late.FAILED), late.trying(db), db.conn() as c:
         c.execute("UPDATE devices SET last_seen_ms=?, last_ip=? WHERE id=?", (now, ip, device_id))
     _forget(device_id)
 

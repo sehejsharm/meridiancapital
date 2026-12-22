@@ -23,6 +23,7 @@ replayed challenge is refused even inside its window.
 from __future__ import annotations
 
 import base64
+import contextlib
 import secrets
 import time
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ from webauthn.helpers.structs import (
     ResidentKeyRequirement,
     UserVerificationRequirement,
 )
+
+from app import late
 
 CHALLENGE_TTL_SEC = 180
 
@@ -197,5 +200,6 @@ def verify_authentication(settings, db, credential: dict, handle: str) -> dict:
     if result.new_sign_count and previous and result.new_sign_count <= previous:
         raise PasskeyError("credential counter did not advance — refusing this sign-in")
 
-    db.touch_passkey(raw_id, result.new_sign_count)
+    with contextlib.suppress(*late.FAILED), late.trying(db):      # a full disk must not keep the owner out
+        db.touch_passkey(raw_id, result.new_sign_count)
     return {"credential_id": raw_id, "label": stored["label"]}

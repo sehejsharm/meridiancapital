@@ -290,12 +290,12 @@ def test_a_trade_is_booked_whole_and_before_its_line_is_filed(fleet, tmp_db, mon
     real = tmp_db.add_events
     exits = []
 
-    def add_events(lines):
+    def add_events(lines, mark=None):
         for n in (int(x["message"].rsplit(" ", 1)[1]) for x in lines if x["message"].startswith("EXIT")):
             exits.append(n)
             if not tmp_db.has_trade("og", f"2026-12-18 10:41:{n:02d}", "CE", 24400, "paper"):
                 behind.append(n)
-        return real(lines)
+        return real(lines, mark)
 
     monkeypatch.setattr(tmp_db, "add_events", add_events)
 

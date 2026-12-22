@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app import devices, operators, passkeys, totp
+from app import devices, late, operators, passkeys, totp
 from app.config import settings
 from app.deps import ctx
 from app.security import (
@@ -217,14 +217,14 @@ async def _sign_in(body: LoginRequest, request: Request, device: dict | None, tr
         login_throttle.fail(key)
         where = "" if trusted else " from a device not approved"
         if not as_operator:
-            db.audit(settings.operator, "login.failed", "bad PIN" + where, ip)
+            late.audit(db, settings.operator, "login.failed", "bad PIN" + where, ip)
         elif row is None:
             # The typed name is not echoed: people type passwords into the name box.
-            db.audit("unknown", "login.failed", "unknown operator name" + where, ip)
+            late.audit(db, "unknown", "login.failed", "unknown operator name" + where, ip)
         else:
-            db.audit(row["name"], "login.failed", ("account disabled" if row["disabled"] else "bad password") + where, ip)
+            late.audit(db, row["name"], "login.failed", ("account disabled" if row["disabled"] else "bad password") + where, ip)
         if not trusted and devices.unknown_budget.fail():
-            db.add_event("critical", "too many wrong PINs from devices that are not approved: PIN sign-in from new "
+            late.event(db, "critical", "too many wrong PINs from devices that are not approved: PIN sign-in from new "
                                      "devices is paused for an hour (approved devices are not affected)", source="api")
             _alert("Sign-in paused", "Too many wrong PINs from devices that are not approved. PIN sign-in from new "
                                      "devices is paused for an hour; approved devices still get in.", "critical")
@@ -237,12 +237,12 @@ async def _sign_in(body: LoginRequest, request: Request, device: dict | None, tr
         used = totp.check(db, account, code)
         if used is None:
             login_throttle.fail(key)
-            db.audit(account, "login.failed",
+            late.audit(db, account, "login.failed",
                      "wrong authenticator code" + ("" if trusted else " from a device not approved"), ip)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid authenticator code")
         if used == "recovery":
             left = totp.recovery_left(db, account)
-            db.audit(account, "totp.recovery_used", f"{left} recovery code(s) left", ip)
+            late.audit(db, account, "totp.recovery_used", f"{left} recovery code(s) left", ip)
             _alert("Recovery code used", f"{account} signed in with a recovery code instead of the authenticator "
                                          f"({left} left). If this was not them, disable the account now.")
     login_throttle.succeed(key)
@@ -252,9 +252,9 @@ async def _sign_in(body: LoginRequest, request: Request, device: dict | None, tr
     devices.touch(db, device["id"], ip)
     if as_operator:
         operators.touch_login(db, row["name"])
-        db.audit(row["name"], "login.success", device["label"], ip)
+        late.audit(db, row["name"], "login.success", device["label"], ip)
         return _operator_session(device["id"], row)
-    db.audit(settings.operator, "login.success", device["label"], ip)
+    late.audit(db, settings.operator, "login.success", device["label"], ip)
     return _session(device["id"])
 
 
@@ -282,7 +282,7 @@ async def claim_device_session(request: Request):
     if who is None:
         # Nobody's sign-in is on record for this device (the operator who asked was
         # deleted, or the request predates the record): never default to the owner.
-        db.audit("unknown", "device.claim_refused", f"{device['label']} — no sign-in on record", ip)
+        late.audit(db, "unknown", "device.claim_refused", f"{device['label']} — no sign-in on record", ip)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="this device was approved, but no sign-in is on record for it — enter the PIN again")
     if who != operators.OWNER_CLAIM:
@@ -291,9 +291,9 @@ async def claim_device_session(request: Request):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="this device was approved, but the account is not active — sign in again")
         operators.touch_login(db, row["name"])
-        db.audit(row["name"], "login.success", f"{device['label']} (just approved)", ip)
+        late.audit(db, row["name"], "login.success", f"{device['label']} (just approved)", ip)
         return _operator_session(device["id"], row)
-    db.audit(settings.operator, "login.success", f"{device['label']} (just approved)", ip)
+    late.audit(db, settings.operator, "login.success", f"{device['label']} (just approved)", ip)
     return _session(device["id"])
 
 
@@ -546,7 +546,7 @@ async def passkey_authenticate(body: AuthenticateRequest, request: Request):
         # A failed passkey attempt counts against the same limiter as the PIN,
         # so this route cannot be used to sidestep the lockout.
         login_throttle.fail(f"ip:{ip}")
-        db.audit(settings.operator, "login.failed", f"passkey: {exc}", ip)
+        late.audit(db, settings.operator, "login.failed", f"passkey: {exc}", ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
 
     login_throttle.succeed(f"ip:{ip}")
@@ -557,7 +557,7 @@ async def passkey_authenticate(body: AuthenticateRequest, request: Request):
         db.audit(settings.operator, "device.approved", f"{device['label']} (passkey {result['label']})", ip)
         db.add_event("warn", f"device approved by its passkey: {device['label']} ({result['label']})", source="api")
     devices.touch(db, device["id"], ip)
-    db.audit(settings.operator, "login.success", f"passkey: {result['label']} on {device['label']}", ip)
+    late.audit(db, settings.operator, "login.success", f"passkey: {result['label']} on {device['label']}", ip)
     return _session(device["id"])
 
 

@@ -14,8 +14,9 @@ rest of that day rather than being undone on the next tick.
 from __future__ import annotations
 
 import asyncio
+import threading
 
-from app import special_sessions
+from app import late, special_sessions
 from app.config import settings
 from app.supervisor import DEFAULT_ALGO, Supervisor
 from engine.clock import now_ist
@@ -44,14 +45,35 @@ class Scheduler:
         self.task: asyncio.Task | None = None
         self.last_decision = ""
         self.last_tick_ts: str | None = None
+        self._off = False          # disarmed, and the database would not take it: off all the same until it does
+        self._save_lock = threading.Lock()
         self.fleet_decisions: dict[str, str] = {}
 
     # ── settings ─────────────────────────────────────────────────────────────
     def enabled(self) -> bool:
-        return bool(self.db.kv_get(K_SCHEDULE, settings.autostart_enabled))
+        return not self._off and bool(self.db.kv_get(K_SCHEDULE, settings.autostart_enabled))
 
     def set_enabled(self, value: bool) -> None:
-        self.db.kv_set(K_SCHEDULE, bool(value))
+        """Arm or disarm. Disarming never fails: an emergency stop holds even when it cannot be written down,
+        and the next ticks write it."""
+        with self._save_lock:
+            self._off = not value
+            try:
+                with late.trying(self.db):
+                    self.db.kv_set(K_SCHEDULE, bool(value))
+                self._off = False
+            except late.FAILED:
+                if value:
+                    raise
+
+    def can_write(self) -> bool:
+        """Whether a program started now could be written down (Supervisor.start refuses one that could not)."""
+        try:
+            with self.db.brief(late.WAIT_SEC):
+                self.db.kv_set("scheduler:wrote", self.last_tick_ts)
+            return True
+        except late.FAILED:
+            return False
 
     def holiday_set(self) -> set[str]:
         return {h["day"] for h in self.db.holidays()}
@@ -76,12 +98,16 @@ class Scheduler:
             try:
                 await asyncio.to_thread(self.tick)
             except Exception as e:
-                self.db.add_event("error", f"scheduler tick failed: {e}", source="scheduler")
+                # late: when the database is what failed, reporting it failed too, and that ended this loop:
+                # nothing was started or stopped again until the API was restarted.
+                await asyncio.to_thread(late.event, self.db, "error", f"scheduler tick failed: {e}", source="scheduler")
             await asyncio.sleep(TICK_SECONDS)
 
     def tick(self) -> None:
         now = now_ist()
         self.last_tick_ts = now.isoformat(timespec="seconds")
+        if self._off:
+            self.set_enabled(False)
         self.sup.refresh()
         holidays = self.holiday_set()
         special = in_special_session(now, special_sessions.load(self.db))
@@ -103,7 +129,7 @@ class Scheduler:
             try:
                 self.tick_fleet(want)
             except Exception as e:
-                self.db.add_event("error", f"fleet reconcile failed: {e}", source="scheduler")
+                late.event(self.db, "error", f"fleet reconcile failed: {e}", source="scheduler")
 
         if not want:
             # Outside the session window the operator's manual stop is forgotten,
@@ -114,8 +140,8 @@ class Scheduler:
             # Removed from the desk: never started, and stopped if it is somehow up.
             if self.sup.state.running:
                 res = self.sup.stop(reason="the built-in algorithm has been removed")
-                self.db.add_event("warn", f"built-in algorithm stopped: it has been removed from the desk "
-                                          f"({res.get('detail')})", source="scheduler", algo_id=self.sup.algo_id)
+                late.event(self.db, "warn", f"built-in algorithm stopped: it has been removed from the desk "
+                                            f"({res.get('detail')})", source="scheduler", algo_id=self.sup.algo_id)
             if not self.enabled():
                 self.last_decision = "automation disarmed"
             else:
@@ -138,6 +164,9 @@ class Scheduler:
             builtin = self.db.algo(DEFAULT_ALGO)
             if builtin is not None and not builtin.get("enabled"):
                 self.last_decision = "built-in not armed — start it from the deck to arm it"
+                return
+            if not self.can_write():
+                self.last_decision = "not started: the server cannot write to its database (is its disk full?)"
                 return
             crashed = self.sup.state.last_exit_code not in (0, None)
             if crashed:
@@ -211,6 +240,10 @@ class Scheduler:
                 continue
             if sup.state.manual_override:
                 self.fleet_decisions[algo_id] = "stopped by operator"
+                continue
+            if not self.can_write():
+                # Tried again at every tick. Trying to start it would be refused and count as one more crash.
+                self.fleet_decisions[algo_id] = "not started: the server cannot write to its database (is its disk full?)"
                 continue
             if sup.state.last_exit_code not in (0, None):
                 if sup.state.restarts_this_session >= settings.max_restarts_per_session:

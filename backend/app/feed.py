@@ -29,6 +29,8 @@ K_FEED_STATUS = "feed:status"
 PUBLISH_SECONDS = 1.0
 # Written at least this often even when nothing changed, so the feed can tell a quiet API from a gone one.
 REFRESH_SECONDS = 5.0
+# How long one of these waits for a database something else is holding: the next one is newer.
+PUBLISH_WAIT_SEC = 2.0
 # Older than this and the API is taken to be down: the feed stops serving (see above).
 STALE_SEC = 30.0
 
@@ -61,8 +63,9 @@ class StatusPublisher:
         now = time.time()
         if stable == self._last and now - self._written_at < REFRESH_SECONDS:
             return False
-        self.db.kv_set(K_FEED_STATUS, {"status": status, "snapshot_key": key, "published_at": now},
-                       wait_for_disk=False)            # from one process to another, and replaced in seconds
+        with self.db.brief(PUBLISH_WAIT_SEC):
+            self.db.kv_set(K_FEED_STATUS, {"status": status, "snapshot_key": key, "published_at": now},
+                           wait_for_disk=False)        # from one process to another, and replaced in seconds
         self._last, self._written_at = stable, now
         return True
 

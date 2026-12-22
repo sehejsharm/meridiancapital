@@ -8,6 +8,7 @@ is restarted, and survives a crash of either side without losing a trade record.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -234,6 +235,13 @@ _init_lock = threading.Lock()
 _initialised: set[str] = set()
 
 
+# How long a write waits for a database that another write is holding, before it fails. On the thread that
+# answers every request (an event loop's) it is shorter: while it waits there, nothing at all is answered.
+# A database held for a minute used to freeze the whole desk, the stops included (22 Dec 2026).
+BUSY_MS = 30_000
+LOOP_BUSY_MS = 3_000
+
+
 class _Connection(sqlite3.Connection):
     """A connection that remembers the cursors it hands out (weakly), so the pool below can close
     any a caller left open before the connection is used again. Every query goes through cursor():
@@ -242,6 +250,13 @@ class _Connection(sqlite3.Connection):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+        self.wait_ms = BUSY_MS
+
+    def wait_at_most(self, ms: int) -> None:
+        """How long a write on this connection waits for a database another write is holding."""
+        if ms != self.wait_ms:
+            self.execute(f"PRAGMA busy_timeout={ms}")
+            self.wait_ms = ms
 
     def cursor(self, factory: Any = sqlite3.Cursor) -> sqlite3.Cursor:  # type: ignore[override]
         cur = super().cursor(factory)
@@ -258,10 +273,10 @@ class _Connection(sqlite3.Connection):
         return self.cursor().executescript(script)
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path) -> _Connection:
     conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None, factory=_Connection)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute(f"PRAGMA busy_timeout={BUSY_MS}")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -274,12 +289,13 @@ class _Slot:
     block that ends on another thread (a generator resumed elsewhere) still puts back the slot of the
     thread it began on."""
 
-    __slots__ = ("conn", "in_use", "pid")
+    __slots__ = ("conn", "in_use", "pid", "wait_ms")
 
     def __init__(self) -> None:
         self.conn: _Connection | None = None
         self.in_use = False
         self.pid = 0
+        self.wait_ms: int | None = None        # set inside brief()
 
 
 def _settled(c: _Connection) -> bool:
@@ -373,6 +389,8 @@ CONTAINING_MAX_IDS = 200_000
 GROUPS_NEWEST_FIRST_MIN_DAYS = 31
 GROUPS_NEWEST_FIRST_FACTOR = 250      # lines looked through per group wanted: repeats collapse many into one
 GROUPS_NEWEST_FIRST_MIN_ROWS = 20000
+_KV_SET = """INSERT INTO kv(key, value, rev, updated_ts) VALUES(?,?,1,?)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value, rev=kv.rev+1, updated_ts=excluded.updated_ts"""
 _EVENT_INSERT = "INSERT INTO events(ts, level, source, message, extra, algo_id, type, fp) VALUES(?,?,?,?,?,?,?,?)"
 
 # A journal group: one algorithm's IST day of lines with the same type and fingerprint (event_groups()).
@@ -440,9 +458,13 @@ class Database:
         (rolling back, as a close always did) or its cursors closed, and the next block starts clean.
         A block opened inside another on the same thread gets a connection of its own, as before."""
         slot = self._slot()
+        wait_ms = slot.wait_ms
+        if wait_ms is None:
+            wait_ms = BUSY_MS if asyncio._get_running_loop() is None else LOOP_BUSY_MS
         if slot.in_use:
             c = _connect(self.path)
             try:
+                c.wait_at_most(wait_ms)
                 yield c
             finally:
                 c.close()
@@ -452,11 +474,12 @@ class Database:
             if c is not None:
                 # Made before this process was forked from its parent: never used or closed here.
                 _FORKED_AWAY.append(c)
-            c = slot.conn = _connect(self.path)      # type: ignore[assignment]
+            c = slot.conn = _connect(self.path)
             slot.pid = os.getpid()
         slot.in_use = True
         ok = False
         try:
+            c.wait_at_most(wait_ms)
             yield c
             ok = True
         finally:
@@ -465,6 +488,17 @@ class Database:
                 slot.conn = None
                 with contextlib.suppress(Exception):
                     c.close()
+
+    @contextmanager
+    def brief(self, seconds: float) -> Iterator[None]:
+        """Inside the block, what this thread writes waits ``seconds`` at most for a database that another
+        write is holding, not BUSY_MS, and then fails. For what must not be held up by its own record."""
+        slot = self._slot()
+        before, slot.wait_ms = slot.wait_ms, max(0, int(seconds * 1000))
+        try:
+            yield
+        finally:
+            slot.wait_ms = before
 
     # ── key/value (engine snapshot + operator settings) ──────────────────────
     def kv_set(self, key: str, value: Any, *, wait_for_disk: bool = True) -> int:
@@ -481,12 +515,7 @@ class Database:
             if not wait_for_disk:
                 usual = c.execute("PRAGMA synchronous").fetchone()[0]
                 c.execute("PRAGMA synchronous=NORMAL")
-            c.execute(
-                """INSERT INTO kv(key, value, rev, updated_ts) VALUES(?,?,1,?)
-                   ON CONFLICT(key) DO UPDATE SET
-                     value=excluded.value, rev=kv.rev+1, updated_ts=excluded.updated_ts""",
-                (key, payload, now_ist().isoformat(timespec="seconds")),
-            )
+            c.execute(_KV_SET, (key, payload, now_ist().isoformat(timespec="seconds")))
             if not wait_for_disk:                 # had the save failed, conn() would close this connection
                 c.execute(f"PRAGMA synchronous={int(usual)}")
             row = c.execute("SELECT rev FROM kv WHERE key=?", (key,)).fetchone()
@@ -528,16 +557,22 @@ class Database:
             cur = c.execute(_EVENT_INSERT, values)
         return int(cur.lastrowid)
 
-    def add_events(self, lines: list[dict]) -> int:
+    def add_events(self, lines: list[dict], mark: tuple[str, Any] | None = None) -> int:
         """File several journal lines, in order, in one save; each is the arguments add_event() takes.
         Returns how many. All of them wait for the disk once, not once each: a program prints in bursts
         (its start, an exit, the end of the day), and a burst of 100 lines took 100 waits. If the save
-        fails, none is filed."""
+        fails, none is filed.
+
+        ``mark``: a (key, value) for kv_get() stored in the same save, so that how far a source has been
+        read and the lines read from it are always both there or neither."""
         rows = [self._event_values(**line) for line in lines]
-        if rows:
+        if rows or mark:
             with self.conn() as c:
                 c.execute("BEGIN IMMEDIATE")
-                c.executemany(_EVENT_INSERT, rows)
+                if rows:
+                    c.executemany(_EVENT_INSERT, rows)
+                if mark:
+                    c.execute(_KV_SET, (mark[0], json.dumps(mark[1], default=str), now_ist().isoformat(timespec="seconds")))
                 c.execute("COMMIT")
         return len(rows)
 
@@ -853,6 +888,14 @@ class Database:
                                    [*chunk, *args]):
                     rows[int(r["id"])] = _event_row(r)
         return [[rows[i] for i in sorted(x, reverse=True) if i in rows][:limit] for x in ids]
+
+    def events_after(self, after_id: int, limit: int) -> list[dict]:
+        """Journal lines after ``after_id``, oldest first: for a reader that follows the journal and must miss
+        none. (events() gives the newest, which is what a page shows: of a burst longer than its limit, a
+        reader going by it never sees the first lines.)"""
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM events WHERE id > ? ORDER BY id ASC LIMIT ?", (after_id, limit)).fetchall()
+        return [_event_row(r) for r in rows]
 
     def events_following(self, algo_id: str, after_id: int, limit: int = 60) -> list[dict]:
         """One algorithm's events after ``after_id``, oldest first: a printed block in order."""

@@ -29,7 +29,7 @@ import time
 import urllib.request
 from datetime import date
 
-from app import backups, close_check, early_signs, health, journal, notify, retention, telemetry, weekly
+from app import backups, close_check, early_signs, health, journal, late, notify, retention, telemetry, weekly
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -71,6 +71,7 @@ class Upkeep:
                           "last_error": None, "sent": 0, "failed": 0}
         self._beat_at = 0.0
         self._machine_at = 0.0
+        self._machine_said = ""
         self._paths = None
         self._journal_typed = False
 
@@ -205,19 +206,23 @@ class Upkeep:
         return out
 
     def machine_warnings(self, now) -> list[dict]:
+        """Disk, memory or load over its threshold: said once a day, and once more if it becomes critical."""
         day = now.date().isoformat()
-        if self._done().get("machine") == day or time.time() - self._machine_at < MACHINE_EVERY_SEC:
+        said = {self._machine_said, str(self._done().get("machine") or "")}         # "<day> warn", "<day> critical"
+        if f"{day} critical" in said or time.time() - self._machine_at < MACHINE_EVERY_SEC:
             return []
         self._machine_at = time.time()
         warnings = health.host(self.db)["warnings"]
-        if not warnings:
-            return []
-        self._mark("machine", day)
-        text = "\n".join(w["text"] for w in warnings)
         critical = any(w["level"] == "critical" for w in warnings)
-        self.db.add_event("critical" if critical else "warn", "machine: " + "; ".join(w["text"] for w in warnings),
-                          source="api")
-        self.sender("Server needs attention", text, "machine", "critical" if critical else "warn")
+        if not warnings or (not critical and any(s.startswith(day) for s in said)):
+            return []
+        # Sent before anything is written down: when it is the disk that is full, nothing can be, and the one
+        # message that says so used to be the one that never went out.
+        level = "critical" if critical else "warn"
+        self._machine_said = f"{day} {level}"
+        self.sender("Server needs attention", "\n".join(w["text"] for w in warnings), "machine", level)
+        late.event(self.db, level, "machine: " + "; ".join(w["text"] for w in warnings), source="api")
+        self._mark("machine", self._machine_said)
         return warnings
 
     def backup_watch(self, now) -> list[dict]:
@@ -300,8 +305,8 @@ class Upkeep:
     def _guard(self, name: str, job) -> None:
         try:
             job()
-        except Exception as e:  # housekeeping must never take the API down
-            self.db.add_event("warn", f"{name} failed: {type(e).__name__}: {str(e)[:160]}", source="api")
+        except Exception as e:  # housekeeping must never take the API down, nor end because it cannot say so
+            late.event(self.db, "warn", f"{name} failed: {type(e).__name__}: {str(e)[:160]}", source="api")
 
     def status(self) -> dict:
         return {"heartbeat": dict(self.heartbeat), "done": self._done(),
@@ -323,5 +328,8 @@ class Upkeep:
 
     async def _loop(self) -> None:
         while True:
-            await asyncio.to_thread(self.tick)
+            try:
+                await asyncio.to_thread(self.tick)
+            except Exception:                  # every job guards itself; this is for what is around them
+                log.exception("a housekeeping round failed")
             await asyncio.sleep(TICK_SECONDS)

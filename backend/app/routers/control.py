@@ -4,6 +4,10 @@ Two actions can lose real money if triggered by accident — switching to LIVE a
 flattening an open position — so both require the operator to type an exact
 confirmation phrase that the UI does not prefill. Everything here is written to
 the audit log with the caller's IP before it takes effect.
+
+What stops or sells is given even when nothing can be written (_told, app/late.py):
+with the server's disk full its records wait, and the answer says so. Everything
+that starts something or adds risk is refused then.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
-from app import exit_settings, program_config, program_control, special_sessions
+from app import exit_settings, late, program_config, program_control, special_sessions
 from app.config import settings
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
@@ -36,6 +40,32 @@ def _audit(request: Request, principal: Principal, action: str, detail: str = ""
 
     db = ctx().db
     db.audit(principal.subject, action, detail, client_ip(request), algo_id=audit_log.algo_from_detail(db, detail))
+
+
+async def _told(request: Request, principal: Principal, action: str, detail: str = "") -> None:
+    """_audit() for what stops or sells: it never holds that up, and never makes it fail."""
+    from app import audit as audit_log
+
+    db = ctx().db
+    await asyncio.to_thread(late.audit, db, principal.subject, action, detail, client_ip(request),
+                            algo_id=audit_log.algo_from_detail(db, detail))
+
+
+async def _say(level: str, message: str, algo_id: str | None = None) -> None:
+    """The journal line of what stops or sells, on the same terms."""
+    about = {"algo_id": algo_id} if algo_id else {}
+    await asyncio.to_thread(late.event, ctx().db, level, message, source="api", **about)
+
+
+def _control_file(write, *args) -> None:
+    """Tell a running program something through its control file. 503 when the file cannot be written, saying
+    what still works: a stop needs no file."""
+    try:
+        write(*args)
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=(
+            f"the server could not write this for the program ({e.strerror or e}), so nothing has changed. "
+            f"Flatten and Emergency stop still work: they need no file. Free some space on the server.")) from e
 
 
 class StopRequest(BaseModel):
@@ -117,16 +147,20 @@ async def engine_stop(
     body: StopRequest, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
     c = ctx()
-    _audit(request, principal, "engine.stop", f"force={body.force} reason={body.reason}")
-    # Keep the scheduler from bringing it back up mid-session, from the moment it
-    # is told, and from bringing it up tomorrow: a stop disarms it.
-    c.sup.hold_for_today()
-    c.db.set_algo_fields(c.sup.algo_id, enabled=0)
-    res = await asyncio.to_thread(c.sup.stop, reason=body.reason, force=body.force,
-                                  trigger=f"manual:{principal.subject}")
+    await _told(request, principal, "engine.stop", f"force={body.force} reason={body.reason}")
+
+    def stop() -> dict:
+        # Keep the scheduler from bringing it back up mid-session, from the moment it
+        # is told, and from bringing it up tomorrow: a stop disarms it.
+        c.sup.hold_for_today()
+        c.fleet.disarm(c.sup.algo_id)
+        return c.sup.stop(reason=body.reason, force=body.force, trigger=f"manual:{principal.subject}")
+
+    res = await asyncio.to_thread(stop)
+    detail = late.answer(c.db, str(res.get("detail")))
     if not res.get("ok") or res.get("cut_off"):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=res.get("detail"))
-    return res
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    return {**res, "detail": detail}
 
 
 @router.post("/engine/restart")
@@ -253,16 +287,17 @@ async def halt(
     target = _program_target(c, body.algo_id if body else None)
     if target:
         algo, sup = target
-        _audit(request, principal, "risk.halt", algo["id"])
+        await _told(request, principal, "risk.halt", algo["id"])
         if not sup.state.running:
             raise HTTPException(status_code=409, detail=f"{_name(algo)} is not running")
         if program_control.supported(c.db, algo):
             # v13 programs read a control file: entries stop, an open trade is still managed.
-            program_control.set_entries(algo["id"], True)
-            c.db.add_event("warn", f"HALT: {_name(algo)} told by {principal.subject} to take no new entries; "
-                                   f"it keeps running and manages any open trade", source="api", algo_id=algo["id"])
-            return {"ok": True, "detail": f"{_name(algo)} will take no new entries. It keeps running and still "
-                                          f"manages any open trade. Resume allows entries again."}
+            _control_file(program_control.set_entries, algo["id"], True)
+            await _say("warn", f"HALT: {_name(algo)} told by {principal.subject} to take no new entries; "
+                               f"it keeps running and manages any open trade", algo["id"])
+            return {"ok": True, "detail": late.answer(c.db, (
+                f"{_name(algo)} will take no new entries. It keeps running and still manages any open trade. "
+                f"Resume allows entries again."))}
         state, tsym = _program_position(c, algo["id"], sup)
         if state == "holding":
             raise HTTPException(status_code=409, detail=(
@@ -275,10 +310,11 @@ async def halt(
         res = await asyncio.to_thread(c.fleet.stop, algo["id"], reason=f"halt from Controls by {principal.subject}")
         if not res.get("ok"):
             raise HTTPException(status_code=409, detail=res.get("detail"))
-        c.db.add_event("warn", f"HALT: {_name(algo)} stopped by {principal.subject} while flat — no new entries "
-                               f"today; still armed for the next session", source="api", algo_id=algo["id"])
-        return {"ok": True, "detail": f"{_name(algo)} stopped while flat: no new entries today. "
-                                      f"It stays armed for the next session; Resume starts it again."}
+        await _say("warn", f"HALT: {_name(algo)} stopped by {principal.subject} while flat — no new entries "
+                           f"today; still armed for the next session", algo["id"])
+        return {"ok": True, "detail": late.answer(c.db, (
+            f"{_name(algo)} stopped while flat: no new entries today. It stays armed for the next session; "
+            f"Resume starts it again."))}
     _audit(request, principal, "risk.halt")
     if not c.sup.state.running:
         raise HTTPException(status_code=409, detail=_builtin_off(c))
@@ -300,7 +336,7 @@ async def resume(
                 f"not available for {_name(algo)}: a standalone program keeps its weekly kill in its own "
                 f"state file, which the desk does not edit under it."))
         if sup.state.running and program_control.supported(c.db, algo):
-            program_control.set_entries(algo["id"], False)
+            _control_file(program_control.set_entries, algo["id"], False)
             c.db.add_event("warn", f"RESUME: {_name(algo)} allowed to take entries again by {principal.subject}",
                            source="api", algo_id=algo["id"])
             return {"ok": True, "detail": f"{_name(algo)} may take entries again (its own kill switches still apply)."}
@@ -327,22 +363,22 @@ async def flatten(
     target = _program_target(c, body.algo_id)
     if target:
         algo, sup = target
-        _audit(request, principal, "risk.flatten", algo["id"])
+        await _told(request, principal, "risk.flatten", algo["id"])
         if not sup.state.running:
             raise HTTPException(status_code=409, detail=(
                 f"{_name(algo)} is not running — if anything is still open, square it off in the Angel One app"))
         state, tsym = _program_position(c, algo["id"], sup)
-        c.db.add_event(
-            "critical", f"FLATTEN requested for {_name(algo)} by {principal.subject} — stopping it with Ctrl-C "
-                        f"so it sells {tsym or 'any open position'} on its way out", source="api", algo_id=algo["id"])
+        await _say("critical", f"FLATTEN requested for {_name(algo)} by {principal.subject} — stopping it with Ctrl-C "
+                               f"so it sells {tsym or 'any open position'} on its way out", algo["id"])
         res = await asyncio.to_thread(c.fleet.stop, algo["id"], reason=f"flatten from Controls by {principal.subject}")
         if not res.get("ok"):
             raise HTTPException(status_code=409, detail=(
                 f"{res.get('detail')} — square off {tsym or 'any open position'} in the Angel One app now"))
         held = f"It held {tsym} and sold it on its way out" if state == "holding" else (
             "It was flat" if state == "flat" else "If it held a position it sold it on its way out")
-        return {"ok": True, "detail": f"{_name(algo)} stopped. {held}; check the blotter and the Angel One app. "
-                                      f"It stays off today and armed for the next session."}
+        return {"ok": True, "detail": late.answer(c.db, (
+            f"{_name(algo)} stopped. {held}; check the blotter and the Angel One app. "
+            f"It stays off today and armed for the next session."))}
     _audit(request, principal, "risk.flatten")
     if not c.sup.state.running:
         raise HTTPException(
@@ -369,7 +405,7 @@ async def sell_now(
     if not target:
         raise HTTPException(status_code=409, detail="choose the program this applies to")
     algo, sup = target
-    _audit(request, principal, "risk.sell_now", algo["id"])
+    await _told(request, principal, "risk.sell_now", algo["id"])
     if not sup.state.running:
         raise HTTPException(status_code=409, detail=(
             f"{_name(algo)} is not running — if anything is still open, square it off in the Angel One app"))
@@ -380,13 +416,13 @@ async def sell_now(
     state, tsym = _program_position(c, algo["id"], sup)
     if state == "flat":
         raise HTTPException(status_code=409, detail=f"{_name(algo)} is flat — there is nothing to sell")
-    program_control.exit_now(algo["id"])
-    c.db.add_event("critical", f"SELL NOW requested for {_name(algo)} by {principal.subject} — the program sells "
-                               f"{tsym or 'its open trade'} through its own exit and keeps running",
-                   source="api", algo_id=algo["id"])
-    return {"ok": True, "detail": f"{_name(algo)} has been told to sell {tsym or 'its open trade'} now. It acts "
-                                  f"within its next loop (a few seconds) and keeps running; watch the journal and "
-                                  f"the Angel One app. The instruction lapses after two minutes if it is not carried out."}
+    _control_file(program_control.exit_now, algo["id"])
+    await _say("critical", f"SELL NOW requested for {_name(algo)} by {principal.subject} — the program sells "
+                           f"{tsym or 'its open trade'} through its own exit and keeps running", algo["id"])
+    return {"ok": True, "detail": late.answer(c.db, (
+        f"{_name(algo)} has been told to sell {tsym or 'its open trade'} now. It acts within its next loop (a few "
+        f"seconds) and keeps running; watch the journal and the Angel One app. The instruction lapses after two "
+        f"minutes if it is not carried out."))}
 
 
 @router.post("/reload-scrip")
@@ -404,13 +440,9 @@ async def set_schedule(
     body: ScheduleRequest, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
     c = ctx()
-    c.sched.set_enabled(body.enabled)
-    _audit(request, principal, "schedule.set", str(body.enabled))
-    c.db.add_event(
-        "info",
-        f"auto start/stop {'ARMED' if body.enabled else 'DISARMED'} by {principal.subject}",
-        source="api",
-    )
+    c.sched.set_enabled(body.enabled)            # arming fails when it cannot be saved; disarming holds anyway
+    await _told(request, principal, "schedule.set", str(body.enabled))
+    await _say("info", f"auto start/stop {'ARMED' if body.enabled else 'DISARMED'} by {principal.subject}")
     return {"ok": True, **c.sched.status()}
 
 
@@ -512,12 +544,13 @@ async def nuke(
             detail=f"the emergency stop requires confirm == '{NUKE_PHRASE}'",
         )
 
-    _audit(request, principal, "risk.nuke", "emergency stop")
-    c.db.add_event("critical", f"EMERGENCY STOP pressed by {principal.subject}", source="api")
-
     from shared.db import snapshot_key
 
-    c.sched.set_enabled(False)
+    # Nothing here may fail for want of a record: with the disk full this used to end in its own audit entry,
+    # with every program still trading.
+    await _told(request, principal, "risk.nuke", "emergency stop")
+    await _say("critical", f"EMERGENCY STOP pressed by {principal.subject}")
+    await asyncio.to_thread(c.sched.set_enabled, False)
     flattened: list[dict] = []
 
     running = [
@@ -545,11 +578,7 @@ async def nuke(
             )
         except Exception as exc:
             command_id = None
-            c.db.add_event(
-                "critical",
-                f"could not queue the emergency exit for {algo_id}: {exc}",
-                source="api", algo_id=algo_id,
-            )
+            await _say("critical", f"could not queue the emergency exit for {algo_id}: {exc}", algo_id)
         flattened.append(
             {"algo_id": algo_id, "had_position": had_position, "command_id": command_id}
         )
@@ -560,8 +589,8 @@ async def nuke(
             # Give an engine a moment to claim and act on its flatten command.
             await asyncio.sleep(NUKE_DRAIN_SEC)
         try:
-            c.db.set_algo_fields(algo_id, enabled=0)
             # Off the event loop, so the desk keeps updating through an emergency.
+            await asyncio.to_thread(c.fleet.disarm, algo_id)
             result = await asyncio.to_thread(
                 c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
             )
@@ -577,7 +606,7 @@ async def nuke(
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
-    c.db.add_event(
+    await _say(
         "critical",
         f"emergency stop complete — {len(stopped)} engine(s) down, "
         f"{len(held)} had an open position"
@@ -585,7 +614,6 @@ async def nuke(
         + (f", DID NOT STOP: {', '.join(failed)}" if failed else "")
         + (f", CUT OFF before it finished: {', '.join(cut_off)}" if cut_off else "")
         + ", automation disarmed",
-        source="api",
     )
 
     return {
@@ -597,7 +625,7 @@ async def nuke(
         "had_open_positions": held,
         "position_unknown": unknown,
         "automation_disarmed": True,
-        "detail": " ".join(
+        "detail": late.answer(c.db, " ".join(
             [f"{len(stopped)} engine(s) stopped and automation disarmed."]
             + (
                 [f"{', '.join(failed)} did NOT stop: close anything it holds in the Angel One app now."]
@@ -619,7 +647,7 @@ async def nuke(
                 if unknown else []
             )
             + ([] if held or unknown else ["No engine was holding a position."])
-        ),
+        )),
     }
 
 

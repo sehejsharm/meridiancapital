@@ -39,7 +39,7 @@ def test_a_burst_is_one_save_and_every_line_is_there_in_order(printing, tmp_db, 
     saves.clear()
     say("".join(f"line {i}\n" for i in range(100)))
     assert follower.file_new_lines() == 100
-    assert saves == ["BEGIN", *["INSERT"] * 100, "COMMIT"]
+    assert saves == ["BEGIN", *["INSERT"] * 100, "INSERT", "COMMIT"]       # the last one: how far this is
     filed = tmp_db.events(200, algo_id="og")
     assert [e["message"] for e in reversed(filed)] == [f"line {i}" for i in range(100)]
     assert [e["id"] for e in reversed(filed)] == list(range(filed[-1]["id"], filed[-1]["id"] + 100))
@@ -91,9 +91,10 @@ def test_a_programs_last_words_and_a_held_board_are_filed_with_the_rest(printing
     assert follower.pump() == 0
 
 
-def test_a_flood_still_keeps_only_the_newest_lines_of_a_read(printing, tmp_db):  # noqa: F811
+def test_a_flood_keeps_the_newest_lines_of_a_read_and_says_how_many_it_left_out(printing, tmp_db):  # noqa: F811
     follower, say = printing
     say("".join(f"line {i}\n" for i in range(1000)))
     assert follower.pump() == MAX_LINES_PER_POLL
     filed = [e["message"] for e in tmp_db.events(500, algo_id="og")]
-    assert filed[0] == "line 999" and len(filed) == MAX_LINES_PER_POLL
+    assert filed[0] == "line 999" and filed[-2] == "line 800" and len(filed) == MAX_LINES_PER_POLL + 1
+    assert "800 lines of this burst are left out" in filed[-1], "said first, before the lines it is about"

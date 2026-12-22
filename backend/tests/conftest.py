@@ -67,7 +67,7 @@ def _reset_login_throttle():
     anything — so a test that deliberately triggers a lockout would otherwise
     lock out every test that logs in afterwards.
     """
-    from app import devices, edge_limit, totp
+    from app import devices, edge_limit, late, totp
     from app.security import login_throttle
 
     def reset() -> None:
@@ -79,6 +79,7 @@ def _reset_login_throttle():
         devices.unknown_budget.reset()
         devices.alert_gate.reset()
         devices._forget()
+        late.reset()
 
     reset()
     yield

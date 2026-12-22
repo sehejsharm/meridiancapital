@@ -8,6 +8,8 @@ second one, and refuses to start an engine while another is alive.
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import signal
 import subprocess
@@ -17,14 +19,15 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app import child_env
+from app import child_env, late
 from app.config import settings
-from app.program_output import redact
+from app.program_output import read_mark, redact
 from engine.clock import now_ist
 from engine.config import DATA_DIR
 from shared.db import K_MODE, Database
 
 DEFAULT_ALGO = "gk50k"
+log = logging.getLogger("meridian.supervisor")
 
 
 def pidfile_for(algo_id: str) -> Path:
@@ -49,6 +52,8 @@ STOP_GRACE_SEC = 25.0
 PROGRAM_STOP_GRACE_SEC = 150.0
 # After SIGTERM, before SIGKILL (which only a forced stop sends).
 TERM_GRACE_SEC = 15.0
+# How often what the disk would not take (the pid file, the day's hold) is written again.
+UNSAVED_AGAIN_SEC = 5.0
 OUTPUT_TAIL_LINES = 20
 OUTPUT_TAIL_BYTES = 8192
 
@@ -167,6 +172,10 @@ class Supervisor:
         self._stop: _Stop | None = None
         # The process last told to stop: {"pid", "ts"} and, once SIGTERM has gone too, "term". Also in the database.
         self._asked: dict = {}
+        # What is in memory and not on the disk yet, because the disk or the database refused it (_save()).
+        self._unsaved: set[str] = set()
+        self._tried_at = 0.0
+        self._save_lock = threading.Lock()
         self._init(db)
 
     def _init(self, db: Database):
@@ -218,7 +227,28 @@ class Supervisor:
         live in memory only, so an API restart later that day started the program again."""
         was, self.state.manual_override = self.state.manual_override, held
         if held or was:
-            self.db.kv_set(self._hold_key, now_ist().date().isoformat() if held else None)
+            self._save("hold")
+
+    # ── what an API that starts again needs to know ──────────────────────────
+    def _save(self, what: str) -> None:
+        """Write down one thing this memory already goes by. Never raises: with the disk full or the database
+        held by something else, a stop is still given and a program that runs is still known to run, and
+        refresh() writes it down as soon as there is room (UNSAVED_AGAIN_SEC)."""
+        with self._save_lock:                   # what is written is what holds now, never what held before
+            try:
+                with late.trying(self.db):
+                    if what == "hold":
+                        held = self.state.manual_override
+                        self.db.kv_set(self._hold_key, now_ist().date().isoformat() if held else None)
+                    elif what == "asked":
+                        self.db.kv_set(self._asked_key, self._asked or None)
+                    elif self.state.running and self.state.pid:            # "pid"
+                        self.pidfile.write_text(str(self.state.pid))
+                self._unsaved.discard(what)
+            except late.FAILED as e:
+                self._unsaved.add(what)
+                self._tried_at = time.time()
+                log.error("%s: the %s could not be saved (%s); trying again", self.algo_id, what, e)
 
     # ── discovery ────────────────────────────────────────────────────────────
     def adopt(self) -> None:
@@ -246,8 +276,8 @@ class Supervisor:
                 if str(path) in cmdline:
                     self.program_path = path
             self._asked = self.db.kv_get(self._asked_key, None) or {}
-            self.db.add_event(
-                "info", f"API adopted running engine pid {pid}", source="supervisor",
+            late.event(
+                self.db, "info", f"API adopted running engine pid {pid}", source="supervisor",
                 algo_id=self.algo_id,
             )
         else:
@@ -255,6 +285,9 @@ class Supervisor:
 
     def refresh(self) -> None:
         """Reap the child or notice an adopted engine has gone."""
+        if self._unsaved and time.time() - self._tried_at >= UNSAVED_AGAIN_SEC:
+            for what in list(self._unsaved):
+                self._save(what)
         if not self.state.running:
             return
         with self._lock:
@@ -270,28 +303,33 @@ class Supervisor:
                 self._mark_stopped(None, "adopted process disappeared")
 
     def _mark_stopped(self, code: int | None, reason: str) -> None:
-        pid = self.state.pid
+        pid, run_id = self.state.pid, self.state.run_id
         if self.state.stop_requested:
             reason = f"stopped on request ({self.state.stop_requested}); {reason}"
             self.state.stop_requested = ""
-        if self.state.run_id:
-            self.db.end_run(self.state.run_id, code, reason)
-        self.db.expire_stale_commands(self.algo_id)
+        # What is known first, then what is written down about it: with the disk full the record failed here,
+        # and a program that had gone was still shown running, with every status an error.
         self.state.running = False
         self.state.pid = None
         self.state.last_exit_code = code
         self.state.last_stop_reason = reason
         self.state.run_id = None
         self.proc = None
-        self.pidfile.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            self.pidfile.unlink(missing_ok=True)
+        self._unsaved.discard("pid")
+        if run_id:
+            late.end_run(self.db, run_id, code, reason)
+        with contextlib.suppress(*late.FAILED), late.trying(self.db):
+            self.db.expire_stale_commands(self.algo_id)
         crashed = code not in (0, None)
         self.state.stdout_tail = _tail(self.outfile) if crashed else []
         # The last line of a traceback is the exception itself, which is the one
         # line an operator needs to see without opening a shell on the box.
         cause = f" — last output: {redact(self.state.stdout_tail[-1])[:300]}" if self.state.stdout_tail else ""
         level = "error" if crashed else "info"
-        self.db.add_event(
-            level, f"engine stopped (pid {pid}, exit {code}): {reason}{cause}",
+        late.event(
+            self.db, level, f"engine stopped (pid {pid}, exit {code}): {reason}{cause}",
             source="supervisor", algo_id=self.algo_id,
         )
 
@@ -326,6 +364,19 @@ class Supervisor:
             if self.strategy_path is not None:
                 cmd += ["--strategy", str(self.strategy_path)]
         env["MERIDIAN_ALGO_ID"] = self.algo_id
+        # Asked of the disk before anything runs. A program whose run cannot be written down is not started:
+        # it would trade without a journal, and an API that started again would not know it and start another.
+        self._asked = {}                           # a recycled pid must not look like one already told to stop
+        try:
+            with self.db.brief(late.WAIT_SEC):
+                self.db.kv_set(self._asked_key, None)
+                if self.program_path is not None:
+                    self.db.kv_set(read_mark(self.algo_id), {"pid": None, "at": 0})
+        except late.FAILED as e:
+            self.state.last_start_error = f"the server cannot write to its database ({e})"
+            late.event(self.db, "error", f"engine not started: {self.state.last_start_error}", source="supervisor",
+                       algo_id=self.algo_id)
+            return {"ok": False, "detail": f"not started: {self.state.last_start_error}. Is its disk full?"}
         # An engine that dies before telemetry is up — a bad credential, a
         # failed import — writes its only explanation to stderr. Discarding it
         # leaves a crash loop with no cause anywhere, so it goes to a file that
@@ -333,8 +384,8 @@ class Supervisor:
         try:
             out = self.outfile.open("wb")
         except OSError as e:
-            self.db.add_event(
-                "warn", f"cannot write {self.outfile} ({e}) — engine output will be discarded",
+            late.event(
+                self.db, "warn", f"cannot write {self.outfile} ({e}) — engine output will be discarded",
                 source="supervisor", algo_id=self.algo_id,
             )
             out = None
@@ -350,7 +401,7 @@ class Supervisor:
             )
         except OSError as e:
             self.state.last_start_error = str(e)
-            self.db.add_event("error", f"engine start failed: {e}", source="supervisor", algo_id=self.algo_id)
+            late.event(self.db, "error", f"engine start failed: {e}", source="supervisor", algo_id=self.algo_id)
             return {"ok": False, "detail": f"spawn failed: {e}"}
         finally:
             # The child holds its own duplicate of the descriptor; this one has
@@ -358,8 +409,7 @@ class Supervisor:
             if out is not None:
                 out.close()
 
-        self._asked = {}                           # a recycled pid must not look like one already told to stop
-        self.db.kv_set(self._asked_key, None)
+        # It runs from here on, so it is known before anything is written down: nothing below may raise.
         self.proc = proc
         self.state.running = True
         self.state.pid = proc.pid
@@ -367,13 +417,15 @@ class Supervisor:
         self.state.adopted = False
         self.state.started_ts = time.time()
         self.state.last_start_error = ""
-        self.hold_for_today(False)
         self.state.stop_requested = ""
-        self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
-                                              version_id=getattr(self, "version_id", None))
-        self.pidfile.write_text(str(proc.pid))
-        self.db.add_event(
-            "ok", f"engine started in {mode.upper()} mode (pid {proc.pid}, trigger {trigger})",
+        self.state.run_id = None
+        self._save("pid")
+        self.hold_for_today(False)
+        with contextlib.suppress(*late.FAILED), late.trying(self.db):
+            self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
+                                                  version_id=getattr(self, "version_id", None))
+        late.event(
+            self.db, "ok", f"engine started in {mode.upper()} mode (pid {proc.pid}, trigger {trigger})",
             source="supervisor", algo_id=self.algo_id,
         )
         return {"ok": True, "pid": proc.pid, "mode": mode}
@@ -404,9 +456,9 @@ class Supervisor:
                 stop = self._stop = _Stop(pid)
             stop.force = stop.force or force
         if joined:
-            self.db.add_event(
-                "info", f"already being stopped (pid {pid}) — asked again ({reason}); waiting for it, not interrupting it",
-                source="supervisor", algo_id=self.algo_id,
+            late.event(
+                self.db, "info", f"already being stopped (pid {pid}) — asked again ({reason}); waiting for it, "
+                                 f"not interrupting it", source="supervisor", algo_id=self.algo_id,
             )
             stop.done.wait(PROGRAM_STOP_GRACE_SEC + 60)
             return dict(stop.result or {"ok": False, "detail": "still stopping"})
@@ -431,8 +483,8 @@ class Supervisor:
                 # time: it knows. Only what is left of its time is waited out.
                 self._asked = asked
                 grace = 0.0 if asked.get("term") else max(5.0, grace - (time.time() - float(asked.get("ts") or 0)))
-                self.db.add_event(
-                    "info", f"program (pid {pid}) was already told to stop — waiting for it, not interrupting it "
+                late.event(
+                    self.db, "info", f"program (pid {pid}) was already told to stop — waiting for it, not interrupting it "
                             f"— {reason}", source="supervisor", algo_id=self.algo_id,
                 )
             else:
@@ -446,9 +498,9 @@ class Supervisor:
                     self._mark_stopped(None, "already gone")
                     return {"ok": True, "detail": "program already gone"}
                 self._asked = {"pid": pid, "ts": time.time()}
-                self.db.kv_set(self._asked_key, self._asked)
-                self.db.add_event(
-                    "info", f"stopping program (pid {pid}) with SIGINT — {reason}",
+                self._save("asked")
+                late.event(
+                    self.db, "info", f"stopping program (pid {pid}) with SIGINT — {reason}",
                     source="supervisor", algo_id=self.algo_id,
                 )
         else:
@@ -462,8 +514,8 @@ class Supervisor:
                 return {"ok": True, "detail": "engine stopped gracefully"}
 
         if not (self._asked.get("pid") == pid and self._asked.get("term")):
-            self.db.add_event(
-                "warn", f"engine did not stop within {grace:.0f}s — sending SIGTERM",
+            late.event(
+                self.db, "warn", f"engine did not stop within {grace:.0f}s — sending SIGTERM",
                 source="supervisor", algo_id=self.algo_id,
             )
             try:
@@ -473,7 +525,7 @@ class Supervisor:
                 return {"ok": True, "detail": "engine already gone"}
             now = time.time()
             self._asked = {"pid": pid, "ts": self._asked.get("ts") if self._asked.get("pid") == pid else now, "term": now}
-            self.db.kv_set(self._asked_key, self._asked)
+            self._save("asked")
             deadline = now + TERM_GRACE_SEC
             while time.time() < deadline:
                 time.sleep(0.5)
@@ -482,7 +534,7 @@ class Supervisor:
                     return self._cut_off(pid, live, "engine stopped after SIGTERM")
 
         if stop.force:
-            self.db.add_event("error", f"engine unresponsive — SIGKILL pid {pid}", source="supervisor", algo_id=self.algo_id)
+            late.event(self.db, "error", f"engine unresponsive — SIGKILL pid {pid}", source="supervisor", algo_id=self.algo_id)
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -499,8 +551,8 @@ class Supervisor:
         if not live:
             return {"ok": True, "detail": detail}
         risk = "A trade may still be open: check the Angel One app now."
-        self.db.add_event("critical", f"the program (pid {pid}) WAS CUT OFF before it finished stopping. {risk}",
-                          source="supervisor", algo_id=self.algo_id)
+        late.event(self.db, "critical", f"the program (pid {pid}) WAS CUT OFF before it finished stopping. {risk}",
+                   source="supervisor", algo_id=self.algo_id)
         return {"ok": True, "cut_off": True, "detail": f"It did not finish stopping in time and was cut off. {risk}"}
 
     @property

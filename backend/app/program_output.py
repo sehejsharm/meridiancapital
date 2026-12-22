@@ -4,18 +4,28 @@ A strategy module reports through the engine's telemetry; a program only
 prints. The supervisor already captures its stdout and stderr to a file, and
 this follows that file so every line the program prints — orders, fills,
 rejections, its own warnings — appears in the journal and the live tape.
+
+Nothing that matters is lost on the way:
+
+* How far a program's output has been filed is saved with the lines themselves (read_mark()), so an API that
+  starts again goes on from there. What was printed while it was down used to be skipped, an exit that failed
+  included, and nobody was told.
+* A burst longer than MAX_LINES_PER_POLL leaves out plain lines only, and says how many (_worth_filing()).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
+import ctypes
+import heapq
 import json
 import os
 import re
 import time
 
-from app import exit_rules, program_config, programs, research
+from app import exit_rules, late, program_config, programs, research
 from app.ledger import money_log
 from app import session_close
 from app.file_watch import FileWatch
@@ -27,6 +37,9 @@ from shared.redact import redact as redact_text
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 POLL_SECONDS = 2.0
+# How long one save of a round waits for a database something else is holding. The next round tries again; one
+# that waited its full 30 s would be the last to notice, and to say, that nothing can be saved.
+ROUND_WAIT_SEC = 5.0
 # The status file (the deck's figures) is checked this often: one stat() of the file on the event loop
 # (under a microsecond), and it is read the moment that changes. Checked every 2 s with the journal, a
 # figure the program had written sat here up to 2 s; read every 0.1 s, 50 ms on average.
@@ -41,7 +54,15 @@ STATUS_READ_SECONDS = 0.1
 QUIET_POLL_SECONDS = 0.25
 LINES_GAP_SECONDS = 0.1     # trades and printed lines are taken at most this often between two rounds
 MAX_LINES_PER_POLL = 200
-MAX_BYTES_PER_POLL = 256 * 1024
+# A round takes everything printed since the last one, up to this much. A program that prints faster than
+# this every POLL_SECONDS is in a loop, and what it says now matters more than what it said a while ago.
+MAX_BYTES_PER_ROUND = 2 * 1024 * 1024
+MAX_LINE_BYTES = 64 * 1024      # of a longer line only this much is looked at, and its end is not waited for
+MARK_EVERY_BYTES = 64 * 1024    # how far the saved position may fall behind when nothing read is worth filing
+# A program's output file is only emptied at its next start. One stuck in a loop fills the disk long before
+# that, and with the disk full nothing on the server can save anything, the program's own trade included. So
+# what has been read is given back, but for this much (free_beginning()).
+KEEP_OUTPUT_BYTES = 32 * 1024 * 1024
 # The built-in engine adds a point to the equity curve once a minute; so does this.
 EQUITY_SAMPLE_SEC = 60.0
 
@@ -86,6 +107,50 @@ def classify(line: str) -> str:
     return event_types.severity(event_type(line))
 
 
+def free_beginning(path, size: int) -> bool:
+    """Give back the disk under the first ``size`` bytes of a file that another process is still writing. The
+    file keeps its length and everything after them, so neither that process nor a reader notices. False where
+    the system cannot (not Linux, or a file system without it)."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        with open(path, "r+b") as fh:           # FALLOC_FL_KEEP_SIZE | FALLOC_FL_PUNCH_HOLE
+            return libc.fallocate(fh.fileno(), 0x01 | 0x02, ctypes.c_int64(0), ctypes.c_int64(size)) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def read_mark(algo_id: str) -> str:
+    """Where the database keeps how far a program's output has been filed: {"pid": whose output, "at": byte}.
+    Supervisor.start() sets it to the beginning (no pid yet); every save of its lines moves it on."""
+    return f"output_read:{algo_id}"
+
+
+def _worth_filing(lines: list[str]) -> list[str]:
+    """What a burst longer than MAX_LINES_PER_POLL leaves in the journal: its newest lines and, of those
+    before them, up to as many that say something (an order, a trade, a kill switch, a warning, an error).
+
+    One of every kind of line before a second one of any, and the more severe first, so a line repeated ten
+    thousand times cannot push out the one that says an exit failed. An end-of-day block is kept whole: the
+    day's report is read from it."""
+    older, newest = lines[:-MAX_LINES_PER_POLL], lines[-MAX_LINES_PER_POLL:]
+    kinds: dict[str, str] = {}               # a line without its numbers -> its type: a flood has few kinds
+    times: dict[str, int] = {}
+    found: list[tuple[int, int, int]] = []
+    whole: set[int] = set()
+    for i, line in enumerate(older):
+        kind = event_types.normalise(line)
+        t = kinds.get(kind)
+        if t is None:
+            t = kinds[kind] = event_type(line)
+        if t == "session.eod":
+            whole.update(range(i, min(len(older), i + 1 + session_close.MAX_BLOCK_LINES)))
+        if t != "program.output":
+            n = times[kind] = times.get(kind, -1) + 1
+            found.append((n, -event_types.LEVELS.index(event_types.severity(t)), i))
+    keep = whole.union(i for _, _, i in heapq.nsmallest(MAX_LINES_PER_POLL, found))
+    return [older[i] for i in sorted(keep)] + newest
+
+
 def _journal_line(algo_id: str, text: str) -> dict:
     """One printed line as Database.add_events() takes it."""
     t = event_type(text)
@@ -96,8 +161,10 @@ class ProgramOutput:
     def __init__(self, db, fleet):
         self.db = db
         self.fleet = fleet
-        self._offsets: dict[str, int] = {}
-        self._partial: dict[str, str] = {}
+        self._offsets: dict[str, int] = {}      # algo -> the first byte of its output not taken yet
+        self._marked: dict[str, int] = {}       # algo -> the position last saved (read_mark())
+        self._freed: dict[str, int] = {}        # algo -> how much of its output's beginning was given back
+        self._looked: dict[str, float | None] = {}  # algo -> the start of it already looked at (_ended_unread())
         self._status_ts: dict[str, str] = {}
         self._board: dict[str, dict] = {}  # algo -> where in a status board it is
         self.trade_logs = TradeLogs(db)
@@ -123,6 +190,7 @@ class ProgramOutput:
     def pump(self) -> int:
         """Move any new complete lines into the event log. Returns lines moved."""
         moved = 0
+        late.flush(self.db)                     # what the database would not take when it happened
         self.ingest_trades()
         live: set[str] = set()
         written_to: set[str] = set()
@@ -131,7 +199,9 @@ class ProgramOutput:
             if running:
                 live.add(algo_id)
                 written_to |= self._writes_to(sup)
-            if not running and algo_id not in self._offsets:
+            if not running and algo_id not in self._offsets and not self._ended_unread(algo_id, sup):
+                if algo_id in self._eod_pending:        # its lines are in; its report could not be filed then
+                    self.close_session(algo_id)
                 continue
             if running:
                 self.publish_status(algo_id, sup)
@@ -169,61 +239,133 @@ class ProgramOutput:
                 moved += filed
         return moved
 
+    def _ended_unread(self, algo_id: str, sup) -> bool:
+        """Whether a program that is not running left words nobody has filed: why it stopped, what it sold. It
+        ended while the API was down, or between two rounds of this. Asked once per start of it."""
+        started = getattr(sup.state, "started_ts", None)
+        if self._looked.get(algo_id, -1) == started:
+            return False
+        mark = self.db.kv_get(read_mark(algo_id), None)
+        self._looked[algo_id] = started
+        if not isinstance(mark, dict):
+            return False
+        self._offsets[algo_id] = int(mark.get("at") or 0)
+        return True
+
+    def _starts_at(self, algo_id: str, sup, size: int) -> int:
+        """Where to begin with a program's output: at its first line, or, when it was already running before
+        this API started, where the API before it had got to."""
+        self._looked[algo_id] = getattr(sup.state, "started_ts", None)
+        if not sup.state.adopted:
+            return 0
+        mark = self.db.kv_get(read_mark(algo_id), None)
+        if isinstance(mark, dict) and mark.get("pid") in (None, sup.state.pid) and int(mark.get("at") or 0) <= size:
+            return int(mark.get("at") or 0)
+        return size                             # started by a version of the API that kept no mark, and filed it
+
     def _file_lines(self, algo_id: str, sup, running: bool) -> int | None:
         """Read what one program has printed since the last time and file its complete lines in the
         journal. Returns how many, or None when there is no output to read."""
         try:
             size = sup.outfile.stat().st_size
         except OSError:
+            self._offsets.pop(algo_id, None)
             return None
         if algo_id not in self._offsets:
-            # A program still running from before an API restart had its
-            # earlier output ingested then; skip it. One started since is
-            # read from the top, so its first lines — login, IP check — land.
-            self._offsets[algo_id] = size if sup.state.adopted else 0
-        offset = self._offsets[algo_id]
-        if size < offset:  # a fresh start truncates the file
-            offset, self._partial[algo_id] = 0, ""
-        if not running and size - offset > MAX_BYTES_PER_POLL:
-            # Its last words are at the end; that is the part to keep.
-            offset, self._partial[algo_id] = size - MAX_BYTES_PER_POLL, ""
+            self._offsets[algo_id] = self._starts_at(algo_id, sup, size)
+        start = self._offsets[algo_id]
+        if size < start:                        # a fresh start truncates the file
+            start = 0
+            self._freed.pop(algo_id, None)
+            self._marked.pop(algo_id, None)
+        skipped = max(0, size - start - MAX_BYTES_PER_ROUND)
+        start += skipped
         chunk = b""
-        if size > offset:
+        if size > start:
             with sup.outfile.open("rb") as fh:
-                fh.seek(offset)
-                chunk = fh.read(min(size - offset, MAX_BYTES_PER_POLL))
-        self._offsets[algo_id] = offset + len(chunk)
-        text = self._partial.get(algo_id, "") + chunk.decode("utf-8", "replace")
-        *lines, self._partial[algo_id] = text.split("\n")
-        if not running:
-            # It has exited, and what it printed last — the traceback, the
-            # reason it refused to start — was still unread. It used to be
-            # dropped here, leaving a stopped card with no cause on it.
-            lines.append(self._partial.pop(algo_id, ""))
-            del self._offsets[algo_id]
+                fh.seek(start)
+                chunk = fh.read(size - start)
+        if skipped and (cut := chunk.find(b"\n") + 1):
+            skipped, start, chunk = skipped + cut, start + cut, chunk[cut:]     # begin with a whole line
+        if running:
+            # Complete lines only. The rest stays in the file until its end is there (or it is too long to be one).
+            end = chunk.rfind(b"\n") + 1
+            if not end and len(chunk) >= MAX_LINE_BYTES:
+                end = len(chunk)
+            chunk = chunk[:end]
+        # Else it has exited, and what it printed last — the traceback, the reason it refused to start — is
+        # filed too, finished or not. It used to be dropped here, leaving a stopped card with no cause on it.
+        board = copy.deepcopy(self._board.get(algo_id))
+        try:
+            filed = self._file(algo_id, sup, running, chunk, start, skipped)
+        except Exception:
+            # Not saved, so not taken: the next round reads the same lines again.
+            self._board.pop(algo_id, None)
+            if board is not None:
+                self._board[algo_id] = board
+            raise
+        if running:
+            self._offsets[algo_id] = taken = start + len(chunk)
+            if taken - self._freed.get(algo_id, 0) > 2 * KEEP_OUTPUT_BYTES:
+                self._freed[algo_id] = taken - KEEP_OUTPUT_BYTES
+                free_beginning(sup.outfile, taken - KEEP_OUTPUT_BYTES)
+        else:
+            for memory in (self._offsets, self._freed, self._marked):
+                memory.pop(algo_id, None)
+        return filed
+
+    def _file(self, algo_id: str, sup, running: bool, chunk: bytes, start: int, skipped: int) -> int:
+        """File the lines of ``chunk``, which begins at byte ``start`` of the output, and how far that is."""
         keep: list[str] = []
-        for raw in lines[-MAX_LINES_PER_POLL:]:
-            line = redact(ANSI.sub("", raw).strip())
+        at = start
+        for raw in chunk.split(b"\n"):
+            line = ANSI.sub("", raw[:MAX_LINE_BYTES].decode("utf-8", "replace")).strip()
             if line:
                 keep += self._filter(algo_id, line)
-        closing = any(session_close.EOD_HEADER.search(line) for line in keep)
+                if algo_id in self._board:
+                    self._board[algo_id].setdefault("at", at)
+            at += len(raw) + 1
         if not running:
             keep += self._board.pop(algo_id, {}).get("held", [])
-        # All in one save: each line used to wait for the disk by itself, and the figures behind them too.
-        filed = self.db.add_events([_journal_line(algo_id, line) for line in keep])
-        if closing:
+        printed = len(keep)
+        if printed > MAX_LINES_PER_POLL:
+            keep = _worth_filing(keep)
+        rows = [_journal_line(algo_id, redact(line)) for line in keep]
+        left_out = printed - len(keep)
+        if left_out or skipped:
+            unread = f", and {skipped / 1e6:.1f} MB before them was not read at all" if skipped else ""
+            rows.insert(0, {"level": "warn", "source": "api", "algo_id": algo_id, "message": (
+                f"printed faster than the journal takes lines: {left_out:,} lines of this burst are left out{unread}. "
+                f"Orders, trades, warnings and errors are kept before anything else. All of it is in "
+                f"{sup.outfile.name} on the server (the last {KEEP_OUTPUT_BYTES // 2 ** 20} MB at least) until the "
+                f"program's next start")})
+        # All in one save: each line used to wait for the disk by itself, and the figures behind them too. With
+        # them, how far that is: a status board not yet complete is read again from its beginning.
+        begun = self._board.get(algo_id, {}).get("at", start + len(chunk))
+        mark = {"pid": sup.state.pid, "at": begun} if running else None
+        if rows:
+            self.db.add_events(rows, mark=(read_mark(algo_id), mark))
+        elif not running or begun - self._marked.setdefault(algo_id, start) >= MARK_EVERY_BYTES:
+            self.db.kv_set(read_mark(algo_id), mark, wait_for_disk=not running)     # hours of nothing but boards
+        else:
+            return 0
+        self._marked[algo_id] = begun
+        if any(session_close.EOD_HEADER.search(line) for line in keep):
             self._eod_pending.add(algo_id)
-        return filed
+        return len(keep)
 
     def close_session(self, algo_id: str) -> bool:
         """File the program's printed end of day as the desk's end-of-day record."""
-        self._eod_pending.discard(algo_id)
         try:
             report = session_close.refresh(self.db, algo_id, force=True)
+        except late.FAILED:                     # the database would not take it: still pending, for the next round
+            raise
         except Exception as e:  # the record not updating is no reason to stop following
+            self._eod_pending.discard(algo_id)
             self.db.add_event("warn", f"could not file {algo_id}'s end-of-day report: {e}",
                               source="api", algo_id=algo_id)
             return False
+        self._eod_pending.discard(algo_id)
         if report:
             self.db.add_event(
                 "info", f"end-of-day report filed for {report['session_date']}: "
@@ -242,8 +384,8 @@ class ProgramOutput:
                 if session_close.refresh(self.db, algo["id"]):
                     n += 1
             except Exception as e:
-                self.db.add_event("warn", f"could not file {algo['id']}'s end-of-day report: {e}",
-                                  source="api", algo_id=algo["id"])
+                late.event(self.db, "warn", f"could not file {algo['id']}'s end-of-day report: {e}",
+                           source="api", algo_id=algo["id"])
         return n
 
     def _filter(self, algo_id: str, line: str) -> list[str]:
@@ -302,8 +444,8 @@ class ProgramOutput:
             try:
                 n = self.trade_logs.ingest(algo["id"], folder)
             except Exception as e:  # a bad file must not stop the follower
-                self.db.add_event("warn", f"could not read {algo['id']}'s trade log: {e}",
-                                  source="api", algo_id=algo["id"])
+                late.event(self.db, "warn", f"could not read {algo['id']}'s trade log: {e}",
+                           source="api", algo_id=algo["id"])
                 continue
             if n:
                 added += n
@@ -314,8 +456,8 @@ class ProgramOutput:
                 try:
                     self.settle_record(algo["id"])
                 except Exception as e:  # the record staying as it was is no reason to stop
-                    self.db.add_event("warn", f"could not update {algo['id']}'s last figures: {e}",
-                                      source="api", algo_id=algo["id"])
+                    late.event(self.db, "warn", f"could not update {algo['id']}'s last figures: {e}",
+                               source="api", algo_id=algo["id"])
         return added
 
     def settle_record(self, algo_id: str) -> bool:
@@ -428,8 +570,8 @@ class ProgramOutput:
                 self._sampled[algo_id] = time.time()
             return True
         except Exception as e:
-            self.db.add_event("warn", f"could not read {algo_id}'s status file: {e}",
-                              source="api", algo_id=algo_id)
+            late.event(self.db, "warn", f"could not read {algo_id}'s status file: {e}",
+                       source="api", algo_id=algo_id)
             return False
 
     RULES_RETRY_SEC = 30.0
@@ -555,11 +697,20 @@ class ProgramOutput:
         return {"spot": round(spot, 1) if spot else None, "entry_iv": round(iv, 4) if iv else None,
                 "lines": lines, "nearest": nearest}
 
+    def _briefly(self, work, *args):
+        """One piece of a round, on a worker thread."""
+        with self.db.brief(ROUND_WAIT_SEC):
+            return work(*args)
+
     async def start(self) -> None:
         try:
-            await asyncio.to_thread(self.backfill_sessions)
+            await asyncio.to_thread(self._briefly, self.backfill_sessions)
         except Exception as e:  # a bad record must not keep the follower from starting
-            self.db.add_event("warn", f"end-of-day backfill: {e}", source="api")
+            late.event(self.db, "warn", f"end-of-day backfill: {e}", source="api")
+        try:
+            await asyncio.to_thread(self._briefly, self.pump)      # what was printed while the API was down
+        except Exception as e:                      # read again by the loop
+            await asyncio.to_thread(late.event, self.db, "warn", f"program output follower: {e}", source="api")
         self._task = asyncio.create_task(self._loop(), name="meridian-program-output")
 
     async def stop(self) -> None:
@@ -655,21 +806,23 @@ class ProgramOutput:
                         pumped = read = filed = now
                         self._status_written = self._traded = self._printed = False
                         again = True
-                        await asyncio.to_thread(self.pump)
+                        await asyncio.to_thread(self._briefly, self.pump)
                     elif self._live:
                         if (self._status_written or self.status_files_changed()
                                 or (not reported and now - read >= STATUS_READ_SECONDS)):
                             read = now
                             self._status_written = False
                             again = True
-                            await asyncio.to_thread(self.publish_statuses)
+                            await asyncio.to_thread(self._briefly, self.publish_statuses)
                         if (self._printed or self._traded) and now - filed >= LINES_GAP_SECONDS:
                             filed = now
                             traded, self._traded, self._printed = self._traded, False, False
                             again = True
-                            await asyncio.to_thread(self.file_new_lines, traded)
+                            await asyncio.to_thread(self._briefly, self.file_new_lines, traded)
                 except Exception as e:  # following output must never take the API down
-                    self.db.add_event("warn", f"program output follower: {e}", source="api")
+                    # late: with the database refusing, reporting it failed too, and that ended this loop: no
+                    # figure, trade, line or alert came from a running program until the API was restarted.
+                    await asyncio.to_thread(late.event, self.db, "warn", f"program output follower: {e}", source="api")
                 reported = bool(self._live and self._written_to) and reports.follow(self._written_to)
                 now = time.monotonic()
                 due = pumped + POLL_SECONDS - now

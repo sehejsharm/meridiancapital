@@ -15,13 +15,14 @@ The fingerprint (type, route, the innermost frame in our code) groups repeats of
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import threading
 import time
 import traceback
 
-from app import telemetry
+from app import late, telemetry
 
 REPEAT_SEC = 60.0
 log = logging.getLogger("meridian.errors")
@@ -55,12 +56,10 @@ def capture(db, exc: BaseException, route: str, request_id: str, clock=time.time
                 _last.pop(k, None)
     if file_it and db is not None:
         more = f"; {repeats} more since the last report" if repeats else ""
-        try:
-            db.add_event("error", f"API error {type(exc).__name__} on {route} [{fp}] (request {request_id}){more}",
-                         extra={"fingerprint": fp, "route": route, "request_id": request_id,
-                                "error_type": type(exc).__name__, "repeats": repeats}, source="api")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            late.event(db, "error", f"API error {type(exc).__name__} on {route} [{fp}] (request {request_id}){more}",
+                       extra={"fingerprint": fp, "route": route, "request_id": request_id,
+                              "error_type": type(exc).__name__, "repeats": repeats}, source="api")
     return {"fingerprint": fp, "filed": file_it, "repeats": repeats}
 
 

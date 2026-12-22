@@ -20,11 +20,13 @@ refused. The owner's tokens never touch this table.
 from __future__ import annotations
 
 import base64
+import contextlib
 import re
 import secrets
 import threading
 import time
 
+from app import late
 from app.config import settings
 from app.security import PBKDF2_ROUNDS, hash_password
 
@@ -380,11 +382,13 @@ def set_display(db, name: str, display: str) -> str:
 
 
 def touch_login(db, name: str) -> None:
+    """When it last signed in. Never raises: a sign-in does not wait for it (app/late.py)."""
     if is_owner_name(name):
         return
-    ensure(db)
-    with db.conn() as c:
-        c.execute("UPDATE operators SET last_login=? WHERE name=?", (time.time(), name))
+    with contextlib.suppress(*late.FAILED), late.trying(db):
+        ensure(db)
+        with db.conn() as c:
+            c.execute("UPDATE operators SET last_login=? WHERE name=?", (time.time(), name))
 
 
 # ── sign-in ──────────────────────────────────────────────────────────────────

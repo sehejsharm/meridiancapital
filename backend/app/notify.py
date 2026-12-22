@@ -23,6 +23,7 @@ never hold up the desk, let alone an engine.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -30,11 +31,12 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 
-from app import escalation, webpush
+from app import escalation, late, webpush
 from engine.clock import now_ist
 from shared.event_types import normalise
 
 POLL_SECONDS = 5.0
+LINES_PER_PASS = 5000       # journal lines read in one pass
 NO_DATA_SEC = 30.0          # a program writes its status every 5 s
 NO_DATA_GRACE_SEC = 90.0    # a program just started is still logging in
 SENT_KEY = "notify:sent"
@@ -87,6 +89,7 @@ TITLES = {
     "no_data": "NO DATA from the program", "data_back": "Data back",
     "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
     "holiday": "NSE holiday ahead", "test": "Test alert",
+    "cannot_save": "THE SERVER CANNOT SAVE ANYTHING", "can_save": "The server can save again",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
     "backups": "Backups need attention", "restore_test": "Restore test",
@@ -195,6 +198,17 @@ def send(title: str, text: str, kind: str = "info", level: str = "info") -> dict
     return out
 
 
+def database_trouble(began: bool, what: str) -> dict:
+    """The server cannot write to its database, or can again (app/late.py). Every other alert is read from the
+    journal, which is what stands still then, so this one is sent without it."""
+    if began:
+        return send(TITLES["cannot_save"],
+                    f"Database: {what}\nThe journal, the trades and the figures on the desk stand still until it can be "
+                    f"written. The program keeps running: watch its trade in the Angel One app. Stop and Emergency "
+                    f"stop still work. Most likely the server's disk is full.", "cannot_save", "critical")
+    return send(TITLES["can_save"], f"Database: it can be written again. {what}", "can_save", "info")
+
+
 class Notifier:
     """Follows the journal and the run history; sends each alert once."""
 
@@ -205,6 +219,8 @@ class Notifier:
         self._task: asyncio.Task | None = None
         self._silent: dict[str, bool] = {}
         self._said: dict[tuple, float] = {}      # (algorithm, kind, line without its numbers) -> when it was sent
+        self._unsaved: list[str] = []            # alerts sent, and not saved as sent yet (_mark)
+        self._cursor: int | None = None          # the journal line looked through to, while it cannot be saved
 
     def _sent(self) -> list[str]:
         return list(self.db.kv_get(SENT_KEY, None) or [])
@@ -212,10 +228,23 @@ class Notifier:
     def _mark(self, key: str) -> bool:
         """Record an alert as sent; False if it already was."""
         sent = self._sent()
-        if key in sent:
+        if key in sent or key in self._unsaved:
             return False
-        self.db.kv_set(SENT_KEY, (sent + [key])[-500:])
+        # An alert goes out even when that it did cannot be saved. It used not to: the failed save came first,
+        # and by the next pass the alert counted as said.
+        self._unsaved.append(key)
+        with contextlib.suppress(*late.FAILED), late.trying(self.db):
+            self.db.kv_set(SENT_KEY, (sent + self._unsaved)[-500:])
+            self._unsaved.clear()
         return True
+
+    def _read_to(self, event_id: int) -> None:
+        """The journal has been looked through up to this line. In memory until it can be saved."""
+        self._cursor = event_id
+        with contextlib.suppress(*late.FAILED), late.trying(self.db):
+            if self.db.kv_get(CURSOR_KEY, None) != event_id:
+                self.db.kv_set(CURSOR_KEY, event_id)
+            self._cursor = None
 
     def _names(self) -> dict:
         return {a["id"]: a.get("name") or a["id"] for a in self.db.algos()}
@@ -231,15 +260,16 @@ class Notifier:
         if not any(channels().values()) and not webpush.subscriptions(self.db) and self.sender is send:
             # Nothing configured: keep the cursor at the head so turning a channel on
             # later does not replay a backlog of old trades.
-            head = max((e["id"] for e in self.db.events(limit=1)), default=0)
-            self.db.kv_set(CURSOR_KEY, head)
+            self._read_to(max((e["id"] for e in self.db.events(limit=1)), default=0))
             return 0
         sent = 0
-        cursor = self.db.kv_get(CURSOR_KEY, None)
+        cursor = self._cursor if self._cursor is not None else self.db.kv_get(CURSOR_KEY, None)
         if cursor is None:
             cursor = max((e["id"] for e in self.db.events(limit=1)), default=0)
-            self.db.kv_set(CURSOR_KEY, cursor)
-        events = list(reversed(self.db.events(limit=200, after_id=int(cursor))))
+            self._read_to(cursor)
+        # Oldest first, so that of more new lines than one pass takes, the next pass begins where this one
+        # ended. It took the newest 200, and a failed exit printed before 200 other lines was never sent.
+        events = self.db.events_after(int(cursor), LINES_PER_PASS)
         names = self._names()
         for e in events:
             hit = classify(e)
@@ -251,7 +281,7 @@ class Notifier:
                                 kind, level)
                     sent += 1
         if events:
-            self.db.kv_set(CURSOR_KEY, max(e["id"] for e in events))
+            self._read_to(events[-1]["id"])
         sent += self._crash_loops(names)
         sent += self._holidays()
         sent += self._no_data(names)

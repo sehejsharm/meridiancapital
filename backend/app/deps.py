@@ -82,8 +82,9 @@ def build_context() -> Context:
 
     devices.devices_since(db)
     _seed_builtin(db)
-    if db.builtin_retired():
-        # Removed from the desk: disarmed, so nothing can bring it back at the open.
+    if db.builtin_retired() and (db.algo(BUILTIN_ID) or {}).get("enabled"):
+        # Removed from the desk: disarmed, so nothing can bring it back at the open. Written only when it is
+        # not so already: with the disk full, a write here kept the API from starting at all.
         db.set_algo_fields(BUILTIN_ID, enabled=0)
     _load_nse_holidays(db)
     _load_special_sessions(db)

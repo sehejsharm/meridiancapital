@@ -51,6 +51,9 @@ STATUS_REFRESH_SECONDS = 15.0
 # regardless cost about 130 ms of CPU a minute doing nothing (measured 21 Dec 2026), in each process
 # that runs a hub. The API's own copy of the feed has no dashboards at all while the feed process is up.
 IDLE_CHECK_SECONDS = 1.0
+# Journal lines sent in one message. A longer burst goes as several, one after another: only its newest 100
+# lines used to be sent, and the order or the failed exit before them never showed on an open dashboard.
+LINES_PER_MESSAGE = 500
 _VOLATILE = frozenset({"now_ist", "uptime_sec", "restart_backoff_remaining", "published_at"})
 
 
@@ -168,7 +171,11 @@ class Hub:
         # The heartbeat is announced so the dashboard can tell a silent, dead
         # socket (a phone back from the background) from a quiet one.
         async with self._lock:
-            hello = {"type": "hello", "heartbeat": HEARTBEAT_SECONDS, "data": await self._full_state()}
+            state = await self._full_state()
+            if not self.clients and state["events"]:
+                # With no dashboard open the lines were not followed: go on from this hello, not from there.
+                self._last_event_id = state["events"][-1]["id"]
+            hello = {"type": "hello", "heartbeat": HEARTBEAT_SECONDS, "data": state}
             await asyncio.wait_for(self._send(ws, hello), timeout=HELLO_TIMEOUT_SEC)
             self.clients.add(ws)
             if self._wake is not None:
@@ -226,9 +233,13 @@ class Hub:
         key = self.snapshot_key()
         rev = (key, self.db.kv_rev(key))
         snap = self.db.kv_get(key, None) if rev != self._last_rev else None
-        new_events = self.db.events(100, self._last_event_id)
+        new_events = self._new_events()
         status = self.status_provider()
         return rev, snap, new_events, status, json.dumps(stable_status(status), default=str, sort_keys=True)
+
+    def _new_events(self) -> list[dict]:
+        """The next journal lines, oldest first, as they are sent. On a worker thread."""
+        return redact_events(self.db.events_after(self._last_event_id, LINES_PER_MESSAGE))
 
     async def _tick(self) -> bool:
         """Read and push whatever is new. True when anything was sent."""
@@ -241,10 +252,13 @@ class Hub:
                 await self.broadcast({"type": "snapshot", "data": snap})
                 sent = True
 
-        if new_events:
-            self._last_event_id = max(e["id"] for e in new_events)
-            await self.broadcast({"type": "events", "data": redact_events(list(reversed(new_events)))})
+        while new_events:
+            self._last_event_id = new_events[-1]["id"]
+            await self.broadcast({"type": "events", "data": new_events})
             sent = True
+            if len(new_events) < LINES_PER_MESSAGE:
+                break
+            new_events = await asyncio.to_thread(self._new_events)
 
         due = time.monotonic() - self._status_sent_at >= STATUS_REFRESH_SECONDS
         # None: the feed process before the API has published one (app/feed.py). Nothing

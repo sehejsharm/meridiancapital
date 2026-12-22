@@ -13,8 +13,10 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import time
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -23,7 +25,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import crypto_store, edge_limit, errors, escalation, gc_tuning, telemetry, tracing, webpush
+from app import crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.feed import StatusPublisher
@@ -73,6 +75,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("configuration errors: " + "; ".join(problems))
     # The read queue (read_gate below), made on this event loop.
     _app.state.read_slots = asyncio.Semaphore(MAX_CONCURRENT_READS)
+    # asyncio.to_thread's threads. The default is 6 on the server's 2 cores, and a stop holds one for as long as
+    # the program takes to sell, up to 150 s: a few stops at once left none for the live figures, the scheduler
+    # or a sign-in. They are made only as they are needed.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="meridian-worker"))
 
     c = build_context()
     # Seal any algorithm code and push secrets still stored in plaintext (no-op without
@@ -80,25 +87,26 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     try:
         sealed = crypto_store.migrate(c.db)
         if sealed["sources"] or sealed["kv"]:
-            c.db.add_event("info", f"encryption: sealed {sealed['sources']} stored version(s) and "
-                                   f"{sealed['kv']} secret setting(s) at rest", source="api")
+            late.event(c.db, "info", f"encryption: sealed {sealed['sources']} stored version(s) and "
+                                     f"{sealed['kv']} secret setting(s) at rest", source="api")
         if sealed["key"] != "ok":
             log.warning("MERIDIAN_DATA_KEY is %s: algorithm code is stored unencrypted", sealed["key"])
     except Exception:
         log.exception("encryption migration failed; data left as it was")
-    c.db.add_event(
-        "info", f"API v{API_VERSION} started ({BUILD_VERSION})", source="api"
-    )
+    late.event(c.db, "info", f"API v{API_VERSION} started ({BUILD_VERSION})", source="api")
     if not settings.relay_secret:
         log.critical(relay_secret_missing_note())
-        c.db.add_event("critical", "security: " + relay_secret_missing_note(), source="api")
+        late.event(c.db, "critical", "security: " + relay_secret_missing_note(), source="api")
     await c.hub.start()
     # The status, written once a second for the live feed's own process (app/feed.py, app/feed_main.py).
     publisher = StatusPublisher(c.db, c.hub.status_provider, c.hub.snapshot_key)
     await publisher.start()
-    await c.sched.start()
+    late.on_trouble = notify.database_trouble     # the one alert that does not wait for the journal
+    # Before the scheduler: what a program printed before it ended, while the API was down, is read before that
+    # program can be started again into the same file.
     programs_out = ProgramOutput(c.db, c.fleet)
     await programs_out.start()
+    await c.sched.start()
     webpush.attach(c.db, (settings.cors_origins or [""])[0])   # phone notifications, beside Telegram
     escalation.attach(c.db)    # critical alerts stay open until acknowledged (reminders, then escalation)
     notifier = Notifier(c.db, fleet=c.fleet)
@@ -110,7 +118,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     c.upkeep = Upkeep(c.db, fleet=c.fleet, dashboard=(settings.cors_origins or [""])[0])
     await c.upkeep.start()
     # Reconcile immediately so a mid-session restart brings the engine back at once.
-    c.sched.tick()
+    try:
+        c.sched.tick()
+    except Exception:          # tried again within seconds by its own loop; the API comes up whatever happened
+        log.exception("the first scheduler tick failed")
     # Startup's objects live as long as the process: frozen, so the collector's full passes skip them.
     gc_tuning.settle_after_startup()
     try:
@@ -126,7 +137,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await c.sched.stop()
         await publisher.stop()
         await c.hub.stop()
-        c.db.add_event("info", "API shutting down (engine left running)", source="api")
+        late.event(c.db, "info", "API shutting down (engine left running)", source="api")
+        late.flush(c.db)
 
 
 app = FastAPI(
@@ -192,6 +204,8 @@ def relay_secret_missing_note() -> str:
     return ("MERIDIAN_RELAY_SECRET is not set: the API refuses every request but /health until it is "
             "(trading and the scheduler are unaffected). Set the same value here and in Vercel, then restart.")
 
+
+WORKERS = 32
 
 # ── reads queue, actions never do ────────────────────────────────────────────
 # One Python process does about a hundred requests a second. Flooded with reads past that (many
@@ -485,6 +499,26 @@ async def number_too_large(request: Request, exc: OverflowError) -> JSONResponse
     if "SQLite INTEGER" not in str(exc):
         return await unhandled(request, exc)
     return JSONResponse(status_code=422, content={"detail": "a number in the request is too large"})
+
+
+# What SQLite says when the database cannot be written, and what that means here.
+_REFUSED = {"database or disk is full": "its disk is full", "database is locked": "its database is busy",
+            "database table is locked": "its database is busy", "disk I/O error": "its disk reports errors",
+            "attempt to write a readonly database": "its database is read-only"}
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def not_saved(request: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+    """The database would not take a write: nothing is wrong with the request, or with the route. Said as such,
+    with what still works; it used to be "internal error"."""
+    why = next((meaning for said, meaning in _REFUSED.items() if said in str(exc)), None)
+    if why is None:
+        return await unhandled(request, exc)
+    rid = getattr(request.state, "request_id", None) or telemetry.request_id(None)
+    log.error("not saved, %s: %s (request %s)", _route_of(request.scope), exc, rid)
+    return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={
+        "detail": f"The server cannot save anything right now: {why}. This was not done. Stop, Flatten and "
+                  f"Emergency stop still work.", "request_id": rid})
 
 
 @app.exception_handler(Exception)

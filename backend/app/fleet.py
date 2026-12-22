@@ -12,10 +12,11 @@ worth anything as a rehearsal.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 
-from app import program_control
+from app import late, program_control
 from app.algo_store import materialise
 from app.supervisor import DEFAULT_ALGO, Supervisor
 from app.programs import (
@@ -40,11 +41,15 @@ class Fleet:
         # One start at a time. "Only one algorithm on real money" is checked and then acted on, and two starts
         # at once each passed the check before the other had started.
         self._start_lock = threading.Lock()
+        self._off: set[str] = set()            # disarmed, and the database has not taken it yet (disarm())
+        self._off_lock = threading.Lock()
         self.sync()
 
     # ── registry <-> supervisors ─────────────────────────────────────────────
     def sync(self) -> None:
         """Create a supervisor for every registered algorithm, drop the rest."""
+        if self._off:
+            self._save_off()
         with self._lock:
             registered = {a["id"]: a for a in self.db.algos()}
             # The built-in exists, even before anything is registered, unless it
@@ -97,7 +102,16 @@ class Fleet:
 
     def start(self, algo_id: str, trigger: str = "manual") -> dict:
         with self._start_lock:
-            return self._start(algo_id, trigger)
+            if trigger == "schedule" and algo_id in self._off:
+                return {"ok": False, "detail": "stopped by the operator"}
+            try:
+                res = self._start(algo_id, trigger)
+            except late.FAILED as e:                # before anything ran: Supervisor.start() does not raise after
+                return {"ok": False, "detail": f"not started: the server could not write its files ({e})"}
+            if res.get("ok"):
+                with self._off_lock:                # started again: an earlier stop's disarming is not written now
+                    self._off.discard(algo_id)
+            return res
 
     def _start(self, algo_id: str, trigger: str) -> dict:
         if algo_id == DEFAULT_ALGO and self.db.builtin_retired():
@@ -205,6 +219,21 @@ class Fleet:
             # meanwhile, and a program it found down and still armed was started again.
             sup.hold_for_today()
         return sup.stop(reason=reason, force=force)
+
+    def disarm(self, algo_id: str) -> None:
+        """Not started by the scheduler again until someone starts it. Never raises: a stop does not wait for
+        this, and until the database takes it the memory of it counts (start())."""
+        with self._off_lock:
+            self._off.add(algo_id)
+        self._save_off()
+
+    def _save_off(self) -> None:
+        with self._off_lock:
+            with contextlib.suppress(*late.FAILED):
+                for algo_id in list(self._off):
+                    with late.trying(self.db):
+                        self.db.set_algo_fields(algo_id, enabled=0)
+                    self._off.discard(algo_id)
 
     def refresh(self) -> None:
         for sup in self.all().values():
