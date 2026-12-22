@@ -36,6 +36,9 @@ class Fleet:
         self._factory = supervisor_factory
         self._sups: dict[str, Supervisor] = {}
         self._lock = threading.RLock()
+        # One start at a time. "Only one algorithm on real money" is checked and then acted on, and two starts
+        # at once each passed the check before the other had started.
+        self._start_lock = threading.Lock()
         self.sync()
 
     # ── registry <-> supervisors ─────────────────────────────────────────────
@@ -92,6 +95,10 @@ class Fleet:
         return bool(sup.state.running)
 
     def start(self, algo_id: str, trigger: str = "manual") -> dict:
+        with self._start_lock:
+            return self._start(algo_id, trigger)
+
+    def _start(self, algo_id: str, trigger: str) -> dict:
         if algo_id == DEFAULT_ALGO and self.db.builtin_retired():
             return {"ok": False, "detail": "the built-in algorithm has been removed from this desk"}
         sup = self.get(algo_id)
@@ -197,7 +204,7 @@ class Fleet:
         if manual:
             # Before the process is told, not after it has gone: the scheduler ticks
             # meanwhile, and a program it found down and still armed was started again.
-            sup.state.manual_override = True
+            sup.hold_for_today()
         return sup.stop(reason=reason, force=force)
 
     def refresh(self) -> None:

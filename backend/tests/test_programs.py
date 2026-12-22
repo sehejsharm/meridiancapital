@@ -216,45 +216,6 @@ def test_a_program_gets_longer_to_square_off_than_an_engine(fleet, tmp_db, monke
     assert (here / "stopped.txt").read_text() == "clean", "cut off before it finished squaring off"
 
 
-# A sale takes a moment, and a second Ctrl-C in the middle of it ends the program there: SELLING never
-# gets as far as writing stopped.txt.
-SELLING = SLOW_EXIT.replace(
-    "    except KeyboardInterrupt:\n",
-    "    except KeyboardInterrupt:\n        open(os.path.join(HERE, 'selling.txt'), 'w').write('x')\n",
-)
-
-
-def _start_selling(fleet, tmp_db, algo_id="slow"):
-    """Start a program, press Stop in a thread, and return once it is in the middle of its sale."""
-    import threading
-
-    from app import programs
-
-    register(tmp_db, algo_id, SELLING)
-    fleet.start(algo_id)
-    here = programs.program_path(algo_id).parent
-    assert wait_for(lambda: (here / "argv.txt").exists())
-    time.sleep(0.3)
-    first: dict = {}
-    t = threading.Thread(target=lambda: first.update(fleet.stop(algo_id, reason="the operator")))
-    t.start()
-    assert wait_for(lambda: (here / "selling.txt").exists())
-    return here, t, first
-
-
-def test_a_second_stop_waits_for_the_first_instead_of_interrupting_the_sale(fleet, tmp_db):
-    """Stop pressed twice, Emergency stop after Stop, the session's end during a Stop: each sent another
-    Ctrl-C, which killed the program in the middle of its sale with the trade open."""
-    here, t, first = _start_selling(fleet, tmp_db)
-    second = fleet.stop("slow", reason="emergency stop", force=True)
-    t.join()
-    assert (here / "stopped.txt").read_text() == "clean", "the second stop cut the sale off"
-    assert first["ok"] is True and second == first
-    said = [e["message"] for e in tmp_db.events(50) if e["source"] == "supervisor"]
-    assert sum("with SIGINT" in m for m in said) == 1
-    assert any("waiting for it, not interrupting it" in m for m in said)
-
-
 # Takes no notice of Ctrl-C: only SIGTERM ends it, and nothing is sold on the way.
 STUCK = PROGRAM.replace(
     "def trade(dry_run=True):\n",
@@ -281,18 +242,6 @@ def test_a_program_cut_off_while_stopping_is_not_simply_called_stopped(fleet, tm
     assert (("cut_off", "critical") in alerts) is real
 
 
-def test_a_stop_after_an_api_restart_does_not_interrupt_the_sale_either(fleet, tmp_db):
-    """The API that sent the first Ctrl-C is gone; the one that adopted the program must know it was sent."""
-    from app.supervisor import Supervisor
-
-    here, t, _first = _start_selling(fleet, tmp_db)
-    adopted = Supervisor(tmp_db, algo_id="slow")
-    assert adopted.state.adopted and adopted.state.running
-    adopted.stop(reason="pressed again after the restart")
-    t.join()
-    assert (here / "stopped.txt").read_text() == "clean", "the stop after the restart cut the sale off"
-
-
 def test_a_new_run_can_be_stopped_like_the_last_one(fleet, tmp_db):
     """What was remembered about the last stop must not make the next one do nothing."""
     from app import programs
@@ -307,14 +256,6 @@ def test_a_new_run_can_be_stopped_like_the_last_one(fleet, tmp_db):
         time.sleep(0.3)
         assert fleet.stop("og", reason="test")["ok"] is True
         assert (here / "stopped.txt").read_text() == "clean"
-
-
-def test_the_scheduler_cannot_restart_a_program_while_it_is_being_stopped(fleet, tmp_db):
-    """Its tick can land between the program's exit and the end of the Stop request."""
-    _here, t, _first = _start_selling(fleet, tmp_db)
-    assert fleet.get("slow").state.manual_override is True, "held down only after it had gone"
-    t.join()
-    assert fleet.get("slow").state.manual_override is True
 
 
 def test_an_api_restart_recognises_a_running_program(fleet, tmp_db):

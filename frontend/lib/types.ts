@@ -599,6 +599,8 @@ export interface Algo {
     uptime_sec?: number | null;
     last_exit_code?: number | null;
     last_stop_reason?: string;
+    /** A stop already sent and not finished: when (epoch seconds) and by whom. Absent on an older server. */
+    stopping?: { since: number; reason: string } | null;
   };
   /** The algorithm's last recorded figures, kept after it stops. */
   last?: AlgoLast | null;

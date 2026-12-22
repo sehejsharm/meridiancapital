@@ -102,7 +102,7 @@ class HolidayRequest(BaseModel):
 async def engine_start(request: Request, principal: Principal = Depends(require_auth)) -> dict:
     c = ctx()
     _audit(request, principal, "engine.start")
-    c.sup.state.manual_override = False
+    c.sup.hold_for_today(False)
     # Through the fleet, which refuses a second algorithm on real money.
     res = await asyncio.to_thread(c.fleet.start, c.sup.algo_id, trigger=f"manual:{principal.subject}")
     if not res.get("ok"):
@@ -120,7 +120,7 @@ async def engine_stop(
     _audit(request, principal, "engine.stop", f"force={body.force} reason={body.reason}")
     # Keep the scheduler from bringing it back up mid-session, from the moment it
     # is told, and from bringing it up tomorrow: a stop disarms it.
-    c.sup.state.manual_override = True
+    c.sup.hold_for_today()
     c.db.set_algo_fields(c.sup.algo_id, enabled=0)
     res = await asyncio.to_thread(c.sup.stop, reason=body.reason, force=body.force,
                                   trigger=f"manual:{principal.subject}")

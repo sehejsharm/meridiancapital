@@ -50,6 +50,8 @@ How each item is known:
 | F15 | The server reboots | The program is killed without selling | v22 | Read | Fixed in v21.1: leaves the trade under the broker's stop and takes it up again when the server is back |
 | F16 | The server's IP address changes | The program refuses to start | v22 | Read | Fixed in v21.1: also accepts the address in the server's settings, so no new file is needed |
 | F17 | Manual trades in the same account | Distort the program's profit, limits and lot size | v22 | Read | Watched: an option the program did not buy is reported. Owner decides whether to stop manual trades in this account |
+| F18 | Two starts at once: the Start button and the scheduler, or two algorithms | Two copies, or two algorithms on real money, on one account | The server | Reproduced | Fixed on the server: starts are taken one at a time |
+| F19 | The API restarts after "off for today" (Halt, Flatten) | The program is started again the same day | The server | Reproduced | Fixed on the server: the day's stop is written down |
 
 What the worst cases cost, at two lots:
 

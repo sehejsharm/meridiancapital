@@ -64,6 +64,8 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   4. exit with code 0.
 - It gets **one** SIGINT. Asked to stop again meanwhile (Stop pressed twice, Emergency stop, the session's
   end), the server waits for the stop already in hand. Ignore every further signal anyway while you sell.
+- Handle it by **setting a flag** that the main loop acts on, as the template does. An exception raised in the
+  middle of an order leaves you not knowing whether it was placed.
 - It has **150 seconds** (aim for under 75). After that it gets SIGTERM, then, for a forced stop, SIGKILL,
   which could leave a position open.
 - **SIGTERM on its own** means the server is shutting down, and the network may go first. Leave an open trade
