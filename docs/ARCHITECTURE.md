@@ -177,6 +177,10 @@ Caddy for TLS. Python 3.11.
 
 ### Request path
 
+Steps 1 and 3, the rate limits, the read queue and the access log are one class (`RequestPath` in
+`app/main.py`). Do not add `@app.middleware("http")`: each one starts a task and a message channel of
+its own for every request (five of them were more than half of a small request's cost).
+
 1. **Relay lock** (`app/main.py`): every path except `/health` needs a valid
    `X-Meridian-Relay` HMAC of the shared secret; without `MERIDIAN_RELAY_SECRET` it fails
    closed (403) while the scheduler keeps running.
@@ -184,7 +188,7 @@ Caddy for TLS. Python 3.11.
    lockout, device approval `app/devices.py`, passkeys `app/passkeys.py`, step-up for owner
    writes); investor tokens with scope `investor` (`app/fund/investors.py`); one-minute WS
    tickets.
-3. **Security headers** and ETag/304 middleware; slow requests logged.
+3. **Security headers** and ETag/304 on the way out; slow requests logged.
 
 ### Routers (`app/routers/`)
 

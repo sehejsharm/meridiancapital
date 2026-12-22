@@ -12,14 +12,14 @@ import contextlib
 import hashlib
 import logging
 import os
-import re
-import secrets
 import time
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import crypto_store, edge_limit, errors, escalation, gc_tuning, telemetry, tracing, webpush
 from app.config import settings
@@ -135,6 +135,7 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
+    telemetry=telemetry.FRAMEWORK_OFF,
 )
 
 app.add_middleware(
@@ -154,7 +155,7 @@ app.add_middleware(
 SLOW_REQUEST_MS = 800.0
 
 
-async def _not_modified(request: Request, response):
+def _with_tag(request: Request, start: dict, body: bytes) -> tuple[dict, bytes]:
     """ETag on a GET's JSON answer, and 304 with no body when the dashboard already has that answer.
 
     The dashboard polls: most polls ask for figures that have not changed since the last one (the day's
@@ -162,17 +163,13 @@ async def _not_modified(request: Request, response):
     few bytes travel back through the relay instead of the whole answer, and the browser skips parsing
     and redrawing it.
     """
-    if request.method != "GET" or response.status_code != 200 or \
-            not (response.headers.get("content-type") or "").startswith("application/json"):
-        return response
-    body = b"".join([chunk async for chunk in response.body_iterator])
     tag = 'W/"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
-    headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "etag")}
-    headers["ETag"] = tag
+    headers = [h for h in start["headers"] if h[0].lower() not in (b"content-length", b"etag")]
+    headers.append((b"etag", tag.encode()))
     if tag in [t.strip() for t in (request.headers.get("if-none-match") or "").split(",")]:
-        headers.pop("content-type", None)
-        return Response(status_code=304, headers=headers)
-    return Response(content=body, status_code=200, headers=headers, media_type=response.media_type)
+        return {**start, "status": 304, "headers": [h for h in headers if h[0].lower() != b"content-type"]}, b""
+    headers.append((b"content-length", str(len(body)).encode()))
+    return {**start, "headers": headers}, body
 
 
 # Paths a caller other than the dashboard's relay may reach. /health is the
@@ -205,36 +202,8 @@ READ_WAIT_SEC = 15.0
 NETWORK_READS = frozenset({"/api/news", "/api/market/nifty", "/api/desk/metrics", "/api/ticker"})
 
 
-@app.middleware("http")
-async def read_gate(request: Request, call_next):
-    slots: asyncio.Semaphore | None = getattr(request.app.state, "read_slots", None)
-    path = request.scope.get("path")
-    if slots is None or request.method != "GET" or path in OPEN_PATHS or path in NETWORK_READS:
-        return await call_next(request)
-    try:
-        await asyncio.wait_for(slots.acquire(), timeout=READ_WAIT_SEC)
-    except TimeoutError:
-        return JSONResponse(status_code=503, headers={"Retry-After": "1"},
-                            content={"detail": "the control plane is busy; try again in a moment"})
-    try:
-        return await call_next(request)
-    finally:
-        slots.release()
-
-
-@app.middleware("http")
-async def rate_limit(request: Request, call_next):
-    """Token buckets per address and account on sign-in and on changes (app/edge_limit.py).
-    Runs inside the relay lock, so only the dashboard's relay is ever counted."""
-    refused = edge_limit.check(request)
-    if refused is not None:
-        return refused
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def relay_lock(request: Request, call_next):
-    """The API answers only the dashboard's relay.
+def _relay_refusal(request: Request) -> Response | None:
+    """The API answers only the dashboard's relay: a 403 for anyone else, or None.
 
     Every REST call the dashboard makes goes through its server-side relay on
     Vercel, which presents the secret. Anything else on the internet — a script, a
@@ -248,33 +217,15 @@ async def relay_lock(request: Request, call_next):
     # scope["path"] is what the router dispatches on; request.url is rebuilt from
     # the Host header and must never decide what is let through.
     if request.scope.get("path") in OPEN_PATHS:
-        return await call_next(request)
+        return None
+    if settings.relay_secret and relay_ok(request):
+        return None
     if not settings.relay_secret:
         now = time.monotonic()
         if now - _relay_missing_logged[0] >= _RELAY_MISSING_LOG_SEC:
             _relay_missing_logged[0] = now
             log.critical(relay_secret_missing_note())
-        return JSONResponse(status_code=403, content={"detail": "forbidden"})
-    if not relay_ok(request):
-        return JSONResponse(status_code=403, content={"detail": "forbidden"})
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    started = time.perf_counter()
-    response = await _not_modified(request, await call_next(request))
-    elapsed_ms = (time.perf_counter() - started) * 1000.0
-    response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
-    if elapsed_ms >= SLOW_REQUEST_MS:
-        log.warning("slow request %s %s %.0f ms", request.method, request.url.path, elapsed_ms)
-    for name, value in SECURITY_HEADERS.items():
-        response.headers[name] = value
-    # One id per request in the answer and the service log, so a WAF or proxy log line can be
-    # matched to this API's own. A sane id from upstream (Caddy, the relay) is kept.
-    rid = getattr(request.state, "request_id", None) or request.headers.get("x-request-id", "")
-    response.headers["X-Request-ID"] = rid if _REQUEST_ID.match(rid) else secrets.token_hex(8)
-    return response
+    return JSONResponse(status_code=403, content={"detail": "forbidden"})
 
 
 def _route_of(scope) -> str:
@@ -282,33 +233,6 @@ def _route_of(scope) -> str:
     route = scope.get("route")
     path = getattr(route, "path", None)
     return str(path) if path else "unmatched"
-
-
-@app.middleware("http")
-async def observe(request: Request, call_next):
-    """One JSON access-log line per request (app/telemetry.py), the request id echoed as X-Request-ID,
-    the request counted for the SLO figures, and a tracing span when tracing is configured (app/tracing.py)."""
-    rid = telemetry.request_id(request.headers.get("x-request-id"))
-    request.state.request_id = rid
-    started = time.perf_counter()
-    status = 500
-    with tracing.span("http.request", **{"http.method": request.method, "meridian.request_id": rid}) as sp:
-        try:
-            response = await call_next(request)
-            status = response.status_code
-        finally:
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            route = _route_of(request.scope)
-            group = telemetry.group_of(route)
-            telemetry.metrics.record(group, status, elapsed_ms)
-            telemetry.access_log.info(telemetry.log_line(
-                level="info", event="request", request_id=rid, method=request.method, route=route, group=group,
-                status=status, duration_ms=round(elapsed_ms, 1),
-                principal=getattr(request.state, "principal_kind", "none")))
-            tracing.set_attribute(sp, "http.route", route)
-            tracing.set_attribute(sp, "http.status_code", status)
-    response.headers["X-Request-ID"] = rid
-    return response
 
 
 # Every answer, including refusals: a JSON API that is never framed, sniffed, cached, indexed,
@@ -327,7 +251,135 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()",
     "X-Permitted-Cross-Domain-Policies": "none",
 }
-_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_SECURITY_HEADERS = [(k.lower().encode(), v.encode()) for k, v in SECURITY_HEADERS.items()]
+_OURS = frozenset([k for k, _ in _SECURITY_HEADERS] + [b"server-timing", b"x-request-id"])
+
+
+class _Answer:
+    """One request's answer on its way out: its ETag, its headers, its id, and when it was ready."""
+
+    def __init__(self, request: Request, send: Send):
+        self.request, self._send = request, send
+        self.began = time.perf_counter()
+        # One id per request in the answer and the service log, so a WAF or proxy log line can be
+        # matched to this API's own. A sane id from upstream (Caddy, the relay) is kept.
+        self.id = request.state.request_id = telemetry.request_id(request.headers.get("x-request-id"))
+        self.status = 500                                  # until there is an answer, the request has failed
+        self.ms: float | None = None
+        self._held: dict | None = None                     # a JSON answer's first message, until its body is here
+        self._body: list[bytes] = []
+
+    async def send(self, message: Message) -> None:
+        kind = message["type"]
+        if kind == "http.response.start":
+            if self.request.method == "GET" and message["status"] == 200 and \
+                    Headers(raw=message["headers"]).get("content-type", "").startswith("application/json"):
+                self._held = message
+            else:
+                await self._ready(message)
+        elif kind == "http.response.body" and self._held is not None:
+            self._body.append(message.get("body", b""))
+            if not message.get("more_body", False):
+                start, body = _with_tag(self.request, self._held, b"".join(self._body))
+                self._held = None
+                await self._ready(start)
+                await self._send({"type": "http.response.body", "body": body})
+        else:
+            await self._send(message)
+
+    async def _ready(self, start: dict) -> None:
+        self.status, self.ms = start["status"], (time.perf_counter() - self.began) * 1000.0
+        if self.ms >= SLOW_REQUEST_MS:
+            log.warning("slow request %s %s %.0f ms", self.request.method, self.request.url.path, self.ms)
+        headers = [h for h in start["headers"] if h[0].lower() not in _OURS]
+        headers += _SECURITY_HEADERS
+        headers += [(b"server-timing", f"app;dur={self.ms:.1f}".encode()), (b"x-request-id", self.id.encode())]
+        await self._send({**start, "headers": headers})
+
+    def log(self, span) -> None:
+        """One JSON access-log line (app/telemetry.py) and the request counted for the SLO figures."""
+        ms = self.ms if self.ms is not None else (time.perf_counter() - self.began) * 1000.0
+        route = _route_of(self.request.scope)
+        group = telemetry.group_of(route)
+        telemetry.metrics.record(group, self.status, ms)
+        telemetry.access_log.info(telemetry.log_line(
+            level="info", event="request", request_id=self.id, method=self.request.method, route=route, group=group,
+            status=self.status, duration_ms=round(ms, 1),
+            principal=getattr(self.request.state, "principal_kind", "none")))
+        tracing.set_attribute(span, "http.route", route)
+        tracing.set_attribute(span, "http.status_code", self.status)
+
+
+class RequestPath:
+    """What every HTTP request passes on its way in and out, in this order:
+
+    1. an id, the clock, one access-log line, and a tracing span when tracing is configured (app/tracing.py);
+    2. on every answer, refusals included: the security headers, and the ETag of a JSON answer;
+    3. the relay's lock;
+    4. the rate limits per address and account on sign-in and on changes (app/edge_limit.py). Inside the lock,
+       so only the dashboard's relay is ever counted;
+    5. the read queue. Then CORS and the routes.
+
+    One class, not five ``@app.middleware("http")`` functions as it was: each of those starts a task and a
+    message channel of its own for every request, together more than half of what a small request cost.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":                        # the live WebSocket: gated by its ticket
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        answer = _Answer(request, send)
+        with tracing.span("http.request", **{"http.method": request.method, "meridian.request_id": answer.id}) as sp:
+            try:
+                refused = _relay_refusal(request)
+                if refused is None:
+                    refused = edge_limit.check(request)
+                if refused is None:
+                    await self._in_turn(request, receive, answer.send)
+                else:
+                    await refused(scope, receive, answer.send)
+            finally:
+                answer.log(sp)
+
+    async def _in_turn(self, request: Request, receive: Receive, send: Send) -> None:
+        """A read waits for one of the slots and keeps it until its answer begins; anything else starts at once."""
+        scope = request.scope
+        slots: asyncio.Semaphore | None = getattr(scope["app"].state, "read_slots", None)
+        path = scope.get("path")
+        if slots is None or request.method != "GET" or path in OPEN_PATHS or path in NETWORK_READS:
+            await self.app(scope, receive, send)
+            return
+        if slots.locked():
+            try:
+                await asyncio.wait_for(slots.acquire(), timeout=READ_WAIT_SEC)
+            except TimeoutError:
+                busy = JSONResponse(status_code=503, headers={"Retry-After": "1"},
+                                    content={"detail": "the control plane is busy; try again in a moment"})
+                await busy(scope, receive, send)
+                return
+        else:
+            await slots.acquire()                          # one is free: taken without waiting
+        holding = True
+
+        async def send_and_let_go(message: Message) -> None:
+            nonlocal holding
+            if holding and message["type"] == "http.response.start":
+                holding = False
+                slots.release()
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_and_let_go)
+        finally:
+            if holding:
+                slots.release()
+
+
+app.add_middleware(RequestPath)                            # added last: outside CORS, before everything
 
 
 app.include_router(auth.router)
