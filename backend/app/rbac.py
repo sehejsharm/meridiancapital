@@ -124,6 +124,7 @@ _P = {
             "/api/marketdata/providers", "/api/backtests", "/api/backtests/{backtest_id}",
             "/api/backtests/{backtest_id}/compare", "/api/reliability", "/api/reliability/alerts",
             "/api/reliability/host", "/api/reliability/close-check", "/api/reliability/slo",
+            "/api/reliability/early-signs",
             "/api/views", "/api/trade-reviews", "/api/trades/{trade_id}/review", "/api/alerts", "/api/alerts/count",
             "/api/premarket", "/api/planner/week",
         )

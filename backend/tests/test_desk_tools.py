@@ -30,9 +30,12 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(deps, "Supervisor", FakeSupervisor)
     monkeypatch.setattr(operators, "hash_password", lambda p: hash_password(p, rounds=1000))
     # The machine the tests run on is not the VM: no disk or memory warning leaks in.
-    from app import health
+    from app import health, upkeep
 
     monkeypatch.setattr(health, "machine_warnings", lambda db: [])
+    # From 15:35 on a trading day the server's own housekeeping makes the day's after-close check, over the one a
+    # test has just put there: failures in the evening only, and only on a busy machine.
+    monkeypatch.setattr(upkeep.Upkeep, "after_close", lambda self, now: None)
     alert_centre.clear_cache()
     reliability.clear_cache()
     from app.main import app

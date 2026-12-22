@@ -39,6 +39,11 @@ Definitions
 * **Rolling**: the same daily statistics over the last ``ROLLING_DAYS`` (30)
   trading sessions.
 * **Return**: net P&L / opening capital of the period (stated beside it).
+* **Closed by the program**: a trade its own rules ended, a resting stop or
+  target at the exchange included. ``CLOSED_BY_HAND`` are the reasons that say
+  otherwise (docs/PROGRAM_FORMAT.md, section 5). Only the program's own trades
+  say what the program is worth: they alone are held against a backtest. The
+  account's results (every other figure here) count them all.
 """
 
 from __future__ import annotations
@@ -51,6 +56,8 @@ TRADING_DAYS = 252
 ROLLING_DAYS = 30
 DEFAULT_RF = 0.0          # annual risk-free rate, as a fraction (0.065 = 6.5 %)
 MIN_DAYS = 20             # below this many sessions the annualised ratios are flagged as few
+# "Sell now" on the desk, the desk's Stop, and a sale made outside the program (in Angel's app, or by Angel).
+CLOSED_BY_HAND = frozenset({"MANUAL", "STOPPED", "OUTSIDE"})
 
 
 # ── inputs ───────────────────────────────────────────────────────────────────
@@ -77,6 +84,11 @@ def _ts(t: dict) -> str:
 def closed(trades: Iterable[dict], mode: str | None = "live") -> list[dict]:
     """Closed trades of one mode (None: any), oldest exit first."""
     return sorted((t for t in trades if t.get("exit_ts") and (mode is None or t.get("mode") == mode)), key=_ts)
+
+
+def closed_by_program(t: dict) -> bool:
+    """Whether the program's own rules ended this trade."""
+    return str(t.get("reason") or "").strip().upper() not in CLOSED_BY_HAND
 
 
 def nets_of(trades: Iterable[dict]) -> list[float]:

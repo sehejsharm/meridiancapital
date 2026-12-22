@@ -438,9 +438,10 @@ class ExpectationRequest(BaseModel):
 
 def _expectation_view(db) -> dict:
     from app import ledger
+    from app import metrics_core as core
 
     exp = db.kv_get(K_EXPECTATION, None)
-    trades = []
+    trades, by_hand = [], []
     if exp:
         with db.conn() as c:
             rows = [dict(r) for r in c.execute(
@@ -449,8 +450,11 @@ def _expectation_view(db) -> dict:
         for t in ledger.reconcile(db, rows):
             net = t.get("net_angel") if t.get("net_angel") is not None else t.get("net")
             if net is not None:
-                trades.append({"day": t["session_date"], "net": round(float(net), 2), "lots": t.get("lots") or 1})
-    return {"expectation": exp, "trades": trades}
+                # What the program would have made of a trade a person closed is not known (metrics_core.CLOSED_BY_HAND).
+                (trades if core.closed_by_program(t) else by_hand).append(
+                    {"day": t["session_date"], "net": round(float(net), 2), "lots": t.get("lots") or 1})
+    return {"expectation": exp, "trades": trades,
+            "by_hand": {"trades": len(by_hand), "net": core.money_sum(t["net"] for t in by_hand)}}
 
 
 @router.get("/research/expectation")

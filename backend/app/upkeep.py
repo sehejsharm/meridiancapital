@@ -6,7 +6,9 @@
   is the one failure the desk cannot report about itself: the VM or the API
   being down. Nothing is sent unless the address is set.
 * **After-close check** — once, from 15:35 on a trading day (``close_check``).
-* **Weekly summary** — after the close on the week's last trading day.
+* **Early signs** — after that check, the risk register's early signs of trouble (``early_signs``). One that has
+  turned on is said once.
+* **Weekly summary** — after the close on the week's last trading day, with the signs that are on.
 * **Journal retention** — once a day after the session (``retention``).
 * **Machine warnings** — disk, memory or load over its threshold, once a day.
 * **Server address** — each trading day from 08:30, and again if the server restarts: is it still at the
@@ -29,7 +31,8 @@ import os
 import time
 import urllib.request
 
-from app import backups, close_check, health, journal, notify, retention, server_address, telemetry, weekly
+from app import (backups, close_check, early_signs, health, journal, notify, retention, server_address, telemetry,
+                 weekly)
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -38,6 +41,7 @@ HEARTBEAT_EVERY_SEC = 60.0
 HEARTBEAT_TIMEOUT_SEC = 8.0
 RETENTION_AFTER = (16, 0)
 MACHINE_EVERY_SEC = 600.0
+SIGNS_AFTER, SIGNS_ANYWAY = (15, 40), (16, 45)      # after the after-close check, whose findings are one of them
 ADDRESS_FROM, ADDRESS_UNTIL = (8, 30), (15, 30)
 ADDRESS_EVERY_SEC = 300.0        # between tries, while the address cannot be read
 K_DONE = "upkeep:done"
@@ -148,6 +152,21 @@ class Upkeep:
                         else ("warn" if result["status"] == "check" else "info"))
         return result
 
+    def early_signs(self, now) -> list[dict] | None:
+        """Once each trading day after the close: which of the register's early signs has turned on?"""
+        day, at = now.date().isoformat(), (now.hour, now.minute)
+        done = self._done()
+        if (at < SIGNS_AFTER or done.get("early_signs") == day or not is_trading_day(now.date(), self._holidays())
+                or done.get("close_check") != day and at < SIGNS_ANYWAY):
+            return None
+        self._mark("early_signs", day)
+        new = early_signs.turned_on(self.db, early_signs.report(self.db, now))
+        if new:
+            said = [f"{s['title']}: {s['now']}. {s['do']}" for s in new]
+            self.db.add_event("warn", "early signs of trouble: " + " | ".join(said), source="api")
+            self.sender("Early sign of trouble", "\n".join(said), "early_sign", "warn")
+        return new
+
     def weekly_summary(self, now) -> dict | None:
         if not weekly.due(now, self._holidays()):
             return None
@@ -156,7 +175,12 @@ class Upkeep:
             return None
         s = weekly.summary(self.db, now.date())
         self._mark("weekly", wk)
-        went = self.sender("Week in review", weekly.text(s, self.dashboard), "weekly", "info")
+        try:
+            signs = [x["title"] for x in early_signs.report(self.db, now)["signs"] if x["state"] == "on"]
+        except Exception:                 # the week's figures go out whatever happens to the signs
+            log.exception("the early signs could not be read for the weekly message")
+            signs = None
+        went = self.sender("Week in review", weekly.text(s, self.dashboard, signs), "weekly", "info")
         sent = any(v is True for v in (went or {}).values())
         self.db.add_event("info", f"week in review: {s['trades']} real-money trade(s), net Rs {s['net']:,.2f}"
                           + ("" if sent else " (no alert channel is set up, so it was not sent to a phone)"),
@@ -293,7 +317,8 @@ class Upkeep:
         if time.time() - self._beat_at >= HEARTBEAT_EVERY_SEC:
             self._beat_at = time.time()
             self._guard("heartbeat", lambda: self.beat(now))
-        for name, job in (("after-close check", self.after_close), ("weekly summary", self.weekly_summary),
+        for name, job in (("after-close check", self.after_close), ("early signs", self.early_signs),
+                          ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
                           ("server address", self.address_check),
                           ("backup watch", self.backup_watch), ("restore report", self.restore_report),

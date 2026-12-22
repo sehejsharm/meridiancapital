@@ -68,7 +68,7 @@ TITLES = {
     "holiday": "NSE holiday ahead", "test": "Test alert",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
-    "address": "WRONG SERVER ADDRESS",
+    "address": "WRONG SERVER ADDRESS", "early_sign": "Early sign of trouble",
     "backups": "Backups need attention", "restore_test": "Restore test",
 }
 

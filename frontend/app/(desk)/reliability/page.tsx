@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { AlertChannels } from "@/components/AlertChannels";
+import { EarlySigns } from "@/components/EarlySigns";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { ServerCard } from "@/components/ServerCard";
 import { SloCard } from "@/components/SloCard";
@@ -143,6 +144,8 @@ export default function ReliabilityPage() {
               tone={data.runs.loops.length ? "critical" : data.runs.abnormal_exits ? "warning" : "good"}
             />
           </div>
+
+          <EarlySigns />
 
           <ReconciliationStatus rec={data.reconciliation} />
 

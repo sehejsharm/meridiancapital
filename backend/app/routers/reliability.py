@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from app import close_check, crypto_store, escalation, health, notify, reliability, telemetry
+from app import close_check, crypto_store, early_signs, escalation, health, notify, reliability, telemetry
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth
 
@@ -82,6 +82,12 @@ async def slo() -> dict:
     freshness in market hours, from the API's own measurements (app/telemetry.py; in memory, so they
     start again when the API restarts)."""
     return telemetry.metrics.slo()
+
+
+@router.get("/early-signs")
+def get_early_signs() -> dict:
+    """The risk register's early signs of trouble, each read now from what the desk records (app/early_signs.py)."""
+    return early_signs.report(ctx().db)
 
 
 @router.get("/host")

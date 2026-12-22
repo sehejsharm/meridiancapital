@@ -97,8 +97,9 @@ def _span(lo: str, hi: str) -> str:
     return f"{a.day} {a:%b} – {b.day} {b:%b %Y}"
 
 
-def text(s: dict, dashboard: str = "") -> str:
-    """The message body. ``dashboard`` is the desk's address, for the tear-sheet link."""
+def text(s: dict, dashboard: str = "", signs: list[str] | None = None) -> str:
+    """The message body. ``dashboard`` is the desk's address, for the tear-sheet link; ``signs`` the early signs of
+    trouble that are on (app/early_signs.py)."""
     lines = [f"Week of {_span(s['from'], s['to'])}" + (f" · {', '.join(s['algos'])}" if s["algos"] else "")]
     if s["trades"]:
         lines.append(f"Net {_rupees(s['net'], sign=True)} after charges of {_rupees(s['charges'])}")
@@ -109,6 +110,8 @@ def text(s: dict, dashboard: str = "") -> str:
         lines.append("No real-money trade closed this week.")
     if s["paper_trades"]:
         lines.append(f"Paper: {s['paper_trades']} trade{'s' if s['paper_trades'] != 1 else ''} (not in the figures above)")
+    if signs:
+        lines.append(f"Early signs of trouble: {'; '.join(signs)} (see Reliability)")
     if dashboard:
         lines.append(f"Tear sheet: {dashboard.rstrip('/')}/reports")
     return "\n".join(lines)

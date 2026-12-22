@@ -339,7 +339,8 @@ def test_the_expectation_is_stored_and_returns_the_real_money_trades_since_its_d
     db = ctx().db
     add_trade(db)                                              # real money, today, +450.00
     add_trade(db, mode="paper", exit_ts=f"{DAY}T10:40:00")     # paper: not counted
-    assert client.get("/api/research/expectation", headers=auth).json() == {"expectation": None, "trades": []}
+    assert client.get("/api/research/expectation", headers=auth).json() == {
+        "expectation": None, "trades": [], "by_hand": {"trades": 0, "net": 0.0}}
     bad = client.post("/api/research/expectation", headers=auth, json={"mean": 290, "sd": 10, "since": DAY})
     assert bad.status_code == 422                              # a spread that small is a typing slip
     r = client.post("/api/research/expectation", headers=auth,

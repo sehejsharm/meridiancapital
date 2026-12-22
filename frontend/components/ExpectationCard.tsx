@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { Badge, Button, Card, Empty, Skeleton } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
-import { band, verdict, verdictText } from "@/lib/expectation";
+import { band, byHandText, verdict, verdictText } from "@/lib/expectation";
 import type { BandPoint, ExpectationView } from "@/lib/expectation";
 import { dayLabel, pnlClass, signedMoney } from "@/lib/format";
 
@@ -59,6 +59,7 @@ export function ExpectationCard() {
   const points = exp ? band(exp, view.trades) : [];
   const last = points[points.length - 1];
   const v = verdict(points);
+  const leftOut = byHandText(view.by_hand, signedMoney);
 
   const open = () => {
     setForm({ mean: exp ? String(exp.mean) : "", sd: exp ? String(exp.sd) : "", since: exp?.since ?? new Date().toISOString().slice(0, 10), label: exp?.label ?? "" });
@@ -103,8 +104,9 @@ export function ExpectationCard() {
             </dl>
           )}
           <p className="mt-3 text-xs leading-relaxed text-ink-secondary">{verdictText(v, last?.n ?? 0)}</p>
+          {leftOut && <p className="mt-1 text-xs leading-relaxed text-ink-secondary">{leftOut}</p>}
           <p className="mt-1 text-2xs leading-relaxed text-ink-muted">
-            Solid line: real-money results after charges. Dashed: the backtest average. Shaded: two standard deviations either side, which
+            Solid line: {view.by_hand ? "the real-money trades the program closed itself" : "real-money results"}, after charges. Dashed: the backtest average. Shaded: two standard deviations either side, which
             luck alone covers about 19 times in 20.
           </p>
         </>

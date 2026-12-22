@@ -239,7 +239,8 @@ then keeps the last figure it had.
 | `hold_min` | float | 141.0 | |
 | `equity` | float | 205110.07 | account equity after the trade |
 
-**Reasons with a fixed meaning**, to be used exactly as written:
+**Reasons with a fixed meaning**, to be used exactly as written. A trade counts as closed by the program unless its
+reason is one of the first three, and only those trades are held against the backtest:
 
 | Reason | Who closed it |
 |---|---|

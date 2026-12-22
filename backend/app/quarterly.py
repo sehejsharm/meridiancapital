@@ -43,18 +43,21 @@ def _net(t: dict) -> float | None:
 
 
 def band(db, trades: list[dict]) -> dict | None:
-    """Where the running total sits against the backtest's two-sigma band (the Analytics card's sums)."""
+    """Where the running total sits against the backtest's two-sigma band (the Analytics card's sums): the trades the
+    program closed itself, since the backtest says nothing about one a person closed."""
     exp = db.kv_get(K_EXPECTATION, None)
     if not exp:
         return None
-    rows = [t for t in trades if str(t.get("session_date") or "") >= exp["since"] and _net(t) is not None]
+    every = [t for t in trades if str(t.get("session_date") or "") >= exp["since"] and _net(t) is not None]
+    rows = [t for t in every if core.closed_by_program(t)]
     actual = sum(_net(t) for t in rows)
     expected = sum(max(1, int(t.get("lots") or 1)) * exp["mean"] for t in rows)
     two = 2 * math.sqrt(sum((max(1, int(t.get("lots") or 1)) * exp["sd"]) ** 2 for t in rows))
     verdict = ("too few trades to judge" if len(rows) < 10 else "BELOW the band" if actual < expected - two
                else "above the band" if actual > expected + two else "inside the band")
     return {"trades": len(rows), "actual": actual, "expected": expected, "low": expected - two, "high": expected + two,
-            "verdict": verdict, "label": exp.get("label") or "backtest", "since": exp["since"]}
+            "verdict": verdict, "label": exp.get("label") or "backtest", "since": exp["since"],
+            "by_hand": len(every) - len(rows)}
 
 
 def study_text(db, date_from: str, date_to: str, mode: str = "live", algo: str | None = None) -> str:
@@ -100,7 +103,8 @@ def study_text(db, date_from: str, date_to: str, mode: str = "live", algo: str |
     if not b:
         out.append("   No backtest figures are on record (enter them on Analytics, 'Live against the backtest').")
     else:
-        out += [f"   {b['label']}, counted from {b['since']}: {b['trades']} trade(s)",
+        out += [f"   {b['label']}, counted from {b['since']}: {b['trades']} trade(s) closed by the program"
+                + (f"; {b['by_hand']} closed by hand left out" if b["by_hand"] else ""),
                 f"   Live {_rs(b['actual'])}; the backtest expects {_rs(b['expected'])}; luck allows {_rs(b['low'])} to {_rs(b['high'])}",
                 f"   Verdict: {b['verdict']}"]
     out += ["", "Nothing was changed. A change to the program still needs a backtest and the owner's go-ahead."]
