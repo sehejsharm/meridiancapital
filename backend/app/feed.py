@@ -61,7 +61,8 @@ class StatusPublisher:
         now = time.time()
         if stable == self._last and now - self._written_at < REFRESH_SECONDS:
             return False
-        self.db.kv_set(K_FEED_STATUS, {"status": status, "snapshot_key": key, "published_at": now})
+        self.db.kv_set(K_FEED_STATUS, {"status": status, "snapshot_key": key, "published_at": now},
+                       wait_for_disk=False)            # from one process to another, and replaced in seconds
         self._last, self._written_at = stable, now
         return True
 

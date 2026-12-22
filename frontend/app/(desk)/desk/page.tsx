@@ -116,7 +116,7 @@ function Deck() {
   const positionKey = snapshot?.position?.tsym ?? "flat";
   const [chartTick, setChartTick] = useState(0);
   // And when the socket pushes a trade line (an entry, an exit, a fill): the list changes then, not on a clock.
-  const tradePush = usePushedTick(newestId(events, isTradeEvent), 2000);
+  const tradePush = usePushedTick(newestId(events, isTradeEvent), 1000);
   useEffect(() => {
     if (!scopeId) return;
     const q = `&algo=${encodeURIComponent(scopeId)}`;

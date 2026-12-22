@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { backstopMs, isTradeEvent, newestId, throttleDelay } from "../lib/pushed.ts";
+import { BURST_MS, backstopMs, isTradeEvent, newestId, throttleDelay } from "../lib/pushed.ts";
 
 const ev = (id: number, type: string | null) => ({ id, type, message: "" });
 
@@ -32,16 +32,21 @@ test("the backstop poll slows only while the socket is live", () => {
 });
 
 test("a burst of pushed lines costs one read per gap", () => {
-  assert.equal(throttleDelay(0, 10_000, 5000), 0);
   assert.equal(throttleDelay(10_000, 12_000, 5000), 3000);
-  assert.equal(throttleDelay(10_000, 16_000, 5000), 0);
+  assert.equal(throttleDelay(10_000, 16_000, 5000), BURST_MS);
+});
+
+test("the first line of a burst waits for the rest of it", () => {
+  // The lines arrive as they are printed: a read on the first one missed those a moment behind it.
+  assert.equal(throttleDelay(0, 10_000, 5000), BURST_MS);
+  assert.ok(BURST_MS >= 100 && BURST_MS <= 500);
 });
 
 test("the deck re-reads trades on a pushed trade line, and the journal on any pushed line", () => {
   const deck = readFileSync(new URL("../app/(desk)/desk/page.tsx", import.meta.url), "utf8");
-  assert.match(deck, /usePushedTick\(newestId\(events, isTradeEvent\), 2000\)/);
+  assert.match(deck, /usePushedTick\(newestId\(events, isTradeEvent\), 1000\)/);
   assert.match(deck, /\[positionKey, chartTick, tradePush, scopeId\]/);
   const journal = readFileSync(new URL("../components/JournalList.tsx", import.meta.url), "utf8");
-  assert.match(journal, /usePushedTick\(newestId\(pushed\), 5000\)/);
+  assert.match(journal, /usePushedTick\(newestId\(pushed\), 2000\)/);
   assert.match(journal, /backstopMs\(socketLive \? "live" : "polling", 30_000\)/);
 });

@@ -51,11 +51,14 @@ def test_a_write_and_a_replaced_file_are_reported_and_nothing_else_is(tmp_path):
         with out.open("a") as fh:                       # kept open, the way a program's output is
             fh.write("a line\n")
             fh.flush()
-            assert await _until(lambda: (str(out), "") in heard)
+            assert await _until(lambda: heard)
+            assert set(heard) == {(str(out), "", False)}, "still open: more may follow"
+        assert await _until(lambda: (str(out), "", True) in heard), "closed"
         heard.clear()
         (folder / "x_status.json.tmp").write_text("{}")
         os.replace(folder / "x_status.json.tmp", folder / "x_status.json")
-        assert await _until(lambda: (str(folder), "x_status.json") in heard)
+        assert await _until(lambda: (str(folder), "x_status.json", True) in heard)
+        assert (str(folder), "x_status.json", False) not in heard, "it was never there in part"
 
         assert watch.follow({str(out)}) is True         # the folder is no longer followed
         await asyncio.sleep(0.05)
@@ -88,7 +91,7 @@ def test_a_folder_that_goes_away_is_looked_for_again(tmp_path):
         folder.mkdir()
         assert watch.follow({str(folder)}) is True
         (folder / "x_status.json").write_text("{}")
-        assert await _until(lambda: (str(folder), "x_status.json") in heard)
+        assert await _until(lambda: (str(folder), "x_status.json", True) in heard)
         watch.close()
 
     asyncio.run(scenario())
@@ -111,7 +114,7 @@ def test_reports_that_were_lost_count_as_anything_written(tmp_db, tmp_path, monk
         return follower
 
     follower = asyncio.run(scenario())
-    assert heard == [("", "")]
+    assert heard == [("", "", False)]
     assert follower._wake.is_set() and follower._status_written and follower._printed
 
 
@@ -191,6 +194,38 @@ def test_the_heartbeat_does_not_wait_for_the_quiet_look(tmp_db, monkeypatch):
 
 # ── the program follower ─────────────────────────────────────────────────────
 
+# Books each trade before it prints it, as docs/templates/meridian_program_template.py does.
+TRADES = '''import argparse, os, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+def trade(dry_run=True):
+    n = 0
+    try:
+        time.sleep(1.0)
+        while True:
+            n += 1
+            path = os.path.join(HERE, "x_trades_paper.csv")
+            new = not os.path.exists(path)
+            with open(path, "a") as fh:
+                if new:
+                    fh.write("entry_ts,exit_ts,right,strike,expiry,lots,qty,entry_prem,exit_prem,gross,net,reason\\n")
+                fh.write(f"2026-12-18 10:41:{n:02d},2026-12-18 13:02:00,CE,24400,")
+                fh.flush()              # a row that reaches the disk in two pieces
+                time.sleep(0.02)
+                fh.write("2026-12-22,2,130,182.5,221.4,5057.0,4976.97,TRAIL\\n")
+            print(f"EXIT TRAIL CE 24400 @ 221.40 net +4,976.97 trade {n}", flush=True)
+            time.sleep(0.3)
+    except KeyboardInterrupt:
+        pass
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--paper", action="store_true")
+    ap.add_argument("--live", action="store_true")
+    a = ap.parse_args()
+    trade(dry_run=not a.live)
+'''
 PRINTS = '''import argparse, time
 
 def trade(dry_run=True):
@@ -241,6 +276,37 @@ def test_a_printed_line_reaches_the_journal_as_it_is_printed(fleet, tmp_db, monk
     assert _followed(follower, scenario), f"filed ahead of the round: {lines()}"
     seen = [int(m.split()[1]) for m in reversed(lines())]
     assert seen == list(range(1, len(seen) + 1)), f"every line once, in order: {seen}"
+
+
+@kernel_reports
+def test_a_trade_is_booked_whole_and_before_its_line_is_filed(fleet, tmp_db, monkeypatch):  # noqa: F811
+    """The dashboard re-reads the trade list when the EXIT line arrives. A line filed at once and a trade
+    booked at the next 2-second round would have it read the list without the trade."""
+    monkeypatch.setattr(program_output, "POLL_SECONDS", 60.0)   # after the first, no round comes by itself
+    register(tmp_db, "og", TRADES)
+    assert fleet.start("og")["ok"] is True
+    follower = ProgramOutput(tmp_db, fleet)
+    behind = []                                                 # lines filed ahead of the trade they announce
+    real = tmp_db.add_event
+
+    def add_event(level, message, *args, **kwargs):
+        if message.startswith("EXIT"):
+            n = int(message.rsplit(" ", 1)[1])
+            if not tmp_db.has_trade("og", f"2026-12-18 10:41:{n:02d}", "CE", 24400, "paper"):
+                behind.append(n)
+        return real(level, message, *args, **kwargs)
+
+    monkeypatch.setattr(tmp_db, "add_event", add_event)
+
+    async def scenario():
+        return await _until(lambda: len(tmp_db.trades(limit=50, algo_id="og")) >= 5)
+
+    assert _followed(follower, scenario), "trades are booked without waiting for the round"
+    assert behind == []
+    booked = tmp_db.trades(limit=50, algo_id="og")
+    assert all(t["net"] == 4976.97 and t["exit_prem"] == 221.4 and t["reason"] == "TRAIL" for t in booked), \
+        "a row is read only when all of it is there"
+    assert len({t["entry_ts"] for t in booked}) == len(booked), "and once"
 
 
 @kernel_reports

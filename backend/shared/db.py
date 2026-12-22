@@ -465,15 +465,28 @@ class Database:
                     c.close()
 
     # ── key/value (engine snapshot + operator settings) ──────────────────────
-    def kv_set(self, key: str, value: Any) -> int:
+    def kv_set(self, key: str, value: Any, *, wait_for_disk: bool = True) -> int:
+        """Store a value; returns its revision.
+
+        ``wait_for_disk`` False is for a value that is replaced every few seconds anyway (a running program's
+        live figures, the feed's status), never for a record. Every reader sees it at once, but the save does
+        not wait for the disk to confirm it, which is most of what a live figure waits for on a slow disk. A
+        power cut or a crash of the machine in the next seconds can lose it, and then the value before it is
+        what is read; the rest of the database is not at risk (SQLite's NORMAL mode, for this one save), and
+        the next ordinary save puts it on the disk along with its own."""
         payload = json.dumps(value, default=str)
         with self.conn() as c:
+            if not wait_for_disk:
+                usual = c.execute("PRAGMA synchronous").fetchone()[0]
+                c.execute("PRAGMA synchronous=NORMAL")
             c.execute(
                 """INSERT INTO kv(key, value, rev, updated_ts) VALUES(?,?,1,?)
                    ON CONFLICT(key) DO UPDATE SET
                      value=excluded.value, rev=kv.rev+1, updated_ts=excluded.updated_ts""",
                 (key, payload, now_ist().isoformat(timespec="seconds")),
             )
+            if not wait_for_disk:                 # had the save failed, conn() would close this connection
+                c.execute(f"PRAGMA synchronous={int(usual)}")
             row = c.execute("SELECT rev FROM kv WHERE key=?", (key,)).fetchone()
         return int(row["rev"]) if row else 1
 

@@ -85,15 +85,22 @@ to the audit log (`/api/audit/presentation`).
 the API served the feed itself a flood of reads slowed the heartbeat to 2–5 s. The API publishes
 the system status to the database once a second (`app/feed.py`); the feed process reads it, with
 snapshots and events, and pushes the latest snapshot (`rev`) and new events (`id > last_seen`).
-It asks SQLite every 20 ms whether anything was committed (`PRAGMA data_version`, microseconds,
-no lock) and reads only then, or once a second regardless; with no dashboard connected it sleeps
-until one connects. The program follower checks a running program's status file every 20 ms (one
-`stat()`) and reads it the moment it changes, and reads every running program's status every 0.1 s
-regardless (that is how a new status file is found); with no program running it wakes only for its
-2-second round, which finds a program that has just started. Idle, the two used to wake 50 times a
-second for nothing: the API and the feed now use about 0.3 s of CPU a minute between them, from
-0.9 s (measured 21 Dec 2026). From the program writing its file to the dashboard's socket: about
-25 ms median, under 0.13 s worst (measured with the real follower and feed). A status older than
+It asks SQLite whether anything was committed (`PRAGMA data_version`, microseconds, no lock) when the
+kernel reports a write to the database's log (`app/file_watch.py`, inotify), and reads only when something
+was, or once a second regardless; with no dashboard connected it sleeps until one connects. The program
+follower hears of a running program's writes the same way: a status is read when it is written, a trade
+booked when its row is finished and a printed line filed when it is printed (ten times a second at most, the
+trade before its line: the dashboard re-reads the trade list when the line arrives). A report is only a hint:
+both still look four times a second, everything is still read in the 2-second round, and where the kernel
+cannot be asked they look every 20 ms, as they did before. With no program running the follower wakes only
+for its 2-second round, which finds a program that has just started. The live figures and the feed's status
+are replaced every few seconds, so saving them does not wait for the disk (`kv_set(…, wait_for_disk=False)`);
+every record (trades, journal, equity samples, settings) does.
+
+Measured 22 Dec 2026 in a simulated session (the real supervisor, follower and feed, a stand-in program, one
+dashboard, a year of data), before and after: a figure from the program's file to the dashboard's socket,
+22 ms to 4 ms (median); a printed line, about 0.7 s (2 s at worst) to 4 ms; a booked trade, about 1.4 s to
+25 ms; CPU of the API and the feed together, 2.0 s to 0.9 s a minute. Idle, they use about 0.3 s a minute. A status older than
 30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
 ones, and the dashboard reads the API directly. With the feed process down, Caddy uses the
 API's own copy of `/ws/live`. If the socket fails, the client

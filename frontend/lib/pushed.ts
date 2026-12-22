@@ -26,7 +26,13 @@ export function backstopMs(connection: string, baseMs: number): number {
   return connection === "live" ? baseMs * 4 : baseMs;
 }
 
-/** How long to wait before re-reading after a push, so a burst of lines costs one read per `gapMs`. */
+/**
+ * A burst's lines (an entry, its order, its fill) arrive one by one, as the program prints them. The read
+ * waits this long for the rest: read on the first, it missed the others and they waited for the next gap.
+ */
+export const BURST_MS = 250;
+
+/** How long to wait before re-reading after a push: for the burst to land, and one read per `gapMs`. */
 export function throttleDelay(lastFire: number, now: number, gapMs: number): number {
-  return Math.max(0, lastFire + gapMs - now);
+  return Math.max(BURST_MS, lastFire + gapMs - now);
 }

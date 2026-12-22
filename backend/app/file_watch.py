@@ -20,8 +20,9 @@ from collections.abc import Callable, Iterable
 
 _MODIFY, _CLOSE_WRITE, _MOVED_TO = 0x2, 0x8, 0x80
 _OVERFLOW, _IGNORED = 0x4000, 0x8000
-# Written to, finished (closed after writing), or moved into place whole (os.replace).
-_REPORT = _MODIFY | _CLOSE_WRITE | _MOVED_TO
+# Closed after writing, or moved into place whole (os.replace): all of it is there to be read.
+_FINISHED = _CLOSE_WRITE | _MOVED_TO
+_REPORT = _MODIFY | _FINISHED
 _EVENT = struct.Struct("iIII")       # the watch, what happened, a cookie, the length of the name that follows
 _READ_BYTES = 64 * 1024
 
@@ -42,14 +43,16 @@ _LIBC = _load()
 
 
 class FileWatch:
-    """Calls ``heard(path, name)`` on the event loop when something is written: ``path`` as it was given to
-    follow(), and ``name`` the file inside it when that is a folder ("" when it is the file itself).
-    Reports the kernel had to drop arrive as ("", ""): anything may have been written.
+    """Calls ``heard(path, name, finished)`` on the event loop when something is written: ``path`` as it was
+    given to follow(), ``name`` the file inside it when that is a folder ("" when it is the file itself),
+    and ``finished`` when the writer is done with it (False: a write to a file that is still open, of which
+    only a part may be there). Reports the kernel had to drop arrive as ("", "", False): anything may have
+    been written.
 
     A file is followed as the file it is now. One that gets replaced (os.replace) is followed through its
     folder. Everything here runs on the event loop's thread."""
 
-    def __init__(self, heard: Callable[[str, str], None]) -> None:
+    def __init__(self, heard: Callable[[str, str, bool], None]) -> None:
         self._heard = heard
         self._fd: int | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -115,10 +118,10 @@ class FileWatch:
             at += size
             path = paths.get(watch)
             if what & _OVERFLOW:
-                self._heard("", "")
+                self._heard("", "", False)
             elif path is None:                    # a last report from one no longer followed
                 continue
             elif what & _IGNORED:                 # it is gone; follow() looks for it again
                 self._watches.pop(path, None)
             else:
-                self._heard(path, name)
+                self._heard(path, name, bool(what & _FINISHED))

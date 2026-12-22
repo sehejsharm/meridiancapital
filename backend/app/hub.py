@@ -141,7 +141,7 @@ class Hub:
         self._version = version
         return changed
 
-    def _heard(self, _folder: str, name: str) -> None:
+    def _heard(self, _folder: str, name: str, _finished: bool) -> None:
         """The kernel's report of a write in the database's folder. No name: reports were lost."""
         if name and name != self._log_name:
             return

@@ -97,7 +97,7 @@ export function JournalList({
   const [members, setMembers] = useState<Record<string, Members>>({});
   const seq = useRef(0);
   const { events: pushed, connection } = useLiveFeed();
-  const pushTick = usePushedTick(newestId(pushed), 5000);
+  const pushTick = usePushedTick(newestId(pushed), 2000);
 
   const first = useCallback(
     async (replace: boolean) => {
@@ -138,7 +138,7 @@ export function JournalList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, live, socketLive]);
 
-  // A line pushed on the live socket: read the first page again (merged, at most every 5 s).
+  // A line pushed on the live socket: read the first page again (merged, at most every 2 s).
   useEffect(() => {
     if (live && pushTick > 0) void first(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
