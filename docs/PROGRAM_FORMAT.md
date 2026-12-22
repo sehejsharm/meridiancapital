@@ -56,7 +56,8 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
 
 ### 2.2 Stop
 - The server stops it at **15:25 IST** (and the desk can stop it any time) by sending **SIGINT**
-  (Ctrl-C).
+  (Ctrl-C). Right after a start it waits for the program's first printed line, 5 s at most, because Python
+  can swallow a Ctrl-C while it loads libraries: print one as soon as your handler is in place.
 - On SIGINT the program must:
   1. cancel its resting exchange orders (stop-loss etc.);
   2. **sell any open position** and confirm the fill;

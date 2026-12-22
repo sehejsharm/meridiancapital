@@ -60,6 +60,13 @@ def tmp_db(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _stand_ins_print_nothing(monkeypatch):
+    """A stop right after a start waits for a program's first line (app/supervisor.py). The programs made for tests
+    print none: for them, only until Python itself is up."""
+    monkeypatch.setattr("app.supervisor.YOUNG_SEC", 0.25)
+
+
+@pytest.fixture(autouse=True)
 def _reset_login_throttle():
     """Keep one test's lockout from leaking into the next.
 

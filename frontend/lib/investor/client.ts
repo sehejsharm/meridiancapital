@@ -8,6 +8,7 @@
 
 import { clearInvestorMarks } from "./guard";
 import { signInUrl } from "../returnPath";
+import { NoAnswer, answerWithin } from "../timeLimits";
 
 /** The portal and its open section, which a sign-in may return to (lib/returnPath.ts). */
 function portalHere(): string {
@@ -27,8 +28,15 @@ export function notReady(error: unknown): boolean {
   return error instanceof PortalError && (error.status === 404 || error.status === 501);
 }
 
+/** The partners' relay gives the server 30 s. */
+const PORTAL_LIMIT_MS = 40_000;
+
 export async function portalGet(path: string): Promise<unknown> {
-  const res = await fetch(`/api/investor-proxy${path}`, { cache: "no-store", credentials: "same-origin" });
+  const res = await answerWithin(PORTAL_LIMIT_MS, (signal) =>
+    fetch(`/api/investor-proxy${path}`, { cache: "no-store", credentials: "same-origin", signal }),
+  ).catch((error: unknown) => {
+    throw error instanceof NoAnswer ? new PortalError(504, error.message) : error;
+  });
   if (res.status === 401) {
     clearInvestorMarks();
     window.location.replace(signInUrl("investor", portalHere(), { expired: "1" }));

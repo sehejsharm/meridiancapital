@@ -29,6 +29,7 @@ DAILY_TTL = 6 * 3600.0
 QUOTE_TTL = 60.0
 RETRY_SEC = 300.0          # after a failed fetch, try again this soon (keeping the last good figures)
 MIN_DAYS = 20
+MAX_BYTES = 5_000_000      # of one answer; two years of days are about 60 KB
 _cache: dict[str, dict] = {}
 _lock = threading.Lock()
 
@@ -36,7 +37,7 @@ _lock = threading.Lock()
 def _fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (meridian dashboard)"})
     with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - fixed https host
-        return r.read()
+        return r.read(MAX_BYTES)
 
 
 def daily_closes(sym: str = "%5ENSEI", fetch=None, ttl: float = DAILY_TTL) -> dict[str, float]:

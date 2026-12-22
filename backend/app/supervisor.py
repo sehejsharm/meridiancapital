@@ -52,6 +52,8 @@ STOP_GRACE_SEC = 25.0
 PROGRAM_STOP_GRACE_SEC = 150.0
 # After SIGTERM, before SIGKILL (which only a forced stop sends).
 TERM_GRACE_SEC = 15.0
+# How long a program just started may take to print its first line before it is told to stop all the same.
+YOUNG_SEC = 5.0
 # How often what the disk would not take (the pid file, the day's hold) is written again.
 UNSAVED_AGAIN_SEC = 5.0
 OUTPUT_TAIL_LINES = 20
@@ -513,6 +515,7 @@ class Supervisor:
                 # Ctrl-C a program is written to handle — it saves its state and
                 # reports before exiting — so it gets that first. Told before
                 # anything is written down: a busy database must not hold up a stop.
+                self._let_it_come_up()
                 try:
                     os.kill(pid, signal.SIGINT)
                 except ProcessLookupError:
@@ -565,6 +568,14 @@ class Supervisor:
             return self._cut_off(pid, live, "engine killed")
         return {"ok": False, "detail": "it has not stopped yet. If it still holds a trade in a minute, close that "
                                        "trade in the Angel One app, then use Emergency stop"}
+
+    def _let_it_come_up(self) -> None:
+        """Waits until a program just started has printed something, YOUNG_SEC after its launch at most. While Python
+        loads itself and the program's libraries it can swallow a Ctrl-C (7 of 4,800 sent within 0.12 s of a launch),
+        and it gets only one: the program then traded on, never told, until it was cut off."""
+        with contextlib.suppress(OSError):
+            while 0 <= time.time() - (self.state.started_ts or 0) < YOUNG_SEC and not self.outfile.stat().st_size:
+                time.sleep(0.05)
 
     def _cut_off(self, pid: int, live: bool, detail: str) -> dict:
         """It is down, but it was made to go. With real money, what it held may

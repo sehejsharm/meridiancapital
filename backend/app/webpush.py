@@ -35,7 +35,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app import crypto_store
+from app import crypto_store, late
 
 K_VAPID = "push:vapid"
 K_SUBS = "push:subscriptions"
@@ -134,6 +134,14 @@ def subscriptions(db) -> list[dict]:
         return list(crypto_store.kv_get_secret(db, K_SUBS, None) or [])
     except crypto_store.Unreadable:
         return []
+
+
+def subscribed() -> bool:
+    """Whether any phone asked for alerts."""
+    try:
+        return _db is not None and bool(subscriptions(_db))
+    except late.FAILED:
+        return False
 
 
 def subscribe(db, endpoint: str, p256dh: str, auth: str, label: str = "") -> int:

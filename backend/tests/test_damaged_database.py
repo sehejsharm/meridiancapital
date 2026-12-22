@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 from app import late, notify
 from shared import db as shared_db
 from shared.db import Damaged, Database
-from tests.test_cannot_write import READER, desk, quick  # noqa: F401  (desk and quick are fixtures)
+from tests.test_cannot_write import READER, desk  # noqa: F401  (desk is a fixture)
 from tests.test_programs import register, wait_for
 
 
@@ -131,7 +131,7 @@ def test_whatever_table_is_damaged_it_starts_or_says_that_it_cannot(tmp_path, ph
     with good.conn() as c:
         tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%'")]
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    assert len(tables) > 15
+    assert {"kv", "events", "audit_log", "algos", "devices"} <= set(tables)      # others are made when first used
     for table in tables:
         path = tmp_path / f"{table}.db"
         path.write_bytes(good.path.read_bytes())

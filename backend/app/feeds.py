@@ -24,6 +24,7 @@ from email.utils import parsedate_to_datetime
 
 USER_AGENT = "MeridianCapitalDashboard/1.0 (+private trading desk)"
 FETCH_TIMEOUT = 8.0
+MAX_BYTES = 5_000_000          # of one answer; a feed is about 100 KB
 NEWS_TTL_SEC = 180.0
 MAX_ITEMS = 40
 
@@ -61,7 +62,7 @@ def _parse_when(raw: str | None) -> str | None:
 def _fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as resp:  # noqa: S310 - fixed https list
-        return resp.read()
+        return resp.read(MAX_BYTES)
 
 
 def _parse_rss(source: str, payload: bytes) -> list[dict]:
@@ -151,8 +152,9 @@ class NewsFeed:
 
         self._cache = _Cache(items=deduped[:MAX_ITEMS], fetched_at=time.time(), errors=errors)
 
-    # A forced refresh still cannot be used to hammer the publishers: below this
-    # interval a "force" is served from cache like any other request.
+    # A forced refresh still cannot be used to hammer the publishers: below this interval a "force" is served
+    # from cache like any other request. So is a reader who finds nothing there, because the last try failed: with
+    # every publisher hanging, each of them used to wait 16 s for a try of their own, one behind the other.
     MIN_FORCE_INTERVAL = 30.0
 
     def _refresh_in_background(self) -> None:
@@ -177,9 +179,8 @@ class NewsFeed:
     def get(self, force: bool = False) -> dict:
         with self._lock:
             since = time.time() - self._cache.fetched_at
-            if force and since < self.MIN_FORCE_INTERVAL and self._cache.items:
-                force = False
-            stale = time.time() - self._cache.fetched_at > self.ttl
+            tried = since < self.MIN_FORCE_INTERVAL
+            stale = since > self.ttl
             if stale and not force and self._cache.items:
                 # Serve what is cached now and refresh behind it: a reader never
                 # waits on the publishers once there is anything to show.
@@ -187,7 +188,7 @@ class NewsFeed:
                 background = True
             else:
                 background = False
-            if force or stale or not self._cache.items:
+            if not tried and (force or stale or not self._cache.items):
                 # A failed refresh keeps whatever was cached; an empty panel is
                 # worse than a slightly old one.
                 previous = self._cache

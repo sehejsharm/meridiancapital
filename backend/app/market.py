@@ -25,6 +25,7 @@ from engine.market_feed import K_CHAIN
 
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?interval=1m&range=1d"
 YAHOO_TTL = 30.0
+MAX_BYTES = 5_000_000          # of one answer; a day of minutes is about 40 KB
 IST_OFFSET = 19_800            # seconds; the chart reads Indian wall-clock
 ENGINE_FRESH_SEC = 180.0
 CHAIN_STALE_SEC = 60.0
@@ -73,7 +74,7 @@ def _yahoo_bars(fetch=None) -> tuple[list[dict] | None, str | None]:
 def _fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (MeridianCapital desk)"})
     with urllib.request.urlopen(req, timeout=6) as r:  # noqa: S310 - fixed https url
-        return r.read()
+        return r.read(MAX_BYTES)
 
 
 def nifty_chart(db, fetch=None) -> dict:

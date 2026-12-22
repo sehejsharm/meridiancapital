@@ -298,6 +298,8 @@ Failure modes:
 | The database cannot be written (disk full, or something holds it) | A stop, halt or flatten goes out first; its journal and audit lines wait in memory and are written, with their time, when they can be (`late.py`). Starts and every other change are refused with a 503. Every loop goes on and catches up. An alert goes to the phone without the journal. |
 | Part of the database file is damaged | The same: stops, halt and flatten go out, whichever table it is, and the phone is told at once (`shared/db.py` `Damaged`). With the settings table itself damaged nobody can be let in; the runbook's section 1 says how to stop a program on the server. An API that cannot start on it says that on the phone too. `deploy/restore.sh` puts a backup back. |
 | The disk fills up | 512 MB held back for it are released and an alert is sent (`room.py`). |
+| An alert channel, or the server's own connection, is down | What it did not take waits and is sent again until it does: after 5 s, then ever later, at least every minute (`outbox.py`). The other channels do not wait for it. Given up after 6 hours, or when it is refused three times, and then in the journal. |
+| An outside source hangs (news, the public index series) | Its panel waits or shows the last good figures; it holds no place in the queue of reads, and nobody else waits for it. |
 | A program prints faster than the journal takes lines | Orders, trades, warnings and errors are kept, plain lines left out and counted; what has been read of its output file is given back to the disk. |
 | Dashboard offline | Trading unaffected; it never depends on the dashboard. |
 

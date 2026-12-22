@@ -118,6 +118,35 @@ def test_a_restarted_api_does_not_interrupt_a_program_that_is_already_selling(fl
     assert (here / "sold").exists(), "the restarted API interrupted the sale"
 
 
+def test_a_stop_right_after_a_start_waits_until_the_program_can_hear_it(fleet, tmp_db, monkeypatch):  # noqa: F811
+    """Python swallows a Ctrl-C now and then while it loads a program's libraries, and there is only one."""
+    from app import programs, supervisor
+
+    monkeypatch.setattr(supervisor, "YOUNG_SEC", 5.0, raising=False)
+    monkeypatch.setattr(supervisor, "PROGRAM_STOP_GRACE_SEC", 3.0)
+    loading = ("import signal, sys, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+               "open(sys.argv[0] + '.loading', 'w').close()\ntime.sleep(1.0)\n"
+               "signal.signal(signal.SIGINT, signal.default_int_handler)\nprint('PAPER v1', flush=True)\n")
+    register(tmp_db, "og", SELLER.replace("import argparse, os, time\n", loading + "import argparse, os\n"))
+    assert fleet.start("og")["ok"] is True
+    path = programs.program_path("og")
+    assert wait_for(lambda: path.with_name(path.name + ".loading").exists())
+    began = time.time()
+    res = fleet.stop("og")
+    assert res["detail"] == "engine stopped gracefully" and time.time() - began < 5, res
+
+
+def test_a_program_that_never_prints_is_told_to_stop_all_the_same(fleet, tmp_db, monkeypatch):  # noqa: F811
+    from app import supervisor
+
+    here = _start(fleet, tmp_db, SELLER)
+    monkeypatch.setattr(supervisor, "YOUNG_SEC", 1.0)
+    fleet.get("og").state.started_ts = time.time()
+    began = time.time()
+    assert fleet.stop("og")["ok"] is True and (here / "sold").exists()
+    assert 1.0 <= time.time() - began < 5
+
+
 def test_a_hung_program_is_stepped_up_once_for_everyone(fleet, tmp_db, monkeypatch):  # noqa: F811
     """Joining a stop must not weaken it: a program that ignores Ctrl-C is still ended."""
     from app import supervisor

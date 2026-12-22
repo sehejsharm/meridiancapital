@@ -10,6 +10,7 @@ import { InFlight } from "./inflight";
 import { REQUEST_ID_HEADER, withReference } from "./requestId";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
+import { NoAnswer, answerWithin, readLimitMs } from "./timeLimits";
 
 export class ClientApiError extends Error {
   constructor(
@@ -25,17 +26,20 @@ const answers = new EtagCache();
 // One GET per URL in flight: two panels reading the same endpoint at once share one request (lib/inflight.ts).
 const reads = new InFlight();
 
+function noAnswer(error: unknown): never {
+  throw error instanceof NoAnswer ? new ClientApiError(504, error.message) : error;
+}
+
 async function request<T>(path: string, init?: RequestInit, steppedUp = false): Promise<T> {
   const isGet = !init?.method || init.method === "GET";
   const etag = isGet ? answers.etag(path) : undefined;
   const given = init?.headers as Record<string, string> | undefined;
   // A change carries this session's CSRF token (lib/csrf.ts); a read carries its ETag.
   const headers = isGet ? (etag ? { ...given, "If-None-Match": etag } : given) : { ...given, ...csrfHeaders() };
-  const res = await fetch(path, {
-    cache: "no-store",
-    ...init,
-    ...(headers ? { headers } : {}),
-  });
+  const ask = (signal?: AbortSignal) =>
+    fetch(path, { cache: "no-store", ...init, ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) });
+  // A change is never given up: it may have been done, and its answer says so.
+  const res = isGet ? await answerWithin(readLimitMs(path), ask).catch(noAnswer) : await ask();
   if (res.status === 304 && isGet) {
     // Read the (empty) body so the request completes instead of showing as cancelled.
     await res.arrayBuffer().catch(() => undefined);

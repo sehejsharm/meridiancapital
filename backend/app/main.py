@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -26,7 +27,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, room, telemetry, tracing, webpush
+from app import (crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, outbox, room, telemetry, tracing,
+                 webpush)
 from app.config import settings
 from app.deps import build_context, ctx
 from app.feed import StatusPublisher
@@ -86,6 +88,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise
 
 
+def _journal_alerts(db, level: str, text: str) -> None:
+    """An alert channel that stopped answering, or answers again (app/outbox.py)."""
+    late.event(db, level, text, source="api")
+
+
 @contextlib.asynccontextmanager
 async def _desk(_app: FastAPI) -> AsyncIterator[None]:
     problems = settings.validate()
@@ -120,6 +127,7 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
     publisher = StatusPublisher(c.db, c.hub.status_provider, c.hub.snapshot_key)
     await publisher.start()
     late.on_trouble = notify.database_trouble     # the one alert that does not wait for the journal...
+    outbox.journal = functools.partial(_journal_alerts, c.db)
     # Before the scheduler: what a program printed before it ended, while the API was down, is read before that
     # program can be started again into the same file.
     kept = room.Room(Path(c.db.path).parent, room.configured(),
@@ -149,6 +157,7 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         shared_db.on_damage = None
+        outbox.journal = None
         gc_tuning.release()
         await c.upkeep.stop()
         await archiver.stop()

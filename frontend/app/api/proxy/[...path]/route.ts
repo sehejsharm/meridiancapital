@@ -15,6 +15,7 @@ import { deskRelayRefuses } from "@/lib/investor/relayPolicy";
 import { sameOrigin } from "@/lib/request-guard";
 import { REQUEST_ID_HEADER, failureReason, newRequestId, relayFailure } from "@/lib/requestId";
 import { ApiError, ConfigError, apiBase, clearSessionCookie, clientIpHeaders, sessionToken } from "@/lib/server-api";
+import { relayLimitMs } from "@/lib/timeLimits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,26 +23,6 @@ export const dynamic = "force-dynamic";
 // PATCH carries the partial edits (an operator's display name, an algorithm's name and
 // Angel account label). Like POST and DELETE it must come from the desk's own pages.
 const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH", "DELETE"]);
-
-// Reads that are asked for once, not polled, and can take a while on the small VM the first
-// time (a year of research paths, a year's report, the tax year): two minutes, like downloads.
-const SLOW_READS = new Set(["research", "reports", "tax", "tearsheet", "replay", "reliability", "logs", "fund"]);
-
-/**
- * How long the relay waits for the control plane. Polled reads should fail fast and let the
- * next poll try again. Downloads (log CSVs, PDF reports) and the slow reads get two minutes.
- * Actions are never cut short here: a stop can take 150 s of grace while a program sells what
- * it holds, and cutting one off would not undo it on the server, only lose its answer. They get
- * as long as the hosting platform allows.
- */
-function timeLimitMs(method: string, segments: string[]): number {
-  if (method !== "GET") return 290_000;
-  const last = segments[segments.length - 1] ?? "";
-  if (/\.(csv|pdf|zip)$/i.test(last) || SLOW_READS.has(segments[0] ?? "") || last === "diff" || last === "shadow") {
-    return 120_000;
-  }
-  return 30_000;
-}
 
 async function relay(request: NextRequest, segments: string[]) {
   if (!ALLOWED_METHODS.has(request.method)) {
@@ -93,7 +74,7 @@ async function relay(request: NextRequest, segments: string[]) {
 
   const started = performance.now();
   const ifNoneMatch = request.method === "GET" ? request.headers.get("if-none-match") : null;
-  const limitMs = timeLimitMs(request.method, segments);
+  const limitMs = relayLimitMs(request.method, segments);
   const id = newRequestId();
   /** A call the control plane never answered: its reason to the page, its line to the log, its id to both. */
   const failed = (status: number, detail: string, error: unknown) => {
