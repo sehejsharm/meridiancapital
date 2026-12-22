@@ -36,6 +36,12 @@ class FeedState:
 state = FeedState()
 
 
+async def _send_away(ws: WebSocket, reason: str) -> None:
+    await state.hub.disconnect(ws)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(ws.close(code=status.WS_1013_TRY_AGAIN_LATER, reason=reason[:120]), timeout=1.0)
+
+
 async def _watch_publisher() -> None:
     """With the API's status gone stale, close the open sockets: each dashboard then reads the
     API directly and shows what is true, instead of a status that stopped being."""
@@ -45,11 +51,8 @@ async def _watch_publisher() -> None:
             reason = await asyncio.to_thread(feed.stale_reason, state.db)
             if reason and state.hub and state.hub.clients:
                 log.warning("live feed: closing %d socket(s): %s", len(state.hub.clients), reason)
-                for ws in list(state.hub.clients):
-                    await state.hub.disconnect(ws)
-                    with contextlib.suppress(Exception):
-                        await asyncio.wait_for(ws.close(code=status.WS_1013_TRY_AGAIN_LATER, reason=reason[:120]),
-                                               timeout=1.0)
+                # Side by side: one that is not reading takes a second over it, and the others must not wait.
+                await asyncio.gather(*(_send_away(ws, reason) for ws in list(state.hub.clients)))
         except asyncio.CancelledError:
             raise
         except Exception:

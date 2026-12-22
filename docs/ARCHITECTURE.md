@@ -296,6 +296,7 @@ Failure modes:
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
 | Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |
+| A browser stops taking the live feed (a phone in a tunnel) | The others wait for it 0.1 s, once. It is sent what it missed, in order; after 5 s without taking a message, or 100 messages behind, it is dropped and connects again by itself (`hub.py`). |
 | API swamped with reads | Reads queue (4 at once; 503 after 15 s); actions start at once; the feed is unaffected. |
 | The database cannot be written (disk full, or something holds it) | A stop, halt or flatten goes out first; its journal and audit lines wait in memory and are written, with their time, when they can be (`late.py`). Starts and every other change are refused with a 503. Every loop goes on and catches up. An alert goes to the phone without the journal. |
 | The API dies, or a save fails, in the middle of a change | Writes that belong together are one save (`Database.tx()` in `shared/db.py`): all of them or none. A change to the partner books includes its line in the audit log, so an entry that was refused is not on the books and can be entered again. An action whose answer never reaches the browser may have been done, and the page says so (`lib/lostAnswer.ts`): look first, except for a stop, which can always be pressed again. |

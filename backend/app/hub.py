@@ -14,6 +14,8 @@ import logging
 import os
 import sqlite3
 import time
+from collections import deque
+from collections.abc import Coroutine
 from typing import Any
 
 from fastapi import WebSocket
@@ -72,12 +74,14 @@ def stable_status(value: Any) -> Any:
 # 1.5s and dead after 12s. A ping is a few dozen bytes.
 HEARTBEAT_SECONDS = 1.0
 HELLO_TIMEOUT_SEC = 10.0   # a new socket that cannot take its hello in this long is dropped
-# A broadcast gives each dashboard this long to take a message. One socket that stopped reading
-# (a phone gone to sleep mid-send, a dead network path with a full send buffer) used to hold the
-# whole loop: every other dashboard lost its heartbeat, declared the link dead and reconnected.
-# Sends now go out side by side and a socket that cannot take one in time is closed and dropped;
-# its browser reconnects on its own.
+# A dashboard has this long to take a message. One that cannot (a phone gone to sleep mid-send, a dead
+# network path with a full send buffer) is closed and dropped, and its browser reconnects on its own.
 SEND_TIMEOUT_SEC = 5.0
+# The others wait for it this long at most: after that it is sent what it missed by itself, in order, until it
+# has caught up. Every dashboard used to wait the whole 5 s, and one more for the close: 6 s without a
+# message, on every open screen, for one phone in a tunnel (measured 22 Dec 2026).
+MOMENT_SEC = 0.1
+MAX_BEHIND = 100           # messages; further behind than that, a new connection and its hello are quicker
 # How often a failing poll is written to the service log (it was swallowed silently).
 _ERROR_LOG_SEC = 60.0
 
@@ -92,6 +96,9 @@ class Hub:
         # a running program's when only a program is trading.
         self.snapshot_key = snapshot_key or (lambda: K_SNAPSHOT)
         self.clients: set[WebSocket] = set()
+        # The dashboards that are not up to date, each with what it is to be sent next (see _catch_up()).
+        self._behind: dict[WebSocket, deque[str]] = {}
+        self._side: set[asyncio.Task] = set()             # sending, catching up, closing: kept so they are not collected
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._last_rev: tuple = ("", -1)
@@ -118,6 +125,8 @@ class Hub:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+        for task in list(self._side):
+            task.cancel()
         self._log_watch.close()
         self._close_watch()
 
@@ -164,10 +173,11 @@ class Hub:
         return changed
 
     async def connect(self, ws: WebSocket) -> None:
-        # The hello (the full state) goes first, and only then does the socket join the broadcast
-        # list, under the lock broadcasts take: a broadcast waits for it and arrives after, newer.
-        # Joined before the hello was built, a busy server sent a status first and the hello then
-        # replaced it with older figures (seen 21 Nov 2026 under load).
+        # The hello (the full state) goes first, and what is broadcast while it is on its way follows it,
+        # newer: the state is read, and the socket joins, under the lock broadcasts take. Joined before the
+        # hello was built, a busy server sent a status first and the hello then replaced it with older
+        # figures (seen 21 Nov 2026 under load). The hello itself is sent without the lock: a socket that
+        # did not take it held up every other dashboard for up to 10 s.
         # The heartbeat is announced so the dashboard can tell a silent, dead
         # socket (a phone back from the background) from a quiet one.
         async with self._lock:
@@ -175,15 +185,21 @@ class Hub:
             if not self.clients and state["events"]:
                 # With no dashboard open the lines were not followed: go on from this hello, not from there.
                 self._last_event_id = state["events"][-1]["id"]
-            hello = {"type": "hello", "heartbeat": HEARTBEAT_SECONDS, "data": state}
-            await asyncio.wait_for(self._send(ws, hello), timeout=HELLO_TIMEOUT_SEC)
+            self._behind[ws] = deque()
             self.clients.add(ws)
             if self._wake is not None:
                 self._wake.set()                          # the loop may be resting with no one to send to
+        try:
+            hello = {"type": "hello", "heartbeat": HEARTBEAT_SECONDS, "data": state}
+            await asyncio.wait_for(ws.send_text(json.dumps(hello, default=str)), timeout=HELLO_TIMEOUT_SEC)
+            await self._catch_up(ws)
+        except BaseException:
+            await self.disconnect(ws)
+            raise
 
     async def disconnect(self, ws: WebSocket) -> None:
-        async with self._lock:
-            self.clients.discard(ws)
+        self.clients.discard(ws)
+        self._behind.pop(ws, None)
 
     def _read_full_state(self) -> dict:
         snapshot = self.db.kv_get(self.snapshot_key(), None)
@@ -201,31 +217,62 @@ class Hub:
         if not targets:
             return
         text = json.dumps(message, default=str)      # encoded once, whatever the number of dashboards
-
-        async def deliver(ws: WebSocket) -> WebSocket | None:
-            try:
-                await asyncio.wait_for(ws.send_text(text), timeout=SEND_TIMEOUT_SEC)
-                return None
-            except asyncio.CancelledError:
-                raise
-            except Exception:                         # closed, broken, or too slow to take it
-                return ws
-
-        results = await asyncio.gather(*(deliver(ws) for ws in targets))
-        dead = [ws for ws in results if ws is not None]
-        if dead:
-            async with self._lock:
-                for ws in dead:
-                    self.clients.discard(ws)
-            for ws in dead:
-                # Closed so its read loop (app/routers/ws.py) ends and the browser reconnects; a close
-                # to a socket that is not reading must not hold this loop up either.
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(ws.close(), timeout=1.0)
+        sends: dict[asyncio.Task, WebSocket] = {}
+        for ws in targets:
+            if (missed := self._behind.get(ws)) is not None:
+                missed.append(text)
+            else:
+                sends[self._aside(self._deliver(ws, text))] = ws
+        if not sends:
+            return
+        done, slow = await asyncio.wait(sends, timeout=MOMENT_SEC)
+        for task in slow:
+            if (ws := sends[task]) in self.clients:       # it may have left meanwhile
+                self._behind[ws] = deque()
+                self._aside(self._catch_up(ws, task))
+        for task in done:
+            if not task.result():
+                await self._drop(sends[task])
 
     @staticmethod
-    async def _send(ws: WebSocket, message: dict) -> None:
-        await ws.send_text(json.dumps(message, default=str))
+    async def _deliver(ws: WebSocket, text: str) -> bool:
+        try:
+            await asyncio.wait_for(ws.send_text(text), timeout=SEND_TIMEOUT_SEC)
+            return True
+        except asyncio.CancelledError:
+            raise
+        except Exception:                             # closed, broken, or too slow to take it
+            return False
+
+    async def _catch_up(self, ws: WebSocket, sending: asyncio.Task | None = None) -> None:
+        """Send one dashboard what was broadcast while it was busy with an earlier message, in order. After
+        that it is sent to with the others again."""
+        ok = sending is None or await sending
+        while ok and (missed := self._behind.get(ws)):
+            ok = len(missed) <= MAX_BEHIND and await self._deliver(ws, missed.popleft())
+        if ok:
+            self._behind.pop(ws, None)
+        else:
+            await self._drop(ws)
+
+    async def _drop(self, ws: WebSocket) -> None:
+        """Off the list, and closed so that its read loop (app/routers/ws.py) ends and the browser reconnects.
+        Nobody waits for the close: a socket that is not reading takes its time over that too."""
+        if ws not in self.clients:
+            return
+        await self.disconnect(ws)
+
+        async def close() -> None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(), timeout=1.0)
+
+        self._aside(close())
+
+    def _aside(self, work: Coroutine) -> asyncio.Task:
+        task = asyncio.create_task(work)
+        self._side.add(task)
+        task.add_done_callback(self._side.discard)
+        return task
 
     def _read_tick(self) -> tuple:
         """One second's reads, on a worker thread: the snapshot's (key, revision), the snapshot

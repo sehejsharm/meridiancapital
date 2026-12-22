@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from app import hub as hub_mod
 
@@ -187,6 +188,122 @@ def test_a_stalled_socket_does_not_hold_up_the_feed_for_the_others(tmp_db, monke
     assert sum(1 for m in good.sent if m["type"] == "ping") >= 5, "the healthy dashboard kept its heartbeat"
     assert stuck not in h.clients, "the stalled socket was dropped"
     assert stuck.closed, "and closed, so its browser reconnects"
+
+
+class Timed(FakeSocket):
+    """Notes when each message came, and takes ``slow`` seconds over the ones from the ``first`` to the ``last``."""
+
+    def __init__(self, slow=0.0, first=0, last=0):
+        super().__init__()
+        self.at, self.slow, self.turns = [], slow, range(first, last)
+        self.sending = 0
+
+    async def send_text(self, text):
+        turn, self.sending = self.sending, self.sending + 1
+        if turn in self.turns:
+            await asyncio.sleep(self.slow)
+        self.at.append(time.monotonic())
+        await super().send_text(text)
+
+    def longest_silence(self, until):
+        at = [*self.at, until]
+        return max(b - a for a, b in zip(at, at[1:], strict=False))
+
+
+def _feed(tmp_db, monkeypatch, sockets, seconds):
+    monkeypatch.setattr(hub_mod, "HEARTBEAT_SECONDS", 0.05)
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+
+    async def scenario():
+        await h.start()
+        joining = [asyncio.create_task(h.connect(ws)) for ws in sockets]
+        await asyncio.sleep(seconds)
+        h.stopped_at = time.monotonic()
+        await h.stop()
+        for task in joining:
+            task.cancel()
+        await asyncio.gather(*joining, return_exceptions=True)
+
+    asyncio.run(scenario())
+    return h
+
+
+def test_the_others_see_no_silence_while_one_is_dropped(tmp_db, monkeypatch):
+    """They waited for as long as the stalled one was given, and for its close: 6 s on the real feed."""
+    monkeypatch.setattr(hub_mod, "SEND_TIMEOUT_SEC", 0.8)
+
+    class Stalls(Timed):                         # takes its hello and two messages, then stops reading for good
+        async def close(self, *_args, **_kwargs):
+            await asyncio.sleep(3600)
+
+    good, stuck = Timed(), Stalls(slow=3600, first=3, last=10**6)
+    h = _feed(tmp_db, monkeypatch, [good, stuck], 1.8)
+    assert len(stuck.sent) == 3 and stuck not in h.clients and good in h.clients
+    assert good.longest_silence(h.stopped_at) < 0.5, "one moment, not the time the stalled one is given"
+
+
+def test_a_new_dashboard_that_does_not_take_its_hello_holds_up_nobody(tmp_db, monkeypatch):
+    good, stuck = Timed(), Timed(slow=3600, first=0, last=10**6)
+    h = _feed(tmp_db, monkeypatch, [good, stuck], 1.0)
+    assert not stuck.sent and good.longest_silence(h.stopped_at) < 0.5
+
+
+def test_a_slow_dashboard_misses_nothing_and_gets_it_in_order(tmp_db):
+    """A bad mobile link: it is sent what it missed, then with the others again."""
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+    good, slow = Timed(), Timed(slow=0.3, first=2, last=4)
+
+    async def scenario():
+        await h.connect(good)
+        await h.connect(slow)
+        for n in range(20):
+            await h.broadcast({"type": "status", "data": n})
+            await asyncio.sleep(0.02)
+        assert good.longest_silence(time.monotonic()) < 0.25
+        await asyncio.sleep(0.6)
+        assert not h._behind and slow in h.clients
+        await h.broadcast({"type": "status", "data": 20})
+
+    asyncio.run(scenario())
+    for ws in (good, slow):
+        assert [m["data"] for m in ws.sent if m["type"] == "status"] == list(range(21))
+
+
+def test_one_that_is_too_far_behind_starts_afresh(tmp_db, monkeypatch):
+    """Rather than keep ever more for it: a new connection brings the whole state in one message."""
+    monkeypatch.setattr(hub_mod, "MAX_BEHIND", 5)
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+    slow = Timed(slow=0.3, first=1, last=10**6)
+
+    async def scenario():
+        await h.connect(slow)
+        for n in range(12):
+            await h.broadcast({"type": "status", "data": n})
+        await asyncio.sleep(0.5)
+        assert slow not in h.clients and not h._behind
+
+    asyncio.run(scenario())
+
+
+def test_nothing_is_kept_for_a_dashboard_that_left(tmp_db):
+    """One that goes while a message is on its way to it, and one whose join is cut short."""
+    h = hub_mod.Hub(tmp_db, status_provider=lambda: {"engine": {"running": False}})
+    leaves, cut = Timed(slow=0.4, first=1, last=2), Timed(slow=3600, first=0, last=1)
+
+    async def scenario():
+        await h.connect(leaves)
+        sending = asyncio.create_task(h.broadcast({"type": "status", "data": 1}))
+        await asyncio.sleep(0.02)
+        await h.disconnect(leaves)
+        await sending
+        joining = asyncio.create_task(h.connect(cut))
+        await asyncio.sleep(0.05)
+        joining.cancel()
+        await asyncio.gather(joining, return_exceptions=True)
+        await asyncio.sleep(0.5)
+        assert not h.clients and not h._behind and not h._side
+
+    asyncio.run(scenario())
 
 
 def test_a_failing_poll_is_logged_not_swallowed(tmp_db, monkeypatch, caplog):

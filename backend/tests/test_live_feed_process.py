@@ -128,6 +128,39 @@ def test_the_feed_process_will_not_pass_off_a_stale_status(api):
         assert closed.value.code == 1013
 
 
+def test_one_that_does_not_read_does_not_hold_up_sending_the_others_away(tmp_db, monkeypatch):
+    """With the API's status stale every open dashboard is sent to the API itself, all of them at once."""
+    from app import feed_main
+    from app.hub import Hub
+
+    class Socket:
+        def __init__(self, reads):
+            self.reads, self.closed_at = reads, None
+
+        async def close(self, code, reason):
+            await asyncio.sleep(0 if self.reads else 3600)
+            self.closed_at = time.monotonic()
+
+    hub = Hub(tmp_db, status_provider=lambda: {})
+    hub.clients.update([Socket(False) for _ in range(5)])
+    good = Socket(True)
+    hub.clients.add(good)
+    monkeypatch.setattr(feed_main.state, "db", tmp_db)
+    monkeypatch.setattr(feed_main.state, "hub", hub)
+    monkeypatch.setattr(feed_main, "WATCH_SECONDS", 0.05)
+
+    async def scenario():
+        started = time.monotonic()
+        watch = asyncio.create_task(feed_main._watch_publisher())
+        await asyncio.sleep(0.5)
+        watch.cancel()
+        await asyncio.gather(watch, return_exceptions=True)
+        return started
+
+    started = asyncio.run(scenario())
+    assert good.closed_at and good.closed_at - started < 0.5 and not hub.clients
+
+
 def _hold_stale(db, value):
     """Make reads of the published status return `value` whatever the API writes meanwhile."""
     real = db.kv_get
