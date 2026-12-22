@@ -453,7 +453,7 @@ def test_the_hourly_timer_runs_only_in_market_hours_at_low_priority():
 def test_market_hours_copies_compress_at_the_fastest_level_and_the_nightly_at_the_default():
     script = (DEPLOY / "backup.sh").read_text()
     assert 'GZIP_LEVEL=6' in script and '--hourly) PREFIX="meridian-hourly"; GZIP_LEVEL=1; shift ;;' in script
-    assert 'gzip "-$GZIP_LEVEL" -f -- "$snap"' in script
+    assert 'gzip "-$GZIP_LEVEL" -c -- "$snap"' in script
 
 
 def test_every_backup_and_restore_job_yields_to_the_trader():

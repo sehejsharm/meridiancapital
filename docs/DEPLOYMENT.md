@@ -281,6 +281,9 @@ nothing about how a program runs changes (the file it runs from holds the same b
 - No key: code is stored as plaintext, as before, and the Server card warns.
 - `migrate.sh` carries it to a new VM with the rest of `meridian.env`.
 
+Ubuntu installs its own security updates every day and restarts the services they touch. `install.sh` moves that
+from 11:30–12:30 IST, Ubuntu's own time, to 00:45–01:00 IST (`systemctl list-timers 'apt-daily*'` shows it).
+
 Backups: with `MERIDIAN_BACKUP_PASSPHRASE` set, the copy kept on the VM is encrypted too
 (`meridian-*.db.gz.enc`), and no copy leaves the VM unencrypted (HTTPS or scp). To open one:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`.

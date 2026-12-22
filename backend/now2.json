@@ -1,0 +1,746 @@
+[
+{
+"path": "/api/alerts",
+"url": "/api/alerts",
+"median": 10.3,
+"max": 13.3,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/alerts/count",
+"url": "/api/alerts/count",
+"median": 3.0,
+"max": 9.9,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/algos",
+"url": "/api/algos",
+"median": 7.8,
+"max": 12.4,
+"kb": 4.0,
+"status": 200
+},
+{
+"path": "/api/algos/gate-catalogue",
+"url": "/api/algos/gate-catalogue",
+"median": 2.8,
+"max": 3.1,
+"kb": 2.6,
+"status": 200
+},
+{
+"path": "/api/algos/{algo_id}",
+"url": "/api/algos/og",
+"median": 5.5,
+"max": 6.2,
+"kb": 1.4,
+"status": 200
+},
+{
+"path": "/api/algos/{algo_id}/diff",
+"url": "/api/algos/og/diff",
+"median": 3.3,
+"max": 4.5,
+"kb": 0.2,
+"status": 422
+},
+{
+"path": "/api/algos/{algo_id}/shadow",
+"url": "/api/algos/og/shadow",
+"median": 3.2,
+"max": 3.9,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/algos/{algo_id}/versions/{version_id}",
+"url": "/api/algos/og/versions/1",
+"median": 3.5,
+"max": 3.7,
+"kb": 0.0,
+"status": 404
+},
+{
+"path": "/api/audit",
+"url": "/api/audit",
+"median": 3.6,
+"max": 6.7,
+"kb": 30.7,
+"status": 200
+},
+{
+"path": "/api/audit/retention",
+"url": "/api/audit/retention",
+"median": 2.8,
+"max": 3.0,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/audit/verify",
+"url": "/api/audit/verify",
+"median": 25.5,
+"max": 29.0,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/auth/devices",
+"url": "/api/auth/devices",
+"median": 3.1,
+"max": 3.9,
+"kb": 0.3,
+"status": 200
+},
+{
+"path": "/api/auth/me",
+"url": "/api/auth/me",
+"median": 2.5,
+"max": 3.8,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/auth/passkeys",
+"url": "/api/auth/passkeys",
+"median": 2.4,
+"max": 2.7,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/auth/passkeys/available",
+"url": "/api/auth/passkeys/available",
+"median": 2.4,
+"max": 3.3,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/auth/totp",
+"url": "/api/auth/totp",
+"median": 3.0,
+"max": 7.0,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/backtests",
+"url": "/api/backtests",
+"median": 4.0,
+"max": 6.0,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/backtests/{backtest_id}",
+"url": "/api/backtests/1",
+"median": 3.1,
+"max": 4.7,
+"kb": 0.0,
+"status": 404
+},
+{
+"path": "/api/backtests/{backtest_id}/compare",
+"url": "/api/backtests/1/compare",
+"median": 3.1,
+"max": 3.6,
+"kb": 0.0,
+"status": 404
+},
+{
+"path": "/api/commands",
+"url": "/api/commands",
+"median": 3.3,
+"max": 3.8,
+"kb": 11.1,
+"status": 200
+},
+{
+"path": "/api/control/exit-settings",
+"url": "/api/control/exit-settings",
+"median": 2.7,
+"max": 4.5,
+"kb": 0.1,
+"status": 422
+},
+{
+"path": "/api/control/holidays",
+"url": "/api/control/holidays",
+"median": 3.5,
+"max": 5.8,
+"kb": 1.0,
+"status": 200
+},
+{
+"path": "/api/control/special-sessions",
+"url": "/api/control/special-sessions",
+"median": 2.9,
+"max": 3.8,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/desk/metrics",
+"url": "/api/desk/metrics",
+"median": 31.8,
+"max": 41.7,
+"kb": 1.0,
+"status": 200
+},
+{
+"path": "/api/equity",
+"url": "/api/equity",
+"median": 9.4,
+"max": 15.0,
+"kb": 108.0,
+"status": 200
+},
+{
+"path": "/api/events",
+"url": "/api/events",
+"median": 9.0,
+"max": 10.9,
+"kb": 43.0,
+"status": 200
+},
+{
+"path": "/api/events/types",
+"url": "/api/events/types",
+"median": 3.1,
+"max": 3.3,
+"kb": 1.6,
+"status": 200
+},
+{
+"path": "/api/fund/analytics",
+"url": "/api/fund/analytics",
+"median": 8.2,
+"max": 16.0,
+"kb": 5.5,
+"status": 200
+},
+{
+"path": "/api/fund/audit",
+"url": "/api/fund/audit",
+"median": 3.8,
+"max": 4.9,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/fund/fees",
+"url": "/api/fund/fees",
+"median": 4.3,
+"max": 4.8,
+"kb": 1.4,
+"status": 200
+},
+{
+"path": "/api/fund/funds",
+"url": "/api/fund/funds",
+"median": 5.4,
+"max": 5.9,
+"kb": 2.1,
+"status": 200
+},
+{
+"path": "/api/fund/funds/{fund_id}",
+"url": "/api/fund/funds/1",
+"median": 4.9,
+"max": 5.1,
+"kb": 1.7,
+"status": 200
+},
+{
+"path": "/api/fund/funds/{fund_id}/nav",
+"url": "/api/fund/funds/1/nav",
+"median": 4.6,
+"max": 4.9,
+"kb": 14.3,
+"status": 200
+},
+{
+"path": "/api/fund/investors",
+"url": "/api/fund/investors",
+"median": 6.1,
+"max": 6.1,
+"kb": 10.0,
+"status": 200
+},
+{
+"path": "/api/fund/investors/{investor_id}",
+"url": "/api/fund/investors/1",
+"median": 5.3,
+"max": 6.2,
+"kb": 3.1,
+"status": 200
+},
+{
+"path": "/api/fund/investors/{investor_id}/statement",
+"url": "/api/fund/investors/1/statement",
+"median": 3.8,
+"max": 4.4,
+"kb": 0.1,
+"status": 422
+},
+{
+"path": "/api/fund/me",
+"url": "/api/fund/me",
+"median": 3.4,
+"max": 3.9,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/fund/overview",
+"url": "/api/fund/overview",
+"median": 41.3,
+"max": 41.9,
+"kb": 3.1,
+"status": 200
+},
+{
+"path": "/api/fund/roles",
+"url": "/api/fund/roles",
+"median": 5.8,
+"max": 7.2,
+"kb": 0.4,
+"status": 200
+},
+{
+"path": "/api/fund/security-requests",
+"url": "/api/fund/security-requests",
+"median": 5.0,
+"max": 5.1,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/fund/statements",
+"url": "/api/fund/statements",
+"median": 4.0,
+"max": 5.2,
+"kb": 0.1,
+"status": 422
+},
+{
+"path": "/api/fund/transactions",
+"url": "/api/fund/transactions",
+"median": 4.7,
+"max": 5.1,
+"kb": 2.3,
+"status": 200
+},
+{
+"path": "/api/fund/updates",
+"url": "/api/fund/updates",
+"median": 4.4,
+"max": 5.3,
+"kb": 1.2,
+"status": 200
+},
+{
+"path": "/api/health/detail",
+"url": "/api/health/detail",
+"median": 5.7,
+"max": 24.4,
+"kb": 0.9,
+"status": 200
+},
+{
+"path": "/api/investor/accounts",
+"url": "/api/investor/accounts",
+"median": 4.0,
+"max": 5.1,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/investor/me",
+"url": "/api/investor/me",
+"median": 3.7,
+"max": 4.5,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/investor/nav",
+"url": "/api/investor/nav",
+"median": 3.3,
+"max": 3.7,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/investor/security",
+"url": "/api/investor/security",
+"median": 4.0,
+"max": 4.4,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/investor/statements",
+"url": "/api/investor/statements",
+"median": 3.5,
+"max": 3.6,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/investor/transactions",
+"url": "/api/investor/transactions",
+"median": 3.5,
+"max": 3.7,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/investor/updates",
+"url": "/api/investor/updates",
+"median": 3.5,
+"max": 4.2,
+"kb": 0.0,
+"status": 401
+},
+{
+"path": "/api/logs",
+"url": "/api/logs",
+"median": 4.4,
+"max": 5.1,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/logs.txt",
+"url": "/api/logs.txt",
+"median": 4.4,
+"max": 4.6,
+"kb": 0.3,
+"status": 200
+},
+{
+"path": "/api/market/chain",
+"url": "/api/market/chain",
+"median": 5.0,
+"max": 6.7,
+"kb": 5.2,
+"status": 200
+},
+{
+"path": "/api/market/expiry-outlook",
+"url": "/api/market/expiry-outlook",
+"median": 4.6,
+"max": 6.1,
+"kb": 1.4,
+"status": 200
+},
+{
+"path": "/api/market/flow",
+"url": "/api/market/flow",
+"median": 4.8,
+"max": 7.2,
+"kb": 6.6,
+"status": 200
+},
+{
+"path": "/api/market/nifty",
+"url": "/api/market/nifty",
+"median": 3.8,
+"max": 4.2,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/marketdata/providers",
+"url": "/api/marketdata/providers",
+"median": 3.0,
+"max": 3.2,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/news",
+"url": "/api/news",
+"median": 240.9,
+"max": 266.7,
+"kb": 0.4,
+"status": 200
+},
+{
+"path": "/api/operators",
+"url": "/api/operators",
+"median": 3.4,
+"max": 4.5,
+"kb": 2.1,
+"status": 200
+},
+{
+"path": "/api/planner/week",
+"url": "/api/planner/week",
+"median": 5.0,
+"max": 5.4,
+"kb": 1.0,
+"status": 200
+},
+{
+"path": "/api/premarket",
+"url": "/api/premarket",
+"median": 4.4,
+"max": 7.6,
+"kb": 1.6,
+"status": 200
+},
+{
+"path": "/api/public/status",
+"url": "/api/public/status",
+"median": 3.0,
+"max": 4.0,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/push",
+"url": "/api/push",
+"median": 3.2,
+"max": 14.1,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/api/rbac",
+"url": "/api/rbac",
+"median": 3.0,
+"max": 3.0,
+"kb": 2.2,
+"status": 200
+},
+{
+"path": "/api/reliability",
+"url": "/api/reliability",
+"median": 67.0,
+"max": 85.0,
+"kb": 6.6,
+"status": 200
+},
+{
+"path": "/api/reliability/alerts",
+"url": "/api/reliability/alerts",
+"median": 3.7,
+"max": 5.8,
+"kb": 0.5,
+"status": 200
+},
+{
+"path": "/api/reliability/close-check",
+"url": "/api/reliability/close-check",
+"median": 3.2,
+"max": 3.9,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/reliability/host",
+"url": "/api/reliability/host",
+"median": 4.3,
+"max": 5.2,
+"kb": 1.0,
+"status": 200
+},
+{
+"path": "/api/reliability/slo",
+"url": "/api/reliability/slo",
+"median": 3.3,
+"max": 3.6,
+"kb": 2.6,
+"status": 200
+},
+{
+"path": "/api/replay",
+"url": "/api/replay",
+"median": 93.3,
+"max": 95.3,
+"kb": 360.8,
+"status": 200
+},
+{
+"path": "/api/reports",
+"url": "/api/reports",
+"median": 160.2,
+"max": 407.2,
+"kb": 1034.4,
+"status": 200
+},
+{
+"path": "/api/reports/eod",
+"url": "/api/reports/eod",
+"median": 2.9,
+"max": 4.5,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/research",
+"url": "/api/research",
+"median": 5.5,
+"max": 105.5,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/research/execution",
+"url": "/api/research/execution",
+"median": 44.8,
+"max": 237.6,
+"kb": 314.1,
+"status": 200
+},
+{
+"path": "/api/research/expectation",
+"url": "/api/research/expectation",
+"median": 2.9,
+"max": 4.1,
+"kb": 0.0,
+"status": 200
+},
+{
+"path": "/api/research/rules",
+"url": "/api/research/rules",
+"median": 133.2,
+"max": 149.9,
+"kb": 727.7,
+"status": 200
+},
+{
+"path": "/api/runs",
+"url": "/api/runs",
+"median": 3.9,
+"max": 5.0,
+"kb": 5.1,
+"status": 200
+},
+{
+"path": "/api/snapshot",
+"url": "/api/snapshot",
+"median": 3.2,
+"max": 3.5,
+"kb": 1.9,
+"status": 200
+},
+{
+"path": "/api/status",
+"url": "/api/status",
+"median": 3.4,
+"max": 5.0,
+"kb": 1.8,
+"status": 200
+},
+{
+"path": "/api/tax",
+"url": "/api/tax",
+"median": 42.9,
+"max": 45.1,
+"kb": 233.9,
+"status": 200
+},
+{
+"path": "/api/tearsheet",
+"url": "/api/tearsheet",
+"median": 54.0,
+"max": 54.0,
+"kb": 4.0,
+"status": 200
+},
+{
+"path": "/api/ticker",
+"url": "/api/ticker",
+"median": 3.7,
+"max": 5.0,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/trade-reviews",
+"url": "/api/trade-reviews",
+"median": 3.2,
+"max": 3.8,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/trades",
+"url": "/api/trades",
+"median": 57.7,
+"max": 79.8,
+"kb": 121.9,
+"status": 200
+},
+{
+"path": "/api/trades/paths/coverage",
+"url": "/api/trades/paths/coverage",
+"median": 9.3,
+"max": 11.0,
+"kb": 0.3,
+"status": 200
+},
+{
+"path": "/api/trades/{trade_id}/detail",
+"url": "/api/trades/1501/detail",
+"median": 26.7,
+"max": 27.9,
+"kb": 41.8,
+"status": 200
+},
+{
+"path": "/api/trades/{trade_id}/path",
+"url": "/api/trades/1501/path",
+"median": 4.1,
+"max": 4.9,
+"kb": 4.7,
+"status": 200
+},
+{
+"path": "/api/trades/{trade_id}/review",
+"url": "/api/trades/1501/review",
+"median": 3.4,
+"max": 4.0,
+"kb": 0.2,
+"status": 200
+},
+{
+"path": "/api/tuning",
+"url": "/api/tuning",
+"median": 3.1,
+"max": 3.4,
+"kb": 6.6,
+"status": 200
+},
+{
+"path": "/api/tuning/programs",
+"url": "/api/tuning/programs",
+"median": 4.3,
+"max": 209.0,
+"kb": 1.4,
+"status": 200
+},
+{
+"path": "/api/views",
+"url": "/api/views",
+"median": 3.5,
+"max": 4.8,
+"kb": 0.1,
+"status": 200
+},
+{
+"path": "/health",
+"url": "/health",
+"median": 3.0,
+"max": 3.4,
+"kb": 0.1,
+"status": 200
+}
+]

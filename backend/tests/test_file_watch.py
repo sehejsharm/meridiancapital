@@ -287,22 +287,23 @@ def test_a_trade_is_booked_whole_and_before_its_line_is_filed(fleet, tmp_db, mon
     assert fleet.start("og")["ok"] is True
     follower = ProgramOutput(tmp_db, fleet)
     behind = []                                                 # lines filed ahead of the trade they announce
-    real = tmp_db.add_event
+    real = tmp_db.add_events
+    exits = []
 
-    def add_event(level, message, *args, **kwargs):
-        if message.startswith("EXIT"):
-            n = int(message.rsplit(" ", 1)[1])
+    def add_events(lines):
+        for n in (int(x["message"].rsplit(" ", 1)[1]) for x in lines if x["message"].startswith("EXIT")):
+            exits.append(n)
             if not tmp_db.has_trade("og", f"2026-12-18 10:41:{n:02d}", "CE", 24400, "paper"):
                 behind.append(n)
-        return real(level, message, *args, **kwargs)
+        return real(lines)
 
-    monkeypatch.setattr(tmp_db, "add_event", add_event)
+    monkeypatch.setattr(tmp_db, "add_events", add_events)
 
     async def scenario():
         return await _until(lambda: len(tmp_db.trades(limit=50, algo_id="og")) >= 5)
 
     assert _followed(follower, scenario), "trades are booked without waiting for the round"
-    assert behind == []
+    assert exits and behind == []
     booked = tmp_db.trades(limit=50, algo_id="og")
     assert all(t["net"] == 4976.97 and t["exit_prem"] == 221.4 and t["reason"] == "TRAIL" for t in booked), \
         "a row is read only when all of it is there"
