@@ -158,9 +158,10 @@ def _journal_line(algo_id: str, text: str) -> dict:
 
 
 class ProgramOutput:
-    def __init__(self, db, fleet):
+    def __init__(self, db, fleet, room=None):
         self.db = db
         self.fleet = fleet
+        self.room = room                        # app/room.py: looked at in every round, whatever else fails
         self._offsets: dict[str, int] = {}      # algo -> the first byte of its output not taken yet
         self._marked: dict[str, int] = {}       # algo -> the position last saved (read_mark())
         self._freed: dict[str, int] = {}        # algo -> how much of its output's beginning was given back
@@ -190,6 +191,8 @@ class ProgramOutput:
     def pump(self) -> int:
         """Move any new complete lines into the event log. Returns lines moved."""
         moved = 0
+        if self.room is not None:
+            self.room.check()
         late.flush(self.db)                     # what the database would not take when it happened
         self.ingest_trades()
         live: set[str] = set()

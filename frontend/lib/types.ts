@@ -1111,7 +1111,7 @@ export interface HostReport {
     cpu: { cores: number; load_5m: number | null; load_pct: number | null };
     memory: { total_mb: number; used_mb: number; used_pct: number } | null;
     disk: { total_gb: number; free_gb: number; free_pct: number | null } | null;
-    storage: { database_mb: number | null; backups_mb: number | null; archive_mb: number | null; research_mb: number | null };
+    storage: { database_mb: number | null; backups_mb: number | null; archive_mb: number | null; research_mb: number | null; programs_mb?: number | null };
     uptime_hours: number | null;
     warnings: ServerProblem[];
   };

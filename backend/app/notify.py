@@ -90,6 +90,7 @@ TITLES = {
     "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     "cannot_save": "THE SERVER CANNOT SAVE ANYTHING", "can_save": "The server can save again",
+    "disk_full": "THE SERVER'S DISK IS FULL", "disk_ok": "The server's disk has room again",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
     "backups": "Backups need attention", "restore_test": "Restore test",
@@ -207,6 +208,24 @@ def database_trouble(began: bool, what: str) -> dict:
                     f"written. The program keeps running: watch its trade in the Angel One app. Stop and Emergency "
                     f"stop still work. Most likely the server's disk is full.", "cannot_save", "critical")
     return send(TITLES["can_save"], f"Database: it can be written again. {what}", "can_save", "info")
+
+
+def disk_full(db, given_up: bool, free: int, held: int) -> dict:
+    """The room kept for a full disk has been given up, or is held again (app/room.py)."""
+    mb = 1024 * 1024
+    if not given_up:
+        late.event(db, "info", f"the server's disk has room again: {free // mb:,} MB free", source="api")
+        return send(TITLES["disk_ok"], f"{free // mb:,} MB are free, besides the {held // mb:,} MB held for the next time.",
+                    "disk_ok", "info")
+    from app import health
+
+    used = {k.removesuffix("_mb"): v for k, v in health.host(db)["storage"].items() if v}
+    most = ", ".join(f"{k} {v:,.0f} MB" for k, v in sorted(used.items(), key=lambda x: -x[1]))
+    text = (f"The {held // mb:,} MB kept back for this are released, so everything still works: {free // mb:,} MB are free. "
+            f"Make room now. When that is gone nothing can be saved, and a trading program may stop with its trade open. "
+            f"The desk's own files: {most or 'unknown'}.")
+    late.event(db, "critical", f"the server's disk is full. {text}", source="api")
+    return send(TITLES["disk_full"], text, "disk_full", "critical")
 
 
 class Notifier:

@@ -327,7 +327,23 @@ fake broker, before real money:
 
 Say it in the log when an open trade is not protected; the desk turns these words into an alert on the
 phone (`backend/app/notify.py`): `NO PRICE from Angel for …`, `NO STOP IS RESTING AT ANGEL`,
-`ANGEL LOGIN LOST`, `ENTRY UNVERIFIED …`, `STOP EXIT FAILED …`, `IS STILL OPEN — square it off`.
+`ANGEL LOGIN LOST`, `ENTRY UNVERIFIED …`, `STOP EXIT FAILED …`, `IS STILL OPEN — square it off`,
+`STATE FILE COULD NOT BE …`.
+
+### When the server's disk is full
+
+Every write then fails with an error, **a `print` included**: what is printed goes to a file. An error nobody
+catches ends the program with its trade open, and the next start ends the same way. The template handles each of
+these; a program of your own must too, and test it:
+
+- **Printing** (`say`): catch the error, keep the line, print it later. Libraries that print or log need the same.
+- **The status file:** go without it.
+- **The state file** (`save_state`): try again every loop, and take **no new trade** until it is saved.
+- **The trades file** (`append_trade`): a row whole or not at all, kept in the state until it is written.
+- **Exits, the stop and SIGINT work as always.** They never wait for the disk.
+
+The desk keeps 512 MB back and releases it when the disk is nearly full (`backend/app/room.py`), so this should be
+rare. It is still the program's own job to survive it.
 
 ---
 
@@ -337,7 +353,7 @@ phone (`backend/app/notify.py`): `NO PRICE from Angel for …`, `NO STOP IS REST
   - sizing;
   - every exit rule on synthetic price paths (pure logic only; backtests use real data);
   - the guards;
-  - status JSON and trades CSV round-trips;
+  - status JSON and trades CSV round-trips, and a sale while no file can be written;
   - control-file handling.
 
   It prints `SELFTEST: N passed, M failed` and exits 0 only when M = 0.
@@ -359,6 +375,7 @@ phone (`backend/app/notify.py`): `NO PRICE from Angel for …`, `NO STOP IS REST
 - [ ] Flat by its own cut-off time, before 15:25
 - [ ] Restarts safely with an open position
 - [ ] Every case in section 8, "When Angel misbehaves", tested against a fake broker
+- [ ] Keeps managing and selling its trade when every write fails, prints included (section 8)
 - [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)
 - [ ] `*trades*.csv` appended on each close; `paper` in the name for paper
 - [ ] Reads `gk50k_control.json` via `control_state()`

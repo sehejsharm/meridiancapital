@@ -282,3 +282,31 @@ Ganesh Kavach from v23 sends these itself. Open the **Angel One app** first in e
 
 Never sell a trade in the app in the same moment as the program is selling it (just after Stop, Sell now or
 Emergency stop): both orders can fill, and the account is then short. Wait for the answer on the screen, then look.
+
+## 19. The server's disk is full, or it cannot save
+
+| Alert | What it means |
+|---|---|
+| Server needs attention: … % of the disk is free | A warning, days or weeks ahead. Make room when it suits you |
+| THE SERVER'S DISK IS FULL | 512 MB kept back for this day have been released, so everything still works. **Make room now** |
+| THE SERVER CANNOT SAVE ANYTHING | Nothing has been written for 15 seconds or more: that room is gone too, or something is holding the database |
+
+While nothing can be saved, **Stop, Flatten, Halt and Emergency stop still work**; the answer says it is not on
+record yet. The records are written, with the time each thing happened, as soon as they can be. If the server is
+restarted before that they are lost, and an algorithm you had stopped may be started again: stop it again. Nothing new
+can be started, and settings cannot be changed. The figures, trades and journal on the desk stand still and
+catch up afterwards. A trading program may not survive a full disk (docs/PROGRAM_FORMAT.md, section 8), so with a
+trade open watch it in the **Angel One app**, and see that its stop is resting there.
+
+To make room, on the VM:
+
+    df -h /                                                              # how full
+    sudo du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -15         # what is large
+    sudo journalctl --vacuum-size=200M                                   # old service logs
+    sudo ls -lhS /var/lib/meridian/backups | head                        # old backups: delete the oldest, keep the newest
+
+Never delete `meridian.db`, `meridian.db-wal` or `meridian.db-shm`. Nothing needs a restart afterwards: "The server can
+save again" and "The server's disk has room again" arrive by themselves.
+
+A backup needs room for two copies of the database plus 1 GB, and is not made without it ("NO ROOM FOR A BACKUP" in
+`journalctl -u meridian-backup -u meridian-backup-hourly`); a missed one is alerted the next morning.

@@ -37,7 +37,8 @@ K_ALERTS = "alerts:escalation"
 KEEP = 100                       # alerts kept (open and closed), newest last
 NOT_REPEATED = frozenset({"test"})
 # A later alert that clears an earlier one by itself: kind -> the kind it resolves.
-RESOLVES = {"data_back": "no_data", "price_back": "no_price", "login_back": "login_lost", "can_save": "cannot_save"}
+RESOLVES = {"data_back": "no_data", "price_back": "no_price", "login_back": "login_lost", "can_save": "cannot_save",
+            "disk_ok": "disk_full"}
 
 _lock = threading.Lock()
 _db = None

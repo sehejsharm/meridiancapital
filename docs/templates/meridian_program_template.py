@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import os
 import signal
@@ -34,6 +35,7 @@ ENTRY_START = "10:15"
 ENTRY_CUTOFF = "14:00"
 FORCE_CLOSE = "15:10"          # must be flat by this; the server stops the program at 15:25
 LOOP_SEC = 2.0                 # main loop and status cadence
+STOP_SEC = 60.0                # asked to stop: this long to get the open trade sold (the server allows 150)
 
 # ── risk guards (named constants: the owner reviews these) ──────────────────
 MAX_TRADES_DAY = 1
@@ -72,9 +74,26 @@ def hhmm(t: datetime) -> str:
     return t.strftime("%H:%M")
 
 
+_UNPRINTED: list[str] = []     # said while nothing could be printed; printed later, with the time it was said
+
+
+def say(line: str) -> None:
+    """Print one line. What is printed goes to a file on the server, so with the server's disk full a print fails:
+    an error here must never end the program, least of all with a trade open."""
+    _UNPRINTED.append(line)
+    del _UNPRINTED[:-200]
+    try:
+        while _UNPRINTED:
+            print(_UNPRINTED[0], flush=True)
+            del _UNPRINTED[0]
+    except OSError:
+        if not _UNPRINTED[0].startswith("\n"):
+            _UNPRINTED[0] = "\n" + _UNPRINTED[0]      # half of it may be there already
+
+
 def log(msg: str) -> None:
     """Every printed line goes to the desk's Journal. Use the forms in the spec (ENTER, EXIT, ...)."""
-    print(f"[{now_ist():%H:%M:%S}] {msg}", flush=True)
+    say(f"[{now_ist():%H:%M:%S}] {msg}")
 
 
 def trades_file(mode: str) -> Path:
@@ -204,6 +223,7 @@ class State:
     consec_losses: int = 0
     sit_out_day: str = ""
     handled_exit_ids: list[str] = field(default_factory=list)
+    unrecorded: list[dict] = field(default_factory=list)    # closed trades not in the trades file yet
     position: dict | None = None
 
 
@@ -215,14 +235,30 @@ def load_state() -> State:
         return State()
 
 
-def write_json_atomic(path: Path, data: dict) -> None:
+def write_json_atomic(path: Path, data: dict) -> bool:
+    """False when it could not be written (the disk is full): the file then stays as it was."""
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
 
 
-def save_state(s: State) -> None:
-    write_json_atomic(STATE_FILE, asdict(s))
+STATE_SAVED = True
+
+
+def save_state(s: State) -> bool:
+    """False when it could not be saved: the main loop tries again, and takes no new trade until it can be. A
+    trade that is written down nowhere is one that a restart knows nothing about."""
+    global STATE_SAVED
+    was, STATE_SAVED = STATE_SAVED, write_json_atomic(STATE_FILE, asdict(s))
+    if was and not STATE_SAVED:
+        log("STATE FILE COULD NOT BE SAVED (is the server's disk full?): no new trade until it can be")
+    elif STATE_SAVED and not was:
+        log("state file saved again")
+    return STATE_SAVED
 
 
 def new_day(s: State, today: datetime) -> None:
@@ -318,24 +354,41 @@ def write_status(s: State, *, spot=None, view="", halted=False, live_premium=Non
     })
 
 
-def append_trade(mode: str, row: dict) -> None:
-    path = trades_file(mode)
-    new = not path.exists()
-    with path.open("a", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=TRADE_FIELDS)
-        if new:
-            w.writeheader()
-        w.writerow({k: row.get(k, "") for k in TRADE_FIELDS})
+def append_trade(mode: str, row: dict) -> bool:
+    """One row, whole or not at all: half a row would be booked as a wrong trade. False when it could not be."""
+    text = io.StringIO()
+    w = csv.DictWriter(text, fieldnames=TRADE_FIELDS)
+    try:
+        with open(trades_file(mode), "ab", buffering=0) as fh:
+            size = fh.tell()
+            if size == 0:
+                w.writeheader()
+            w.writerow({k: row.get(k, "") for k in TRADE_FIELDS})
+            data = text.getvalue().encode("utf-8")
+            if fh.write(data) == len(data):
+                return True
+            fh.truncate(size)
+    except OSError:
+        pass
+    return False
 
 
-def close_position(s: State, broker: Broker, mode: str, price: float, reason: str, spot: float | None) -> None:
+def record_trades(s: State, mode: str) -> bool:
+    """Write the closed trades still missing from the trades file. True when none is."""
+    while s.unrecorded and append_trade(mode, s.unrecorded[0]):
+        del s.unrecorded[0]
+    return not s.unrecorded
+
+
+def close_position(s: State, broker: Broker, mode: str, price: float, reason: str, spot: float | None) -> bool:
+    """Sell, and write it down. False while the sale is not confirmed: the trade is then still open."""
     p = s.position
     if not p:
-        return
+        return True
     fill = broker.sell(p["tsym"], p["qty"], price)
     if fill is None:
         log(f"ERROR: sell of {p['tsym']} NOT CONFIRMED; will retry")
-        return
+        return False
     now = now_ist()
     gross = round((fill - p["entry"]) * p["qty"], 2)
     charges = charges_estimate(p["entry"], fill, p["qty"])
@@ -348,7 +401,7 @@ def close_position(s: State, broker: Broker, mode: str, price: float, reason: st
     if s.consec_losses >= CONSEC_LOSS_HALT:
         s.sit_out_day = (now + timedelta(days=1)).date().isoformat()  # >>> next trading day, from the calendar
     opened = datetime.fromisoformat(p["opened_ts"])
-    append_trade(mode, {
+    s.unrecorded.append({
         "entry_ts": opened.strftime("%Y-%m-%d %H:%M:%S"), "exit_ts": now.strftime("%Y-%m-%d %H:%M:%S"),
         "view": p.get("view", ""), "right": p["right"], "strike": p["strike"], "expiry": p["expiry"],
         "tsym": p["tsym"], "lots": p["lots"], "qty": p["qty"], "entry_prem": p["entry"], "exit_prem": fill,
@@ -356,9 +409,11 @@ def close_position(s: State, broker: Broker, mode: str, price: float, reason: st
         "charges": charges, "net": net, "reason": reason,
         "hold_min": round((now - opened).total_seconds() / 60, 1), "equity": s.equity,
     })
-    log(f"EXIT {reason} {p['right']} {p['strike']} @ {fill:.2f} net {net:+,.2f}")
     s.position = None
+    record_trades(s, mode)      # before its EXIT line: the desk reads the trade list when that line arrives
     save_state(s)
+    log(f"EXIT {reason} {p['right']} {p['strike']} @ {fill:.2f} net {net:+,.2f}")
+    return True
 
 
 STOP_REQUESTED = False
@@ -380,7 +435,27 @@ def startup_block(mode: str) -> None:
                  f"daily kill : Rs {DAILY_LOSS_LIMIT:,.0f} · weekly kill : Rs {WEEKLY_LOSS_LIMIT:,.0f}",
                  f"drawdown halt -{MAX_DRAWDOWN_STOP:.0%}",
                  f"max trades : {MAX_TRADES_DAY} a day"):
-        print(line, flush=True)
+        say(line)
+
+
+def stop(s: State, broker: Broker, mode: str) -> int:
+    """The desk's Stop: sell what is open, write it down, end. The exit code."""
+    until = time.monotonic() + STOP_SEC
+    while s.position:
+        price = broker.option_price(s.position["tsym"]) or s.position["entry"]
+        if close_position(s, broker, mode, price, "STOPPED", broker.spot()):
+            break
+        if time.monotonic() >= until:
+            log(f"{s.position['tsym']} IS STILL OPEN — square it off in the Angel app")
+            break
+        time.sleep(LOOP_SEC)
+    for _ in range(5):                      # with the disk full, a moment longer for the record of it
+        if record_trades(s, mode) and save_state(s):
+            break
+        time.sleep(LOOP_SEC)
+    write_status(s, state="STOPPED", reason="SIGINT")
+    log("stopped")
+    return 1 if s.position else 0
 
 
 def run(mode: str) -> int:
@@ -408,12 +483,10 @@ def run(mode: str) -> int:
         price = broker.option_price(s.position["tsym"]) if s.position else None
 
         if STOP_REQUESTED:
-            if s.position:
-                close_position(s, broker, mode, price or s.position["entry"], "STOPPED", spot)
+            return stop(s, broker, mode)
+        if s.unrecorded or not STATE_SAVED:     # what could not be written when it happened
+            record_trades(s, mode)
             save_state(s)
-            write_status(s, state="STOPPED", reason="SIGINT")
-            log("stopped")
-            return 0
 
         if s.position and price is not None:
             p = s.position
@@ -435,7 +508,7 @@ def run(mode: str) -> int:
             tsym = ""     # >>> Angel trading symbol for (strike, view, expiry)
             prem = broker.option_price(tsym) if tsym else None
             lots = size_position(s.equity, prem or 0.0)
-            if prem and lots:
+            if prem and lots and save_state(s):         # a trade that could not be written down is not taken
                 qty = lots * LOT_SIZE
                 fill = broker.buy(tsym, qty, prem)
                 if fill:
@@ -509,6 +582,29 @@ def selftest() -> int:
         append_trade("paper", {"entry_ts": "2026-12-18 10:41:00", "right": "CE", "strike": 24400, "net": 10})
         rows = list(csv.DictReader((Path(d) / f"{ALGO_ID}_trades_paper.csv").open()))
         ck("paper trades csv", rows and rows[0]["entry_ts"] == "2026-12-18 10:41:00" and "net" in rows[0])
+    # a full disk: every write fails, and none of them may end the program
+    global STATE_FILE, STATE_SAVED
+    state_file, screen = STATE_FILE, sys.stdout
+
+    class Full(io.StringIO):
+        def write(self, _):
+            raise OSError(28, "No space left on device")
+
+    with tempfile.TemporaryDirectory() as d:
+        HERE = Path(d) / "missing"
+        STATE_FILE, STATUS_FILE = HERE / "x_state.json", HERE / "x_status.json"
+        s = State(equity=1000, position={"tsym": "X", "right": "CE", "strike": 1, "expiry": "", "lots": 1, "qty": 10,
+                                         "entry": 100.0, "opened_ts": "2026-12-18T10:41:00"})
+        sys.stdout = Full()
+        sold = close_position(s, Broker("paper"), "paper", 110.0, "STOP", None)
+        write_status(s)
+        sys.stdout = io.StringIO()
+        HERE.mkdir()
+        ck("sells with the disk full", sold and s.position is None and not STATE_SAVED and len(s.unrecorded) == 1)
+        ck("writes it down later", save_state(s) and record_trades(s, "paper") and trades_file("paper").exists())
+        printed, sys.stdout = sys.stdout.getvalue(), screen
+        ck("says it later", "STATE FILE COULD NOT BE" in printed and "EXIT STOP CE 1 @ 110.00" in printed)
+    STATE_FILE, STATE_SAVED = state_file, True
     STATUS_FILE, CONTROL_FILE, HERE = old
     print(f"SELFTEST: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1

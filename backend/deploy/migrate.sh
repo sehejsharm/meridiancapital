@@ -116,7 +116,7 @@ do_export() {
     # another machine.
     tar -C "$DATA_DIR" --no-wildcards-match-slash \
         --exclude='./meridian.db' --exclude='./meridian.db-wal' --exclude='./meridian.db-shm' \
-        --exclude='./backups' --exclude='./engine*.pid' \
+        --exclude='./backups' --exclude='./engine*.pid' --exclude='./kept-for-a-full-disk' \
         -cf - . | tar -C "$work/data" -xf -
     du -sh "$work/data" | awk '{print "    " $1 " in total"}'
 

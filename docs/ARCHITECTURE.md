@@ -242,7 +242,8 @@ its own for every request (five of them were more than half of a small request's
   for display), `audit.py`, `retention.py` (journal lines older than a year archived then
   removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
   `backups.py`, `upkeep.py` (outside heartbeat, close check, weekly summary, retention,
-  machine warnings), `build.py`, `hub.py`, `config.py`.
+  machine warnings), `late.py` (records the database would not take, written when it does), `room.py` (disk
+  space held back for a full disk), `build.py`, `hub.py`, `config.py`.
 - **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
   `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget
   `shared/ratelimit.py`), `gate.py` + `gate_runner.py` (acceptance gate, run in a
@@ -283,13 +284,16 @@ Failure modes:
 
 | What fails | What happens |
 |---|---|
-| API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them. |
+| API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them and files what they printed meanwhile. |
 | A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. |
 | VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
 | Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |
 | API swamped with reads | Reads queue (4 at once; 503 after 15 s); actions start at once; the feed is unaffected. |
+| The database cannot be written (disk full, or something holds it) | A stop, halt or flatten goes out first; its journal and audit lines wait in memory and are written, with their time, when they can be (`late.py`). Starts and every other change are refused with a 503. Every loop goes on and catches up. An alert goes to the phone without the journal. |
+| The disk fills up | 512 MB held back for it are released and an alert is sent (`room.py`). |
+| A program prints faster than the journal takes lines | Orders, trades, warnings and errors are kept, plain lines left out and counted; what has been read of its output file is given back to the disk. |
 | Dashboard offline | Trading unaffected; it never depends on the dashboard. |
 
 ## Deploy and operations (`backend/deploy/`)

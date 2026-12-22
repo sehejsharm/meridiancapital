@@ -9,6 +9,8 @@ Type=exec
 User=meridian
 Group=meridian
 WorkingDirectory=/opt/meridian/backend
+# Held back for the day the disk fills up, and given up then (app/room.py). 0 holds nothing.
+Environment=MERIDIAN_RESERVE_MB=512
 EnvironmentFile=/etc/meridian/meridian.env
 # --no-access-log: uvicorn's own line per request repeated the app's JSON access line
 # (app/telemetry.py, with the request id and duration) at a second write to the journal each.

@@ -105,6 +105,19 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 chmod 700 -- "$work"
 
+# Room for it first: the snapshot is as large as the database and its copy may be too, and a copy that filled the
+# disk would take the trading program's own files down with it.
+size_kb=$(( ($(stat -c %s -- "$DB") + $(stat -c %s -- "$DB-wal" 2>/dev/null || echo 0)) / 1024 ))
+need_kb=$(( 2 * size_kb + ${MERIDIAN_BACKUP_SPARE_MB:-1024} * 1024 ))
+for folder in "$work" "$BACKUP_DIR"; do
+    free_kb="$(df --output=avail -k -- "$folder" | tail -n 1)"
+    if (( free_kb < need_kb )); then
+        echo "NO ROOM FOR A BACKUP: $((free_kb / 1024)) MB free for $folder, $((need_kb / 1024)) MB needed" >&2
+        echo "(twice the database, and ${MERIDIAN_BACKUP_SPARE_MB:-1024} MB left for everything else). Nothing was written." >&2
+        exit 1
+    fi
+done
+
 name="$PREFIX-$stamp.db"
 snap="$work/$name"
 

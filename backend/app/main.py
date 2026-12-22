@@ -17,6 +17,7 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +26,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, telemetry, tracing, webpush
+from app import crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, room, telemetry, tracing, webpush
 from app.config import settings
 from app.deps import build_context, ctx
 from app.feed import StatusPublisher
@@ -104,7 +105,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     late.on_trouble = notify.database_trouble     # the one alert that does not wait for the journal
     # Before the scheduler: what a program printed before it ended, while the API was down, is read before that
     # program can be started again into the same file.
-    programs_out = ProgramOutput(c.db, c.fleet)
+    kept = room.Room(Path(c.db.path).parent, room.configured(),
+                     tell=lambda given_up, free: notify.disk_full(c.db, given_up, free, kept.size))
+    programs_out = ProgramOutput(c.db, c.fleet, room=kept)
     await programs_out.start()
     await c.sched.start()
     webpush.attach(c.db, (settings.cors_origins or [""])[0])   # phone notifications, beside Telegram
