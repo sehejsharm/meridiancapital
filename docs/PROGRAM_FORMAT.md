@@ -183,6 +183,8 @@ If `equity` is wrong, every investor's capital account is wrong.
 **Rules:**
 - Write the header once.
 - **Append one row when a trade closes.** Never rewrite or reorder old rows.
+- **Write the whole row, close the file, then print the `EXIT` line** (as the template does). The desk
+  books a trade as soon as the file is closed, and re-reads the trade list when the line arrives.
 - The desk de-duplicates on (`entry_ts`, `right`, `strike`, mode), so each trade must have a
   unique entry time.
 
@@ -213,8 +215,8 @@ If `equity` is wrong, every investor's capital account is wrong.
 
 ## 6. Printed output (the Journal)
 
-Everything printed goes to the Journal and the live tape. Lines are typed by pattern, so use these
-forms:
+Everything printed goes to the Journal and the live tape as it is printed. Lines are
+typed by pattern, so use these forms:
 
 | Print this | Filed as |
 |---|---|

@@ -99,9 +99,10 @@ every record (trades, journal, equity samples, settings) does.
 
 Measured 22 Dec 2026 in a simulated session (the real supervisor, follower and feed, a stand-in program, one
 dashboard, a year of data), before and after: a figure from the program's file to the dashboard's socket,
-22 ms to 4 ms (median); a printed line, about 0.7 s (2 s at worst) to 4 ms; a booked trade, about 1.4 s to
-25 ms; CPU of the API and the feed together, 2.0 s to 0.9 s a minute. Idle, they use about 0.3 s a minute. A status older than
-30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
+22 ms to 4 ms (median); a printed line, up to 2 s to 4 ms; a booked trade, up to 2 s to 25 ms; CPU of the API
+and the feed together, 2.0 s to 0.9 s a minute.
+
+A status older than 30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
 ones, and the dashboard reads the API directly. With the feed process down, Caddy uses the
 API's own copy of `/ws/live`. If the socket fails, the client
 falls back to polling `/snapshot` and `/events?limit=80` and says so in the header. Polls
