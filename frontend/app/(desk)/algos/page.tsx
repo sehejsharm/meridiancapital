@@ -24,6 +24,9 @@ function nextVersion(algo: Algo): number {
   return Math.max(0, ...algo.versions.map((v) => v.version), algo.active?.version ?? 0) + 1;
 }
 
+/** What the gate checks, as listed before anything was uploaded: a check, without a result. */
+type CatalogueCheck = Pick<GateCheck, "key" | "title" | "spec" | "critical">;
+
 interface UploadResult {
   ok: boolean;
   algo_id: string;
@@ -38,7 +41,7 @@ export default function AlgosPage() {
   // Uploading, updating and removing code are the owner's (the server refuses anyone else).
   const owner = useIsOwner();
   const [data, setData] = useState<AlgoList | null>(null);
-  const [catalogue, setCatalogue] = useState<GateCheck[] | null>(null);
+  const [catalogue, setCatalogue] = useState<CatalogueCheck[] | null>(null);
   const [name, setName] = useState("");
   // "" uploads a new algorithm; an id uploads a new version of that one,
   // whatever the file is called — a browser saving "file (4).py" used to turn
@@ -76,7 +79,7 @@ export default function AlgosPage() {
 
   useEffect(() => {
     void load();
-    void apiGet<{ checks: GateCheck[] }>("/algos/gate-catalogue")
+    void apiGet<{ checks: CatalogueCheck[] }>("/algos/gate-catalogue")
       .then((c) => setCatalogue(c.checks))
       .catch(() => setCatalogue(null));
   }, [load]);

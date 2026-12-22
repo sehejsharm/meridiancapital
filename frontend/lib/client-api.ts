@@ -7,6 +7,7 @@ import { EtagCache } from "./etagCache";
 import { keptAnswers } from "./resource";
 import { signInUrl } from "./returnPath";
 import { InFlight } from "./inflight";
+import { REQUEST_ID_HEADER, withReference } from "./requestId";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
 
@@ -59,7 +60,7 @@ async function request<T>(path: string, init?: RequestInit, steppedUp = false): 
     if (!steppedUp && isStepUp(res.status, detail) && (await requestStepUp())) {
       return request<T>(path, init, true);
     }
-    throw new ClientApiError(res.status, detail);
+    throw new ClientApiError(res.status, withReference(detail, res.status, res.headers.get(REQUEST_ID_HEADER)));
   }
   const data = (await res.json()) as T;
   if (isGet) answers.keep(path, res.headers.get("etag"), data);

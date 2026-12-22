@@ -234,11 +234,11 @@ function ContractDetail({
   const s = focus.side;
   const items: [string, string][] = [
     ["LTP", fmt(s.ltp)],
-    ["Change", s.change === null ? "—" : `${s.change >= 0 ? "+" : ""}${fmt(s.change)} (${fmt(s.change_pct)}%)`],
+    ["Change", s.change == null ? "—" : `${s.change >= 0 ? "+" : ""}${fmt(s.change)} (${fmt(s.change_pct)}%)`],
     ["Bid / Ask", `${fmt(s.bid)} / ${fmt(s.ask)}`],
     ["Volume", compact(s.volume)],
     ["Open interest", compact(s.oi)],
-    ["IV", s.iv === null ? "—" : `${fmt(s.iv, 1)}%`],
+    ["IV", s.iv == null ? "—" : `${fmt(s.iv, 1)}%`],
     ["Delta", fmt(s.delta, 3)],
     ["Gamma", fmt(s.gamma, 5)],
     ["Theta / day", fmt(s.theta)],

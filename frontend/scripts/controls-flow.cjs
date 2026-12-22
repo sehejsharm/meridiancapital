@@ -139,7 +139,7 @@ async function main() {
     const sent = [];
     page.on("response", async (r) => {
       if (r.request().method() === "POST" && /\/(control\/[a-z-]+|stop)$/.test(new URL(r.url()).pathname)) {
-        sent.push({ body: r.request().postDataJSON() ?? {}, status: r.status(), answer: await r.text().catch(() => "") });
+        sent.push({ body: r.request().postDataJSON() ?? {}, status: r.status(), id: r.headers()["x-request-id"], answer: await r.text().catch(() => "") });
       }
     });
     const from = await lastId();
@@ -156,6 +156,7 @@ async function main() {
       else if (sent.at(-1).status !== 200) trouble ||= "the API refused it";
       const named = where.startsWith("/algos/") || first ? true : sent.at(-1)?.body.algo_id === ID;
       if (!named) trouble = `the request did not name the program: ${JSON.stringify(sent.at(-1)?.body)}`;
+      if (sent.length && !sent.at(-1).id) trouble ||= "its answer carries no request id, so it cannot be followed in the logs";
     } catch (e) {
       trouble = String(e).split("\n")[0];
     }

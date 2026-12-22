@@ -64,6 +64,13 @@ export function msText(ms: number | null | undefined): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
 }
 
+/** How often the server had more reads at once than it takes: the first sign of too much load. */
+export function queueText(q: { waited: number; turned_away: number; longest_ms: number | null }): string {
+  if (!q.waited) return "no read had to queue";
+  const queued = `${q.waited} read${q.waited === 1 ? "" : "s"} queued, ${msText(q.longest_ms)} at most`;
+  return q.turned_away ? `${queued}, ${q.turned_away} turned away` : queued;
+}
+
 /** The busiest route groups first, at most `n`. */
 export function topGroups(groups: SloGroup[], n = 8): SloGroup[] {
   return [...groups].sort((a, b) => b.requests - a.requests || a.group.localeCompare(b.group)).slice(0, n);

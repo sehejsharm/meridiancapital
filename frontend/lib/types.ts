@@ -283,6 +283,7 @@ export interface SloGroup {
   availability_pct: number;
   p50_ms: number | null;
   p95_ms: number | null;
+  p99_ms?: number | null;
 }
 
 export interface SloReport {
@@ -293,8 +294,11 @@ export interface SloReport {
   errors: number;
   p50_ms: number | null;
   p95_ms: number | null;
+  p99_ms?: number | null;
   groups: SloGroup[];
   feed: { samples: number; fresh_pct: number | null; last_fresh: boolean | null };
+  /** Reads in the last hour that found every slot taken: how many waited, the longest wait, how many were turned away. */
+  read_queue?: { waited: number; turned_away: number; longest_ms: number | null };
   targets: { availability_pct: number; p95_ms: number; feed_fresh_pct: number };
 }
 
@@ -902,26 +906,27 @@ export interface NiftyChartPayload {
   error?: string;
 }
 
+/** One side of a strike, as the trading program wrote it: a program may leave the optional figures out. */
 export interface ChainSide {
   tsym: string;
   token: string;
   ltp: number | null;
-  change: number | null;
-  change_pct: number | null;
+  change?: number | null;
+  change_pct?: number | null;
   volume: number | null;
   oi: number | null;
   bid: number | null;
   ask: number | null;
-  high: number | null;
-  low: number | null;
+  high?: number | null;
+  low?: number | null;
   /** Implied volatility, in percent. */
   iv: number | null;
   delta: number | null;
-  gamma: number | null;
+  gamma?: number | null;
   /** Rupees per unit per calendar day. */
-  theta: number | null;
+  theta?: number | null;
   /** Rupees per unit per one point of volatility. */
-  vega: number | null;
+  vega?: number | null;
 }
 
 export interface ChainRow {
@@ -1111,7 +1116,7 @@ export interface HostReport {
     cpu: { cores: number; load_5m: number | null; load_pct: number | null };
     memory: { total_mb: number; used_mb: number; used_pct: number } | null;
     disk: { total_gb: number; free_gb: number; free_pct: number | null } | null;
-    storage: { database_mb: number | null; backups_mb: number | null; archive_mb: number | null; research_mb: number | null; programs_mb?: number | null };
+    storage: { database_mb: number | null; backups_mb: number | null; archive_mb: number | null; research_mb: number | null; programs_mb?: number | null; database_wal_mb?: number | null };
     uptime_hours: number | null;
     warnings: ServerProblem[];
   };

@@ -585,6 +585,11 @@ function SpecialSessions({ onNotice, today, onChange }: { onNotice: (n: Notice) 
   );
 }
 
+interface Calendar {
+  holidays: Holiday[];
+  published_years?: number[];
+}
+
 function HolidayCalendar({ onNotice, today }: { onNotice: (n: Notice) => void; today?: string }) {
   const [holidays, setHolidays] = useState<Holiday[] | null>(null);
   const [years, setYears] = useState<number[]>([]);
@@ -593,7 +598,6 @@ function HolidayCalendar({ onNotice, today }: { onNotice: (n: Notice) => void; t
   const [busy, setBusy] = useState(false);
   const [showPast, setShowPast] = useState(false);
 
-  type Calendar = { holidays: Holiday[]; published_years?: number[] };
   const take = (data: Calendar) => {
     setHolidays(data.holidays);
     setYears(data.published_years ?? []);

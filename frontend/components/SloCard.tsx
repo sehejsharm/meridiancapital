@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Card, Empty } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
-import { latencyTone, msText, targetTone, topGroups } from "@/lib/reliability";
+import { latencyTone, msText, queueText, targetTone, topGroups } from "@/lib/reliability";
 import { errorText } from "@/lib/resource";
 import type { SloReport } from "@/lib/types";
 
@@ -18,7 +18,7 @@ const TONE = {
 
 /**
  * Service levels from the API's own measurements (backend app/telemetry.py): availability (requests
- * not answered with a server error) and latency p50/p95 per route group over the last hour, and how
+ * not answered with a server error) and latency p50/p95/p99 per route group over the last hour, and how
  * often the market data was fresh in market hours. In memory on the server, so they start again when
  * the API restarts. The targets are reference lines, not owner-approved objectives.
  */
@@ -55,11 +55,14 @@ export function SloCard() {
               </dd>
             </div>
             <div>
-              <dt className="text-ink-muted">Latency p50 / p95</dt>
+              <dt className="text-ink-muted">Latency p50 / p95{data.p99_ms === undefined ? "" : " / p99"}</dt>
               <dd className={`text-xl font-semibold tabular-nums ${TONE[latencyTone(data.p95_ms, data.targets.p95_ms)]}`}>
-                {msText(data.p50_ms)} / {msText(data.p95_ms)}
+                {msText(data.p50_ms)} / {msText(data.p95_ms)}{data.p99_ms === undefined ? "" : ` / ${msText(data.p99_ms)}`}
               </dd>
-              <dd className="text-2xs text-ink-muted">all routes · p95 target {msText(data.targets.p95_ms)}</dd>
+              <dd className="text-2xs text-ink-muted">
+                all routes · p95 target {msText(data.targets.p95_ms)}
+                {data.read_queue ? ` · ${queueText(data.read_queue)}` : ""}
+              </dd>
             </div>
             <div>
               <dt className="text-ink-muted">Feed freshness</dt>

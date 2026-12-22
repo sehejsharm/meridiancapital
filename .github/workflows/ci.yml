@@ -222,11 +222,25 @@ jobs:
           MERIDIAN_API_URL: http://127.0.0.1:8090
           # Test-only value shared by the throwaway API, the dashboard and the check script.
           MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
+      # Every answer the dashboard reads, asked for and set against the type it is read as: a field the API
+      # renames, drops or leaves empty fails here, not on the page.
+      - name: The API answers what the dashboard expects
+        working-directory: frontend
+        run: node scripts/contract-check.cjs "$(cat "$RUNNER_TEMP/site-check/trade_id")"
+        env:
+          MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
       # Every button that halts, sells or stops, pressed in a browser against a running (made-up, paper)
       # program: each must name it, be accepted, and do what it says. Uses the two servers above.
       - name: Press every control
         working-directory: frontend
         run: node scripts/controls-flow.cjs || { tail -n 30 "$RUNNER_TEMP/api.log" "$RUNNER_TEMP/next.log"; exit 1; }
+        env:
+          MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
+      # What the control center does, seen by the partner: fund, investor, invite, letter with a second approval,
+      # contribution, statement. Last: it ends by locking a sign-in out.
+      - name: From the control center to the partners' portal
+        working-directory: frontend
+        run: node scripts/portal-flow.cjs || { tail -n 30 "$RUNNER_TEMP/api.log" "$RUNNER_TEMP/next.log"; exit 1; }
         env:
           MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
 

@@ -158,7 +158,10 @@ list; role-aware, navigation only: `lib/shortcuts.ts`, `lib/commands.ts`), the a
 Unit tests (`frontend/tests`, `node --test`) cover the pure libs; the end-to-end suite
 (`frontend/e2e`, Playwright) opens every route above at 1280/820/390 px with console, axe and
 visual checks plus the security headers (`frontend/e2e/README.md`); `scripts/site-check.cjs`
-is the older all-pages check (sideways scroll, service worker, push, offline).
+is the older all-pages check (sideways scroll, service worker, push, offline). Three more scripts run against the
+same throwaway API, in CI too: `contract-check.cjs` asks for every answer the dashboard reads and has the compiler set
+it against the type it is read as, `controls-flow.cjs` presses every button that halts, sells or stops, and
+`portal-flow.cjs` goes from the control center to what the partner sees.
 
 ### Security headers (`next.config.mjs`)
 
@@ -242,7 +245,8 @@ its own for every request (five of them were more than half of a small request's
   for display), `audit.py`, `retention.py` (journal lines older than a year archived then
   removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
   `backups.py`, `upkeep.py` (outside heartbeat, close check, weekly summary, retention,
-  machine warnings), `late.py` (records the database would not take, written when it does), `room.py` (disk
+  machine warnings), `telemetry.py` and `shared/db_watch.py` (access log, service levels, and the database
+  statements each request ran: `docs/RUNBOOK.md` section 17), `late.py` (records the database would not take, written when it does), `room.py` (disk
   space held back for a full disk), `build.py`, `hub.py`, `config.py`.
 - **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
   `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget

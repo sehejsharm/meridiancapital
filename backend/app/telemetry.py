@@ -5,17 +5,19 @@
 
     {"ts": "...", "level": "info", "event": "request", "request_id": "…", "method": "GET",
      "route": "/api/reliability/alerts", "group": "reliability", "status": 200,
-     "duration_ms": 12.4, "principal": "owner"}
+     "duration_ms": 12.4, "db_ms": 3.1, "db_statements": 4, "principal": "owner"}
 
 ``route`` is the route *template* (``/api/algos/{algo_id}``), never the raw path or the query,
 so no id, token or search text reaches the log; no header, body or address is written either.
 Every string is passed through ``shared/redact.py`` all the same. ``principal`` is the kind of
-caller (``owner``, ``operator``, ``investor`` or ``none``), never who.
+caller (``owner``, ``operator``, ``investor`` or ``none``), never who. ``request_id`` is the answer's
+``X-Request-ID``, made by the dashboard's relay: the browser, the relay's log and this line share it,
+and so does a slow statement's line (``shared/db_watch.py``; ``db_ms`` is all of them together).
 
-**SLO figures** (``slo``): availability (share of requests not answered 5xx), latency p50/p95 per
-route group over the last hour, and feed freshness (share of market-hours samples whose newest
-market data was fresh, sampled by the housekeeping loop). In memory only: they restart with the
-API, which is what "the API's own metrics" can honestly say.
+**SLO figures** (``slo``): availability (share of requests not answered 5xx), latency p50/p95/p99 per
+route group over the last hour, the reads that had to queue for a slot, and feed freshness (share of
+market-hours samples whose newest market data was fresh, sampled by the housekeeping loop). In memory
+only: they restart with the API, which is what "the API's own metrics" can honestly say.
 """
 
 from __future__ import annotations
@@ -85,6 +87,7 @@ class Metrics:
         self.clock = clock
         self._requests: deque = deque(maxlen=MAX_SAMPLES)    # (ts, group, status, duration_ms)
         self._feed: deque = deque(maxlen=FEED_SAMPLES)       # (ts, fresh)
+        self._queued: deque = deque(maxlen=MAX_SAMPLES)      # (ts, ms waited, turned away)
         self._lock = threading.Lock()
         self.started = clock()
 
@@ -96,10 +99,16 @@ class Metrics:
         with self._lock:
             self._feed.append((self.clock(), bool(fresh)))
 
+    def record_queued(self, waited_ms: float, turned_away: bool) -> None:
+        """A read found every slot taken (app/main.py, RequestPath): how long it waited, and whether for nothing."""
+        with self._lock:
+            self._queued.append((self.clock(), float(waited_ms), bool(turned_away)))
+
     def slo(self, window_sec: float = WINDOW_SEC) -> dict:
         now = self.clock()
         with self._lock:
             reqs = [r for r in self._requests if now - r[0] <= window_sec]
+            queued = [q for q in self._queued if now - q[0] <= window_sec]
             feed = [f for f in self._feed if now - f[0] <= 24 * 3600]
         groups: dict[str, list] = {}
         for _ts, g, status, ms in reqs:
@@ -110,7 +119,8 @@ class Metrics:
             errors = sum(1 for s, _ in items if s >= 500)
             rows.append({"group": g, "requests": len(items), "errors": errors,
                          "availability_pct": round(100.0 * (len(items) - errors) / len(items), 2),
-                         "p50_ms": _pct(durations, 0.50), "p95_ms": _pct(durations, 0.95)})
+                         "p50_ms": _pct(durations, 0.50), "p95_ms": _pct(durations, 0.95),
+                         "p99_ms": _pct(durations, 0.99)})
         total = len(reqs)
         failed = sum(1 for r in reqs if r[2] >= 500)
         all_ms = sorted(r[3] for r in reqs)
@@ -120,8 +130,10 @@ class Metrics:
             "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(self.started, now - window_sec))),
             "availability_pct": round(100.0 * (total - failed) / total, 2) if total else None,
             "requests": total, "errors": failed,
-            "p50_ms": _pct(all_ms, 0.50), "p95_ms": _pct(all_ms, 0.95),
+            "p50_ms": _pct(all_ms, 0.50), "p95_ms": _pct(all_ms, 0.95), "p99_ms": _pct(all_ms, 0.99),
             "groups": rows,
+            "read_queue": {"waited": len(queued), "turned_away": sum(1 for q in queued if q[2]),
+                           "longest_ms": round(max(q[1] for q in queued), 1) if queued else None},
             "feed": {"samples": len(feed), "fresh_pct": round(100.0 * fresh / len(feed), 2) if feed else None,
                      "last_fresh": feed[-1][1] if feed else None},
             "targets": dict(TARGETS),
@@ -131,6 +143,7 @@ class Metrics:
         with self._lock:
             self._requests.clear()
             self._feed.clear()
+            self._queued.clear()
 
 
 metrics = Metrics()

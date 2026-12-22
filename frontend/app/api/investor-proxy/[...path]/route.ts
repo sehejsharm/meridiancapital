@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { investorFetchAllowed, investorRelayTarget } from "@/lib/investor/relayPolicy";
 import { NO_STORE, clearInvestorCookie, foreign, investorToken } from "@/lib/investor/server";
 import { sameOrigin } from "@/lib/request-guard";
+import { REQUEST_ID_HEADER, failureReason, newRequestId, relayFailure } from "@/lib/requestId";
 import { ConfigError, apiBase, clientIpHeaders } from "@/lib/server-api";
 
 export const runtime = "nodejs";
@@ -35,10 +36,18 @@ async function relay(request: NextRequest, segments: string[]) {
 
   const pdf = /\.pdf$/.test(segments[segments.length - 1] ?? "");
   const limitMs = pdf ? 120_000 : 30_000;
+  const id = newRequestId();
+  const started = performance.now();
+  const note = (status: number, reason: string) =>
+    console.error(relayFailure({ id, method: "GET", area: "investor", status, reason, ms: performance.now() - started }));
+  const failed = (status: number, detail: string, error: unknown) => {
+    note(status, failureReason(error));
+    return NextResponse.json({ detail }, { status, headers: { ...NO_STORE, [REQUEST_ID_HEADER]: id } });
+  };
   try {
     const upstream = await fetch(`${apiBase()}${decision.path}`, {
       method: "GET",
-      headers: { ...clientIpHeaders(request), Authorization: `Bearer ${token}`, Accept: pdf ? "application/pdf" : "application/json" },
+      headers: { ...clientIpHeaders(request), [REQUEST_ID_HEADER]: id, Authorization: `Bearer ${token}`, Accept: pdf ? "application/pdf" : "application/json" },
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(limitMs),
@@ -49,7 +58,9 @@ async function relay(request: NextRequest, segments: string[]) {
       "Content-Type": upstream.headers.get("content-type") ?? "application/json",
       ...NO_STORE,
       "X-Content-Type-Options": "nosniff",
+      [REQUEST_ID_HEADER]: id,
     });
+    if (upstream.status >= 500) note(upstream.status, "answered");
     const disposition = upstream.headers.get("content-disposition");
     if (disposition) headers.set("Content-Disposition", disposition);
     else if (pdf) headers.set("Content-Disposition", `attachment; filename="Meridian-statement-${segments[1]}"`);
@@ -57,11 +68,11 @@ async function relay(request: NextRequest, segments: string[]) {
     if (upstream.status === 401) clearInvestorCookie(response);
     return response;
   } catch (error) {
-    if (error instanceof ConfigError) return NextResponse.json({ detail: "the portal is not configured" }, { status: 503, headers: NO_STORE });
+    if (error instanceof ConfigError) return failed(503, "the portal is not configured", error);
     if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return NextResponse.json({ detail: "the server did not answer in time" }, { status: 504, headers: NO_STORE });
+      return failed(504, "the server did not answer in time", error);
     }
-    return NextResponse.json({ detail: "the server could not be reached" }, { status: 502, headers: NO_STORE });
+    return failed(502, "the server could not be reached", error);
   }
 }
 

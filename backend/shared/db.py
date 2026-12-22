@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from engine.clock import now_ist
-from shared import audit_chain, event_types
+from shared import audit_chain, db_watch, event_types
 from shared.redact import redact_extra, safe_redact
 
 _SCHEMA = """
@@ -241,6 +241,11 @@ _initialised: set[str] = set()
 BUSY_MS = 30_000
 LOOP_BUSY_MS = 3_000
 
+# The write-ahead file (-wal) is reused from its start once everything in it is in the database, and stays as
+# large as it once was. A long read while much is written makes it large: 113 MB in 25 minutes of heavy load
+# (measured 22 Dec 2026), kept for good. It is cut back to this when it is next reused.
+WAL_KEEP_BYTES = 32 * 1024 * 1024
+
 
 class _Connection(sqlite3.Connection):
     """A connection that remembers the cursors it hands out (weakly), so the pool below can close
@@ -251,6 +256,8 @@ class _Connection(sqlite3.Connection):
         super().__init__(*args, **kwargs)
         self.cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
         self.wait_ms = BUSY_MS
+        self._sql: str | None = None                       # the statement being timed (shared/db_watch.py)
+        self._since = 0.0
 
     def wait_at_most(self, ms: int) -> None:
         """How long a write on this connection waits for a database another write is holding."""
@@ -258,26 +265,36 @@ class _Connection(sqlite3.Connection):
             self.execute(f"PRAGMA busy_timeout={ms}")
             self.wait_ms = ms
 
+    def timed(self, sql: str | None) -> None:
+        """The statement before this one is over; this one begins (None: the block is over)."""
+        now = time.perf_counter()
+        if self._sql is not None:
+            db_watch.book(self._sql, now - self._since)
+        self._sql, self._since = sql, now
+
     def cursor(self, factory: Any = sqlite3.Cursor) -> sqlite3.Cursor:  # type: ignore[override]
         cur = super().cursor(factory)
         self.cursors.add(cur)
         return cur
 
     def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:  # type: ignore[override]
+        self.timed(sql)
         return self.cursor().execute(sql, parameters)
 
     def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:  # type: ignore[override]
+        self.timed(sql)
         return self.cursor().executemany(sql, parameters)
 
     def executescript(self, script: str, /) -> sqlite3.Cursor:  # type: ignore[override]
+        self.timed(script)
         return self.cursor().executescript(script)
 
 
 def _connect(path: Path) -> _Connection:
     conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None, factory=_Connection)
     conn.row_factory = sqlite3.Row
-    conn.execute(f"PRAGMA busy_timeout={BUSY_MS}")
-    conn.execute("PRAGMA foreign_keys=ON")
+    for setting in (f"busy_timeout={BUSY_MS}", "foreign_keys=ON", f"journal_size_limit={WAL_KEEP_BYTES}"):
+        conn.cursor().execute(f"PRAGMA {setting}")         # through a cursor: no part of a request's statements
     return conn
 
 
@@ -467,6 +484,7 @@ class Database:
                 c.wait_at_most(wait_ms)
                 yield c
             finally:
+                c.timed(None)
                 c.close()
             return
         c = slot.conn
@@ -483,6 +501,7 @@ class Database:
             yield c
             ok = True
         finally:
+            c.timed(None)
             slot.in_use = False
             if not (ok and _settled(c)):
                 slot.conn = None

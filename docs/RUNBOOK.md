@@ -252,18 +252,28 @@ during market hours with a position open: section 1.
 ## 17. Logs, request ids and service levels
 
 The API writes one JSON line per request to its service log (request id, route template,
-status, duration, the kind of caller; never a path id, query, header, body or address):
+status, duration, time in the database, the kind of caller; never a path id, query, header, body or address):
 
     sudo journalctl -u meridian-api -o cat | grep '"event":"request"' | tail
     sudo journalctl -u meridian-api -o cat | grep '"status":5'          # server errors
+    sudo journalctl -u meridian-api -o cat | grep "slow statement"      # database statements over 250 ms
+
+**Following one click.** A server error on a page ends with its id: "control plane unreachable (ref 59ba8dbbe90e)".
+Every answer carries it too (`X-Request-ID`, in the browser's network tab).
+
+| Where | What it says |
+|---|---|
+| Vercel → the project → Logs, search the id | A `relay_failure` line: the server never answered, or answered with an error. With the server down this is the only record |
+| `sudo journalctl -u meridian-api -o cat \| grep <id>` | The request: its route, status, `duration_ms`, `db_ms` and `db_statements`; and any slow statement it ran |
+| The journal page, search the id | The error behind an "internal error" |
 
 An error a route did not handle answers `{"detail": "internal error", "request_id": "…"}`: find
 it with `grep <request id>`. The journal gets one "API error <Type> on <route> [<fingerprint>]"
 line per fault per minute. `MERIDIAN_ACCESS_LOG=0` turns the per-request lines off.
 
-Reliability → **Service levels** shows availability, latency p50/p95 per route group over the
-last hour, and how often the feed was fresh in market hours, from the API's own measurements
-(they start again when the API restarts). Tracing is off; `docs/adr/` and `app/tracing.py`
+Reliability → **Service levels** shows availability, latency p50/p95/p99 over the last hour (per route group too),
+how many reads had to queue because every slot was taken, and how often the feed was fresh in market hours, from the
+API's own measurements (they start again when the API restarts). Tracing is off; `docs/adr/` and `app/tracing.py`
 say how to turn on OpenTelemetry later without code changes (`MERIDIAN_OTEL_ENABLED=1` plus
 the packages and an exporter: an owner decision).
 

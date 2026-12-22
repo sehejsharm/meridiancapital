@@ -40,6 +40,7 @@ from app.supervisor import StagingOnly
 from app.upkeep import Upkeep
 from engine.clock import now_ist
 from engine.config import BANNER, BUILD_VERSION
+from shared import db_watch
 
 log = logging.getLogger("meridian.api")
 API_VERSION = "1.0.0"
@@ -310,6 +311,7 @@ class _Answer:
         # One id per request in the answer and the service log, so a WAF or proxy log line can be
         # matched to this API's own. A sane id from upstream (Caddy, the relay) is kept.
         self.id = request.state.request_id = telemetry.request_id(request.headers.get("x-request-id"))
+        self.work = db_watch.Work(self.id)                 # what it asked of the database
         self.status = 500                                  # until there is an answer, the request has failed
         self.ms: float | None = None
         self._held: dict | None = None                     # a JSON answer's first message, until its body is here
@@ -336,7 +338,8 @@ class _Answer:
     async def _ready(self, start: dict) -> None:
         self.status, self.ms = start["status"], (time.perf_counter() - self.began) * 1000.0
         if self.ms >= SLOW_REQUEST_MS:
-            log.warning("slow request %s %s %.0f ms", self.request.method, self.request.url.path, self.ms)
+            log.warning("slow request %s %s %.0f ms (database %.0f ms in %d statements), request %s", self.request.method,
+                        self.request.url.path, self.ms, self.work.ms, self.work.statements, self.id)
         headers = [h for h in start["headers"] if h[0].lower() not in _OURS]
         headers += _SECURITY_HEADERS
         headers += [(b"server-timing", f"app;dur={self.ms:.1f}".encode()), (b"x-request-id", self.id.encode())]
@@ -351,6 +354,7 @@ class _Answer:
         telemetry.access_log.info(telemetry.log_line(
             level="info", event="request", request_id=self.id, method=self.request.method, route=route, group=group,
             status=self.status, duration_ms=round(ms, 1),
+            db_ms=round(self.work.ms, 1), db_statements=self.work.statements,
             principal=getattr(self.request.state, "principal_kind", "none")))
         tracing.set_attribute(span, "http.route", route)
         tracing.set_attribute(span, "http.status_code", self.status)
@@ -379,6 +383,7 @@ class RequestPath:
             return
         request = Request(scope)
         answer = _Answer(request, send)
+        watched = db_watch.request.set(answer.work)
         with tracing.span("http.request", **{"http.method": request.method, "meridian.request_id": answer.id}) as sp:
             try:
                 refused = _relay_refusal(request) or _too_large(request)
@@ -391,6 +396,7 @@ class RequestPath:
                 else:
                     await refused(scope, receive, answer.send)
             finally:
+                db_watch.request.reset(watched)
                 answer.log(sp)
 
     async def _in_turn(self, request: Request, receive: Receive, send: Send) -> None:
@@ -402,9 +408,12 @@ class RequestPath:
             await self.app(scope, receive, send)
             return
         if slots.locked():
+            began = time.perf_counter()
             try:
                 await asyncio.wait_for(slots.acquire(), timeout=READ_WAIT_SEC)
+                telemetry.metrics.record_queued((time.perf_counter() - began) * 1000.0, False)
             except TimeoutError:
+                telemetry.metrics.record_queued((time.perf_counter() - began) * 1000.0, True)
                 busy = JSONResponse(status_code=503, headers={"Retry-After": "1"},
                                     content={"detail": "the control plane is busy; try again in a moment"})
                 await busy(scope, receive, send)

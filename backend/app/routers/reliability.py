@@ -79,8 +79,8 @@ async def test_alert(request: Request, principal: Principal = Depends(require_au
 
 @router.get("/slo")
 async def slo() -> dict:
-    """The SLO section: availability, latency p50/p95 per route group over the last hour, and feed
-    freshness in market hours, from the API's own measurements (app/telemetry.py; in memory, so they
+    """The SLO section: availability, latency p50/p95/p99 per route group over the last hour, the reads that had
+    to queue, and feed freshness in market hours, from the API's own measurements (app/telemetry.py; in memory, so they
     start again when the API restarts)."""
     return telemetry.metrics.slo()
 

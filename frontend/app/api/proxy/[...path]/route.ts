@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { CSRF_HEADER, CSRF_REFUSED, csrfForSession, sameToken } from "@/lib/csrf";
 import { deskRelayRefuses } from "@/lib/investor/relayPolicy";
 import { sameOrigin } from "@/lib/request-guard";
+import { REQUEST_ID_HEADER, failureReason, newRequestId, relayFailure } from "@/lib/requestId";
 import { ApiError, ConfigError, apiBase, clearSessionCookie, clientIpHeaders, sessionToken } from "@/lib/server-api";
 
 export const runtime = "nodejs";
@@ -93,6 +94,12 @@ async function relay(request: NextRequest, segments: string[]) {
   const started = performance.now();
   const ifNoneMatch = request.method === "GET" ? request.headers.get("if-none-match") : null;
   const limitMs = timeLimitMs(request.method, segments);
+  const id = newRequestId();
+  /** A call the control plane never answered: its reason to the page, its line to the log, its id to both. */
+  const failed = (status: number, detail: string, error: unknown) => {
+    console.error(relayFailure({ id, method: request.method, area: segments[0] ?? "", status, reason: failureReason(error), ms: performance.now() - started }));
+    return NextResponse.json({ detail }, { status, headers: { [REQUEST_ID_HEADER]: id } });
+  };
   try {
     const upstream = await fetch(target, {
       method: request.method,
@@ -100,6 +107,7 @@ async function relay(request: NextRequest, segments: string[]) {
         // The relay secret (the control plane answers nothing without it) and the
         // visitor's address for the audit log.
         ...clientIpHeaders(request),
+        [REQUEST_ID_HEADER]: id,
         Authorization: `Bearer ${token}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
         ...(ifNoneMatch ? { "If-None-Match": ifNoneMatch } : {}),
@@ -119,7 +127,7 @@ async function relay(request: NextRequest, segments: string[]) {
     if (upstream.status === 304) {
       return new NextResponse(null, {
         status: 304,
-        headers: { "Cache-Control": "no-store", "Server-Timing": timing, ...(etag ? { ETag: etag } : {}) },
+        headers: { "Cache-Control": "no-store", "Server-Timing": timing, [REQUEST_ID_HEADER]: id, ...(etag ? { ETag: etag } : {}) },
       });
     }
 
@@ -129,7 +137,11 @@ async function relay(request: NextRequest, segments: string[]) {
     const headers = new Headers({
       "Content-Type": upstream.headers.get("content-type") ?? "application/json",
       "Cache-Control": "no-store",
+      [REQUEST_ID_HEADER]: id,
     });
+    if (upstream.status >= 500) {
+      console.error(relayFailure({ id, method: request.method, area: segments[0] ?? "", status: upstream.status, reason: "answered", ms: performance.now() - started }));
+    }
     // Downloads name themselves upstream; without this the browser saves the
     // route segment instead of the report filename.
     const disposition = upstream.headers.get("content-disposition");
@@ -147,21 +159,14 @@ async function relay(request: NextRequest, segments: string[]) {
     if (upstream.status === 401 && !isPasswordCheck) clearSessionCookie(response);
     return response;
   } catch (error) {
-    if (error instanceof ConfigError) {
-      return NextResponse.json({ detail: error.message }, { status: 503 });
-    }
+    if (error instanceof ConfigError) return failed(503, error.message, error);
     // The VM did not answer in time: say so at once instead of leaving the page waiting
     // (and the next poll queued behind it) until the hosting platform gives up.
     if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return NextResponse.json(
-        { detail: `control plane did not answer within ${Math.round(limitMs / 1000)} s` },
-        { status: 504 },
-      );
+      return failed(504, `control plane did not answer within ${Math.round(limitMs / 1000)} s`, error);
     }
-    if (error instanceof ApiError) {
-      return NextResponse.json({ detail: error.message }, { status: error.status });
-    }
-    return NextResponse.json({ detail: "control plane unreachable" }, { status: 502 });
+    if (error instanceof ApiError) return failed(error.status, error.message, error);
+    return failed(502, "control plane unreachable", error);
   }
 }
 

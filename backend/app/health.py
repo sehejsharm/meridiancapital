@@ -182,6 +182,13 @@ def machine_warnings(db) -> list[dict]:
     return _warnings(_disk(db), _meminfo(), _load(), os.cpu_count() or 1)
 
 
+def _file_mb(path) -> float | None:
+    try:
+        return round(os.path.getsize(str(path)) / (1024 * 1024), 1)
+    except OSError:
+        return None
+
+
 def host(db) -> dict:
     """The machine for the Reliability page: processor, memory, disk, and what is using the disk.
 
@@ -192,11 +199,7 @@ def host(db) -> dict:
     mem = _meminfo()
     disk = _disk(db)
     data_dir = os.path.dirname(str(getattr(db, "path", "")))
-    db_mb = None
-    try:
-        db_mb = round(os.path.getsize(str(db.path)) / (1024 * 1024), 1)
-    except (OSError, AttributeError):
-        pass
+    db_mb = _file_mb(getattr(db, "path", ""))
     warnings = _warnings(disk, mem, load, cores)
     return {
         "cpu": {"cores": cores,
@@ -208,6 +211,8 @@ def host(db) -> dict:
                    "used_pct": round(mem["used_fraction"] * 100, 1)} if mem else None,
         "disk": disk,
         "storage": {"database_mb": db_mb,
+                    # Changes saved but not yet moved into the database file: large while a long read holds it back.
+                    "database_wal_mb": _file_mb(f"{getattr(db, 'path', '')}-wal"),
                     "backups_mb": _dir_mb(os.path.join(data_dir, "backups")) if data_dir else None,
                     "archive_mb": _dir_mb(os.path.join(data_dir, "archive")) if data_dir else None,
                     "research_mb": _dir_mb(os.path.join(data_dir, "research")) if data_dir else None,

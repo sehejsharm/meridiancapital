@@ -88,7 +88,8 @@ export function ServerCard() {
               ? "Angel's books are read after the close, once nothing is running."
               : "Angel's books are not read: the Angel settings are not in the server's meridian.env, so only the desk's own records are checked."}{" "}
             Journal lines older than {host.upkeep?.journal_keep_days ?? 365} days are archived to a file, then removed. Database{" "}
-            {host.machine.storage.database_mb ?? "—"} MB, backups {host.machine.storage.backups_mb ?? "—"} MB.
+            {host.machine.storage.database_mb ?? "—"} MB, backups {host.machine.storage.backups_mb ?? "—"} MB
+            {host.machine.storage.programs_mb == null ? "" : `, the programs' own files ${host.machine.storage.programs_mb} MB`}.
           </p>
         </>
       )}
