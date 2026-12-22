@@ -164,7 +164,7 @@ def test_a_full_disk_fails_the_backup_and_keeps_the_old_ones(box, tmp_path):  # 
     time.sleep(1.1)                                                  # another second: another name
     r = run("backup.sh", box)
     assert r.returncode != 0 and "No space left on device" in r.stderr
-    assert sorted(p.name for p in (box["data"] / "backups").iterdir()) == before
+    assert sorted(p.name for p in (box["data"] / "backups").iterdir()) == ["last-backup-failure.json", *before]
 
 
 @pytest.mark.parametrize("name", ["apt-daily.timer", "apt-daily-upgrade.timer"])

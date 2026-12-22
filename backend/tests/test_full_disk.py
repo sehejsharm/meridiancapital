@@ -131,7 +131,8 @@ def test_a_backup_without_room_for_it_writes_nothing_and_says_so(box):  # noqa: 
     box["env"]["MERIDIAN_BACKUP_SPARE_MB"] = str(10 ** 9)            # as if the disk were nearly full
     r = run("backup.sh", box, "--hourly")
     assert r.returncode == 1 and "NO ROOM FOR A BACKUP" in r.stderr, "the timer's service fails: it is not passed over"
-    assert {p.name: p.stat().st_mtime for p in folder.iterdir()} == before
+    after = {p.name: p.stat().st_mtime for p in folder.iterdir()}
+    assert after.pop("last-backup-failure.json") and after == before
 
 
 # ── a program written from the template ──────────────────────────────────────
@@ -216,6 +217,15 @@ def test_a_stop_ends_even_if_there_is_never_room(program):
     program.disk(full=True)
     program.proc.send_signal(signal.SIGINT)
     assert program.proc.wait(10) == 0
+
+
+def test_a_trade_that_could_never_be_written_down_is_in_the_log_with_its_figures(program):
+    (program.folder / "og_trades_paper.csv").mkdir()        # nothing can be written there
+    program.proc.send_signal(signal.SIGINT)
+    assert program.proc.wait(10) == 0
+    (line,) = [x for x in program.printed().splitlines() if "NOT IN THE TRADES FILE" in x]
+    row = json.loads(line[line.index("{"):])
+    assert (row["tsym"], row["reason"], row["entry_prem"], row["exit_prem"]) == ("NIFTY29DEC2624500CE", "STOPPED", 100.0, 100.0)
 
 
 def test_no_new_trade_is_taken_that_could_not_be_written_down(tmp_path):

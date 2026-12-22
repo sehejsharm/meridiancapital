@@ -20,7 +20,7 @@ from array import array
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from engine.clock import now_ist
 from shared import audit_chain, db_watch, event_types
@@ -247,6 +247,25 @@ LOOP_BUSY_MS = 3_000
 WAL_KEEP_BYTES = 32 * 1024 * 1024
 
 
+class Damaged(sqlite3.OperationalError):
+    """The database file itself is damaged: what it held there can be neither read nor written until a backup is
+    put back (docs/RUNBOOK.md, section 5). A kind of OperationalError, so whatever goes on when the database cannot
+    be written (a stop, a loop: app/late.py) goes on then too: SQLite's own error for it is none."""
+
+
+# Told of it, with SQLite's words, on whatever thread met it (app/notify.py database_damaged).
+on_damage: Callable[[str], Any] | None = None
+
+
+def _check_damage(e: sqlite3.DatabaseError) -> None:
+    """Raises Damaged in place of the plain error SQLite gives for a damaged file. Any other is its caller's."""
+    if type(e) is sqlite3.DatabaseError and ("malformed" in str(e) or "not a database" in str(e)):
+        if on_damage is not None:
+            with contextlib.suppress(Exception):
+                on_damage(str(e))
+        raise Damaged(str(e)) from e
+
+
 class _Connection(sqlite3.Connection):
     """A connection that remembers the cursors it hands out (weakly), so the pool below can close
     any a caller left open before the connection is used again. Every query goes through cursor():
@@ -293,8 +312,13 @@ class _Connection(sqlite3.Connection):
 def _connect(path: Path) -> _Connection:
     conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None, factory=_Connection)
     conn.row_factory = sqlite3.Row
-    for setting in (f"busy_timeout={BUSY_MS}", "foreign_keys=ON", f"journal_size_limit={WAL_KEEP_BYTES}"):
-        conn.cursor().execute(f"PRAGMA {setting}")         # through a cursor: no part of a request's statements
+    try:
+        for setting in (f"busy_timeout={BUSY_MS}", "foreign_keys=ON", f"journal_size_limit={WAL_KEEP_BYTES}"):
+            conn.cursor().execute(f"PRAGMA {setting}")     # through a cursor: no part of a request's statements
+    except sqlite3.DatabaseError as e:
+        conn.close()
+        _check_damage(e)
+        raise
     return conn
 
 
@@ -455,12 +479,16 @@ class Database:
         with _init_lock:
             if key in _initialised:
                 return
-            with _connect(self.path) as conn:
-                conn.executescript(_SCHEMA)
-                _migrate(conn)
-                # The audit log's chain: triggers, and sealing rows from before it (once; then a no-op).
-                audit_chain.ensure(conn)
-                audit_chain.backfill(conn)
+            try:
+                with contextlib.closing(_connect(self.path)) as conn, conn:
+                    conn.executescript(_SCHEMA)
+                    _migrate(conn)
+                    # The audit log's chain: triggers, and sealing rows from before it (once; then a no-op).
+                    audit_chain.ensure(conn)
+                    audit_chain.backfill(conn)
+            except sqlite3.DatabaseError as e:
+                _check_damage(e)
+                raise
             _initialised.add(key)
 
     @contextmanager
@@ -483,6 +511,9 @@ class Database:
             try:
                 c.wait_at_most(wait_ms)
                 yield c
+            except sqlite3.DatabaseError as e:
+                _check_damage(e)
+                raise
             finally:
                 c.timed(None)
                 c.close()
@@ -500,6 +531,9 @@ class Database:
             c.wait_at_most(wait_ms)
             yield c
             ok = True
+        except sqlite3.DatabaseError as e:
+            _check_damage(e)
+            raise
         finally:
             c.timed(None)
             slot.in_use = False

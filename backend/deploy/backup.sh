@@ -40,6 +40,9 @@
 # The outcome is written to <backup dir>/last-backup.json; the dashboard's
 # Reliability page reads it, and the API alerts when a night is missed or the
 # off-machine copy failed. The address and the passphrase are never written there.
+# When no backup could be made, why is written to last-backup-failure.json, and the
+# API says it at once: the check of each copy is what notices a database damaged in
+# a part nobody has opened since.
 
 set -euo pipefail
 umask 077
@@ -102,7 +105,16 @@ fi
 
 # Root-only scratch space: the plaintext snapshot never sits in the backup folder.
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+why="the backup script failed: sudo journalctl -u meridian-backup -u meridian-backup-hourly"
+made=""
+ended() {
+    if [[ $? -ne 0 && -z "$made" ]]; then
+        printf '{"ts": "%s", "why": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$why" > "$work/failure" \
+            && chmod 644 -- "$work/failure" && mv -fT -- "$work/failure" "$BACKUP_DIR/last-backup-failure.json" || true
+    fi
+    rm -rf -- "$work"
+}
+trap ended EXIT
 chmod 700 -- "$work"
 
 # Room for it first: the snapshot is as large as the database and its copy may be too, and a copy that filled the
@@ -112,6 +124,7 @@ need_kb=$(( 2 * size_kb + ${MERIDIAN_BACKUP_SPARE_MB:-1024} * 1024 ))
 for folder in "$work" "$BACKUP_DIR"; do
     free_kb="$(df --output=avail -k -- "$folder" | tail -n 1)"
     if (( free_kb < need_kb )); then
+        why="there is no room for it: $((free_kb / 1024)) MB free, $((need_kb / 1024)) MB needed"
         echo "NO ROOM FOR A BACKUP: $((free_kb / 1024)) MB free for $folder, $((need_kb / 1024)) MB needed" >&2
         echo "(twice the database, and ${MERIDIAN_BACKUP_SPARE_MB:-1024} MB left for everything else). Nothing was written." >&2
         exit 1
@@ -131,7 +144,13 @@ gently() { "$PY_BIN" -I "$HERE/gently.py" "$@"; }
 
 # A consistent snapshot of a live, actively-written database, then verified
 # before anything old is pruned — an unverified backup is not a backup.
-gently snapshot "$DB" "$snap"
+gently snapshot "$DB" "$snap" 2> "$work/said" || {
+    cat -- "$work/said" >&2
+    if grep -qE "integrity check failed|malformed|not a database" -- "$work/said"; then
+        why="THE DATABASE IS DAMAGED (its integrity check failed). Put a backup back: docs/RUNBOOK.md, section 5, one command"
+    fi
+    exit 1
+}
 
 # The engine's crash-recovery files are small and matter on a restore. Globbed,
 # never parsed from `ls`; links and names that could read as options are skipped.
@@ -182,6 +201,7 @@ mv -fT -- "$keep" "$final"
 if [[ -f "$state" ]]; then
     mv -fT -- "$state" "$BACKUP_DIR/$(basename -- "$state")"
 fi
+made=1
 echo "backup written: $final ($(du -h -- "$final" | cut -f1))$([[ "$encrypted" == true ]] && echo ", encrypted")"
 
 find "$BACKUP_DIR" -maxdepth 1 -type f -name 'meridian-*.gz' -mtime "+$KEEP_DAYS" -delete

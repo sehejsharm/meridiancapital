@@ -41,7 +41,8 @@ export function serverLines(h: HostReport): { key: string; label: string; text: 
   const bProblem = b.problems.find((p) => p.kind.startsWith("backup") || p.kind.startsWith("off_machine"));
   out.push({ key: "backup", label: "Backup",
     tone: !b.backup ? "warning" : bProblem ? (bProblem.level === "critical" ? "critical" : "warning") : "good",
-    text: !b.backup ? "none recorded yet (runs nightly at 22:30 IST)"
+    text: bProblem?.kind === "backup_failed" ? bProblem.text
+      : !b.backup ? "none recorded yet (runs nightly at 22:30 IST)"
       : `${ago(b.backup.age_hours ?? 0)}, ${b.backup.off_machine === "ok" ? "copy sent off the machine" : b.backup.off_machine === "failed" ? "OFF-MACHINE COPY FAILED" : "kept on the VM only"}` });
   const r = b.restore_test;
   out.push({ key: "restore", label: "Restore test",

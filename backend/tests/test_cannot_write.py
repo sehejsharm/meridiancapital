@@ -325,8 +325,11 @@ def test_the_api_starts(monkeypatch, tmp_path):
     monkeypatch.setenv("MERIDIAN_BUILTIN_RETIRED", "1")
     with TestClient(app):
         pass
-    with held(Database(tmp_path / "desk.db")), TestClient(app) as client:
-        assert client.get("/health").json()["ok"] is True
+    with contextlib.ExitStack() as full:
+        full.enter_context(held(Database(tmp_path / "desk.db")))
+        with TestClient(app) as client:
+            assert client.get("/health").json()["ok"] is True
+            full.close()        # before it ends: a housekeeping round may be waiting, up to 30 s at every step
 
 
 # ── what is refused, and how ─────────────────────────────────────────────────

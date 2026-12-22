@@ -30,7 +30,7 @@ import secrets
 import time
 from pathlib import Path
 
-from app import programs
+from app import late, programs
 
 FILE_NAME = "gk50k_control.json"
 ROOM_BYTES = 1024        # an instruction is under 200
@@ -38,11 +38,19 @@ ROOM_BYTES = 1024        # an instruction is under 200
 
 def supported(db, algo: dict) -> bool:
     """Whether the algorithm's active version reads the control file (decided from its source, once)."""
-    vid = algo.get("active_version")
-    ver = db.version_meta(int(vid)) if vid else None
-    if not ver:
-        return False
-    return bool(programs.cached_fact(db, ver, "control_file", lambda src: FILE_NAME in src and "control_state(" in src))
+    def reads_it(src: str) -> bool:
+        return FILE_NAME in src and "control_state(" in src
+
+    with contextlib.suppress(*late.FAILED):
+        if "active_version" in algo:
+            vid = algo["active_version"]
+            ver = db.version_meta(int(vid)) if vid else None
+            return bool(ver and programs.cached_fact(db, ver, "control_file", reads_it))
+    # Its row or its version cannot be read: the database is damaged there. A program runs from a file with the same
+    # text, and a halt must reach it.
+    with contextlib.suppress(OSError):
+        return reads_it(programs.program_path(algo["id"]).read_text(encoding="utf-8"))
+    return False
 
 
 def path_for(algo_id: str) -> Path:

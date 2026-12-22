@@ -94,12 +94,28 @@ def _refuse_real_money_on_staging() -> None:
         )
 
 
+def _arm(db, algo: dict) -> dict:
+    """It has started, so it is to come up at the next open too. From here on nothing that cannot be saved may end
+    in an error: that read as "not done" with the program running."""
+    try:
+        db.set_algo_fields(algo["id"], enabled=1)
+        return {}
+    except late.FAILED as e:
+        detail = (f"'{algo['name']}' is running. The server could not save that it is to start by itself at the next "
+                  f"open ({e}): start it by hand that day.")
+        late.event(db, "warn", detail, source="api", algo_id=algo["id"])
+        return {"detail": detail}
+
+
 def _note_paper_first(db, algo: dict, who: str) -> dict | None:
     """Going to real money: write it in the journal when the version is short of paper sessions."""
-    st = paper_first.status(db, algo)
+    try:
+        st = paper_first.status(db, algo)
+    except late.FAILED:
+        return None
     if st and not st["ok"]:
-        db.add_event(
-            "warn",
+        late.event(
+            db, "warn",
             f"'{algo['name']}' is going on real money for {who} after {st['paper_sessions']} of "
             f"{st['required']} full paper sessions for this version",
             source="api", algo_id=algo["id"],
@@ -502,17 +518,16 @@ async def start_algo(
         )
     if mode == "live":
         _refuse_real_money_on_staging()
-    ctx().fleet.set_mode(algo_id, mode)
 
     _audit(request, principal, "algo.start", f"{algo_id} mode={mode}")
-    res = await asyncio.to_thread(ctx().fleet.start, algo_id, trigger=f"manual:{principal.subject}")
+    res = await asyncio.to_thread(ctx().fleet.start, algo_id, trigger=f"manual:{principal.subject}", mode=mode)
     if not res.get("ok"):
         raise HTTPException(status_code=409, detail=res.get("detail"))
-    db.set_algo_fields(algo_id, enabled=1)
+    res = {**res, **_arm(db, algo)}
     if mode == "live":
         res = {**res, "paper_first": _note_paper_first(db, algo, principal.subject)}
-    db.add_event(
-        "critical" if mode == "live" else "info",
+    late.event(
+        db, "critical" if mode == "live" else "info",
         f"'{algo['name']}' started in {mode.upper()} by {principal.subject} — "
         f"it will now start itself at the open until stopped",
         source="api", algo_id=algo_id,
@@ -592,30 +607,30 @@ async def switch_live(
                 detail=f"'{name}' is stopped, but real money was not moved. {res.get('detail')} "
                        "Once nothing is open there, switch again.",
             )
-        db.add_event("critical", f"SWITCH: '{name}' stopped by {who} to move real money to '{algo['name']}'",
-                     source="api", algo_id=other_id)
+        late.event(db, "critical", f"SWITCH: '{name}' stopped by {who} to move real money to '{algo['name']}'",
+                   source="api", algo_id=other_id)
     if me.state.running:
         # On paper now: stopped and started again on real money. Not an operator
         # stop, so nothing is held down afterwards.
         await asyncio.to_thread(fleet.stop, algo_id, reason=f"restarting on real money for {who}", manual=False)
-    fleet.set_mode(algo_id, "live")
-    res = await asyncio.to_thread(fleet.start, algo_id, trigger=f"switch:{who}")
+    res = await asyncio.to_thread(fleet.start, algo_id, trigger=f"switch:{who}", mode="live")
     stopped = ", ".join(n for _, n in current)
     if not res.get("ok"):
-        db.add_event("critical", f"SWITCH: '{algo['name']}' did not start ({res.get('detail')})"
-                     + (f" after {stopped} was stopped — nothing is trading real money" if stopped else ""),
-                     source="api", algo_id=algo_id)
+        late.event(db, "critical", f"SWITCH: '{algo['name']}' did not start ({res.get('detail')})"
+                   + (f" after {stopped} was stopped — nothing is trading real money" if stopped else ""),
+                   source="api", algo_id=algo_id)
         raise HTTPException(
             status_code=409,
             detail=f"'{algo['name']}' did not start: {res.get('detail')}"
             + (f". {stopped} has been stopped, so nothing is trading real money now." if stopped else ""),
         )
-    db.set_algo_fields(algo_id, enabled=1)
-    db.add_event("critical", f"SWITCH: '{algo['name']}' started on REAL MONEY by {who}"
-                 + (f", replacing {stopped}" if stopped else ""), source="api", algo_id=algo_id)
+    unarmed = _arm(db, algo).get("detail", "")
+    late.event(db, "critical", f"SWITCH: '{algo['name']}' started on REAL MONEY by {who}"
+               + (f", replacing {stopped}" if stopped else ""), source="api", algo_id=algo_id)
     res = {**res, "paper_first": _note_paper_first(db, algo, who)}
     return {**res, "mode": "live", "stopped": [i for i, _ in current],
-            "detail": f"Real money moved to '{algo['name']}'" + (f" from {stopped}." if stopped else ".")}
+            "detail": f"Real money moved to '{algo['name']}'" + (f" from {stopped}." if stopped else ".")
+            + (f" {unarmed}" if unarmed else "")}
 
 
 @router.post("/{algo_id}/stop")
@@ -623,7 +638,7 @@ async def stop_algo(
     algo_id: str, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
     c = ctx()
-    if not c.db.algo(algo_id):
+    if algo_id not in c.fleet.all() and not c.db.algo(algo_id):
         raise HTTPException(status_code=404, detail="no such algorithm")
     ip = client_ip(request)
 

@@ -342,7 +342,8 @@ these; a program of your own must too, and test it:
 - **Printing** (`say`): catch the error, keep the line, print it later. Libraries that print or log need the same.
 - **The status file:** go without it.
 - **The state file** (`save_state`): try again every loop, and take **no new trade** until it is saved.
-- **The trades file** (`append_trade`): a row whole or not at all, kept in the state until it is written.
+- **The trades file** (`append_trade`): a row whole or not at all, kept in the state until it is written. One that is
+  still not written when the program is stopped is printed with its figures.
 - **Exits, the stop and SIGINT work as always.** They never wait for the disk.
 
 The desk keeps 512 MB back and releases it when the disk is nearly full (`backend/app/room.py`), so this should be

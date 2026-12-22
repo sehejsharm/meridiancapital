@@ -27,9 +27,11 @@ import contextlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from app import escalation, late, webpush
 from engine.clock import now_ist
@@ -90,6 +92,7 @@ TITLES = {
     "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     "cannot_save": "THE SERVER CANNOT SAVE ANYTHING", "can_save": "The server can save again",
+    "db_damaged": "THE DATABASE IS DAMAGED",
     "disk_full": "THE SERVER'S DISK IS FULL", "disk_ok": "The server's disk has room again",
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
@@ -199,14 +202,56 @@ def send(title: str, text: str, kind: str = "info", level: str = "info") -> dict
     return out
 
 
+# What to do about it, wherever it is said (docs/RUNBOOK.md, section 5).
+RESTORE = "Put a backup back: docs/RUNBOOK.md, section 5, one command"
+DAMAGE_AGAIN_SEC = 3600.0
+_damage_said = [float("-inf")]
+_damage_lock = threading.Lock()
+
+
+def database_damaged(what: str) -> None:
+    """The database file is damaged (shared/db.py Damaged): said on the phone at once, then hourly while it is met.
+    On a thread of its own: whatever met it may be answering a request."""
+    with _damage_lock:
+        if time.monotonic() - _damage_said[0] < DAMAGE_AGAIN_SEC:
+            return
+        _damage_said[0] = time.monotonic()
+    text = (f"SQLite says: {what}. Part of the desk cannot work, and the figures it shows may be old. {RESTORE}. A program "
+            f"that is running goes on trading: watch its trade in the Angel One app. If Stop does not answer, section 1 "
+            f"says how to stop it on the server.")
+    threading.Thread(target=send, args=(TITLES["db_damaged"], text, "db_damaged", "critical"), name="meridian-damage",
+                     daemon=True).start()
+
+
+# Remembers across processes that it was said, and forgets with the machine: in memory, not on a disk that may be
+# what is broken.
+_CANNOT_START_SAID = Path("/dev/shm/meridian-cannot-start")
+
+
+def cannot_start(what: str) -> None:
+    """The API cannot start on its database, so there is no dashboard to say so: after a power cut, say. Waits for
+    the message to go, because the process ends next. systemd starts it again every few seconds: said once an hour."""
+    with contextlib.suppress(OSError):
+        if time.time() - _CANNOT_START_SAID.stat().st_mtime < DAMAGE_AGAIN_SEC:
+            return
+    went = send(TITLES["db_damaged"],
+                f"The desk cannot start: SQLite says {what}. {RESTORE}. A program that is running goes on trading, but "
+                f"nothing on the dashboard reaches it: watch its trade in the Angel One app (section 1 says how to stop it "
+                f"on the server).", "db_damaged", "critical")
+    if any(v is True for v in went.values()):       # not when the network was not up yet: the next start says it
+        with contextlib.suppress(OSError):
+            _CANNOT_START_SAID.touch()
+
+
 def database_trouble(began: bool, what: str) -> dict:
     """The server cannot write to its database, or can again (app/late.py). Every other alert is read from the
     journal, which is what stands still then, so this one is sent without it."""
     if began:
+        why = RESTORE if "malformed" in what or "not a database" in what else "Most likely the server's disk is full"
         return send(TITLES["cannot_save"],
                     f"Database: {what}\nThe journal, the trades and the figures on the desk stand still until it can be "
                     f"written. The program keeps running: watch its trade in the Angel One app. Stop and Emergency "
-                    f"stop still work. Most likely the server's disk is full.", "cannot_save", "critical")
+                    f"stop still work. {why}.", "cannot_save", "critical")
     return send(TITLES["can_save"], f"Database: it can be written again. {what}", "can_save", "info")
 
 

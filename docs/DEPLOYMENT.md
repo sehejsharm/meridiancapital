@@ -287,6 +287,8 @@ from 11:30–12:30 IST, Ubuntu's own time, to 00:45–01:00 IST (`systemctl list
 Backups: with `MERIDIAN_BACKUP_PASSPHRASE` set, the copy kept on the VM is encrypted too
 (`meridian-*.db.gz.enc`), and no copy leaves the VM unencrypted (HTTPS or scp). To open one:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`.
+To put one back, `sudo bash backend/deploy/restore.sh` (`docs/RUNBOOK.md`, section 5). Never copy one over
+`meridian.db` by hand while `meridian.db-wal` is beside it.
 
 ### Who may do what
 

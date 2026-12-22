@@ -453,6 +453,8 @@ def stop(s: State, broker: Broker, mode: str) -> int:
         if record_trades(s, mode) and save_state(s):
             break
         time.sleep(LOOP_SEC)
+    for row in s.unrecorded:                # its figures at least reach the log
+        log(f"TRADE NOT IN THE TRADES FILE (it could not be written): {json.dumps(row)}")
     write_status(s, state="STOPPED", reason="SIGINT")
     log("stopped")
     return 1 if s.position else 0

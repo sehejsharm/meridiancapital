@@ -245,11 +245,12 @@ def _program_target(c, algo_id: str | None):
                 detail="the built-in algorithm has been removed — choose the algorithm this applies to",
             )
         return None
-    algo = c.db.algo(algo_id)
-    if not algo:
-        raise HTTPException(status_code=404, detail="no such algorithm")
     sup = c.fleet.get(algo_id) if c.fleet is not None else None
-    if sup is None:
+    try:
+        algo = c.db.algo(algo_id)
+    except late.FAILED:              # its row is damaged. It is only its name: what it is told does not need it
+        algo = {"id": algo_id}
+    if not algo or sup is None:
         raise HTTPException(status_code=404, detail="no such algorithm")
     sup.refresh()
     return algo, sup

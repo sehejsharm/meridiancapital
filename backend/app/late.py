@@ -30,12 +30,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from engine.clock import now_ist
+from shared.db import Damaged
 
 WAIT_SEC = 1.0         # for a database another write is holding; a full disk fails at once
 AGAIN_SEC = 10.0       # ...and not even that so soon after a refusal: a stop makes several saves, and waits once
 KEEP = 500             # records kept; past that the oldest go (they are in the service log)
 ALARM_SEC = 15.0       # refused for this long: said on the phone
-# What a database (or a file) that cannot be written raises. Not a mistake in what was to be written
+# What a database (or a file) that cannot be written raises: full, held by something else, or damaged
+# (shared.db.Damaged is an OperationalError). Not a mistake in what was to be written
 # (sqlite3.IntegrityError and the like): that is a fault of ours, and hiding it here would keep it one.
 FAILED = (sqlite3.OperationalError, OSError)
 
@@ -65,6 +67,7 @@ _lock = threading.Lock()
 _flushing = threading.Lock()
 _refused_at: dict[str, float] = {}            # database path -> since when it has been refusing
 _refused_last: dict[str, float] = {}          # ...and the last time it did
+_damaged: set[str] = set()                    # ...because it is damaged: waiting will not help
 _alarmed: set[str] = set()                    # ...and that this has been said
 on_trouble: Callable[[bool, str], Any] | None = None      # (it began, what happened) -> tell the operator
 
@@ -106,6 +109,9 @@ def answer(db, text: str) -> str:
     """An answer to the operator, which adds that it is not on record yet while records wait."""
     if not waiting(db):
         return text
+    if str(db.path) in _damaged:
+        return (f"{text.rstrip('. ')}. This is not on record: the server's database is damaged, and a backup has to be "
+                f"put back (docs/RUNBOOK.md, section 5).")
     return (f"{text.rstrip('. ')}. The server could not record this yet (its disk may be full) and will as soon as it "
             f"can. If the server restarts before that, check this again.")
 
@@ -116,6 +122,8 @@ def _put(db, record: _Record) -> bool:
             record.write(db, late=False)
             return True
         except FAILED as e:
+            if isinstance(e, Damaged):
+                _damaged.add(str(db.path))
             log.error("the database could not be written (%s); kept for later: %s %s", e, record.what,
                       " ".join(str(a) for a in record.args)[:300])
     with _lock:
@@ -161,6 +169,7 @@ def flush(db) -> int:
                     kept.popleft()
         if not kept:
             _refused_at.pop(str(db.path), None)
+            _damaged.discard(str(db.path))
             if str(db.path) in _alarmed:
                 _alarmed.discard(str(db.path))
                 _tell(False, f"{done} record{'s' if done != 1 else ''} that waited for it {'are' if done != 1 else 'is'} written.")
@@ -172,5 +181,5 @@ def flush(db) -> int:
 def reset() -> None:
     """For tests: nothing waits, nothing was refused."""
     with _lock:
-        for memory in (_waiting, _refused_at, _refused_last, _alarmed):
+        for memory in (_waiting, _refused_at, _refused_last, _damaged, _alarmed):
             memory.clear()

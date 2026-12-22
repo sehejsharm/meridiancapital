@@ -18,7 +18,22 @@ the last word; the dashboard and the program are conveniences on top of it.
    program is a separate process and is adopted again when the API comes back. The live
    feed has its own service, `meridian-feed`: if only the feed is stuck,
    `sudo systemctl restart meridian-feed` (the API serves the feed while it is down).
-5. Do not start the program again that day until you know why it stopped.
+5. To stop a program without the dashboard, on the server. First the API, so that it does not start the program again;
+   then tell the program, **once**: it sells what it holds and ends, which can take two and a half minutes, and told a
+   second time it can be cut off in the middle of its sale.
+
+   ```bash
+   sudo systemctl stop meridian-api
+   ```
+
+   ```bash
+   sudo pkill -INT -f '/var/lib/meridian/program[s]/'
+   ```
+
+   `pgrep -af '/var/lib/meridian/program[s]/'` prints nothing once it has ended. Check the position in the Angel One app.
+   Start the API again after 15:30 (`sudo systemctl start meridian-api`): during the session it would start an armed
+   program again at once. (After a restore, section 5, nothing is armed.)
+6. Do not start the program again that day until you know why it stopped.
 
 ## 2. Angel's API is failing (timeouts, rate limits, "upstream" errors)
 
@@ -49,12 +64,41 @@ overrides that; use it only when the alternative is worse.
 
 ## 5. Restoring the database
 
-1. Stop the API and the live feed: `sudo systemctl stop meridian-api meridian-feed` (nothing must be running).
-2. Pick a backup in `/var/lib/meridian/backups/` (or fetch the off-machine copy and
-   decrypt it — with a passphrase set, the local copies are `.gz.enc` too: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`). The code inside opens only with the same `MERIDIAN_DATA_KEY`.
-3. `gunzip -k FILE.gz`, then copy it over `/var/lib/meridian/meridian.db`, owned by
-   `meridian:meridian`.
-4. `sudo systemctl start meridian-api meridian-feed` and check the blotter's last trade.
+When: the phone says **THE DATABASE IS DAMAGED**, or the server is lost and a new one is installed. One command, on
+the server:
+
+```bash
+cd ~/meridiancapital && sudo bash backend/deploy/restore.sh
+```
+
+It takes the newest backup on the VM (`--list` shows them all; name a file to choose another), unpacks and checks it,
+says what was written since and would be lost, and asks for the word `RESTORE` before it touches anything. The desk is
+down for a few seconds. A trading program that is running is not touched: it goes on, and the desk takes it up again.
+When it is done:
+
+1. **Nothing starts by itself.** The backup says what was armed *then*; an algorithm may have been stopped, moved to
+   paper or given a new version since. Check the version and paper/real money on its page, then press Start.
+2. **Everyone signs in again.** Whatever was changed after the backup is as it was before: a device, an operator or a
+   partner removed since is back, a new password is the old one again.
+3. Check the blotter's last trades against the Angel app. Closed trades still in a program's own file on the server are
+   booked again by themselves within seconds, as are the lines a running program printed.
+4. The database that was there is kept beside the data folder (`/var/lib/meridian.before-restore-…/`), and the script
+   prints the command that puts it back. Delete the folder once you are satisfied.
+
+**With a trade open:** the program goes on managing it whatever happens to the desk's database. If you can, watch the
+trade in the Angel app and restore after it is closed. If Stop does not answer and you want it stopped, section 1 says
+how to do that on the server.
+
+A copy kept off the machine: fetch it onto the server and name it, `restore.sh FILE.db.gz.enc`; it is opened with
+`MERIDIAN_BACKUP_PASSPHRASE` from the env file. The code inside opens only with the same `MERIDIAN_DATA_KEY`.
+
+By hand, if the script cannot be used: stop both services (`sudo systemctl stop meridian-api meridian-feed`); decrypt
+(`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`) and
+`gunzip` the backup; **move `meridian.db`, `meridian.db-wal` and `meridian.db-shm` out of `/var/lib/meridian/`, all of
+them**; put the unpacked file there as `meridian.db`, owned by `meridian:meridian`; and start the services after 15:30,
+because what was armed in the backup is started again at once during the session. Then disarm the automation on Controls
+until you have checked each algorithm. A backup copied over `meridian.db` with the old `-wal` still beside it is ruined
+within a second: SQLite writes the old database's last pages into it (tried on 22 Dec 2026).
 
 `sudo bash backend/deploy/restore-test.sh` proves a backup can be restored without
 touching the live database; it runs by itself on the 1st of each month. Every new result,
@@ -71,7 +115,7 @@ target on 2 Dec 2026 (D8): lose at most about an hour, by hourly backups during 
 |---|---|---|
 | **RPO** (data that can be lost) | **about 1 hour** on weekdays 09:00–16:00 IST (the hourly copies), and up to the last nightly backup outside those hours (nothing is written then but the nightly upkeep). | `meridian-backup-hourly.timer` (09:00–16:00 IST, weekdays, lowest priority and a little at a time so nothing waits for it, copies kept 48 h) and `meridian-backup.timer` (22:30 IST, kept 30 days). SQLite has no continuous log shipping. |
 | **RPO if the VM itself is lost** | the same **only if** `MERIDIAN_BACKUP_URL` or `MERIDIAN_BACKUP_REMOTE` *and* `MERIDIAN_BACKUP_PASSPHRASE` are set; otherwise **everything** (every copy is on the lost disk). The Reliability page says which. | `backup.sh` never sends an unencrypted copy off the machine. |
-| **RTO, same VM** (bad database, disk intact) | minutes: the restore test's measured `duration_sec` plus an API restart (section 5). | |
+| **RTO, same VM** (bad database, disk intact) | a few minutes, most of it reading the question: `restore.sh` unpacks and checks a year of data (270 MB) while the desk is still up, and the desk is down for seconds. | Measured on 22 Dec 2026 on a test machine; the VM's disk is slower. The monthly restore test's `duration_sec` is the VM's own figure. |
 | **RTO, new VM** | not measured yet; budget an evening (`migrate.sh`, `docs/DEPLOYMENT.md` → "Moving to a new VM"). The reserved IP and Angel's whitelist decide most of it. | |
 
 Positions and orders are never lost with the database: they live at Angel. What is lost is
@@ -306,7 +350,9 @@ record yet. The records are written, with the time each thing happened, as soon 
 restarted before that they are lost, and an algorithm you had stopped may be started again: stop it again. Nothing new
 can be started, and settings cannot be changed. The figures, trades and journal on the desk stand still and
 catch up afterwards. A trading program may not survive a full disk (docs/PROGRAM_FORMAT.md, section 8), so with a
-trade open watch it in the **Angel One app**, and see that its stop is resting there.
+trade open watch it in the **Angel One app**, and see that its stop is resting there. A trade closed while nothing at
+all could be written may be missing from the blotter: compare that day with Angel's trade book (Reliability → "Run the
+after-close check now" does it).
 
 To make room, on the VM:
 

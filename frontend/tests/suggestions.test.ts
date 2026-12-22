@@ -62,6 +62,14 @@ test("each housekeeping line has the right tone", () => {
   assert.equal(by.close.text, "2026-11-13: flat, 1 real-money trade agree with Angel's books");
 });
 
+test("a backup that could not be made says why, not how old the last good one is", () => {
+  const bad: HostReport = JSON.parse(JSON.stringify(host));
+  bad.upkeep!.backups.problems = [{ kind: "backup_failed", level: "critical", text: "the last backup could not be made: no room" }];
+  const by = Object.fromEntries(serverLines(bad).map((l) => [l.key, l]));
+  assert.equal(by.backup.tone, "critical");
+  assert.equal(by.backup.text, "the last backup could not be made: no room");
+});
+
 test("a failed restore test and a problem at the close are critical", () => {
   const bad: HostReport = JSON.parse(JSON.stringify(host));
   bad.upkeep!.backups.restore_test = { ts: "x", ok: false, detail: "integrity check: bad" };

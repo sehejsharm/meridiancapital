@@ -40,7 +40,9 @@ from app.supervisor import StagingOnly
 from app.upkeep import Upkeep
 from engine.clock import now_ist
 from engine.config import BANNER, BUILD_VERSION
+from shared import db as shared_db
 from shared import db_watch
+from shared.db import Damaged
 
 log = logging.getLogger("meridian.api")
 API_VERSION = "1.0.0"
@@ -71,7 +73,21 @@ _structured_logging()
 
 
 @contextlib.asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """The desk (below), from its start to its end. A database too damaged to start on is said on the phone."""
+    started = False
+    try:
+        async with _desk(app):
+            started = True
+            yield
+    except Damaged as e:
+        if not started:
+            await asyncio.to_thread(notify.cannot_start, str(e))
+        raise
+
+
+@contextlib.asynccontextmanager
+async def _desk(_app: FastAPI) -> AsyncIterator[None]:
     problems = settings.validate()
     if problems:
         raise RuntimeError("configuration errors: " + "; ".join(problems))
@@ -103,7 +119,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # The status, written once a second for the live feed's own process (app/feed.py, app/feed_main.py).
     publisher = StatusPublisher(c.db, c.hub.status_provider, c.hub.snapshot_key)
     await publisher.start()
-    late.on_trouble = notify.database_trouble     # the one alert that does not wait for the journal
+    late.on_trouble = notify.database_trouble     # the one alert that does not wait for the journal...
     # Before the scheduler: what a program printed before it ended, while the API was down, is read before that
     # program can be started again into the same file.
     kept = room.Room(Path(c.db.path).parent, room.configured(),
@@ -128,9 +144,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         log.exception("the first scheduler tick failed")
     # Startup's objects live as long as the process: frozen, so the collector's full passes skip them.
     gc_tuning.settle_after_startup()
+    shared_db.on_damage = notify.database_damaged     # ...nor this one. Until here, lifespan() says it.
     try:
         yield
     finally:
+        shared_db.on_damage = None
         gc_tuning.release()
         await c.upkeep.stop()
         await archiver.stop()
@@ -517,6 +535,8 @@ async def number_too_large(request: Request, exc: OverflowError) -> JSONResponse
 _REFUSED = {"database or disk is full": "its disk is full", "database is locked": "its database is busy",
             "database table is locked": "its database is busy", "disk I/O error": "its disk reports errors",
             "attempt to write a readonly database": "its database is read-only"}
+DAMAGED = ("The server's database is damaged, so this could not be done. " + notify.RESTORE + ". A program that is running "
+           "goes on trading: watch its trade in the Angel One app.")
 
 
 @app.exception_handler(sqlite3.OperationalError)
@@ -524,13 +544,13 @@ async def not_saved(request: Request, exc: sqlite3.OperationalError) -> JSONResp
     """The database would not take a write: nothing is wrong with the request, or with the route. Said as such,
     with what still works; it used to be "internal error"."""
     why = next((meaning for said, meaning in _REFUSED.items() if said in str(exc)), None)
-    if why is None:
+    if why is None and not isinstance(exc, Damaged):
         return await unhandled(request, exc)
     rid = getattr(request.state, "request_id", None) or telemetry.request_id(None)
     log.error("not saved, %s: %s (request %s)", _route_of(request.scope), exc, rid)
-    return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={
-        "detail": f"The server cannot save anything right now: {why}. This was not done. Stop, Flatten and "
-                  f"Emergency stop still work.", "request_id": rid})
+    detail = DAMAGED if why is None else (f"The server cannot save anything right now: {why}. This was not done. Stop, "
+                                          f"Flatten and Emergency stop still work.")
+    return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={"detail": detail, "request_id": rid})
 
 
 @app.exception_handler(Exception)

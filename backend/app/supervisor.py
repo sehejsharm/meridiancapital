@@ -68,6 +68,16 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _mode_told(pid: int) -> str | None:
+    """Paper or live, as _start() told the process in its environment. None when that cannot be read."""
+    try:
+        told = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    mode = next((v[len(b"MERIDIAN_TRADING_MODE="):] for v in told if v.startswith(b"MERIDIAN_TRADING_MODE=")), b"")
+    return mode.decode() if mode in (b"paper", b"live") else None
+
+
 def _tail(path: Path, max_bytes: int = OUTPUT_TAIL_BYTES, max_lines: int = OUTPUT_TAIL_LINES) -> list[str]:
     """The last few lines the engine wrote, for a crash that never reached the
     event log. Reads from the end so a long-running engine's output costs the
@@ -215,7 +225,8 @@ class Supervisor:
             self.db.set_algo_fields(self.algo_id, mode=mode)
         if self.algo_id == DEFAULT_ALGO:
             self.db.kv_set(K_MODE, mode)
-        self.state.mode = mode
+        if not self.state.running:              # a running one holds the mode it was started in
+            self.state.mode = mode
 
     # ── the operator's stop, for the rest of the day ─────────────────────────
     @property
@@ -264,6 +275,9 @@ class Supervisor:
             self.state.pid = pid
             self.state.adopted = True
             self.state.started_ts = self.pidfile.stat().st_mtime
+            # What it was told when it started, not what its record says now: that may have been changed since,
+            # or come from a backup.
+            self.state.mode = _mode_told(pid) or self.state.mode
             # A standalone program keeps its status file and trade log beside
             # itself. Without its path the follower cannot read them, and the
             # deck froze for the rest of the session after an API restart while
@@ -470,6 +484,13 @@ class Supervisor:
                 self._stop = None
             stop.done.set()
 
+    def _asked_before(self) -> dict:
+        """What the database says was last told to stop. adopt() has read it too, so one that can no longer be read
+        (damaged) does not hold up a stop."""
+        with contextlib.suppress(*late.FAILED):
+            return self.db.kv_get(self._asked_key, None) or {}
+        return {}
+
     def _stop_process(self, stop: _Stop, reason: str, trigger: str) -> dict:
         pid = stop.pid
         live = self.state.mode == "live"
@@ -477,7 +498,7 @@ class Supervisor:
         self.state.stop_requested = str(reason or "stop")[:120]
         if self.is_program(pid):
             grace = PROGRAM_STOP_GRACE_SEC
-            asked = self._asked if self._asked.get("pid") == pid else (self.db.kv_get(self._asked_key, None) or {})
+            asked = self._asked if self._asked.get("pid") == pid else self._asked_before()
             if asked.get("pid") == pid:
                 # Told before this API started, or by a stop that ran out of
                 # time: it knows. Only what is left of its time is waited out.

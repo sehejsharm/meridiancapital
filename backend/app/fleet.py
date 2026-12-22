@@ -100,11 +100,19 @@ class Fleet:
         sup.refresh()
         return bool(sup.state.running)
 
-    def start(self, algo_id: str, trigger: str = "manual") -> dict:
+    def start(self, algo_id: str, trigger: str = "manual", mode: str | None = None) -> dict:
+        """``mode``: what the operator chose to start it in, which becomes its own. One that is already running
+        keeps the mode it runs in, whatever is pressed: every screen, and the rule below that allows one on real
+        money, go by it."""
         with self._start_lock:
             if trigger == "schedule" and algo_id in self._off:
                 return {"ok": False, "detail": "stopped by the operator"}
             try:
+                if mode is not None:
+                    if self.is_running(algo_id):
+                        now = "on real money" if self._sups[algo_id].state.mode == "live" else "on paper"
+                        return {"ok": False, "detail": f"already running {now}. Stop it first to start it again"}
+                    self.set_mode(algo_id, mode)
                 res = self._start(algo_id, trigger)
             except late.FAILED as e:                # before anything ran: Supervisor.start() does not raise after
                 return {"ok": False, "detail": f"not started: the server could not write its files ({e})"}

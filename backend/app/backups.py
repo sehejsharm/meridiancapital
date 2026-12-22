@@ -41,6 +41,15 @@ def _age_hours(ts: str | None, now: datetime) -> float | None:
     return (now - t).total_seconds() / 3600.0
 
 
+def last_failure(db) -> dict | None:
+    """The last time a backup could not be made, {ts, why}, unless one has been made since."""
+    failed = _read(folder(db) / "last-backup-failure.json")
+    good = _read(folder(db) / "last-backup.json")
+    if not failed or not failed.get("ts") or (good and str(good.get("ts") or "") >= str(failed["ts"])):
+        return None
+    return failed
+
+
 def status(db, now: datetime | None = None) -> dict:
     """The last backup, the last restore test, and anything wrong with either."""
     now = now or datetime.now(timezone.utc)
@@ -48,6 +57,9 @@ def status(db, now: datetime | None = None) -> dict:
     backup = _read(base / "last-backup.json")
     restore = _read(base / "last-restore-test.json")
     problems: list[dict] = []
+    if failed := last_failure(db):
+        problems.append({"kind": "backup_failed", "level": "critical",
+                         "text": f"the last backup could not be made: {failed.get('why') or 'no reason given'}"})
     if backup:
         age = _age_hours(backup.get("ts"), now)
         backup["age_hours"] = round(age, 1) if age is not None else None

@@ -42,6 +42,8 @@ K_DONE = "upkeep:done"
 K_SIGNS = "upkeep:early_signs"           # {sign: the last day it was there}
 SIGN_AGAIN_DAYS = 10                     # one that comes and goes (VIX around 12) is not sent again sooner
 K_RESTORE_REPORTED = "upkeep:restore_reported"
+# Why the last backup could not be made, as last sent: the hourly ones fail for the same reason each hour.
+K_BACKUP_FAILED = "upkeep:backup_failed"
 log = logging.getLogger("meridian.upkeep")
 
 
@@ -241,6 +243,19 @@ class Upkeep:
                     "critical" if critical else "warn")
         return problems
 
+    def backup_failure(self, now) -> dict | None:
+        """A backup that could not be made, as soon as it is known: once for each reason, until one is made again."""
+        failed, said = backups.last_failure(self.db), self.db.kv_get(K_BACKUP_FAILED, None)
+        # The figures in it change from hour to hour; what is wrong does not.
+        reason = "".join(c for c in str(failed.get("why")) if not c.isdigit()) if failed else None
+        if reason == said:
+            return None
+        if failed:
+            self.sender("NO BACKUP COULD BE MADE", str(failed.get("why")), "backups", "critical")
+            late.event(self.db, "critical", f"backups: none could be made. {failed.get('why')}", source="api")
+        self.db.kv_set(K_BACKUP_FAILED, reason)
+        return failed
+
     def restore_report(self, now) -> dict | None:
         """Send each new restore-test result once: pass (info) or fail (critical), with its duration."""
         found = backups.unreported_restore(self.db, self.db.kv_get(K_RESTORE_REPORTED, None))
@@ -297,7 +312,8 @@ class Upkeep:
         for name, job in (("after-close check", self.after_close), ("early signs", self.early_signs),
                           ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
-                          ("backup watch", self.backup_watch), ("restore report", self.restore_report),
+                          ("backup watch", self.backup_watch), ("failed backup", self.backup_failure),
+                          ("restore report", self.restore_report),
                           ("feed sample", self.feed_sample), ("option flow", self.option_flow),
                           ("trade paths", self.trade_paths), ("journal types", self.journal_types)):
             self._guard(name, lambda job=job: job(now))
