@@ -52,7 +52,8 @@ NOT_READ = ["A sudden jump in the market during a trade: it gives no warning, an
 log = logging.getLogger("meridian.early_signs")
 _MISMATCH = re.compile(r"(?<!IP )\bMISMATCH\b")      # an "IP MISMATCH" is about the server's address
 _DIFFERS = ("open_trade", "status_position", "exit_failed", "position_open", "no_fill", "quantity", "unrecorded_fill")
-_WATCHED = tuple(f"{trade_watch.TITLES[k]} · " for k in ("unmanaged", "no_price", "no_stop", "login", "api_errors"))
+_WATCHED = tuple(f"{trade_watch.TITLES[k]} · " for k in ("unmanaged", "forgotten", "no_price", "no_stop", "login",
+                                                             "api_errors"))
 
 
 def _rs(v: float) -> str:

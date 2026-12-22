@@ -404,3 +404,217 @@ def test_waiting_for_the_sale(desk, monkeypatch):
     assert left["tsym"] == CE and CE in trade_watch.left_open_text(left)
     desk.book_sale()
     assert trade_watch.wait_for_sale(desk.db, "og") is None
+
+
+# ── a program that comes back without its trade (F4, F7) ─────────────────────
+def _crash_and_back(desk, position=None, down=10, pid=4343, **over):
+    """It dies with a trade open and is started again as a new process, whose status shows ``position``."""
+    desk.stop()
+    desk.run(down, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, pid
+    desk.run(10, silent=True)                              # it signs in: the last status is still the old run's
+    desk.run(60, position, pid=pid, **over)
+
+
+def test_a_program_that_comes_back_without_its_trade_is_not_all_clear(desk):
+    """Its state file was damaged by the crash. It says it holds nothing, the position is still at Angel, and it
+    can buy again. The alert about the trade used to be closed with "its status shows no position"."""
+    desk.run(60, {})
+    _crash_and_back(desk, down=60)
+    assert "unmanaged_over" not in desk.out.kinds(), "nothing has been sold: this is no all-clear"
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("forgotten", "critical")
+    assert CE in said.text and "130 qty" in said.text and "no sale" in said.text and "press Stop" in said.text
+    assert desk.open_now() == ["forgotten"], "one reminder for one trade"
+    desk.run(600, None, pid=4343)
+    assert desk.out.kinds().count("forgotten") == 1
+
+    desk.book_sale()
+    desk.run(10, None, pid=4343)
+    assert desk.out.kinds()[-1] == "forgotten_over" and desk.open_now() == []
+
+
+def test_a_quick_restart_is_seen_too(desk):
+    """Back within seconds, before the watch had said that the trade was left open."""
+    desk.run(60, {})
+    _crash_and_back(desk, down=5)
+    assert desk.out.kinds()[-1] == "forgotten"
+
+
+def test_a_program_that_buys_again_after_a_crash_is_said(desk):
+    desk.run(60, {})
+    _crash_and_back(desk, {"opened_ts": f"{DAY}T11:02:00", "entry": 150.0}, down=5)
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("forgotten", "critical")
+    assert "more than 130" in said.text and "opened at 11:02" in said.text
+    assert desk.open_now() == ["forgotten"]
+
+
+def test_the_same_trade_shown_again_is_what_should_happen(desk):
+    desk.run(60, {})
+    _crash_and_back(desk, {}, down=60)
+    assert desk.out.kinds() == ["unmanaged", "resumed", "unmanaged_over"]
+    assert desk.open_now() == []
+
+
+def test_a_first_status_written_before_the_state_is_read_is_no_alarm(desk):
+    desk.run(60, {})
+    desk.stop()
+    desk.run(5, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.run(10, None, pid=4343)
+    desk.run(120, {}, pid=4343)
+    assert [k for k in desk.out.kinds() if k.startswith("forgotten")] == []
+
+
+def test_a_stop_that_sold_while_it_was_down_is_no_alarm(desk):
+    """It comes back, finds its trade sold by the exchange's stop, books it and says it holds nothing."""
+    desk.run(60, {})
+    desk.stop()
+    desk.run(10, silent=True)
+    desk.book_sale()
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.run(120, None, pid=4343)
+    assert "forgotten" not in desk.out.kinds() and desk.open_now() == []
+
+
+def test_a_trade_the_same_run_sold_is_never_called_forgotten(desk):
+    """The run that held it says it is flat; a sale that never reached the trade log is another matter."""
+    desk.run(60, {})
+    desk.run(60, None)
+    desk.stop()
+    desk.run(10, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.run(120, None, pid=4343)
+    assert "forgotten" not in desk.out.kinds()
+
+
+def test_it_is_known_over_a_restart_of_the_server(desk):
+    """The program and the desk go down together: that is when a state file is cut off."""
+    desk.run(60, {})
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.status(None, pid=4343)                            # it is back, and has said so, before the watch is
+    desk.start_watch()
+    desk.run(60, None, pid=4343)
+    assert desk.out.kinds() == ["forgotten"]
+
+
+def test_yesterdays_unsold_trade_is_said_the_next_morning_as_a_warning_once(desk):
+    desk.run(60, {})
+    desk.stop()
+    desk.run(60, silent=True)
+    assert desk.out.kinds() == ["unmanaged"]
+    desk.at = datetime.fromisoformat("2026-12-23T09:05:00")
+    desk.sup.state.running, desk.sup.state.pid = True, 5151
+    desk.run(120, None, pid=5151)
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("forgotten", "warn") and "22 Dec" in said.text
+    assert "unmanaged_over" not in desk.out.kinds() and desk.open_now() == []
+    desk.stop()
+    desk.run(10, silent=True)
+    desk.at = datetime.fromisoformat("2026-12-24T09:05:00")
+    desk.sup.state.running, desk.sup.state.pid = True, 6161
+    desk.run(120, None, pid=6161)
+    assert desk.out.kinds().count("forgotten") == 1
+
+
+def test_todays_trade_is_followed_after_yesterdays_was_said(desk):
+    desk.run(60, {})
+    desk.stop()
+    desk.run(60, silent=True)
+    desk.at = datetime.fromisoformat("2026-12-23T10:40:00")
+    desk.sup.state.running, desk.sup.state.pid = True, 5151
+    desk.run(60, None, pid=5151)
+    today = {"opened_ts": "2026-12-23T10:45:00"}
+    desk.run(60, today, pid=5151)
+    desk.stop()
+    desk.run(5, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, 6161
+    desk.run(60, None, pid=6161)
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("forgotten", "critical") and "22 Dec" not in said.text
+
+
+def test_on_paper_a_forgotten_trade_is_a_warning(tmp_db):
+    desk = Desk(tmp_db, mode="paper")
+    desk.run(60, {})
+    _crash_and_back(desk, down=5)
+    assert (desk.out.sent[-1].kind, desk.out.sent[-1].level) == ("forgotten", "warn")
+
+
+def test_a_crash_loop_that_forgot_its_trade_does_not_close_the_alert(desk):
+    """Back for ten seconds, holding "nothing", and gone again: "nothing" was taken for a sale on record. The time
+    the trade has been missing adds up over the runs, so the second one that does not know of it is enough."""
+    desk.run(60, {})
+    desk.stop()
+    desk.run(60, silent=True)
+    assert desk.out.kinds() == ["unmanaged"]
+    for pid in (4343, 4344, 4345):
+        desk.sup.state.running, desk.sup.state.pid = True, pid
+        desk.run(5, silent=True)
+        desk.run(10, None, pid=pid)
+        desk.stop()
+        desk.run(60, silent=True)
+    assert desk.out.kinds() == ["unmanaged", "resumed", "forgotten"], "no all-clear, and each thing said once"
+    assert desk.open_now() == ["forgotten"]
+
+
+def test_a_quick_crash_loop_that_forgot_its_trade_is_said(desk):
+    desk.run(60, {})
+    for pid in (4343, 4344):
+        desk.stop()
+        desk.run(5, silent=True)
+        desk.sup.state.running, desk.sup.state.pid = True, pid
+        desk.run(10, None, pid=pid)
+    desk.stop()
+    desk.run(60, silent=True)
+    assert desk.out.kinds() == ["forgotten"] and desk.open_now() == ["forgotten"]
+
+
+def test_one_short_run_that_forgot_its_trade_leaves_it_open(desk):
+    desk.run(60, {})
+    desk.stop()
+    desk.run(5, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.run(10, None, pid=4343)
+    desk.stop()
+    desk.run(60, silent=True)
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("unmanaged", "critical") and CE in said.text and desk.open_now() == ["unmanaged"]
+
+
+def test_pressing_stop_as_told_raises_nothing_more(desk):
+    desk.run(60, {})
+    _crash_and_back(desk, down=5)
+    n = len(desk.out.sent)
+    desk.stop()
+    desk.run(120, silent=True)
+    assert len(desk.out.sent) == n and desk.open_now() == ["forgotten"]
+
+
+def test_dying_after_a_second_buy_names_both_trades(desk):
+    other = {"tsym": "NIFTY29DEC2625600CE", "strike": 25600, "opened_ts": f"{DAY}T11:02:00", "qty": 65}
+    desk.run(60, {})
+    desk.stop()
+    desk.run(5, silent=True)
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.run(10, other, pid=4343)
+    desk.stop()
+    desk.run(60, silent=True)
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("unmanaged", "critical")
+    assert "NIFTY29DEC2625600CE (65 qty)" in said.text and f"{CE} (130 qty)" in said.text
+
+
+@pytest.mark.parametrize(("was", "now", "level"), [("paper", "live", None), ("live", "paper", "critical")])
+def test_a_trade_left_behind_by_a_change_between_paper_and_real_money(tmp_db, was, now, level):
+    """The two keep separate records. A paper trade left behind is no real position; a real one still is."""
+    desk = Desk(tmp_db, mode=was)
+    desk.run(60, {})
+    desk.stop()
+    desk.run(5, silent=True)
+    desk.mode = desk.sup.state.mode = now
+    desk.sup.state.running, desk.sup.state.pid = True, 4343
+    desk.run(120, None, pid=4343)
+    said = [(m.kind, m.level) for m in desk.out.sent if m.kind == "forgotten"]
+    assert said == ([("forgotten", level)] if level else [])

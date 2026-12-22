@@ -6,6 +6,8 @@ something it depends on, and send someone to the Angel One app (docs/RISK_REGIST
 
 * ``unmanaged``   the program has stopped, for whatever reason, and no sale is on record;
 * ``resumed``     a program is starting again with its last run's trade still open;
+* ``forgotten``   it has started again and does not show that trade, and no sale of it is on record: its state was
+                  lost in the crash, so it leaves the position alone and can buy again;
 * ``no_price``    the option's price cannot be read, or has not moved for minutes: the program's own exits,
                   the 15:10 one included, wait for a price;
 * ``no_stop``     no stop order is resting at the exchange;
@@ -46,9 +48,11 @@ MOVED_SEC = 180.0         # a balance misread once is not a balance that moved
 MOVED_RS, MOVED_SHARE = 100.0, 0.001
 SALE_WAIT_SEC = 6.0       # after a stop, for the program's trade log to be read (every 2 s)
 K_OPEN = "trade_watch:open"
+K_TRADES = "trade_watch:trades"     # {algo: {"held": the trade its last status showed, "lost": one no run accounts for}}
 
 TITLES = {
-    "unmanaged": "TRADE LEFT OPEN", "resumed": "Started again with a trade open", "no_price": "NO PRICE for the open trade",
+    "unmanaged": "TRADE LEFT OPEN", "resumed": "Started again with a trade open", "forgotten": "TRADE FORGOTTEN",
+    "no_price": "NO PRICE for the open trade",
     "no_stop": "NO STOP AT THE EXCHANGE", "login": "ANGEL LOGIN LOST", "api_errors": "Angel is not answering",
     "mismatch": "POSITION MISMATCH", "wrong_ip": "WRONG SERVER ADDRESS", "balance": "Balance moved with no trade",
     "over": "Back to normal",
@@ -69,6 +73,17 @@ def _seconds_old(ts, now: datetime) -> float | None:
         return (now - datetime.fromisoformat(str(ts)[:19])).total_seconds()
     except (TypeError, ValueError):
         return None
+
+
+def _about(pos: dict | None) -> str:
+    """The key a trade's alerts are kept under."""
+    return f"{pos.get('opened_ts')}|{pos.get('tsym')}" if pos else ""
+
+
+def _same_trade(a: dict, b: dict) -> bool:
+    """The same contract, opened in the same minute."""
+    return ((a.get("strike"), a.get("side")) == (b.get("strike"), b.get("side"))
+            and str(a.get("opened_ts"))[:16].replace(" ", "T") == str(b.get("opened_ts"))[:16].replace(" ", "T"))
 
 
 def _sale_booked(db, algo_id: str, pos: dict) -> bool:
@@ -106,6 +121,23 @@ def left_open_text(pos: dict) -> str:
             f"stop order left for it.")
 
 
+def forgotten_text(lost: dict, shown: dict | None, now: datetime) -> str:
+    """``lost``: the last run's trade. ``shown``: the one the program shows now, if any."""
+    opened = str(lost.get("opened_ts") or "")
+    when = "" if opened[:10] == now.date().isoformat() else f" on {datetime.fromisoformat(opened[:10]):%-d %b}"
+    what = f"{lost.get('tsym')} ({lost.get('qty')} qty)"
+    if shown is None:
+        return (f"it started again and says it holds nothing, but its last run held {what}{when} and no sale of that is on "
+                f"record. It may have forgotten an open trade, and it can buy again. {APP} now: if the position is there, "
+                f"press Stop here first so that it buys nothing, then sell the position there and cancel any stop order "
+                f"left for it.")
+    qty = shown.get("qty")
+    return (f"it started again and now shows {shown.get('tsym')} ({qty} qty) opened at {str(shown.get('opened_ts'))[11:16]}, "
+            f"but no sale of its last run's trade, {what}{when}, is on record. {APP} now: if there is more than {qty} qty "
+            f"there, it has bought twice and looks after only one. Then press Stop, sell what is left there and cancel "
+            f"any stop order left for it.")
+
+
 class TradeWatch:
     """One pass every few seconds, from the notifier's loop."""
 
@@ -119,12 +151,17 @@ class TradeWatch:
         self._errors: dict[str, list[float]] = {}                 # algo -> when requests failed during this trade
         self._logged_out: dict[str, tuple[float, str]] = {}       # algo -> (when its login was lost, what it said)
         self._flat: dict[str, dict] = {}                          # algo -> its balance while it holds nothing
+        self._missing: dict[str, str] = {}                        # algo -> the lost trade its timer runs for
         self._cursor: int | None = None
         self._sent = 0
 
     # ── saying it, once ──────────────────────────────────────────────────────
     def _open(self) -> dict:
         return dict(self.db.kv_get(K_OPEN, None) or {})
+
+    def _said_of(self, algo_id: str, kind: str) -> str | None:
+        """What the open alert of this kind is about, if there is one."""
+        return (self._open().get(f"{algo_id}|{kind}") or {}).get("about")
 
     def _raise(self, algo: dict, kind: str, about: str, text: str, level: str) -> None:
         """Say something once per ``about`` (a trade, a run or a day), and remember it over an API restart."""
@@ -177,18 +214,23 @@ class TradeWatch:
             st = sup.state
             algo = {"id": algo_id, "name": names.get(algo_id, algo_id), "pid": getattr(st, "pid", None),
                     "live": (st.mode if st.running else (snap.get("engine") or {}).get("mode")) == "live"}
-            about = f"{pos.get('opened_ts')}|{pos.get('tsym')}" if pos else ""
+            lost = self._follow_trade(algo, snap)
+            if not st.running and lost is not None and last is None:
+                # The last status is that of a run which did not know of this trade: no word on it.
+                unsaid = lost["opened_ts"][:10] == now.date().isoformat() and self._said_of(algo_id, "forgotten") != _about(lost)
+                last, pos = lost, lost if unsaid else None
+            about = _about(pos)
             if not st.running:
                 if last is not None and _sale_booked(self.db, algo_id, last):
                     last = pos = None
-                self._stopped(algo, snap, pos, about, sold=last is None)
+                self._stopped(algo, snap, pos, about, sold=last is None, lost=lost)
                 # A program that refuses to start says why and is gone before this pass.
                 self._mismatches({**algo, "live": st.mode == "live"}, about, lines.get(algo_id, []), now)
                 continue
             age = _seconds_old(snap.get("ts"), now)
             mine = (snap.get("engine") or {}).get("pid") == algo["pid"]
             fresh = mine and age is not None and age <= FRESH_SEC
-            self._running(algo, snap, pos, about, mine, fresh, now, trading)
+            self._running(algo, snap, pos, about, mine, fresh, now, trading, lost)
             self._said(algo, pos if mine else None, about, lines.get(algo_id, []), now)
             self._mismatches(algo, about, lines.get(algo_id, []), now)
         return self._sent
@@ -213,9 +255,42 @@ class TradeWatch:
                 out.setdefault(e.get("algo_id") or "", []).append(e)
         return out
 
+    def _follow_trade(self, algo: dict, snap: dict) -> dict | None:
+        """The trade an earlier run held that no later one has shown, while no sale of it is on record (F4, F7).
+
+        Kept in the database, because the program and the desk go down together when the server does. A run that says
+        it is flat about its own trade is believed: it sold it."""
+        aid, pid, mode = algo["id"], (snap.get("engine") or {}).get("pid"), (snap.get("engine") or {}).get("mode")
+        shown = snap.get("position") if isinstance(snap.get("position"), dict) else None
+        every = dict(self.db.kv_get(K_TRADES, None) or {})
+        was = every.get(aid) or {}
+        held, lost = was.get("held"), was.get("lost")
+        if (held and held["pid"] != pid and not (shown and _same_trade(held, shown)) and not _sale_booked(self.db, aid, held)
+                and (held["mode"] == "live" or mode != "live")):    # a paper trade is no position of a real-money run
+            lost = held
+        if shown:
+            held = {"pid": pid, "mode": mode, "opened_ts": str(shown.get("opened_ts") or ""),
+                    **{k: shown.get(k) for k in ("tsym", "qty", "strike", "side")}}
+        elif snap:
+            held = None
+        if lost:
+            back = bool(shown) and _same_trade(lost, shown)
+            if back or _sale_booked(self.db, aid, lost):
+                if self._said_of(aid, "forgotten") == _about(lost):
+                    self._clear(algo, "forgotten", f"its status shows {lost['tsym']} again." if back
+                                else f"the sale of {lost['tsym']} is on record now.")
+                lost = None
+        if (held, lost) != (was.get("held"), was.get("lost")):
+            self.db.kv_set(K_TRADES, {**every, aid: {"held": held, "lost": lost}})
+        if self._missing.get(aid) != _about(lost):
+            self._missing[aid] = _about(lost)
+            self._since.pop((aid, "forgotten"), None)
+        return lost
+
     # ── a program that has stopped ───────────────────────────────────────────
-    def _stopped(self, algo: dict, snap: dict, pos: dict | None, about: str, sold: bool) -> None:
-        """``pos``: a trade of today with no sale on record. ``sold``: its last trade, of any day, has one."""
+    def _stopped(self, algo: dict, snap: dict, pos: dict | None, about: str, sold: bool, lost: dict | None = None) -> None:
+        """``pos``: a trade of today with no sale on record. ``sold``: its last trade, of any day, has one. ``lost``:
+        an earlier run's trade that its last run did not know of."""
         for kept in (self._price, self._errors, self._flat, self._logged_out):
             kept.pop(algo["id"], None)
         for kind in ("no_price", "no_stop", "login", "api_errors"):       # said of a program that ran
@@ -223,14 +298,16 @@ class TradeWatch:
             self._clear(algo, kind)
         if self._lasting(algo["id"], "unmanaged", pos is not None, UNMANAGED_SEC):
             seen = str(snap.get("ts") or "")[11:19]
+            both = (f" The same goes for {lost['tsym']} ({lost['qty']} qty), opened before it." if lost and lost is not pos
+                    else "")
             self._raise(algo, "unmanaged", about, f"the program is not running (last heard from at {seen}). "
-                                                  f"{left_open_text(pos)}", "critical" if algo["live"] else "warn")
+                                                  f"{left_open_text(pos)}{both}", "critical" if algo["live"] else "warn")
         elif sold:
             self._clear(algo, "unmanaged", "the sale of the trade that was left open is on record now.")
 
     # ── a program that is running ────────────────────────────────────────────
     def _running(self, algo: dict, snap: dict, pos: dict | None, about: str, mine: bool, fresh: bool,
-                 now: datetime, trading: bool) -> None:
+                 now: datetime, trading: bool, lost: dict | None) -> None:
         aid = algo["id"]
         self._since.pop((aid, "unmanaged"), None)
         if not mine:
@@ -244,8 +321,14 @@ class TradeWatch:
         if not fresh:
             return                                  # gone quiet: "no data" speaks for it
         self._clear(algo, "resumed")
-        self._clear(algo, "unmanaged", f"it is running again and its status shows {pos.get('tsym')} held." if pos
-                    else "it is running again and its status shows no position.")
+        if lost is None:
+            self._clear(algo, "unmanaged", f"it is running again and its status shows {pos.get('tsym')} held." if pos
+                        else "it is running again, and no trade is missing from its record.")
+        elif self._lasting(aid, "forgotten", True, UNMANAGED_SEC):
+            real, today = lost["mode"] == "live", lost["opened_ts"][:10] == now.date().isoformat()
+            self._raise({**algo, "live": real}, "forgotten", _about(lost), forgotten_text(lost, pos, now),
+                        "critical" if real and today else "warn")
+            self._clear(algo, "unmanaged")          # of the same trade: this says more
         self._balance(algo, snap, pos, now, trading)
         if pos is None:
             for kind in ("no_price", "no_stop", "api_errors"):

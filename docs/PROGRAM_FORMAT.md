@@ -189,7 +189,9 @@ then keeps the last figure it had.
 ```
 
 - `position` must be `null` when flat. Write a status right after a buy fills and right after a sale: the desk
-  alerts when a program stops with a position still on its last status and no sale in the trades file.
+  alerts when a program stops with a position still on its last status and no sale in the trades file, and when one
+  starts again and does not show the position its last run held. So read the state file before the first status, and
+  give the same `opened_ts` as before.
 - `live_premium` is the price **read now**, or `null` when it cannot be read. Never repeat the last one: the desk
   alerts after 30 seconds of `null`, or 3 minutes of the same price, while a position is open.
 - `exchange_orders` (live only): what is resting at Angel for this position now, `{}` when nothing is, with Angel's
