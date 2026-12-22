@@ -194,10 +194,11 @@ class Fleet:
         sup = self.get(algo_id)
         if not sup:
             return {"ok": False, "detail": "no such algorithm"}
-        res = sup.stop(reason=reason, force=force)
-        if res.get("ok") and manual:
+        if manual:
+            # Before the process is told, not after it has gone: the scheduler ticks
+            # meanwhile, and a program it found down and still armed was started again.
             sup.state.manual_override = True
-        return res
+        return sup.stop(reason=reason, force=force)
 
     def refresh(self) -> None:
         for sup in self.all().values():

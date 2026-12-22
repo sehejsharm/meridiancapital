@@ -116,6 +116,12 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
               Cancel
             </button>
           </div>
+          {busy && (
+            <p role="status" className="max-w-[60ch] text-xs text-ink-secondary">
+              Each program is selling what it holds and stopping. That takes a few seconds, or up to three
+              minutes when Angel is slow. Don&apos;t sell the same trade by hand meanwhile: it could be sold twice.
+            </p>
+          )}
         </div>
       )}
 

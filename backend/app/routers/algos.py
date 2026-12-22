@@ -611,10 +611,12 @@ async def stop_algo(
     if not ctx().db.algo(algo_id):
         raise HTTPException(status_code=404, detail="no such algorithm")
     _audit(request, principal, "algo.stop", algo_id)
-    # Off the event loop: a program gets up to 75s to square off, and the whole
+    # Disarmed before it is told: the scheduler ticks while it winds up, and would
+    # start an armed program it found down.
+    ctx().db.set_algo_fields(algo_id, enabled=0)
+    # Off the event loop: a program gets up to 150s to square off, and the whole
     # desk (every request, the live feed) used to freeze while it did.
     res = await asyncio.to_thread(ctx().fleet.stop, algo_id, reason=f"manual:{principal.subject}")
-    ctx().db.set_algo_fields(algo_id, enabled=0)
     if not res.get("ok"):
         raise HTTPException(status_code=409, detail=res.get("detail"))
     return res

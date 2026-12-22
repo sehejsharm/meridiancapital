@@ -62,7 +62,13 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   2. **sell any open position** and confirm the fill;
   3. write the trade to the trades CSV and a final status;
   4. exit with code 0.
-- It has **75 seconds**. After that it gets SIGTERM, then SIGKILL, which could leave a position open.
+- It gets **one** SIGINT. Asked to stop again meanwhile (Stop pressed twice, Emergency stop, the session's
+  end), the server waits for the stop already in hand. Ignore every further signal anyway while you sell.
+- It has **150 seconds** (aim for under 75). After that it gets SIGTERM, then, for a forced stop, SIGKILL,
+  which could leave a position open.
+- **SIGTERM on its own** means the server is shutting down, and the network may go first. Leave an open trade
+  under its resting stop at the exchange (sell only if none rests there) and exit; the program is started
+  again when the server is back and must pick the trade up.
 - **Your own strategy must be flat before 15:25.** Ganesh Kavach flattens at 15:10. Treat SIGINT
   as the emergency path, not the normal exit.
 
@@ -324,7 +330,7 @@ reviewed.
 - [ ] Accepts `--paper` / `--live` and reads `MERIDIAN_TRADING_MODE`; paper never places real orders
 - [ ] No credentials in the file; reads `ANGEL_*` from the environment; refuses live if missing
 - [ ] All files are relative to its own folder
-- [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s
+- [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s; a second one changes nothing
 - [ ] Flat by its own cut-off time, before 15:25
 - [ ] Restarts safely with an open position
 - [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)

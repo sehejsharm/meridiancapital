@@ -118,14 +118,13 @@ async def engine_stop(
 ) -> dict:
     c = ctx()
     _audit(request, principal, "engine.stop", f"force={body.force} reason={body.reason}")
+    # Keep the scheduler from bringing it back up mid-session, from the moment it
+    # is told, and from bringing it up tomorrow: a stop disarms it.
+    c.sup.state.manual_override = True
+    c.db.set_algo_fields(c.sup.algo_id, enabled=0)
     res = await asyncio.to_thread(c.sup.stop, reason=body.reason, force=body.force,
                                   trigger=f"manual:{principal.subject}")
-    if res.get("ok"):
-        # Keep the scheduler from immediately bringing it back up mid-session,
-        # and from bringing it up tomorrow: a stop disarms it.
-        c.sup.state.manual_override = True
-        c.db.set_algo_fields(c.sup.algo_id, enabled=0)
-    else:
+    if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=res.get("detail"))
     return res
 
@@ -490,12 +489,16 @@ async def nuke(
 ) -> dict:
     """Stop everything, everywhere, now.
 
-    Ordering is the whole design. Flatten commands are queued to every running
-    engine *before* anything is stopped, because a stopped engine cannot square
+    Ordering is the whole design. Automation is disarmed first, so the scheduler
+    cannot bring anything back up meanwhile. Flatten commands are queued to every
+    running engine *before* it is stopped, because a stopped engine cannot square
     off its own position — killing first would strand live positions with
-    nothing managing them. Only once the exits are queued does the fleet come
-    down, and the halt flag is set so the scheduler cannot bring any of it back
-    up on the next tick.
+    nothing managing them. A program needs no such queue: being told to stop is
+    what makes it sell, so it is told at once.
+
+    Everything is told together, real money first. They used to be told one after
+    another, each only when the one before had ended, so a paper program that was
+    slow to end held back the one holding the real trade.
 
     What this cannot do: guarantee the exits filled. It queues market orders and
     stops the processes that would otherwise keep trading. Anything that does
@@ -514,8 +517,8 @@ async def nuke(
 
     from shared.db import snapshot_key
 
+    c.sched.set_enabled(False)
     flattened: list[dict] = []
-    stopped: list[dict] = []
 
     running = [
         (algo_id, sup)
@@ -551,18 +554,25 @@ async def nuke(
             {"algo_id": algo_id, "had_position": had_position, "command_id": command_id}
         )
 
-    # 2. Give the engines a moment to claim and act on those commands.
-    await asyncio.sleep(NUKE_DRAIN_SEC)
+    # 2. Bring the fleet down and keep it down.
+    async def down(algo_id: str, sup) -> dict:
+        if not sup.is_program(sup.state.pid):
+            # Give an engine a moment to claim and act on its flatten command.
+            await asyncio.sleep(NUKE_DRAIN_SEC)
+        try:
+            c.db.set_algo_fields(algo_id, enabled=0)
+            # Off the event loop, so the desk keeps updating through an emergency.
+            result = await asyncio.to_thread(
+                c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
+            )
+        except Exception as exc:                        # one that fails must not keep the others from being reported
+            result = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"[:200]}
+        return {"algo_id": algo_id, **result}
 
-    # 3. Bring the fleet down and keep it down.
-    c.sched.set_enabled(False)
-    for algo_id, _sup in running:
-        # Off the event loop, so the desk keeps updating through an emergency.
-        result = await asyncio.to_thread(
-            c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
-        )
-        stopped.append({"algo_id": algo_id, **result})
-        c.db.set_algo_fields(algo_id, enabled=0)
+    running.sort(key=lambda r: r[1].state.mode != "live")
+    results = list(await asyncio.gather(*(down(algo_id, sup) for algo_id, sup in running)))
+    stopped = [r for r in results if r.get("ok")]
+    failed = [r["algo_id"] for r in results if not r.get("ok")]
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
@@ -571,19 +581,25 @@ async def nuke(
         f"emergency stop complete — {len(stopped)} engine(s) down, "
         f"{len(held)} had an open position"
         + (f", {len(unknown)} program(s) with unknown position" if unknown else "")
+        + (f", DID NOT STOP: {', '.join(failed)}" if failed else "")
         + ", automation disarmed",
         source="api",
     )
 
     return {
-        "ok": True,
+        "ok": not failed,
         "engines_stopped": stopped,
+        "did_not_stop": failed,
         "exits_queued": flattened,
         "had_open_positions": held,
         "position_unknown": unknown,
         "automation_disarmed": True,
         "detail": " ".join(
             [f"{len(stopped)} engine(s) stopped and automation disarmed."]
+            + (
+                [f"{', '.join(failed)} did NOT stop: close anything it holds in the Angel One app now."]
+                if failed else []
+            )
             + (
                 [f"{len(held)} had an open position — verify in the Angel One app that "
                  f"every exit filled."]
