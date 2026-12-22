@@ -47,6 +47,9 @@ After 15:30 IST only, when nothing is running:
 The installer refuses while the market is open or an algorithm is running. `--force`
 overrides that; use it only when the alternative is worse.
 
+While the API restarts (a few seconds), the pages wait for it. A button pressed in that moment
+fails and says so: press it again.
+
 ## 5. Restoring the database
 
 1. Stop the API and the live feed: `sudo systemctl stop meridian-api meridian-feed` (nothing must be running).
