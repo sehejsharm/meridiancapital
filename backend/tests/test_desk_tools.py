@@ -212,12 +212,13 @@ def _crash_loop(day: str):
 
 
 def _kv_and_commands() -> tuple:
-    """Settings, halts and commands. The API's own loops (status publisher, upkeep) write their
+    """Settings, halts and commands. The API's own loops (status publisher, upkeep, phone alerts) write their
     bookkeeping on their own clock, so a tick between two reads is not a change made by the request."""
     from app.feed import K_FEED_STATUS
+    from app.notify import CURSOR_KEY
     from app.upkeep import K_DONE
 
-    loops = {K_FEED_STATUS, K_DONE}
+    loops = {K_FEED_STATUS, K_DONE, CURSOR_KEY}
     with _db().conn() as c:
         kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv") if r["key"] not in loops}
         cmds = [tuple(r) for r in c.execute("SELECT * FROM commands")]
