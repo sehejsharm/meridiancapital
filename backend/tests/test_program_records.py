@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,7 +19,7 @@ import pytest
 
 from app.program_output import ProgramOutput
 from app.program_status import compact_snapshot, live_snapshot_key
-from app.program_trades import TradeLogs, read_trade_log, tsym_for
+from app.program_trades import STILL_SEC, TradeLogs, read_rows, read_trade_log, tsym_for
 from engine.clock import now_ist
 from shared.db import K_SNAPSHOT, snapshot_key
 
@@ -132,6 +133,105 @@ def test_junk_in_the_trade_log_is_skipped(tmp_path):
     assert len(read_trade_log(p)) == 1
     assert tsym_for(None, "CE", "2026-10-06") is None
     assert tsym_for(22700, "CE", "not a date") == "NIFTY 22700 CE"
+
+
+def _said(db) -> list[str]:
+    return [e["message"] for e in db.events(limit=50) if e["message"].startswith("Trade log:")]
+
+
+def test_a_figure_that_cannot_be_read_costs_no_other_trade(tmp_db, tmp_path):
+    """One strike too large to store used to keep every trade of its log out of the blotter, with a warning every
+    two seconds; an infinite result was added into the totals."""
+    odd = [ROWS[0].replace(",22650,", ",1e30,").replace("T11:12", "T11:30"),
+           ROWS[0].replace(",-668.95,", ",inf,").replace("T11:12", "T11:45"),
+           ROWS[0].replace(",-668.95,", ",1e308,").replace("T11:12", "T11:50")]
+    write_log(tmp_path, "gk50k_trades.csv", [ROWS[0], *odd, ROWS[1]])
+    logs = TradeLogs(tmp_db)
+    assert [logs.ingest("og", tmp_path) for _ in range(3)] == [5, 0, 0]
+    by_entry = {t["entry_ts"][11:]: t for t in tmp_db.trades(algo_id="og")}
+    assert by_entry["11:30"]["strike"] is None and by_entry["11:30"]["net"] == pytest.approx(-668.95)
+    assert by_entry["11:45"]["net"] is None and by_entry["11:45"]["gross"] == pytest.approx(-607.75)
+    assert by_entry["11:50"]["net"] is None
+    assert sorted(_said(tmp_db)) == [
+        "Trade log: line 3 of gk50k_trades.csv: strike cannot be read, so the blotter shows the trade without it. "
+        "Compare that day with Angel One",
+        *(f"Trade log: line {n} of gk50k_trades.csv: net cannot be read, so the blotter shows the trade without it. "
+          "Compare that day with Angel One" for n in (4, 5))]
+    TradeLogs(tmp_db).ingest("og", tmp_path)                       # after a restart every log is read again
+    assert len(_said(tmp_db)) == 3, "said once"
+
+
+def test_a_row_without_a_readable_time_is_not_booked(tmp_db, tmp_path):
+    """It used to be, for good, and the pages that place trades in time answered with an error from then on."""
+    rows = [ROWS[0].replace("2026-09-29T11:12", "29 Sep 2026 11:12"), ROWS[1]]
+    write_log(tmp_path, "gk50k_paper_trades.csv", rows)
+    assert TradeLogs(tmp_db).ingest("og", tmp_path) == 1
+    assert _said(tmp_db) == ["Trade log: line 2 of gk50k_paper_trades.csv has no readable entry time "
+                             "('29 Sep 2026 11:12'): it is not in the blotter"]
+
+
+def test_a_row_cut_off_anywhere_costs_only_that_row(tmp_path):
+    """A full disk cuts a write short, and the next trade lands on the same line. The two used to be read as one
+    trade that never happened, and the second was lost."""
+    first, cut, after = (ROWS[0].replace("T11:12", f"T11:{m}").replace(",EOD,", ',"stop, then target",')
+                         for m in ("01", "02", "03"))
+    path = write_log(tmp_path, "gk50k_trades.csv", [first, cut, after])
+    whole = read_trade_log(path)
+    assert [t["entry_ts"][-5:] for t in whole] == ["11:01", "11:02", "11:03"]
+    for at in range(1, len(cut) + 1):
+        path.write_text(f"{HEADER}\n{first}\n{cut[:at]}{after}\n", encoding="utf-8")
+        trades, unread, _ = read_rows(path)
+        assert trades == [whole[0], whole[2]], cut[:at]
+        assert len(unread) == 1 and unread[0].startswith("line 3 of gk50k_trades.csv"), cut[:at]
+
+
+def test_the_last_line_is_left_until_it_is_whole(tmp_db, tmp_path):
+    """Half a row read as a trade would be booked for good."""
+    path = write_log(tmp_path, "gk50k_trades.csv", ROWS[:1])
+    logs = TradeLogs(tmp_db)
+    assert logs.ingest("og", tmp_path) == 1
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(ROWS[1][:60])
+    assert logs.ingest("og", tmp_path) == 0 and not _said(tmp_db)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(ROWS[1][60:] + "\n")
+    assert logs.ingest("og", tmp_path) == 1
+    assert tmp_db.trades(algo_id="og")[0]["net"] == pytest.approx(-5998.2968)
+
+    path.write_text(f"{HEADER}\n{ROWS[0]}\n{ROWS[1]}", encoding="utf-8")            # a program that ends no line
+    fresh = TradeLogs(tmp_db)
+    assert fresh.ingest("other", tmp_path) == 1
+    old = path.stat().st_mtime - 2 * STILL_SEC
+    os.utime(path, (old, old))
+    assert fresh.ingest("other", tmp_path) == 1, "nothing more came: it is taken as it is"
+
+
+def test_columns_added_later_and_odd_bytes_are_no_reason_to_lose_a_trade(tmp_path):
+    path = write_log(tmp_path, "gk50k_trades.csv", [ROWS[0] + ",extra,2026-09-29 15:10", "entry_ts,exit_ts", ROWS[1]])
+    assert read_rows(path) == (read_trade_log(write_log(tmp_path, "plain_trades.csv", ROWS)), [], False)
+    path.write_bytes(path.read_bytes().replace(b"EOD", b"E\xffD") + b"\0" * 40)
+    assert [t["net"] for t in read_trade_log(path)] == [pytest.approx(-668.95), pytest.approx(-5998.2968)]
+
+
+def test_a_log_that_cannot_be_opened_is_said_once(tmp_db, tmp_path, monkeypatch):
+    """The logs are looked at every two seconds."""
+    from app import program_output, program_trades
+
+    tmp_db.upsert_algo("og", "og", kind="uploaded")
+    write_log(tmp_path, "gk50k_trades.csv", ROWS)
+    monkeypatch.setattr(program_output.programs, "program_path", lambda _id: tmp_path / "og.py")
+    real = program_trades.read_rows
+
+    def denied(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(program_trades, "read_rows", denied)
+    out = ProgramOutput(tmp_db, None)
+    for _ in range(5):
+        out.ingest_trades()
+    assert len([e for e in tmp_db.events(limit=50) if "could not read og's trade log" in e["message"]]) == 1
+    monkeypatch.setattr(program_trades, "read_rows", real)
+    assert out.ingest_trades() == 2
 
 
 # ── with nothing running ─────────────────────────────────────────────────────

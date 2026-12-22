@@ -169,6 +169,7 @@ class ProgramOutput:
         self._status_ts: dict[str, str] = {}
         self._board: dict[str, dict] = {}  # algo -> where in a status board it is
         self.trade_logs = TradeLogs(db)
+        self._trade_trouble: dict[str, str] = {}   # algo -> why its trade log cannot be read, once said
         self._sampled: dict[str, float] = {}
         self._eod_pending: set[str] = set()
         # The open position's premium, kept every few seconds for research.
@@ -446,9 +447,12 @@ class ProgramOutput:
                 continue
             try:
                 n = self.trade_logs.ingest(algo["id"], folder)
+                self._trade_trouble.pop(algo["id"], None)
             except Exception as e:  # a bad file must not stop the follower
-                late.event(self.db, "warn", f"could not read {algo['id']}'s trade log: {e}",
-                           source="api", algo_id=algo["id"])
+                if self._trade_trouble.get(algo["id"]) != str(e):       # once: this runs every 2 s
+                    self._trade_trouble[algo["id"]] = str(e)
+                    late.event(self.db, "warn", f"could not read {algo['id']}'s trade log: {e}",
+                               source="api", algo_id=algo["id"])
                 continue
             if n:
                 added += n

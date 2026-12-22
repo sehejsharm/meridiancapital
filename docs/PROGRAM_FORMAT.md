@@ -198,6 +198,11 @@ If `equity` is wrong, every investor's capital account is wrong.
   books a trade as soon as the file is closed, and re-reads the trade list when the line arrives.
 - The desk de-duplicates on (`entry_ts`, `right`, `strike`, mode), so each trade must have a
   unique entry time.
+- One line for each trade, ended by a line end. A last line without one is taken after a minute.
+- Keep `entry_ts,exit_ts` as the first two columns. If a write is cut off (a full disk) and the next
+  row lands on the same line, that is how the desk finds the second trade.
+- A line the desk cannot read costs that line only, and the Journal says which one it is: a row that was cut
+  off, one without a readable `entry_ts`, a figure that is not a number.
 
 | Column | Type | Example | Notes |
 |---|---|---|---|

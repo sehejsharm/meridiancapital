@@ -9,17 +9,33 @@ Every ``*trades*.csv`` in a program's folder is read; ``paper`` in the file name
 marks paper trades. A trade already recorded (same algorithm, entry time,
 side, strike and mode) is never added twice, so the file can be read as often
 as it changes, whether or not the program is running.
+
+A line that cannot be read costs that line only, and the journal says once which
+it is: one number too large to store used to keep every trade of its log out of
+the blotter, and a row cut off by a full disk ran into the next one and was
+booked as a trade that never happened.
 """
 
 from __future__ import annotations
 
 import csv
-from datetime import date
+import hashlib
+import re
+import time
+from datetime import date, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from app import late
+
 SOURCE = "program trade log"
 TRADE_LOGS = "*trades*.csv"
+# A last line without its line end is still being written, or was cut off. It is left alone this long.
+STILL_SEC = 60.0
+_TIME = r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?"
+_ROW_START = re.compile(rf"(?={_TIME},{_TIME})")          # an entry time and an exit time, side by side
+LARGEST = 1e12          # no price, quantity or amount of a trade is this large; the desk's sums cannot hold any number
+_NOTHING = ("", "nan", "none", "n/a", "-", "—")          # how programs write "no figure"
 
 
 def is_trade_log(name: str) -> bool:
@@ -31,12 +47,20 @@ def _f(v) -> float | None:
         x = float(v)
     except (TypeError, ValueError):
         return None
-    return x if x == x else None
+    return x if abs(x) < LARGEST else None               # not for nan either
 
 
 def _i(v) -> int | None:
     x = _f(v)
     return int(x) if x is not None else None
+
+
+def _is_time(text: str) -> bool:
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
 
 
 def tsym_for(strike: int | None, right: str, expiry: str) -> str | None:
@@ -50,19 +74,75 @@ def tsym_for(strike: int | None, right: str, expiry: str) -> str | None:
     return f"NIFTY{d:%d}{d:%b}{d:%y}".upper() + f"{strike}{right}"
 
 
+# The numbers the desk's money figures are made of: one that is there but cannot be read is worth saying.
+_MONEY = {"strike": _i, "qty": _i, "entry_prem": _f, "exit_prem": _f, "gross": _f, "charges": _f, "net": _f}
+
+
+def _cells(line: str) -> tuple[list[str], bool]:
+    """A line's fields, and whether it ends inside a quoted one."""
+    try:
+        next(csv.reader([line], strict=True), [])
+        quote_open = False
+    except csv.Error as e:
+        quote_open = "unexpected end" in str(e)
+    try:
+        return next(csv.reader([line]), []), quote_open
+    except csv.Error:                                     # a field of more than 128 KB
+        return [line[:40]], quote_open
+
+
+def _second_row(line: str, header: list[str]) -> list[str] | None:
+    """The second trade of a line that holds two: a write was cut off (a full disk), and the next trade was
+    written on the same line. None for an ordinary line, one with more columns than the header included."""
+    if header[:2] != ["entry_ts", "exit_ts"]:
+        return None
+    for start in _ROW_START.finditer(line):
+        if start.start() > 0:
+            cells, _ = _cells(line[start.start():])
+            if len(cells) == len(header):
+                return cells
+    return None
+
+
 def read_trade_log(path: Path) -> list[dict]:
     """The trades in one CSV, in the dashboard's trade shape."""
+    return read_rows(path)[0]
+
+
+def read_rows(path: Path, still: bool = True) -> tuple[list[dict], list[str], bool]:
+    """(the trades in one CSV, what to say about the lines that could not be read, whether its last line is
+    being written). ``still``: the file has not changed for a while, so its last line is as it will be."""
     mode = "paper" if "paper" in path.name.lower() else "live"
-    out = []
-    try:
-        with path.open(newline="", encoding="utf-8") as fh:
-            rows = list(csv.DictReader(fh))
-    except (OSError, csv.Error, UnicodeDecodeError):
-        return out
-    for r in rows:
+    out: list[dict] = []
+    unread: list[str] = []
+    # A power cut can leave zero bytes in a file, and one odd byte is no reason to lose the rest. Each line is
+    # read by itself, so that a quote left open in one does not swallow those after it.
+    lines = re.split(r"\r\n|\n|\r", path.read_bytes().decode("utf-8-sig", "replace").replace("\0", ""))
+    last = lines.pop()                                    # "" when the file ends with a line end, as it should
+    writing = bool(last) and not still
+    if last and still:
+        lines.append(last)
+    header = next(csv.reader(lines[:1]), [])
+    for n, line in enumerate(lines[1:], 2):
+        cells, quote_open = _cells(line)
+        second = _second_row(line, header)
+        if second or quote_open or (last and n == len(lines) and len(cells) < len(header)):
+            unread.append(f"line {n} of {path.name} was cut off while it was written: that trade is not in the blotter")
+            if not second:
+                continue
+            cells = second
+        r = dict(zip(header, cells, strict=False))
         entry = (r.get("entry_ts") or "").strip()
         if len(entry) < 10:
             continue
+        if not _is_time(entry):
+            unread.append(f"line {n} of {path.name} has no readable entry time ({entry[:30]!r}): it is not in the blotter")
+            continue
+        odd = [k for k, read in _MONEY.items()
+               if (r.get(k) or "").strip().lower() not in _NOTHING and read(r[k]) is None]
+        if odd:
+            unread.append(f"line {n} of {path.name}: {', '.join(odd)} cannot be read, so the blotter shows the trade "
+                          f"without {'it' if len(odd) == 1 else 'them'}")
         right = (r.get("right") or r.get("side") or "").strip().upper()
         strike = _i(r.get("strike"))
         expiry = (r.get("expiry") or "").strip()
@@ -91,7 +171,7 @@ def read_trade_log(path: Path) -> list[dict]:
             "equity": _f(r.get("equity")),
             "pnl_source": SOURCE,
         })
-    return out
+    return out, unread, writing
 
 
 class TradeLogs:
@@ -100,6 +180,18 @@ class TradeLogs:
     def __init__(self, db):
         self.db = db
         self._seen: dict[str, tuple[float, int]] = {}  # file -> (mtime, size) last read
+
+    def _say(self, algo_id: str, unread: list[str]) -> None:
+        """In the journal, once for each line: a restart reads every log again."""
+        if not unread:
+            return
+        key = f"trade_log:said:{algo_id}"
+        said = list(self.db.kv_get(key, None) or [])
+        new = {hashlib.sha256(u.encode()).hexdigest()[:16]: u for u in unread}
+        for u in [u for h, u in new.items() if h not in said][:20]:
+            late.event(self.db, "warn", f"Trade log: {u}", source="api", algo_id=algo_id)
+        if set(new) - set(said):
+            self.db.kv_set(key, [*said, *(h for h in new if h not in said)][-500:])
 
     def ingest(self, algo_id: str, folder: Path) -> int:
         """Record any trades in the folder's logs not yet recorded. Returns how many."""
@@ -116,10 +208,14 @@ class TradeLogs:
             stamp = (st.st_mtime, st.st_size)
             if self._seen.get(str(path)) == stamp:
                 continue
-            for trade in read_trade_log(path):
+            trades, unread, writing = read_rows(path, still=time.time() - st.st_mtime > STILL_SEC)
+            for trade in trades:
                 if self.db.has_trade(algo_id, trade["entry_ts"], trade["side"], trade["strike"], trade["mode"]):
                     continue
                 self.db.add_trade({**trade, "algo_id": algo_id})
                 added += 1
-            self._seen[str(path)] = stamp
+            real = "paper" not in path.name.lower()
+            self._say(algo_id, [f"{u}. Compare that day with Angel One" if real else u for u in unread])
+            if not writing:
+                self._seen[str(path)] = stamp
         return added
