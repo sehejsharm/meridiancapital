@@ -117,6 +117,7 @@ class ProgramOutput:
     def pump(self) -> int:
         """Move any new complete lines into the event log. Returns lines moved."""
         moved = 0
+        printed = self._printed_so_far()
         self.ingest_trades()
         live: set[str] = set()
         written_to: set[str] = set()
@@ -130,7 +131,9 @@ class ProgramOutput:
             if running:
                 self.publish_status(algo_id, sup)
                 self.publish_chain(algo_id, sup)
-            filed = self._file_lines(algo_id, sup, running)
+            else:
+                self._book(algo_id)     # what it sold on its way out, before its last words
+            filed = self._file_lines(algo_id, sup, running, printed.get(algo_id))
             if filed is None:
                 continue
             moved += filed
@@ -148,6 +151,7 @@ class ProgramOutput:
         A program's first lines, its last words and a flood of them are left to pump(). ``traded``: a trade
         log has been written, and is booked first, as in pump(): the dashboard re-reads the trades when the
         line that announces one arrives. Returns lines filed."""
+        printed = self._printed_so_far()
         if traded:
             self.ingest_trades()
         moved = 0
@@ -157,19 +161,34 @@ class ProgramOutput:
                 continue
             if not (sup.state.running and sup.is_program(sup.state.pid)):
                 continue
-            filed = self._file_lines(algo_id, sup, running=True)
+            if not traded and printed.get(algo_id) != self._offsets[algo_id]:
+                self._book(algo_id)     # the report of the trade a line announces can come after the line's own
+            filed = self._file_lines(algo_id, sup, running=True, upto=printed.get(algo_id))
             if filed:
                 self._early[algo_id] = early + filed
                 moved += filed
         return moved
 
-    def _file_lines(self, algo_id: str, sup, running: bool) -> int | None:
-        """Read what one program has printed since the last time and file its complete lines in the
-        journal. Returns how many, or None when there is no output to read."""
+    def _printed_so_far(self) -> dict[str, int]:
+        """How much each program has printed: taken before the trade logs are read, and no further is its output
+        read until they have been read again. A program writes its trade down before it prints the line about it, so
+        every line up to here has its trade on record. (Without this limit a sale made between the two readings had
+        its line filed first, and the dashboard re-read the trades without it.)"""
+        printed = {}
+        for algo_id, sup in self.fleet.all().items():
+            with contextlib.suppress(OSError):
+                printed[algo_id] = sup.outfile.stat().st_size
+        return printed
+
+    def _file_lines(self, algo_id: str, sup, running: bool, upto: int | None = None) -> int | None:
+        """Read what one program has printed since the last time (while it runs, no further than ``upto``) and
+        file its complete lines in the journal. Returns how many, or None when there is no output to read."""
         try:
             size = sup.outfile.stat().st_size
         except OSError:
             return None
+        if running and upto is not None:
+            size = min(size, upto)
         if algo_id not in self._offsets:
             # A program still running from before an API restart had its
             # earlier output ingested then; skip it. One started since is
@@ -290,31 +309,29 @@ class ProgramOutput:
 
     def ingest_trades(self) -> int:
         """Carry every program's trade log into the trades table, running or not."""
-        added = 0
-        for algo in self.db.algos():
-            if algo.get("kind") == "builtin":
-                continue
-            folder = programs.program_path(algo["id"]).parent
-            if not folder.is_dir():
-                continue
+        return sum(self._book(algo["id"]) for algo in self.db.algos() if algo.get("kind") != "builtin")
+
+    def _book(self, algo_id: str) -> int:
+        """Carry one program's trade log into the trades table. Returns the trades added."""
+        folder = programs.program_path(algo_id).parent
+        if not folder.is_dir():
+            return 0
+        try:
+            n = self.trade_logs.ingest(algo_id, folder)
+        except Exception as e:  # a bad file must not stop the follower
+            self.db.add_event("warn", f"could not read {algo_id}'s trade log: {e}", source="api", algo_id=algo_id)
+            return 0
+        if n:
+            self.db.add_event("info", f"{n} trade{'s' if n != 1 else ''} recorded from the program's trade log",
+                              source="api", algo_id=algo_id)
+        sup = self.fleet.get(algo_id) if self.fleet is not None else None
+        if sup is None or not sup.state.running:
             try:
-                n = self.trade_logs.ingest(algo["id"], folder)
-            except Exception as e:  # a bad file must not stop the follower
-                self.db.add_event("warn", f"could not read {algo['id']}'s trade log: {e}",
-                                  source="api", algo_id=algo["id"])
-                continue
-            if n:
-                added += n
-                self.db.add_event("info", f"{n} trade{'s' if n != 1 else ''} recorded from the program's trade log",
-                                  source="api", algo_id=algo["id"])
-            sup = self.fleet.get(algo["id"]) if self.fleet is not None else None
-            if sup is None or not sup.state.running:
-                try:
-                    self.settle_record(algo["id"])
-                except Exception as e:  # the record staying as it was is no reason to stop
-                    self.db.add_event("warn", f"could not update {algo['id']}'s last figures: {e}",
-                                      source="api", algo_id=algo["id"])
-        return added
+                self.settle_record(algo_id)
+            except Exception as e:  # the record staying as it was is no reason to stop
+                self.db.add_event("warn", f"could not update {algo_id}'s last figures: {e}",
+                                  source="api", algo_id=algo_id)
+        return n
 
     def settle_record(self, algo_id: str) -> bool:
         """Bring a stopped program's last figures past the sale it made on the way out.

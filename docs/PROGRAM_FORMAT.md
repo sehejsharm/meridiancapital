@@ -210,8 +210,9 @@ then keeps the last figure it had.
 **Rules:**
 - Write the header once.
 - **Append one row when a trade closes.** Never rewrite or reorder old rows.
-- **Write the whole row, close the file, then print the `EXIT` line** (as the template does). The desk
-  books a trade as soon as the file is closed, and re-reads the trade list when the line arrives.
+- **Write the whole row with its line end, close the file, then print the `EXIT` line** (as the template does).
+  The desk books a trade as soon as the file is closed, before it files the line, and never corrects it: a last row
+  without its line end is taken for half a row and waits until the file has been left alone for 2 seconds.
 - The desk de-duplicates on (`entry_ts`, `right`, `strike`, mode), so each trade must have a
   unique entry time.
 

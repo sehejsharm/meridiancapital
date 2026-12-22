@@ -9,17 +9,23 @@ Every ``*trades*.csv`` in a program's folder is read; ``paper`` in the file name
 marks paper trades. A trade already recorded (same algorithm, entry time,
 side, strike and mode) is never added twice, so the file can be read as often
 as it changes, whether or not the program is running.
+
+It is never corrected either, so a row is read only when all of it is there. The
+last one without its line end may be half written: it waits until it has one, or
+until the file has been left alone for ``WRITING_SEC``.
 """
 
 from __future__ import annotations
 
 import csv
+import time
 from datetime import date
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 SOURCE = "program trade log"
 TRADE_LOGS = "*trades*.csv"
+WRITING_SEC = 2.0
 
 
 def is_trade_log(name: str) -> bool:
@@ -52,13 +58,21 @@ def tsym_for(strike: int | None, right: str, expiry: str) -> str | None:
 
 def read_trade_log(path: Path) -> list[dict]:
     """The trades in one CSV, in the dashboard's trade shape."""
+    return _read(path, being_written=False)[0]
+
+
+def _read(path: Path, being_written: bool) -> tuple[list[dict], bool]:
+    """The trades in one CSV, and whether its last row was left out: that of a file ``being_written`` counts only
+    once it has its line end."""
     mode = "paper" if "paper" in path.name.lower() else "live"
-    out = []
+    out: list[dict] = []
     try:
         with path.open(newline="", encoding="utf-8") as fh:
-            rows = list(csv.DictReader(fh))
+            lines = fh.read().splitlines(keepends=True)
+        half = being_written and bool(lines) and not lines[-1].endswith(("\n", "\r"))
+        rows = list(csv.DictReader(lines[:-1] if half else lines))
     except (OSError, csv.Error, UnicodeDecodeError):
-        return out
+        return out, False
     for r in rows:
         entry = (r.get("entry_ts") or "").strip()
         if len(entry) < 10:
@@ -91,7 +105,7 @@ def read_trade_log(path: Path) -> list[dict]:
             "equity": _f(r.get("equity")),
             "pnl_source": SOURCE,
         })
-    return out
+    return out, half
 
 
 class TradeLogs:
@@ -116,10 +130,12 @@ class TradeLogs:
             stamp = (st.st_mtime, st.st_size)
             if self._seen.get(str(path)) == stamp:
                 continue
-            for trade in read_trade_log(path):
+            trades, half = _read(path, being_written=time.time() - st.st_mtime < WRITING_SEC)
+            for trade in trades:
                 if self.db.has_trade(algo_id, trade["entry_ts"], trade["side"], trade["strike"], trade["mode"]):
                     continue
                 self.db.add_trade({**trade, "algo_id": algo_id})
                 added += 1
-            self._seen[str(path)] = stamp
+            if not half:            # else it is looked at again, changed or not
+                self._seen[str(path)] = stamp
         return added
