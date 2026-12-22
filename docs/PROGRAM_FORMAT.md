@@ -240,16 +240,19 @@ typed by pattern, so use these forms:
 | `ERROR: ...` | error |
 | `Refusing to start: ...` | refusal |
 | `END OF DAY ...` | session end |
-| `KEY : value` lines in the startup block | settings (info) |
+| `[HH:MM:SS]   KEY : value` lines in the startup block, **indented** by two spaces or more | settings (info) |
 | `SLIPPAGE entry\|exit [REASON] <tsym>: <reference> <price>, fill <price>, worse\|better\|same ...` | slippage on a real fill (Reports) |
 
 - **At startup, print a settings block:** version, mode, entry window, every risk and exit setting,
   for example:
-  - `version    : MyAlgo v1`
-  - `entries 10:15–14:00, flat by 15:10`
-  - `drawdown halt -30%`
 
-  The owner reads this to confirm what is running.
+      [09:06:41]   version    : MyAlgo v1
+      [09:06:41]   daily kill : Rs 12,000
+      [09:06:41]   entries 10:15–14:00, flat by 15:10
+      [09:06:41]   drawdown halt -30%
+
+  The owner reads this to confirm what is running. Without the indent, `daily kill : …` is filed as a kill
+  switch that has gone off.
 - **Print one `SLIPPAGE` line for every real fill** (not in paper: a paper fill is not a real one).
   Reports reads them into its Slippage card and the CSV/PDF downloads, and flags any fill worse
   than ₹0.50 a unit. Measure an entry against the LTP read just before the order, your own sell

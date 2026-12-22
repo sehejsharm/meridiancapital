@@ -435,7 +435,7 @@ def startup_block(mode: str) -> None:
                  f"daily kill : Rs {DAILY_LOSS_LIMIT:,.0f} · weekly kill : Rs {WEEKLY_LOSS_LIMIT:,.0f}",
                  f"drawdown halt -{MAX_DRAWDOWN_STOP:.0%}",
                  f"max trades : {MAX_TRADES_DAY} a day"):
-        say(line)
+        log(f"  {line}")        # indented: that is what files "daily kill : ..." as a setting, not as a kill switch
 
 
 def stop(s: State, broker: Broker, mode: str) -> int:

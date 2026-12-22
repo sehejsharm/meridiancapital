@@ -475,6 +475,34 @@ def test_the_operator_is_told_without_the_journal_and_when_it_is_over(tmp_db, mo
     assert "Stop and Emergency stop still work" in sent[0][1] and "Angel One app" in sent[0][1]
 
 
+def test_it_is_noticed_even_with_nothing_to_record(tmp_db, monkeypatch):
+    """A program whose own files cannot be written prints nothing and shows no new figure, so nothing was refused
+    and nobody told."""
+    from app import feed
+
+    told = []
+    monkeypatch.setattr(late, "ALARM_SEC", 0.2)
+    monkeypatch.setattr(late, "on_trouble", lambda began, what: told.append(began))
+    monkeypatch.setattr(feed, "PUBLISH_SECONDS", 0.02)
+    monkeypatch.setattr(feed, "PUBLISH_WAIT_SEC", 0.05)
+    publisher = feed.StatusPublisher(tmp_db, lambda: {"engine": {"running": True}}, lambda: "snapshot")
+
+    async def scenario():
+        await publisher.start()
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            await asyncio.to_thread(late.flush, tmp_db)          # as the output follower does in every round
+            if told:
+                break
+        await publisher.stop()
+
+    with held(tmp_db):
+        asyncio.run(scenario())
+    assert told == [True]
+    late.flush(tmp_db)
+    assert len(written_late(tmp_db)) == 1, "one line however often"
+
+
 def test_an_alert_goes_out_even_when_that_it_did_cannot_be_saved(tmp_db):
     """It was marked as said, the save failed before it was sent, and the next pass took it for a repeat."""
     from app.notify import Notifier

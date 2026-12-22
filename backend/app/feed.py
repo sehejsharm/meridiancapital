@@ -23,6 +23,7 @@ import json
 import logging
 import time
 
+from app import late
 from shared.db import K_SNAPSHOT, Database
 
 K_FEED_STATUS = "feed:status"
@@ -84,6 +85,11 @@ class StatusPublisher:
                 await asyncio.to_thread(self.publish_once)
             except asyncio.CancelledError:
                 raise
+            except late.FAILED as e:
+                # Written every few seconds whatever else happens, so this is how a database that cannot be
+                # written is noticed, and told to the phone (app/late.py), with nothing else to save.
+                await asyncio.to_thread(late.event, self.db, "warn", f"live feed: the status could not be saved: {e}",
+                                        source="api")
             except Exception:
                 now = time.monotonic()
                 if now - self._error_logged_at >= 60.0:
