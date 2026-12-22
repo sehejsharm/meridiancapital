@@ -106,12 +106,12 @@ backtest and hurt the unseen result.
 
 | ID | Problem | Evidence | Status |
 |---|---|---|---|
-| D1 | The halt is likely over a longer run | 38% within three years on all 878 trades | Owner decides (size) |
-| D2 | v21 carries nearly the same risk | 17% losing year and 9% halt on all 878 trades | Owner decides (size) |
+| D1 | The halt is likely over a longer run | 38% within three years on all 878 trades | Accepted by the owner, 22 December 2026: size stays at one lot per ₹1,00,000 |
+| D2 | v21 carries nearly the same risk | 17% losing year and 9% halt on all 878 trades | Accepted by the owner, 22 December 2026: size stays at one lot per ₹1,00,000 |
 | D3 | The halt can lock in a loss | In the 2026 replay it stopped v22 just before the October–December recovery | Owner decides. Tested: a lower halt makes this worse |
 | D4 | The halts do not cap a trade | The daily, weekly and −30% limits only block new entries; they never sell an open position | No fix: the stop on each trade is what limits it |
 | D5 | The halt counts from the highest unrealised balance | Once hit, it stays until someone resets it | Watched: a message at −20%. Owner decides |
-| D6 | Size drops at each ₹1,00,000 step | Just below a step the program trades one lot fewer, so losses are taken at the larger size and recovered at the smaller | Owner decides (size) |
+| D6 | Size drops at each ₹1,00,000 step | Just below a step the program trades one lot fewer, so losses are taken at the larger size and recovered at the smaller | Accepted by the owner, 22 December 2026: size stays at one lot per ₹1,00,000 |
 | D7 | Long waits and losing streaks | 297 days without a new high and 20 of 61 losing months in the backtest. Expect 8–9 losses in a row in a 1-in-20 year | No fix. At today's costs: 315 days, and 29 of 72 months |
 | D8 | Faults make it worse | With assumed rates of order faults, missed trades and heavy slippage, a losing year rises from 17% to 33% | Fixed in v21.1 as far as the order faults go |
 
@@ -202,6 +202,7 @@ a strategy keeps once it leaves its backtest.
 
 - **Size** is the strongest lever. If the profit is weaker than the backtest, one lot per ₹2,00,000 ends the
   middle year ahead of today's size with fewer losing years.
+  **The owner chose to keep one lot per ₹1,00,000 (22 December 2026)**, knowing these figures.
 - **A halt at −20%** is worse in every column but the drawdown.
 - **The quiet-day rule**: chosen on trades up to 21 March 2024 only, it then raised the later profit by 7%
   and cut the drawdown. Against it: a search on shuffled volatility finds a gain this large 5% of the time,
