@@ -37,7 +37,7 @@ How each item is known:
 | F2 | The same on a sell | Sells twice and is left short; only a warning is logged | v21, v22 | Reproduced | Fixed in v21.1, the same way. If the order list itself lags more than about 10 seconds, a second sale is still possible; it is then reported |
 | F3 | The balance request times out | The program stops checking its own stop until the request ends | v21, v22 | Reproduced; also seen in the live log | Fixed in v21.1: the open trade's price is checked first on every pass |
 | F4 | The state file is cut off by a crash or a full disk | Forgets the open trade, can buy again, and resets the drawdown halt and the losing streak. The old stop order stays at the broker | v21, v22 | Reproduced | Fixed in v21.1: written in one step with a copy kept; if neither can be read, no new trades that day |
-| F5 | Stop is pressed twice, or Emergency Stop after Stop | The program can die with the trade open and no stop at the broker | v21, v22 | Reproduced | Fixed in v21.1, and on the server: a second stop waits for the first |
+| F5 | Stop is pressed twice, or Emergency Stop after Stop | The program can die with the trade open and no stop at the broker | v21, v22 | Reproduced | Fixed in v21.1, and on the server: a second stop waits for the first, and a program that runs out of time is reported as cut off, not as stopped |
 | F6 | The broker ends the login | Cannot sell, even at 15:10. Only the broker's resting stop and its own square-off remain | v21, v22 | Reproduced | Fixed in v21.1: logs in again by itself. Server: alert if it cannot |
 | F7 | The server dies just after a buy | Buys again on restart | v22 (v21 not tested) | Reproduced | Fixed in v21.1: every buy is written down before it is sent and looked for on restart |
 | F8 | The order list cannot be read | Does not sell until the list is back | v22 (v21 not tested) | Reproduced | Fixed in v21.1: sells by moving the broker's own stop up to just under the price |
@@ -83,7 +83,7 @@ Real option prices, two lots, ₹0.30 slippage a side, broker charges with STT a
 | S8 | Bad for the whole type of strategy, not only these versions | Only 5% of the 30,000 settings made money in June–December 2026 | No fix |
 | S9 | Profit depends on a few trades | The best 20 of 737 trades made 56% of the backtest profit. Without the best 40, about 7% of it is left | No fix. At today's costs on all 873 trades, the best 20 made 72% |
 | S10 | The sample is small | 141 unseen trades show the backtest is too optimistic, not that the edge is zero. Being sure would take about 360 trades, or 2.5 years | Watched: average of the last 60 real trades |
-| S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v21.1, on the dashboard and in the program template |
+| S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v21.1, on the dashboard, in the program template and in the research lab |
 | S12 | Live results are a mix | Some live trades were closed by hand. Judge the program only on trades it closed itself | Fixed on the server: Analytics counts the two apart |
 
 October–December 2026 was profitable for both versions; the losses came from June to September.
