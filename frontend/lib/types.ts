@@ -521,6 +521,10 @@ export interface FleetAlgo {
   running: boolean;
   pid: number | null;
   mode: "paper" | "live";
+  /** Whether it reads the desk's control file (programs from v13). Absent from an API that does not say. */
+  control_file?: boolean;
+  /** Told by the desk to take no new entries (it reads the control file). */
+  entries_halted?: boolean;
 }
 
 export interface FleetOverview {

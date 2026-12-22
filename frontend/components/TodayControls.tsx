@@ -48,16 +48,23 @@ export function TodayControls({ holding }: { holding: boolean }) {
     );
   }
 
-  const algo = target.kind === "uploaded" ? { algo_id: target.algoId } : {};
+  // Every control names its algorithm: one that names none is for the built-in, which is retired.
+  const algo = { algo_id: target.algoId };
   const phraseOk = confirm.trim() === PHRASE;
   return (
-    <Card title="Controls" subtitle={`${target.name}, ${target.mode === "live" ? "real money" : "paper"}`}>
+    <Card title="Controls" subtitle={`${target.name}, ${target.mode === "live" ? "real money" : "paper"}${target.entriesHalted ? ", entries halted" : ""}`}>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <Button full disabled={busy !== null} onClick={() => void act("halt", "/control/halt", algo)}>
-          {busy === "halt" ? "Sending…" : "Halt new entries"}
-        </Button>
+        {target.entriesHalted ? (
+          <Button full disabled={busy !== null} onClick={() => void act("resume", "/control/resume", algo)}>
+            {busy === "resume" ? "Sending…" : "Allow entries again"}
+          </Button>
+        ) : (
+          <Button full disabled={busy !== null} onClick={() => void act("halt", "/control/halt", algo)}>
+            {busy === "halt" ? "Sending…" : "Halt new entries"}
+          </Button>
+        )}
         <Button full variant="danger" disabled={busy !== null || !holding || !phraseOk}
-          onClick={() => void act("sell", "/control/sell-now", { confirm: PHRASE, ...algo, algo_id: target.algoId })}>
+          onClick={() => void act("sell", "/control/sell-now", { confirm: PHRASE, ...algo })}>
           {busy === "sell" ? "Sending…" : "Sell now, keep running"}
         </Button>
         <Button full variant="danger" disabled={busy !== null || !phraseOk}
@@ -71,7 +78,7 @@ export function TodayControls({ holding }: { holding: boolean }) {
       </label>
       {note && <p className={`mt-2 text-xs ${note.ok ? "text-ink-secondary" : "text-critical"}`}>{note.text}</p>}
       <p className="mt-2 text-2xs leading-relaxed text-ink-muted">
-        Halt: no new trade; an open one is still managed. Sell now: v13 programs and later sell through their own exit and stay up.
+        Halt: {target.halt} Sell now: v13 programs and later sell through their own exit and stay up.
         Sell and stop: the program sells on its way out and stays off today. <Link href="/controls" className="text-brand">All controls</Link>
       </p>
     </Card>

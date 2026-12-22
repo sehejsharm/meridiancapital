@@ -222,6 +222,13 @@ jobs:
           MERIDIAN_API_URL: http://127.0.0.1:8090
           # Test-only value shared by the throwaway API, the dashboard and the check script.
           MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
+      # Every button that halts, sells or stops, pressed in a browser against a running (made-up, paper)
+      # program: each must name it, be accepted, and do what it says. Uses the two servers above.
+      - name: Press every control
+        working-directory: frontend
+        run: node scripts/controls-flow.cjs || { tail -n 30 "$RUNNER_TEMP/api.log" "$RUNNER_TEMP/next.log"; exit 1; }
+        env:
+          MERIDIAN_RELAY_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-site-check-relay-only
 
   e2e:
     name: End-to-end — every route at 3 widths, axe, visual, security headers

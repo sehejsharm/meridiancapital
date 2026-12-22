@@ -9,7 +9,7 @@ import { ExitSettingsCard } from "@/components/ExitSettingsCard";
 import { ErrorState } from "@/components/Async";
 import { Badge, Button, Card, Empty, Field, Pending, Skeleton } from "@/components/ui";
 import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
-import { appliesTo, controlTargets, defaultTarget } from "@/lib/controlTargets";
+import { BUILTIN_ID, appliesTo, controlTargets, defaultTarget } from "@/lib/controlTargets";
 import { istDateTime } from "@/lib/format";
 import { errorText } from "@/lib/resource";
 import { calendarDay } from "@/lib/holidays";
@@ -56,7 +56,6 @@ export default function ControlsPage() {
       : null;
   // Starting asks paper or real money here too, exactly as the deck does.
   const [asking, setAsking] = useState(false);
-  const builtinId = status?.fleet?.algos.find((a) => a.kind === "builtin")?.algo_id ?? "gk50k";
   // Which engine the in-session controls act on. It opens on the one trading
   // real money; the operator can pick another, and the card says which.
   const targets = controlTargets(status?.fleet?.algos);
@@ -78,7 +77,7 @@ export default function ControlsPage() {
           setAsking(false);
           void run(
             "start",
-            () => apiPost(`/algos/${builtinId}/start`, { mode }),
+            () => apiPost(`/algos/${BUILTIN_ID}/start`, { mode }),
             mode === "live" ? "started on real money" : "started on paper",
           );
         }}
@@ -306,6 +305,7 @@ export default function ControlsPage() {
           ) : (
             <dl className="divide-y divide-hairline">
               <Field label="Running" value={target?.running ? (target.mode === "live" ? "Yes — real money" : "Yes — paper") : "No"} />
+              {target?.controlFile && <Field label="Entries halted" value={target.entriesHalted ? "Yes" : "No"} />}
               <Field label="Open position" value={programSnap ? (programSnap.position?.tsym ?? "flat") : "—"} />
               <Field label="Weekly kill" value="kept by the program itself" mono={false} />
             </dl>
@@ -319,7 +319,7 @@ export default function ControlsPage() {
               onClick={() =>
                 void run(
                   "halt",
-                  () => apiPost("/control/halt", isProgram ? { algo_id: target?.algoId } : undefined),
+                  () => apiPost("/control/halt", { algo_id: target?.algoId }),
                   "no new entries will be taken",
                 )
               }
@@ -327,18 +327,18 @@ export default function ControlsPage() {
             <ControlRow
               label="Resume"
               does={target?.resume ?? ""}
-              disabled={busy !== null || (isProgram ? Boolean(target?.running) : !target?.running)}
+              disabled={busy !== null || !target?.resumes}
               onClick={() =>
-                isProgram
+                target?.resumes === "start"
                   ? setResuming(true)
-                  : void run("resume", () => apiPost("/control/resume"), "entries re-armed")
+                  : void run("resume", () => apiPost("/control/resume", { algo_id: target?.algoId }), "entries allowed again")
               }
             />
             <ControlRow
               label="Clear weekly kill"
               does={target?.clearWeek ?? "Not available for an uploaded program: it keeps its weekly kill in its own state."}
               disabled={!target?.clearWeek || !target?.running || busy !== null}
-              onClick={() => void run("resume-week", () => apiPost("/control/resume", { week: true }), "weekly kill cleared")}
+              onClick={() => void run("resume-week", () => apiPost("/control/resume", { week: true, algo_id: target?.algoId }), "weekly kill cleared")}
             />
           </div>
 
@@ -348,7 +348,8 @@ export default function ControlsPage() {
             heldElsewhere={isProgram ? null : heldElsewhere}
             busy={busy}
             onRun={run}
-            algoId={isProgram ? (target?.algoId ?? null) : null}
+            algoId={target?.algoId}
+            program={isProgram}
             does={target?.flatten ?? ""}
           />
         </Card>
@@ -381,6 +382,7 @@ function FlattenControl({
   busy,
   onRun,
   algoId,
+  program,
   does,
 }: {
   running: boolean;
@@ -388,8 +390,9 @@ function FlattenControl({
   heldElsewhere: string | null;
   busy: string | null;
   onRun: (k: string, a: () => Promise<{ detail?: string }>, s: string) => Promise<void>;
+  algoId: string | undefined;
   /** An uploaded program: flatten stops it (it sells on its way out). */
-  algoId: string | null;
+  program: boolean;
   does: string;
 }) {
   const [confirm, setConfirm] = useState("");
@@ -419,14 +422,14 @@ function FlattenControl({
           onClick={() =>
             void onRun(
               "flatten",
-              () => apiPost("/control/flatten", algoId ? { confirm, algo_id: algoId } : { confirm }),
-              algoId ? "stopped; it sold any open position on its way out" : "exit order queued",
+              () => apiPost("/control/flatten", { confirm, algo_id: algoId }),
+              program ? "stopped; it sold any open position on its way out" : "exit order queued",
             ).then(() => setConfirm(""))
           }
         >
           {busy === "flatten" ? "Sending…" : "Flatten now"}
         </Button>
-        {algoId && (
+        {program && (
           <Button
             variant="danger"
             disabled={confirm !== "FLATTEN" || !running || busy !== null}
@@ -442,7 +445,7 @@ function FlattenControl({
           </Button>
         )}
       </div>
-      {algoId && (
+      {program && (
         <p className="mt-2 text-2xs text-ink-muted">
           Sell now, keep running: the program sells the open trade through its own exit and stays up (programs from
           v13, which read the desk&apos;s control file; older versions are refused and need Flatten). With v13, Halt

@@ -15,6 +15,7 @@ from __future__ import annotations
 import sys
 import threading
 
+from app import program_control
 from app.algo_store import materialise
 from app.supervisor import DEFAULT_ALGO, Supervisor
 from app.programs import (
@@ -138,8 +139,6 @@ class Fleet:
                     return {"ok": False, "detail": problem}
                 sup.strategy_path = None
                 sup.program_path = materialise_program(algo_id, source)
-                from app import program_control
-
                 program_control.start_of_run(algo_id)   # no sell-now carries over; only today's halt does
                 sup.program_args = mode_arguments(source) or {}
             elif kind == "strategy":
@@ -222,12 +221,21 @@ class Fleet:
             snap = sup.snapshot()
             if snap.get("running") and snap.get("mode") == "live":
                 live_running += 1
+            kind = algo.get("kind") or "builtin"
+            reads_file = kind != "builtin" and program_control.supported(self.db, algo)
             out.append(
                 {
+                    # First, so that nothing in it replaces what follows: it has a "kind" too, which says what
+                    # the process is ("program", "engine"). The dashboard chooses whom Halt and Flatten
+                    # name by the algorithm's kind, "builtin" or "uploaded" (tests/test_controls_target.py).
+                    **snap,
                     "algo_id": algo_id,
                     "name": algo.get("name") or "GANESH KAVACH 50K",
-                    "kind": algo.get("kind") or "builtin",
-                    **snap,
+                    "kind": kind,
+                    # What Halt and Resume do to it: a program that reads the desk's control file keeps
+                    # running and takes no entries; an older one is stopped, and started again.
+                    "control_file": reads_file,
+                    "entries_halted": reads_file and program_control.read(algo_id).get("entries") == "halt",
                 }
             )
         return {
