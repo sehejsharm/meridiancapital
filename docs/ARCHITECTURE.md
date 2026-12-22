@@ -288,7 +288,7 @@ Failure modes:
 
 | What fails | What happens |
 |---|---|
-| API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them and files what they printed meanwhile. |
+| API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them and files what they printed meanwhile. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. |
 | A program ends with an error | On the phone at once, with the reason. It stays down, the next mornings too, until somebody looks in Angel and presses Start. `MERIDIAN_RESTART_AFTER_CRASH=1` lets the scheduler start it again: 30 s after each such end, five times a day at most. An API restart forgets how it ended: during the session what is armed is then started at once. |
 | A program ends while the API is down, or after the API had been restarted | On the phone, "reason unknown", with its last output: only the API that started it learns its exit code. Its run gets its end all the same, so the uptime and the paper-session count stay true. Armed and in the session, it is started again at once. |
 | An armed program is down for any other reason (its start is refused) | On the phone within a minute of the open, once a day, with the reason. |
@@ -314,7 +314,8 @@ Failure modes:
 | `configure.sh` | Owner-only settings: outside heartbeat, Telegram alerts, off-VM backup target and passphrase. |
 | `backup.sh` + `meridian-backup.{service,timer}`, `meridian-backup-hourly.{service,timer}` | Nightly (22:30 IST) and hourly (09:00–16:00 IST, weekdays) consistent SQLite copy, kept on disk and sent off the machine when configured. |
 | `gently.py` | How `backup.sh` writes: 256 KB at a time, each confirmed by the disk, which then rests for twice as long. In one go, a year of data held up every other write on the VM, the trading program's included, for up to 7.7 s each hour (2.4 ms now). Anything new that writes a lot during the session should go through it. |
-| `apt-daily.timer.conf`, `apt-daily-upgrade.timer.conf` | Ubuntu's own daily updates, moved from 11:30–12:30 IST to just after midnight. |
+| `apt-daily.timer.conf`, `apt-daily-upgrade.timer.conf` | Ubuntu's own daily updates, moved from 11:30–12:30 IST to just after midnight. Snaps, which looked four times a day at any hour, follow at 01:30–02:30 IST (a line in `install.sh`). |
+| `meridian-sysctl.conf` | How much unwritten data the machine may hold in memory: 8 MB, not a fifth of it. One large write by any other program (900 MB on a 48 MB/s disk) stopped every other save on the VM, the trading program's included, for 19.5 s; now 0.35 s at worst. |
 | `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
 | `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
 | `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |

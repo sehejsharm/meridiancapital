@@ -33,7 +33,19 @@ api.meridiancapital.example {
 		header_up X-Forwarded-Proto {scheme}
 	}
 
-	# Everything else: the API.
+	# Everything else: the API. What the desk reads waits out an API restart (an update, a crash: a few
+	# seconds) instead of failing. Actions never wait here: they fail at once and say so, because two of
+	# them held back together could arrive in the wrong order (a Resume after a Halt).
+	@reads {
+		method GET HEAD
+		not path /ws/*
+	}
+	reverse_proxy @reads 127.0.0.1:8080 {
+		lb_try_duration 8s
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
 	reverse_proxy 127.0.0.1:8080 {
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}

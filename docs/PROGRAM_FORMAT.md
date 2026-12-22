@@ -37,7 +37,7 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   `numpy`. Anything else must be installed on the server by the owner first. The dashboard lists
   missing packages after upload.
 - It is uploaded on the dashboard's **Algorithms** page. Every upload becomes a new version of
-  that algorithm.
+  that algorithm **and switches it off**: press Start once, or it will not run the next morning.
 
 ---
 

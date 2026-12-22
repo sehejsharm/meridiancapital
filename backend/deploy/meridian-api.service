@@ -3,6 +3,8 @@ Description=Meridian Capital — trading control plane API
 Documentation=https://github.com/sehejsharm/meridiancapital
 After=network-online.target
 Wants=network-online.target
+# Always come back. By default systemd gives up on a service started more than 5 times in 10 s, for good.
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
@@ -14,18 +16,30 @@ Environment=MERIDIAN_RESERVE_MB=512
 EnvironmentFile=/etc/meridian/meridian.env
 # --no-access-log: uvicorn's own line per request repeated the app's JSON access line
 # (app/telemetry.py, with the request id and duration) at a second write to the journal each.
+# --timeout-keep-alive: longer than the 120 s for which Caddy keeps an idle connection, so that Caddy always closes
+# it first. At uvicorn's own 5 s, an action sent just as the API closed its connection failed for no reason
+# (39 of 600 sent around that moment; reads are sent again by themselves).
 ExecStart=/opt/meridian/backend/.venv/bin/uvicorn app.main:app \
-    --host 127.0.0.1 --port 8080 \
+    --host 127.0.0.1 --port 8080 --timeout-keep-alive 130 \
     --proxy-headers --forwarded-allow-ips="127.0.0.1" \
     --log-level info --no-access-log
 Restart=always
-RestartSec=5
+# With the start itself, well inside the 8 s that Caddy holds the desk's reads for (deploy/Caddyfile).
+RestartSec=2
 
 # The engine runs in its own session as a detached child. KillMode=process stops
 # only uvicorn on restart, so redeploying the API never kills a process that is
 # holding a live position. The scheduler re-adopts the engine on the next start.
 KillMode=process
 TimeoutStopSec=20
+
+# When the machine runs out of memory, the kernel ends the largest process: on a small VM that is the trading
+# program, which runs under this service and inherits the line below. With it, another program (an update, an
+# agent) goes first; one that has really run away, this one included, is still the one that is ended.
+OOMScoreAdjust=-400
+# One of the programs under this service being ended that way is no reason to stop the service as well (systemd's
+# default): the API stays up, sees it at once and deals with it.
+OOMPolicy=continue
 
 # Hardening. The service needs to write only its own data directory.
 NoNewPrivileges=true

@@ -62,6 +62,9 @@ After 15:30 IST only, when nothing is running:
 The installer refuses while the market is open or an algorithm is running. `--force`
 overrides that; use it only when the alternative is worse.
 
+While the API restarts (a few seconds), the pages wait for it. A button pressed in that moment
+fails and says so: press it again.
+
 ## 5. Restoring the database
 
 When: the phone says **THE DATABASE IS DAMAGED**, or the server is lost and a new one is installed. One command, on
@@ -142,6 +145,20 @@ If any step does not do what it says, do not trade real money until it does.
 Three full paper sessions before real money. The algorithm's page shows the count for
 the active version, and the switch to real money warns when it is short. What each version
 changed and why is in `docs/PROGRAM_CHANGELOG.md`.
+
+**An upload switches the algorithm off.** It does not start by itself the next morning until
+Start is pressed once. After uploading, on **Algorithms**:
+
+1. Press **Start** and pick paper or real money. Outside market hours the program starts, the
+   server stops it again within about 15 seconds, and it stays armed. That is normal.
+2. The badge must read **Armed · real money at 09:05**. "Off" means it will not start; "Armed ·
+   automation off" means the switch on the Controls page is off.
+3. Under **Versions**, the active version's code (12 characters) must match the first 12
+   characters of the delivered file's SHA-256.
+4. There must be one card per program. A second card with the same name means the file went in as
+   a new algorithm: it has none of the old one's state, and the old one may still be armed.
+
+Whether the server itself was updated is on the desk: **Backend health → Server code: up to date**.
 
 ## 8. The quarterly study (read-only, two minutes)
 
