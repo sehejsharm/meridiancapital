@@ -86,6 +86,12 @@ def classify(line: str) -> str:
     return event_types.severity(event_type(line))
 
 
+def _journal_line(algo_id: str, text: str) -> dict:
+    """One printed line as Database.add_events() takes it."""
+    t = event_type(text)
+    return {"level": event_types.severity(t), "message": text[:500], "source": "program", "algo_id": algo_id, "type": t}
+
+
 class ProgramOutput:
     def __init__(self, db, fleet):
         self.db = db
@@ -195,22 +201,18 @@ class ProgramOutput:
             # dropped here, leaving a stopped card with no cause on it.
             lines.append(self._partial.pop(algo_id, ""))
             del self._offsets[algo_id]
-        filed = 0
+        keep: list[str] = []
         for raw in lines[-MAX_LINES_PER_POLL:]:
             line = redact(ANSI.sub("", raw).strip())
-            if not line:
-                continue
-            for keep in self._filter(algo_id, line):
-                t = event_type(keep)
-                self.db.add_event(event_types.severity(t), keep[:500], source="program", algo_id=algo_id, type=t)
-                filed += 1
-                if session_close.EOD_HEADER.search(keep):
-                    self._eod_pending.add(algo_id)
+            if line:
+                keep += self._filter(algo_id, line)
+        closing = any(session_close.EOD_HEADER.search(line) for line in keep)
         if not running:
-            for held in self._board.pop(algo_id, {}).get("held", []):
-                t = event_type(held)
-                self.db.add_event(event_types.severity(t), held[:500], source="program", algo_id=algo_id, type=t)
-                filed += 1
+            keep += self._board.pop(algo_id, {}).get("held", [])
+        # All in one save: each line used to wait for the disk by itself, and the figures behind them too.
+        filed = self.db.add_events([_journal_line(algo_id, line) for line in keep])
+        if closing:
+            self._eod_pending.add(algo_id)
         return filed
 
     def close_session(self, algo_id: str) -> bool:

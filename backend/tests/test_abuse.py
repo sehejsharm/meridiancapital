@@ -215,6 +215,17 @@ def test_a_body_past_the_limit_is_refused_unread(client):  # noqa: F811
     r = client.post("/api/auth/login", content=b"x" * (4 * 1024 * 1024 + 1), headers=device_headers())
     assert r.status_code == 413
 
+    def unsaid(pieces):                                    # sent in pieces, with no Content-Length
+        for _ in range(pieces):
+            taken.append(1)
+            yield b"x" * 1024 * 1024
+
+    taken: list[int] = []
+    r = client.post("/api/auth/login", content=unsaid(9), headers=device_headers())
+    assert r.status_code == 413 and r.json()["detail"] == "that is too large to send"
+    r = client.post("/api/auth/login", content=unsaid(1), headers=device_headers())
+    assert r.status_code == 422, "under the limit it is read, and is not a sign-in"
+
 
 HOSTILE = {
     "integer": [str(2 ** 70), str(-(2 ** 70)), str(2 ** 63)],

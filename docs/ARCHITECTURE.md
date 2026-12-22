@@ -177,6 +177,10 @@ Caddy for TLS. Python 3.11.
 
 ### Request path
 
+Steps 1 and 3, the rate limits, the read queue and the access log are one class (`RequestPath` in
+`app/main.py`). Do not add `@app.middleware("http")`: each one starts a task and a message channel of
+its own for every request (five of them were more than half of a small request's cost).
+
 1. **Relay lock** (`app/main.py`): every path except `/health` needs a valid
    `X-Meridian-Relay` HMAC of the shared secret; without `MERIDIAN_RELAY_SECRET` it fails
    closed (403) while the scheduler keeps running.
@@ -184,7 +188,7 @@ Caddy for TLS. Python 3.11.
    lockout, device approval `app/devices.py`, passkeys `app/passkeys.py`, step-up for owner
    writes); investor tokens with scope `investor` (`app/fund/investors.py`); one-minute WS
    tickets.
-3. **Security headers** and ETag/304 middleware; slow requests logged.
+3. **Security headers** and ETag/304 on the way out; slow requests logged.
 
 ### Routers (`app/routers/`)
 
@@ -292,7 +296,9 @@ Failure modes:
 | `install.sh` | Idempotent provisioning and update (`git pull && sudo bash backend/deploy/install.sh`); never rewrites values in `/etc/meridian/meridian.env`; refuses inside market hours or while an algorithm runs unless `--force` (`market-hours.sh`). |
 | `market-hours.sh` | `update_blocked_reason`: a running algorithm, or a weekday 09:00–15:30 IST that is not an NSE holiday. |
 | `configure.sh` | Owner-only settings: outside heartbeat, Telegram alerts, off-VM backup target and passphrase. |
-| `backup.sh` + `meridian-backup.{service,timer}` | Nightly (22:30 IST) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `backup.sh` + `meridian-backup.{service,timer}`, `meridian-backup-hourly.{service,timer}` | Nightly (22:30 IST) and hourly (09:00–16:00 IST, weekdays) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `gently.py` | How `backup.sh` writes: 256 KB at a time, each confirmed by the disk, which then rests for twice as long. In one go, a year of data held up every other write on the VM, the trading program's included, for up to 7.7 s each hour (2.4 ms now). Anything new that writes a lot during the session should go through it. |
+| `apt-daily.timer.conf`, `apt-daily-upgrade.timer.conf` | Ubuntu's own daily updates, moved from 11:30–12:30 IST to just after midnight. |
 | `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
 | `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
 | `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |

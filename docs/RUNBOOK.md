@@ -69,7 +69,7 @@ target on 2 Dec 2026 (D8): lose at most about an hour, by hourly backups during 
 
 | | Today | Why |
 |---|---|---|
-| **RPO** (data that can be lost) | **about 1 hour** on weekdays 09:00–16:00 IST (the hourly copies), and up to the last nightly backup outside those hours (nothing is written then but the nightly upkeep). | `meridian-backup-hourly.timer` (09:00–16:00 IST, weekdays, lowest priority, copies kept 48 h) and `meridian-backup.timer` (22:30 IST, kept 30 days). SQLite has no continuous log shipping. |
+| **RPO** (data that can be lost) | **about 1 hour** on weekdays 09:00–16:00 IST (the hourly copies), and up to the last nightly backup outside those hours (nothing is written then but the nightly upkeep). | `meridian-backup-hourly.timer` (09:00–16:00 IST, weekdays, lowest priority and a little at a time so nothing waits for it, copies kept 48 h) and `meridian-backup.timer` (22:30 IST, kept 30 days). SQLite has no continuous log shipping. |
 | **RPO if the VM itself is lost** | the same **only if** `MERIDIAN_BACKUP_URL` or `MERIDIAN_BACKUP_REMOTE` *and* `MERIDIAN_BACKUP_PASSPHRASE` are set; otherwise **everything** (every copy is on the lost disk). The Reliability page says which. | `backup.sh` never sends an unencrypted copy off the machine. |
 | **RTO, same VM** (bad database, disk intact) | minutes: the restore test's measured `duration_sec` plus an API restart (section 5). | |
 | **RTO, new VM** | not measured yet; budget an evening (`migrate.sh`, `docs/DEPLOYMENT.md` → "Moving to a new VM"). The reserved IP and Angel's whitelist decide most of it. | |

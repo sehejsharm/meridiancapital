@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Query, WebSocket, status
 
-from app import feed, gc_tuning
+from app import feed, gc_tuning, telemetry
 from app.config import settings
 from app.hub import Hub
 from app.routers.ws import serve_live
@@ -77,7 +77,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await state.hub.stop()
 
 
-app = FastAPI(title="Meridian live feed", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Meridian live feed", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
+              telemetry=telemetry.FRAMEWORK_OFF)
 
 
 @app.get("/health")

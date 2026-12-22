@@ -175,6 +175,17 @@ systemctl enable --now meridian-backup-hourly.timer
 # Once a month the newest backup is restored to a scratch copy and checked.
 systemctl enable --now meridian-restore-test.timer
 
+log "Operating-system updates: at night"
+# Ubuntu's own time for installing them is 11:30-12:30 IST. Still every day, after the nightly backup.
+for timer in apt-daily.timer apt-daily-upgrade.timer; do
+    systemctl cat "$timer" >/dev/null 2>&1 || continue
+    mkdir -p "/etc/systemd/system/${timer}.d"
+    install -m 644 "$APP_DIR/backend/deploy/${timer}.conf" "/etc/systemd/system/${timer}.d/meridian.conf"
+    systemctl daemon-reload
+    systemctl try-restart "$timer"      # only if it is running: one switched off by hand stays off
+    echo "    ${timer}: $(grep '^OnCalendar=.' "$APP_DIR/backend/deploy/${timer}.conf" | cut -d= -f2)"
+done
+
 log "Caddy (TLS termination)"
 if ! command -v caddy >/dev/null 2>&1; then
     curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key \

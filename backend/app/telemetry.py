@@ -40,6 +40,11 @@ TARGETS = {"availability_pct": 99.5, "p95_ms": 800.0, "feed_fresh_pct": 99.0}
 
 access_log = logging.getLogger("meridian.access")
 
+# FastAPI's own OpenTelemetry spans, metrics and logs, all off (app/main.py, app/feed_main.py). With nothing
+# connected it still ran them for every request, taking OpenTelemetry's placeholder for a log receiver; and
+# connected, it would send out full paths and queries, which app/tracing.py never does.
+FRAMEWORK_OFF = {"tracing": False, "metrics": False, "logs": False}
+
 
 def request_id(given: str | None) -> str:
     """The caller's X-Request-ID when it is a plain token, else a new one."""
