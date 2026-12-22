@@ -30,6 +30,7 @@ class FakeState:
         self.running = False
         self.manual_override = False
         self.last_exit_code = None
+        self.last_exit_ts = None
         self.restarts_this_session = 0
 
 
@@ -58,9 +59,6 @@ class FakeSupervisor:
         self.stops += 1
         self.state.running = False
         return {"ok": True, "detail": "stopped"}
-
-    def note_crash(self):
-        self.restarts = self.state.restarts_this_session = self.state.restarts_this_session + 1
 
 
 class FakeFleet:
@@ -186,19 +184,23 @@ def test_the_builtin_is_left_to_the_other_half_of_the_tick(tmp_db):
 
 
 # ── crash handling ───────────────────────────────────────────────────────────
-def test_a_crashed_algo_is_restarted_inside_the_window(tmp_db):
+# With the real supervisor, its waits and the days that follow: tests/test_after_a_crash.py.
+def test_a_crashed_algo_waits_for_a_person(tmp_db):
     sup = FakeSupervisor()
     sup.state.last_exit_code = 2
     sched = _sched(tmp_db, [{"id": "alpha", "armed": True}], {"alpha": sup})
 
-    sched.tick_fleet(want=_window(AFTER_WARMUP))
-    assert sup.starts == 1
-    assert any("down mid-session" in e["message"] for e in tmp_db.events(20))
+    for _ in range(8):
+        sched.tick_fleet(want=_window(AFTER_WARMUP))
+    assert sup.starts == 0
+    assert "not started again by itself" in sched.fleet_decisions["alpha"]
+    assert sum("NOT RUNNING" in e["message"] for e in tmp_db.events(20)) == 1
 
 
-def test_a_serial_crasher_is_given_up_on(tmp_db):
+def test_a_serial_crasher_is_given_up_on(tmp_db, monkeypatch):
     from app.config import settings
 
+    monkeypatch.setattr(settings, "restart_after_crash", True)
     sup = FakeSupervisor()
     sup.state.last_exit_code = 2
     sup.state.restarts_this_session = settings.max_restarts_per_session
@@ -206,7 +208,7 @@ def test_a_serial_crasher_is_given_up_on(tmp_db):
 
     sched.tick_fleet(want=_window(AFTER_WARMUP))
     assert sup.starts == 0
-    assert "not restarting again today" in sched.fleet_decisions["alpha"]
+    assert "not started again today" in sched.fleet_decisions["alpha"]
 
 
 # ── wiring ───────────────────────────────────────────────────────────────────

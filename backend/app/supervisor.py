@@ -139,7 +139,7 @@ class SupervisorState:
     restarts_this_session: int = 0
     adopted: bool = False
     last_start_error: str = ""
-    blocked_until: float = 0.0
+    last_exit_ts: float | None = None
     manual_override: bool = False  # operator stopped it; scheduler must not restart
     stdout_tail: list[str] = field(default_factory=list)
     # Why a stop was asked for, until the process is gone: the run's record then
@@ -328,6 +328,7 @@ class Supervisor:
         self.state.running = False
         self.state.pid = None
         self.state.last_exit_code = code
+        self.state.last_exit_ts = time.time()
         self.state.last_stop_reason = reason
         self.state.run_id = None
         self.proc = None
@@ -358,9 +359,6 @@ class Supervisor:
         self.refresh()
         if self.state.running:
             return {"ok": False, "detail": f"engine already running (pid {self.state.pid})"}
-        if time.time() < self.state.blocked_until:
-            wait = int(self.state.blocked_until - time.time())
-            return {"ok": False, "detail": f"restart backoff active, {wait}s remaining"}
 
         mode = self.desired_mode()
         # Everything the program had before, minus the API's own secrets (the
@@ -601,10 +599,6 @@ class Supervisor:
 
         return bool(pid) and is_program_cmdline(_cmdline(pid))
 
-    def note_crash(self) -> None:
-        self.state.restarts_this_session += 1
-        self.state.blocked_until = time.time() + settings.restart_backoff_sec
-
     def snapshot(self) -> dict:
         self.refresh()
         s = self.state
@@ -617,7 +611,6 @@ class Supervisor:
             "last_exit_code": s.last_exit_code,
             "last_stop_reason": s.last_stop_reason,
             "restarts_this_session": s.restarts_this_session,
-            "restart_backoff_remaining": max(0, round(s.blocked_until - time.time())),
             "manual_override": s.manual_override,
             "last_start_error": s.last_start_error,
             "last_output": list(s.stdout_tail),

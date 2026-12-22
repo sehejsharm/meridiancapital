@@ -12,7 +12,7 @@ Two systems, integrated:
 The real-money trader is a standalone Python **program** that the operator uploads on the
 dashboard's Algorithms page. It is stored in the VM's database, **not in this repository**,
 and run exactly as written: it logs in to Angel, reads the market and places its own
-orders. The desk starts and stops it, restarts it after a crash, refuses a second process
+orders. The desk starts and stops it, says so on the phone when it crashes, refuses a second process
 on real money, turns its log into the journal, trades and strategy settings, and
 reconciles them with Angel's books after the close. Its version history is in
 [docs/PROGRAM_CHANGELOG.md](docs/PROGRAM_CHANGELOG.md).
@@ -59,8 +59,9 @@ now?* and reconciles. It starts at **09:05 IST** (Angel login, scrip master, and
 candles need warm-up before the 09:15 open) and stops at **15:25 IST**, after the
 strategy's own 15:10 forced square-off.
 
-Because it reconciles rather than fires cron jobs, a reboot, a redeploy, or a crash
-mid-session self-heals instead of leaving the program down until tomorrow. Weekends and
+Because it reconciles rather than fires cron jobs, a reboot or a redeploy mid-session
+self-heals instead of leaving the program down until tomorrow. A program that ended with an
+error waits for somebody to press Start. Weekends and
 NSE holidays are skipped. NSE's published list ships with the code and loads itself at
 startup; the Controls page shows it, and a closure NSE declares at short notice can be
 added there. The deck warns the session before a closure and on the day itself.

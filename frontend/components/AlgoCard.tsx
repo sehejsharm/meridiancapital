@@ -9,7 +9,7 @@ import { useLiveFeed } from "@/lib/LiveContext";
 import { accountFigures, valueLabel } from "@/lib/account";
 import { gateText } from "@/lib/gate";
 import { recordedAt } from "@/lib/recorded";
-import { stopState } from "@/lib/stopState";
+import { staysDown, stopState } from "@/lib/stopState";
 import type { Algo, AlgoLast, AlgoLine, PositionGreeks, Snapshot } from "@/lib/types";
 
 /**
@@ -213,6 +213,13 @@ export function ModeBadge({ algo }: { algo: Pick<Algo, "mode" | "enabled" | "run
         <Badge tone={live ? "critical" : "good"} dot glow={live}>
           {live ? "Live now · real money" : "Running · paper"}
         </Badge>
+      </span>
+    );
+  }
+  if (staysDown(algo, status?.schedule?.max_restarts_per_session)) {
+    return (
+      <span title="It ended with an error and is not started again by itself, today or any other day. Look in Angel for an open trade, then press Start.">
+        <Badge tone="critical">Ended with an error · press Start</Badge>
       </span>
     );
   }

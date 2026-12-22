@@ -218,7 +218,7 @@ its own for every request (five of them were more than half of a small request's
   algorithm, isolation by `algo_id`), `supervisor.py` (spawn detached, adopt by pidfile and
   `/proc/<pid>/cmdline`), `scheduler.py` (level-triggered: arms an algorithm on start, brings
   it up at the open and down after the close; a mid-session stop disarms it for the day, over
-  an API restart too; crash budget), `programs.py` (standalone programs run as written, paper/live flag passed
+  an API restart too; one that ended with an error waits for a person), `programs.py` (standalone programs run as written, paper/live flag passed
   in; one live process at most), `program_control.py` (the control file: `entries: halt`,
   one-shot `exit_now`), `child_env.py`, `paper_first.py` (paper sessions before live),
   `special_sessions.py`, `shared/market_calendar.py`, `shared/nse_holidays.py`.
@@ -289,7 +289,8 @@ Failure modes:
 | What fails | What happens |
 |---|---|
 | API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them and files what they printed meanwhile. |
-| A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. |
+| A program ends with an error | On the phone at once, with the reason. It stays down, the next mornings too, until somebody looks in Angel and presses Start. `MERIDIAN_RESTART_AFTER_CRASH=1` lets the scheduler start it again: 30 s after each such end, five times a day at most. |
+| An armed program is down for any other reason (its start is refused) | On the phone within a minute of the open, once a day, with the reason. |
 | VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |

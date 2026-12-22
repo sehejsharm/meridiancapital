@@ -19,6 +19,11 @@ export interface StopState {
   note: string | null;
 }
 
+/** Armed, but it ended with an error, and the server starts none again by itself (`restartsADay` 0). */
+export function staysDown(algo: Pick<Algo, "enabled" | "runtime">, restartsADay: number | undefined): boolean {
+  return algo.enabled && !algo.runtime?.running && !!algo.runtime?.last_exit_code && restartsADay === 0;
+}
+
 export function stopState(runtime: Algo["runtime"] | null | undefined, nowSec: number): StopState {
   const stopping = runtime?.running ? runtime.stopping : null;
   if (!stopping) return { label: "Stop", waiting: false, note: null };

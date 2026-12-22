@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { STOP_WAIT_SEC, stopState } from "../lib/stopState.ts";
+import { STOP_WAIT_SEC, staysDown, stopState } from "../lib/stopState.ts";
 
 const running = { running: true, pid: 42, mode: "live" };
 
@@ -28,6 +28,17 @@ test("a stuck program can be reached again, and the card says to check the broke
   assert.equal(s.label, "Stop");
   assert.match(s.note!, /still running/);
   assert.match(s.note!, /Angel One app/);
+});
+
+test("an armed program that ended with an error is not announced for 09:05", () => {
+  const down = { running: false, pid: null, mode: "live", last_exit_code: -9 };
+  assert.equal(staysDown({ enabled: true, runtime: down }, 0), true);
+  assert.equal(staysDown({ enabled: true, runtime: down }, 5), false);                                // started again by itself
+  assert.equal(staysDown({ enabled: true, runtime: down }, undefined), false);                        // status not read yet
+  assert.equal(staysDown({ enabled: false, runtime: down }, 0), false);                               // off, and says so
+  assert.equal(staysDown({ enabled: true, runtime: { ...down, last_exit_code: 0 } }, 0), false);
+  assert.equal(staysDown({ enabled: true, runtime: { ...down, last_exit_code: null } }, 0), false);
+  assert.equal(staysDown({ enabled: true, runtime: { ...down, running: true } }, 0), false);
 });
 
 test("once it is down the note goes", () => {

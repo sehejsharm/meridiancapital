@@ -121,7 +121,6 @@ def test_each_start_gets_a_fresh_log(tmp_db, tmp_path, monkeypatch):
     monkeypatch.setattr(
         settings, "python_bin", str(_fake_python(tmp_path, "echo 'run two failure' >&2\nexit 2\n"))
     )
-    sup.state.blocked_until = 0.0
     sup.start()
     assert _wait_for_exit(sup)
     assert sup.state.stdout_tail == ["run two failure"]

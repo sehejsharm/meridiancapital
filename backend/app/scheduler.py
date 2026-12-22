@@ -9,17 +9,23 @@ Starting an algorithm arms it. From then on the scheduler brings it up at the
 open and takes it down at the close, every trading day, until someone stops it
 — a stop is how you disarm it, and a stop mid-session keeps it down for the
 rest of that day rather than being undone on the next tick.
+
+A program that ended with an error waits for a person, unless MERIDIAN_RESTART_AFTER_CRASH=1. Whatever
+keeps an armed algorithm down during the session is said once a day, on the phone too.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import threading
+import time
+from datetime import datetime
 
 from app import late, special_sessions
 from app.config import settings
 from app.supervisor import DEFAULT_ALGO, Supervisor
-from engine.clock import now_ist
+from engine.clock import IST, now_ist
 from shared.db import K_SCHEDULE, Database
 from shared.market_calendar import (
     calendar_configured,
@@ -33,6 +39,12 @@ from shared.market_calendar import (
 )
 
 TICK_SECONDS = 15
+# An armed algorithm that should run and does not is reported at this many ticks in a row.
+DOWN_TICKS = 3
+
+
+def ended_day(ts: float):
+    return datetime.fromtimestamp(ts, IST).date()
 
 
 class Scheduler:
@@ -48,6 +60,7 @@ class Scheduler:
         self._off = False          # disarmed, and the database would not take it: off all the same until it does
         self._save_lock = threading.Lock()
         self.fleet_decisions: dict[str, str] = {}
+        self._down: dict[str, int] = {}
 
     # ── settings ─────────────────────────────────────────────────────────────
     def enabled(self) -> bool:
@@ -134,7 +147,7 @@ class Scheduler:
         if not want:
             # Outside the session window the operator's manual stop is forgotten,
             # so tomorrow starts clean.
-            self.sup.hold_for_today(False)
+            self._day_over(self.sup, DEFAULT_ALGO)
 
         if self.db.builtin_retired():
             # Removed from the desk: never started, and stopped if it is somehow up.
@@ -168,23 +181,7 @@ class Scheduler:
             if not self.can_write():
                 self.last_decision = "not started: the server cannot write to its database (is its disk full?)"
                 return
-            crashed = self.sup.state.last_exit_code not in (0, None)
-            if crashed:
-                if self.sup.state.restarts_this_session >= settings.max_restarts_per_session:
-                    self.last_decision = (
-                        f"engine crashed {self.sup.state.restarts_this_session}x — "
-                        f"not restarting again today, operator action required"
-                    )
-                    return
-                self.sup.note_crash()
-                self.db.add_event(
-                    "warn",
-                    f"engine is down mid-session (exit {self.sup.state.last_exit_code}) — "
-                    f"restarting (attempt {self.sup.state.restarts_this_session})",
-                    source="scheduler", algo_id=self.sup.algo_id,
-                )
-            res = self._start_builtin()
-            self.last_decision = f"start: {res.get('detail') or 'started'}"
+            self.last_decision = self._bring_up(self.sup, DEFAULT_ALGO, "the built-in engine", self._start_builtin)
             return
 
         if not want and self.sup.state.running:
@@ -224,7 +221,7 @@ class Scheduler:
 
             if not want:
                 # Yesterday's manual stop must not keep it down tomorrow.
-                sup.hold_for_today(False)
+                self._day_over(sup, algo_id)
                 if sup.state.running:
                     res = self.fleet.stop(
                         algo_id, reason="session ended", force=True, manual=False
@@ -245,22 +242,55 @@ class Scheduler:
                 # Tried again at every tick. Trying to start it would be refused and count as one more crash.
                 self.fleet_decisions[algo_id] = "not started: the server cannot write to its database (is its disk full?)"
                 continue
-            if sup.state.last_exit_code not in (0, None):
-                if sup.state.restarts_this_session >= settings.max_restarts_per_session:
-                    self.fleet_decisions[algo_id] = (
-                        f"crashed {sup.state.restarts_this_session}x — not restarting again today"
-                    )
-                    continue
-                sup.note_crash()
-                self.db.add_event(
-                    "warn",
-                    f"'{algo.get('name') or algo_id}' is down mid-session "
-                    f"(exit {sup.state.last_exit_code}) — restarting "
-                    f"(attempt {sup.state.restarts_this_session})",
-                    source="scheduler", algo_id=algo_id,
-                )
-            res = self.fleet.start(algo_id, trigger="schedule")
-            self.fleet_decisions[algo_id] = f"start: {res.get('detail') or 'started'}"
+            self.fleet_decisions[algo_id] = self._bring_up(
+                sup, algo_id, f"'{algo.get('name') or algo_id}'",
+                functools.partial(self.fleet.start, algo_id, trigger="schedule"))
+
+    # ── an armed algorithm that is down ──────────────────────────────────────
+    def _bring_up(self, sup, algo_id: str, name: str, start) -> str:
+        """Start it, if it may be, and say what came of it."""
+        code = sup.state.last_exit_code
+        why = self._after_an_error(sup)
+        if why is None:
+            res = start()
+            if res.get("ok"):
+                self._down.pop(algo_id, None)
+                if code not in (0, None):
+                    sup.state.restarts_this_session += 1
+                    late.event(self.db, "warn", f"{name} had ended with an error (exit {code}): started again by itself "
+                                                f"({sup.state.restarts_this_session} of {settings.max_restarts_per_session} today)",
+                               source="scheduler", algo_id=algo_id)
+                return f"start: {res.get('detail') or 'started'}"
+            why = res.get("detail") or "the start was refused"
+        self._down[algo_id] = self._down.get(algo_id, 0) + 1
+        if self._down[algo_id] == DOWN_TICKS:
+            # Critical goes to the phone (app/notify.py), which was told already when it ended today.
+            told = (not settings.restart_after_crash and code not in (0, None) and sup.state.last_exit_ts
+                    and ended_day(sup.state.last_exit_ts) == now_ist().date())
+            late.event(self.db, "warn" if told else "critical",
+                       f"{name} is armed but NOT RUNNING: {why}. Look in Angel for an open trade, then press Start",
+                       source="scheduler", algo_id=algo_id)
+        return why
+
+    def _after_an_error(self, sup) -> str | None:
+        """Why a program that ended with an error is not started now, or None when it may be.
+
+        The wait used to begin anew at every tick, just before the start it then refused: nothing was ever
+        started, while the journal counted five attempts."""
+        code, tries = sup.state.last_exit_code, sup.state.restarts_this_session
+        if code in (0, None):
+            return None
+        if not settings.restart_after_crash:
+            return f"it ended with an error (exit {code}) and is not started again by itself"
+        if tries >= settings.max_restarts_per_session:
+            return f"it ended with an error (exit {code}) after {tries} restarts and is not started again today"
+        wait = (sup.state.last_exit_ts or 0) + settings.restart_backoff_sec - time.time()
+        return f"it ended with an error (exit {code}) and is started again in {int(wait) + 1} s" if wait > 0 else None
+
+    def _day_over(self, sup, algo_id: str) -> None:
+        sup.hold_for_today(False)
+        sup.state.restarts_this_session = 0
+        self._down.pop(algo_id, None)
 
     # ── status for the dashboard ─────────────────────────────────────────────
     def status(self) -> dict:
@@ -288,5 +318,5 @@ class Scheduler:
             "last_decision": self.last_decision,
             "manual_override": self.sup.state.manual_override,
             "fleet_decisions": dict(self.fleet_decisions),
-            "max_restarts_per_session": settings.max_restarts_per_session,
+            "max_restarts_per_session": settings.max_restarts_per_session if settings.restart_after_crash else 0,
         }

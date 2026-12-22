@@ -83,9 +83,6 @@ class FakeSupervisor:
         self.stop()
         return self.start(trigger)
 
-    def note_crash(self):
-        pass
-
     def snapshot(self):
         return {"running": self.state.running, "pid": self.state.pid, "mode": self.state.mode}
 

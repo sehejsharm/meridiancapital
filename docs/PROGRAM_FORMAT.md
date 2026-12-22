@@ -76,7 +76,9 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   as the emergency path, not the normal exit.
 
 ### 2.3 Crash
-- A non-zero exit is reported and the program is restarted, within a crash budget.
+- A non-zero exit is reported on the phone. The program is **not** started again by itself, that day or the next
+  mornings, until somebody presses Start (with `MERIDIAN_RESTART_AFTER_CRASH=1` on the server: 30 s later, five
+  times a day at most). So end a normal day with exit 0, and let no exception out of your main loop.
 - On restart it must **re-read its state file and Angel's positions** and resume managing any open
   position, never open a second one.
 

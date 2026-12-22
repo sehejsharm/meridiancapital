@@ -104,7 +104,7 @@ def test_the_status_is_refreshed_periodically_so_its_clock_stays_current(tmp_db,
 
 def test_stable_status_drops_only_the_clocks():
     s = {"engine": {"running": True, "uptime_sec": 5, "pid": 1}, "schedule": {"now_ist": "x", "last_tick": "y"},
-         "fleet": {"algos": [{"uptime_sec": 9, "mode": "live", "restart_backoff_remaining": 3}]}}
+         "fleet": {"algos": [{"uptime_sec": 9, "mode": "live"}]}}
     assert hub_mod.stable_status(s) == {"engine": {"running": True, "pid": 1}, "schedule": {"last_tick": "y"},
                                         "fleet": {"algos": [{"mode": "live"}]}}
 

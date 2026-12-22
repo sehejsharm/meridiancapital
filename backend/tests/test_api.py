@@ -69,9 +69,6 @@ class FakeSupervisor:
         self.stop(force=True)
         return self.start(trigger)
 
-    def note_crash(self):
-        self.state.restarts_this_session += 1
-
     def snapshot(self):
         return {"running": self.state.running, "pid": self.state.pid, "mode": self.state.mode}
 

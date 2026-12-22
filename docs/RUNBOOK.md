@@ -269,9 +269,9 @@ new value on the VM and put the same value in Vercel (Settings → Environment V
 ## 15. A critical alert keeps coming back
 
 Every **critical** alert (a kill switch, an exit that could not be placed, a crash or crash
-loop, no data from a real-money program, a failed restore test, a server problem) stays open
-until someone acknowledges it: Reliability → the red line → **Acknowledge** (or the crash-loop
-banner's Acknowledge). Until then it is sent again every 15 minutes as "REMINDER n", and at the
+loop, an armed algorithm that is not running, no data from a real-money program, a failed restore
+test, a server problem) stays open until someone acknowledges it: Reliability → the red line →
+**Acknowledge** (or the crash-loop banner's Acknowledge). Until then it is sent again every 15 minutes as "REMINDER n", and at the
 second reminder it is **escalated**: sent as "ESCALATED" to the second channel too, if one is set
 (`MERIDIAN_ESCALATION_TELEGRAM_CHAT_ID`: another chat for the same bot, e.g. a second person;
 `MERIDIAN_ALERT_ESCALATION_WEBHOOK`). Reminders stop on acknowledgement, after 8 reminders, or
@@ -279,7 +279,9 @@ after 12 hours (marked expired). "Data back" closes the matching "no data" by it
 interval, the escalation step, the cap and the expiry are `MERIDIAN_ALERT_RENOTIFY_MIN`
 (0 = no reminders), `MERIDIAN_ALERT_ESCALATE_AFTER`, `MERIDIAN_ALERT_MAX_RENOTIFY` and
 `MERIDIAN_ALERT_EXPIRE_HOURS` in `meridian.env` (defaults 15, 2, 8, 12). Info and warning alerts
-are never repeated. Acknowledging stops messages only; it changes nothing about any algorithm.
+are never repeated. An alert of any kind that a channel did not take (Telegram or the network was
+down) waits on the server and is sent again until it arrives, within about a minute of the channel's
+return. Acknowledging stops messages only; it changes nothing about any algorithm.
 Every acknowledgement is in the audit log.
 
 ## 16. Public status page

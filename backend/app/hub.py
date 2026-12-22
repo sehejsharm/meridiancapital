@@ -54,7 +54,7 @@ IDLE_CHECK_SECONDS = 1.0
 # Journal lines sent in one message. A longer burst goes as several, one after another: only its newest 100
 # lines used to be sent, and the order or the failed exit before them never showed on an open dashboard.
 LINES_PER_MESSAGE = 500
-_VOLATILE = frozenset({"now_ist", "uptime_sec", "restart_backoff_remaining", "published_at"})
+_VOLATILE = frozenset({"now_ist", "uptime_sec", "published_at"})
 
 
 def stable_status(value: Any) -> Any:

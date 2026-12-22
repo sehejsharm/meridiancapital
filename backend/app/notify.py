@@ -34,6 +34,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from app import escalation, late, outbox, webpush
+from app.config import settings
 from engine.clock import now_ist
 from shared.event_types import normalise
 
@@ -90,6 +91,7 @@ TITLES = {
     "state_file": "STATE FILE PROBLEM", "ip_changed": "SERVER ADDRESS CHANGED",
     "no_data": "NO DATA from the program", "data_back": "Data back",
     "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
+    "not_running": "NOT RUNNING",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     "cannot_save": "THE SERVER CANNOT SAVE ANYTHING", "can_save": "The server can save again",
     "db_damaged": "THE DATABASE IS DAMAGED",
@@ -122,10 +124,20 @@ def classify(event: dict) -> tuple[str, str] | None:
         if AUTOMATION.match(msg):
             return "automation", "warn"
         return None
+    if src == "scheduler":
+        return ("not_running", "critical") if event.get("level") == "critical" else None
     for kind, level, rx in RULES:
         if rx.search(msg):
             return kind, level
     return None
+
+
+def _after_crash() -> str:
+    """What happens next (app/scheduler.py)."""
+    if settings.restart_after_crash:
+        return (f"\nIt is started again by itself after {settings.restart_backoff_sec} s, "
+                f"{settings.max_restarts_per_session} times a day at most.")
+    return "\nIt is NOT started again by itself. Look in Angel for an open trade, then press Start."
 
 
 def _post(url: str, payload: dict, headers: dict | None = None) -> None:
@@ -354,8 +366,8 @@ class Notifier:
                 kind, level = hit
                 algo = names.get(e.get("algo_id"), e.get("algo_id") or "desk")
                 if self._mark(f"event:{e['id']}"):
-                    self.sender(TITLES.get(kind, kind), f"{algo} · {str(e.get('ts'))[11:19]} IST\n{e['message']}",
-                                kind, level)
+                    self.sender(TITLES.get(kind, kind), f"{algo} · {str(e.get('ts'))[11:19]} IST\n{e['message']}"
+                                + (_after_crash() if kind == "crash" else ""), kind, level)
                     sent += 1
         if events:
             self._read_to(events[-1]["id"])

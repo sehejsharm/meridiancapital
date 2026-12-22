@@ -153,7 +153,6 @@ export interface SystemStatus {
     last_exit_code?: number | null;
     last_stop_reason?: string;
     restarts_this_session?: number;
-    restart_backoff_remaining?: number;
     manual_override?: boolean;
     last_start_error?: string;
     /** The engine's own last lines, kept only when it exited badly. */
@@ -172,6 +171,8 @@ export interface SystemStatus {
     last_tick: string | null;
     last_decision: string;
     manual_override: boolean;
+    /** How often a day a program that ended with an error is started again by itself. 0: never (an older server
+     * answers 5 and does not do it). */
     max_restarts_per_session: number;
     /** Today's special session (Muhurat trading), when there is one. */
     special_today?: (SpecialSession & { runs_from: string; stops_at: string }) | null;

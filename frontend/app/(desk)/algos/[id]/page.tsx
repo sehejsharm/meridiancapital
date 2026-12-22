@@ -15,7 +15,7 @@ import { fetchAlgo } from "@/lib/algos";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istDateTime } from "@/lib/format";
 import { gateText } from "@/lib/gate";
-import { stopState } from "@/lib/stopState";
+import { staysDown, stopState } from "@/lib/stopState";
 import { switchPlan } from "@/lib/switchLive";
 import type { Algo, GateReport as Report } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
@@ -118,6 +118,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
   const liveNow = running && algo.runtime.mode === "live";
   const autoLive = algo.mode === "live";
   const automationOff = status?.schedule ? !status.schedule.enabled : false;
+  const down = staysDown(algo, status?.schedule?.max_restarts_per_session);
 
   return (
     <div className="space-y-5">
@@ -284,13 +285,20 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                   until you arm it there.
                 </p>
               )}
-              <p className="text-xs text-ink-secondary">
-                Armed. It starts itself at 09:05 on the next trading day on{" "}
-                <strong className={autoLive ? "text-critical" : "text-ink"}>
-                  {autoLive ? "real money" : "paper"}
-                </strong>
-                .
-              </p>
+              {down ? (
+                <p className="text-xs text-critical">
+                  It ended with an error (exit {algo.runtime.last_exit_code}) and is not started again by
+                  itself, today or any other day, until you press Start. Look in Angel for an open trade first.
+                </p>
+              ) : (
+                <p className="text-xs text-ink-secondary">
+                  Armed. It starts itself at 09:05 on the next trading day on{" "}
+                  <strong className={autoLive ? "text-critical" : "text-ink"}>
+                    {autoLive ? "real money" : "paper"}
+                  </strong>
+                  .
+                </p>
+              )}
               {owner && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {autoLive ? (

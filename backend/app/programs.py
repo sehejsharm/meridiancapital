@@ -7,7 +7,7 @@ market and places its own orders — and is started as its own process, the same
 way it would be run by hand, with the operator's paper/live choice passed in.
 
 What the dashboard still owns for a program: starting and stopping it, starting
-it at the open and stopping it after the close, restarting it if it crashes,
+it at the open and stopping it after the close, reporting it when it crashes,
 refusing a second process on real money, and showing its output in the journal.
 What it cannot do is reach inside it: its orders, positions and P&L are its
 own, so the emergency stop can interrupt a program but not square off for it.

@@ -269,6 +269,7 @@ def test_a_full_disk_does_not_use_up_the_days_restarts(fleet, tmp_db, monkeypatc
     from app.config import settings
     from app.scheduler import Scheduler
 
+    monkeypatch.setattr(settings, "restart_after_crash", True)
     monkeypatch.setattr(settings, "restart_backoff_sec", 0)
     register(tmp_db, "og", SELLER)
     tmp_db.set_algo_fields("og", enabled=1)
