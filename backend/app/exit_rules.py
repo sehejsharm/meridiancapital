@@ -26,6 +26,8 @@ import math
 import re
 from dataclasses import asdict, dataclass
 
+from shared.costs import option_round_trip
+
 LOT = 65
 
 
@@ -121,16 +123,9 @@ def _minutes(hhmm: str) -> int:
     return int(hhmm[:2]) * 60 + int(hhmm[3:5])
 
 
-def charges(entry: float, exit_: float, qty: int = LOT) -> float:
-    """The research harness's charge model (Angel: Rs 20 an order, exchange, SEBI, stamp, STT, GST)."""
-    buy, sell = entry * qty, exit_ * qty
-    brokerage = 40.0
-    exch = (buy + sell) * 0.0003503
-    sebi = (buy + sell) * 1e-6
-    stamp = buy * 0.00003
-    stt = sell * 0.001
-    gst = 0.18 * (brokerage + exch + sebi)
-    return brokerage + exch + sebi + stamp + stt + gst
+def charges(entry: float, exit_: float, qty: int = LOT, day: str | None = None) -> float:
+    """Angel's charges on one round trip at the rates of ``day`` (today's when not given)."""
+    return option_round_trip(entry, exit_, qty, day)
 
 
 def _stop_name(level: float) -> str:
@@ -139,8 +134,9 @@ def _stop_name(level: float) -> str:
     return "BE" if level <= 1e-9 else "TRAIL"
 
 
-def replay(rs: RuleSet, entry: float, entry_hhmm: str, bars: list[tuple[str, float]]) -> dict | None:
-    """Where ``rs`` would have sold a trade bought at ``entry`` in the ``entry_hhmm`` minute.
+def replay(rs: RuleSet, entry: float, entry_hhmm: str, bars: list[tuple[str, float]],
+           day: str | None = None) -> dict | None:
+    """Where ``rs`` would have sold a trade bought at ``entry`` in the ``entry_hhmm`` minute of ``day``.
 
     ``bars`` are (HH:MM, close) for the minutes after the entry minute, in order, up
     to the last minute before the force close. None when there is no path.
@@ -159,20 +155,20 @@ def replay(rs: RuleSet, entry: float, entry_hhmm: str, bars: list[tuple[str, flo
         at_market = switched_on and i > 0 and prev_gain >= level - 1e-12
         prev_level, prev_gain = level, g
         if level is not None and not at_market and g >= level:
-            return _result(rs, entry, hhmm, entry * (1.0 + level), "LATE_TP", peak, held)
+            return _result(rs, entry, hhmm, entry * (1.0 + level), "LATE_TP", peak, held, day=day)
         stop = max(stop, rs.level(peak, held))
         if g <= stop:
-            return _result(rs, entry, hhmm, price, _stop_name(stop), peak, held)
+            return _result(rs, entry, hhmm, price, _stop_name(stop), peak, held, day=day)
         if at_market:
-            return _result(rs, entry, hhmm, price, "LATE_TP", peak, held)
+            return _result(rs, entry, hhmm, price, "LATE_TP", peak, held, day=day)
     hhmm, price = bars[-1]
-    return _result(rs, entry, hhmm, price, "EOD", peak, _minutes(hhmm) - start)
+    return _result(rs, entry, hhmm, price, "EOD", peak, _minutes(hhmm) - start, day=day)
 
 
 def _result(rs: RuleSet, entry: float, hhmm: str, price: float, reason: str, peak: float, held: int,
-            qty: int = LOT) -> dict:
+            qty: int = LOT, day: str | None = None) -> dict:
     gross = (price - entry) * qty
-    ch = charges(entry, price, qty)
+    ch = charges(entry, price, qty, day)
     return {"rule": rs.name, "exit_time": hhmm, "exit": round(price, 2), "reason": reason,
             "peak_pct": round(100 * peak, 1), "hold_min": held,
             "gross": round(gross, 2), "charges": round(ch, 2), "net": round(gross - ch, 2)}

@@ -10,6 +10,7 @@ import math
 from datetime import date
 
 from engine import config as C
+from shared.costs import stt_option_sale
 
 
 def donchian(closes, lookback: int | None = None):
@@ -108,7 +109,7 @@ def round_trip_charges(entry: float, exit_: float, qty: int) -> float:
     def leg(price: float, side: str) -> float:
         turn = price * qty
         b = 20.0
-        stt = turn * 0.000500 if side == "SELL" else 0.0
+        stt = turn * stt_option_sale() if side == "SELL" else 0.0
         exch = turn * 0.00050
         sebi = turn * 0.000001
         ipft = turn * 0.0000005

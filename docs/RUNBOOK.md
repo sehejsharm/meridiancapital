@@ -25,7 +25,8 @@ the last word; the dashboard and the program are conveniences on top of it.
 1. Look at Reliability → Angel API errors. A handful is normal; a wall of them is not.
 2. If a position is open, watch it in the Angel app, not on the dashboard.
 3. If the program logs "EXIT COULD NOT BE PLACED" or "IS STILL OPEN", sell in the app
-   at once, then press Stop on the dashboard so the program does not try again.
+   at once, then press Stop on the dashboard so the program does not try again. Look at the
+   position once more afterwards: a negative quantity means it sold too, so buy it back at once.
 4. With no position open: press Stop and leave it stopped until the errors clear.
 
 ## 3. The Angel app and the dashboard disagree
@@ -295,12 +296,14 @@ again every 15 minutes until acknowledged (section 15), and most close by themse
 | **TRADE LEFT OPEN** | The program is not running and no sale of its trade is on record | Position there: square it off, then cancel any stop order left for it. Position gone: the exchange's stop sold it. Only then start the program again |
 | **Stopped while the desk was down** | The program ended while the API was down, usually because the server restarted. It got no chance to sell | The same. If it was armed it starts again by itself: check that its card shows the trade |
 | **Started again with a trade open** | It crashed and was restarted while holding | Check that the position and one stop order for the same quantity are there |
-| **NO PRICE for the open trade** | The option's price has been missing for 30 seconds, or the same for 3 minutes. The program's own exits, the 15:10 one included, wait for a price; the stop at the exchange does not | Watch the price in the app. Past the stop, or near 15:10: sell there, then press Stop |
-| **NO STOP AT THE EXCHANGE** | No stop order has been resting for 30 seconds | Look in the order book. None there: stay with the trade, or sell |
-| **ANGEL LOGIN LOST** | Angel ended or refused the program's login, so it cannot sell. Logging in to the API with the same key elsewhere does this | Sell in the app when it is time to. Stop and start the program only once it is flat |
+| **NO PRICE for the open trade** | The option's price has been missing for 30 seconds, or the same for 3 minutes. The program's own exits, the 15:10 one included, wait for a price; the stop at the exchange does not | Watch the price in the app. Past the stop, or near 15:10: press Stop, and if the position is still in the app after 90 seconds, sell it there |
+| **NO STOP AT THE EXCHANGE** | No stop order has been resting for 30 seconds | Look in the order book. None there: stay with the trade, or press Stop so it sells |
+| **ANGEL LOGIN LOST** | Angel ended or refused the program's login, so it cannot sell. Logging in to the API with the same key elsewhere does this | Stop cannot sell it either. Sell in the app when it is time to, cancel its stop order, then press Stop |
 | **Angel is not answering** | Three failed requests in five minutes while holding | Section 2 |
-| **POSITION MISMATCH** | The program says Angel's position is not the one it recorded: bought or sold twice | More than it recorded: sell the extra. **Negative quantity (short):** buy it back at once, a short option has no limit on its loss. Cancel the stop order, then press Stop |
+| **POSITION MISMATCH** | The program says Angel's position is not the one it recorded: bought or sold twice | **Negative quantity (short):** buy it back at once; a short option has no limit on its loss. More than it recorded: press Stop, then sell what is left in the app. Then cancel any stop order left |
 | **Balance moved with no trade** | The balance changed while the program says it holds nothing | Your own deposit, withdrawal or trade: nothing to do, but the program's limits and lot size now count it. Otherwise look for a position it does not know of |
 
-If you sell in the app while the program still runs, cancel its stop order **first** or straight after, or it can
-sell again and leave the account short. Then press Stop.
+**Stop first, app second.** While the program still answers, press Stop and let it sell: once it has gone it cannot
+sell a second time. If you have already sold in the app while it was running, cancel its stop order there, press Stop,
+and look at the position once more. It is not confirmed that the program asks Angel what is still held before it sells
+on Stop, so it may sell again: a negative quantity means it did, and it must be bought back at once.

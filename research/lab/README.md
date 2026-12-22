@@ -10,8 +10,13 @@ No market data, trade files or results are kept in the repository.
    `<data>/options/`. Set `MERIDIAN_LAB_DATA=<data>` (default: `../hf` next to this folder).
 2. Python with `pandas numpy pyarrow`. Build the trades (about 15 minutes):
    `python -I prep_lean.py <data> trades_all.pkl . 2021-05-01 2026-05-27`  (737 trades, 2021-05-24 .. 2026-05-27)
-3. Check the rebuild: `lab.V19()` and `v20.rule()` must reproduce the v19 and v20 totals and exit-reason counts in
-   the owner's private research report to the rupee before any new result is trusted.
+3. Check the rebuild: with **`LAB_STT=0.001`**, `lab.V19()` and `v20.rule()` must reproduce the v19 and v20 totals
+   and exit-reason counts in the owner's private research report to the rupee before any new result is trusted.
+
+## Costs
+Totals before 22 December 2026 charged STT at 0.10% of the sale. Angel has charged **0.15%** since 1 April 2026, so
+the lab now uses 0.15% for every trade: about Rs 6 a lot more on a typical trade, so earlier totals are slightly too
+good. `LAB_STT=0.001` gives the earlier figures back; never compare a total at one rate with a total at the other.
 
 ## Files
 - `prep_lean.py`: the entries (90-minute channel breakout 10:15-14:00, 2 strikes ITM, nearest expiry 2-6 days) and

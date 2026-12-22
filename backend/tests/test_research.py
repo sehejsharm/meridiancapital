@@ -160,8 +160,8 @@ def test_rule_sets_are_totalled_on_the_same_trades_only(tmp_db):
     assert rep["rules"] == [rs.name for rs in exit_rules.STANDARD]
     assert rep["comparable_trades"] == 1 and rep["enough"] is False and rep["actual_net"] == 450.0
     # (157.20 - 150) x 65 = 468.00 gross. Charges: 40 brokerage; exchange 19,968 x 0.0003503 = 6.9948;
-    # SEBI 0.0200; stamp 0.2925; STT 10.2180; GST 18% of 47.0148 = 8.4627: 65.99. Net 402.01.
-    assert rep["totals"]["v9"] == {"net": 402.01, "wins": 1}
+    # SEBI 0.0200; stamp 0.2925; STT 10,218 x 0.0015 = 15.3270; GST 18% of 47.0148 = 8.4627: 71.10. Net 396.90.
+    assert rep["totals"]["v9"] == {"net": 396.90, "wins": 1}
     assert rep["totals"]["v8"] == rep["totals"]["v10"] == rep["totals"]["v9"]
 
 
@@ -293,8 +293,44 @@ def test_the_open_position_carries_v20s_nifty_lines_from_the_programs_enter_line
 
 
 def test_the_charge_model_is_the_research_harnesss():
-    # 150 -> 166 on 65: 40 + 7.1952 + 0.0205 + 0.2925 + 10.7900 + 8.4988 = 66.80
-    assert pytest.approx(exit_rules.charges(150.0, 166.0), abs=0.005) == 66.80
+    # 150 -> 166 on 65: 40 + 7.1952 + 0.0205 + 0.2925 + STT 10,790 x 0.10% = 10.7900 + 8.4988 = 66.80
+    assert pytest.approx(exit_rules.charges(150.0, 166.0, day="2025-01-01"), abs=0.005) == 66.80
+    # Since 1 April 2026 the STT is 0.15%: 16.1850, so 72.19.
+    assert pytest.approx(exit_rules.charges(150.0, 166.0, day="2026-04-01"), abs=0.005) == 72.19
+
+
+@pytest.mark.parametrize("day,rate", [
+    ("2022-06-01", 0.0005), ("2023-03-31", 0.0005), ("2023-04-01", 0.000625), ("2024-09-30", 0.000625),
+    ("2024-10-01", 0.001), ("2026-03-31", 0.001), ("2026-04-01", 0.0015), ("2026-12-22T10:41:00", 0.0015)])
+def test_the_tax_on_a_sale_is_the_one_of_its_day(day, rate):
+    from shared.costs import stt_option_sale
+
+    assert stt_option_sale(day) == rate
+
+
+def test_every_estimate_uses_todays_rate():
+    """S11: the copies of the rate had fallen behind Angel's: 0.10% in the replays and the lab, 0.05% in the engine."""
+    import importlib.util
+    from pathlib import Path
+
+    from engine.strategy import round_trip_charges
+    from shared.costs import stt_option_sale
+
+    assert stt_option_sale() == 0.0015
+    sale = 166.0 * 65
+    assert exit_rules.charges(150.0, 166.0) - exit_rules.charges(150.0, 166.0, day="2025-01-01") == pytest.approx(0.0005 * sale)
+    lab_py = Path(__file__).resolve().parents[2] / "research" / "lab" / "lab.py"
+    spec = importlib.util.spec_from_file_location("lab_costs", lab_py)
+    lab = importlib.util.module_from_spec(spec)
+    import sys
+
+    sys.modules["lab_costs"] = lab
+    spec.loader.exec_module(lab)
+    assert lab.charges(150.0, 166.0) == pytest.approx(exit_rules.charges(150.0, 166.0))
+    # The engine's own estimate is built leg by leg; the tax in it is the same. Raising the sale by Rs 1 a unit
+    # adds the tax, the exchange's and SEBI's share and their GST on Rs 65.
+    more = round_trip_charges(150.0, 167.0, 65) - round_trip_charges(150.0, 166.0, 65)
+    assert more == pytest.approx(65 * (0.0015 + (0.0005 + 0.0000015) * 1.18), abs=1e-6)
 
 
 def test_the_expectation_is_stored_and_returns_the_real_money_trades_since_its_date(client, auth):  # noqa: F811
