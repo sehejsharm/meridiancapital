@@ -11,6 +11,7 @@ from app import ledger
 from app.deps import ctx, system_status
 from app.log_redact import redact_events
 from app.program_status import live_snapshot_key
+from app.params import AlgoId, Day
 from app.security import Principal, can_read_raw_logs, client_ip, require_auth, require_owner_step_up
 from engine.clock import now_ist
 from shared import event_types
@@ -33,7 +34,7 @@ def status() -> dict:
 
 
 @router.get("/snapshot")
-def snapshot(algo: str | None = None) -> dict:
+def snapshot(algo: AlgoId | None = None) -> dict:
     """The desk's snapshot, or with ``algo`` that algorithm's own (its own desk)."""
     from shared.db import snapshot_key
 
@@ -49,7 +50,7 @@ def snapshot(algo: str | None = None) -> dict:
 def trades(
     limit: int = Query(200, ge=1, le=1000),
     session_date: str | None = None,
-    algo: str | None = None,
+    algo: AlgoId | None = None,
     summary: bool = Query(True, description="false: the rows only, without the headline figures and the reconciliation"),
 ) -> dict:
     """Every trade (or one algorithm's, for its own desk), with Angel's own charges and net beside the recorded ones;
@@ -89,7 +90,6 @@ def trades(
     return {"trades": rows, "stats": ledger.stats(every), "reconciliation": ledger.reconciliation_summary(c.db, every)}
 
 
-_DATE = r"^\d{4}-\d{2}-\d{2}$"
 # A collapsed read with no dates is over the last month: grouping walks every matching line.
 GROUP_DEFAULT_DAYS = 30
 
@@ -102,10 +102,10 @@ def events(
     level: list[str] | None = Query(None),
     severity: list[str] | None = Query(None),
     type: list[str] | None = Query(None, max_length=40),  # noqa: A002 (the query parameter's name)
-    algo: str | None = Query(None, max_length=80),
-    day: str | None = Query(None, pattern=_DATE),
-    date_from: str | None = Query(None, pattern=_DATE),
-    date_to: str | None = Query(None, pattern=_DATE),
+    algo: AlgoId | None = None,
+    day: Day | None = None,
+    date_from: Day | None = None,
+    date_to: Day | None = None,
     q: str | None = Query(None, max_length=200),
     fp: str | None = Query(None, pattern=r"^[0-9a-f]{16}$"),
     group: bool = False,
@@ -158,7 +158,7 @@ def equity(
     session_date: str | None = None,
     limit: int = Query(1000, ge=1, le=5000),
     daily: bool = True,
-    algo: str | None = None,
+    algo: AlgoId | None = None,
 ) -> dict:
     c = ctx()
     today = now_ist().strftime("%Y-%m-%d")
@@ -191,7 +191,7 @@ def _daily_balances(c, today: str) -> list[dict]:
 
 
 @router.get("/reports/eod")
-def eod_report(date: str | None = None, algo: str | None = Query(None, max_length=80)) -> dict:
+def eod_report(date: str | None = None, algo: AlgoId | None = None) -> dict:
     db = ctx().db
     if not algo:
         key = f"report:eod:{date}" if date else "report:eod:latest"
@@ -206,14 +206,14 @@ def eod_report(date: str | None = None, algo: str | None = Query(None, max_lengt
 
 @router.get("/runs")
 def runs(
-    limit: int = Query(25, ge=1, le=200), algo: str | None = Query(None, max_length=80)
+    limit: int = Query(25, ge=1, le=200), algo: AlgoId | None = None
 ) -> dict:
     return {"runs": ctx().db.recent_runs(limit, algo_id=algo)}
 
 
 @router.get("/commands")
 def commands(
-    limit: int = Query(50, ge=1, le=200), algo: str | None = Query(None, max_length=80)
+    limit: int = Query(50, ge=1, le=200), algo: AlgoId | None = None
 ) -> dict:
     return {"commands": ctx().db.recent_commands(limit, algo_id=algo)}
 
@@ -223,7 +223,7 @@ def audit(
     limit: int = Query(100, ge=1, le=500),
     actor: str | None = Query(None, max_length=64),
     action: str | None = Query(None, max_length=80),
-    algo_id: str | None = Query(None, max_length=80),
+    algo_id: AlgoId | None = None,
     before_id: int | None = Query(None, ge=1),
     _p: Principal = Depends(require_auth),
 ) -> dict:
@@ -249,7 +249,7 @@ def audit_csv(
     request: Request,
     actor: str | None = Query(None, max_length=64),
     action: str | None = Query(None, max_length=80),
-    algo_id: str | None = Query(None, max_length=80),
+    algo_id: AlgoId | None = None,
     principal: Principal = Depends(require_auth),
 ) -> Response:
     """The whole log, oldest first, with each entry's chain fields, for an auditor or a SIEM."""
@@ -302,8 +302,8 @@ async def presentation(body: PresentationRequest, request: Request,
 
 @router.get("/replay")
 def replay(
-    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    algo: str | None = Query(None, max_length=80),
+    day: Day | None = None,
+    algo: AlgoId | None = None,
 ) -> dict:
     """One past session for replay: the index, the P&L samples, the trades and the journal."""
     from app import replay as rp

@@ -20,6 +20,7 @@ import re
 from datetime import date, timedelta
 
 from app import ledger, pdf
+from app.params import csv_row
 from engine.clock import now_ist
 
 # Advance-tax instalments: the share of the year's tax due by each date.
@@ -231,7 +232,7 @@ def to_csv(report: dict) -> str:
     w.writerow(["TRADES"])
     w.writerow([label for _, label in CSV_COLUMNS])
     for r in report["trades"]:
-        w.writerow(["" if r.get(k) is None else r.get(k) for k, _ in CSV_COLUMNS])
+        w.writerow(csv_row("" if r.get(k) is None else r.get(k) for k, _ in CSV_COLUMNS))
     w.writerow([])
     w.writerow(["NOTES"])
     for n in report["notes"]:

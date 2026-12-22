@@ -20,6 +20,7 @@ of them.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import re
@@ -28,6 +29,7 @@ import threading
 import time
 import unicodedata
 from collections import deque
+from collections.abc import Iterator
 
 from app.config import settings
 
@@ -446,11 +448,27 @@ class UnknownDeviceBudget:
         self.pause_sec = pause_sec
         self._fails: deque[float] = deque()
         self._paused_until = 0.0
+        self._checking = 0                   # guesses being checked right now
         self._lock = threading.Lock()
 
     def paused_for(self) -> int:
         with self._lock:
             return max(0, int(self._paused_until - time.time()))
+
+    @contextlib.contextmanager
+    def attempt(self) -> Iterator[bool]:
+        """Around one guess from a device not approved: whether it may be checked at all. The guesses
+        still being checked count towards the ceiling, as in security.LoginThrottle.attempt."""
+        now = time.time()
+        with self._lock:
+            recent = sum(1 for t in self._fails if now - t <= self.window_sec)
+            allowed = now >= self._paused_until and recent + self._checking < self.max_failures
+            self._checking += allowed
+        try:
+            yield allowed
+        finally:
+            with self._lock:
+                self._checking -= allowed
 
     def fail(self) -> bool:
         """Record a wrong PIN; True when this one starts a pause."""

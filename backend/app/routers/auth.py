@@ -177,14 +177,27 @@ async def login(body: LoginRequest, request: Request):
     # elsewhere never locks the operator out. Anything else is limited per
     # address, and all of it together by the budget for unknown devices.
     key = f"device:{device['id']}" if trusted else f"ip:{ip}"
+    if trusted:
+        with login_throttle.attempt(key):
+            return await _sign_in(body, request, device, True, key)
     login_throttle.check(key)
-    if not trusted:
-        paused = devices.unknown_budget.paused_for()
-        if paused:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"sign-in from new devices is paused after too many wrong PINs; retry in {paused // 60 + 1} min",
-            )
+    paused = devices.unknown_budget.paused_for()
+    if paused:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"sign-in from new devices is paused after too many wrong PINs; retry in {paused // 60 + 1} min",
+        )
+    with login_throttle.attempt(key), devices.unknown_budget.attempt() as allowed:
+        if not allowed:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, headers={"Retry-After": "2"},
+                                detail="too many sign-ins from new devices at once; wait a moment and try again")
+        return await _sign_in(body, request, device, False, key)
+
+
+async def _sign_in(body: LoginRequest, request: Request, device: dict | None, trusted: bool, key: str):
+    """One sign-in, inside the limiter's attempt(key) (login() above)."""
+    db = ctx().db
+    ip = client_ip(request)
     named = (body.operator or "").strip()
     if not named:
         # A blank name used to mean the owner. It no longer means anyone.
@@ -234,7 +247,7 @@ async def login(body: LoginRequest, request: Request):
                                          f"({left} left). If this was not them, disable the account now.")
     login_throttle.succeed(key)
     if not trusted:
-        return _ask_for_approval(request, secret, "password" if as_operator else "PIN",
+        return _ask_for_approval(request, _device_secret(request), "password" if as_operator else "PIN",
                                  who=row["name"] if as_operator else None)
     devices.touch(db, device["id"], ip)
     if as_operator:
@@ -330,17 +343,17 @@ async def verify(body: VerifyRequest, request: Request, principal: Principal = D
     Wrong answers count against the same lockout as sign-in, per device."""
     db = ctx().db
     key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
-    login_throttle.check(key)
     if principal.is_owner:
         stored = operators.owner_hash(db)
     else:
         row = operators.get(db, principal.subject)
         stored = row["password_hash"] if row else operators.dummy_hash()
-    if not await asyncio.to_thread(verify_password, body.password, stored):
-        login_throttle.fail(key)
-        db.audit(principal.subject, "verify.failed", "", client_ip(request))
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
-    login_throttle.succeed(key)
+    with login_throttle.attempt(key):
+        if not await asyncio.to_thread(verify_password, body.password, stored):
+            login_throttle.fail(key)
+            db.audit(principal.subject, "verify.failed", "", client_ip(request))
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
+        login_throttle.succeed(key)
     # Opens the step-up routes (code, real money, risk settings) for five minutes on this device.
     record_verification(principal)
     return {"ok": True}
@@ -604,7 +617,8 @@ async def totp_enroll(request: Request, principal: Principal = Depends(require_a
 async def totp_confirm(body: TotpCode, request: Request, principal: Principal = Depends(require_auth)) -> dict:
     db = ctx().db
     try:
-        codes = totp.confirm(db, principal.subject, body.code)
+        # On a worker thread: hashing ten recovery codes would hold up every other request.
+        codes = await asyncio.to_thread(totp.confirm, db, principal.subject, body.code)
     except totp.TotpError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     db.audit(principal.subject, "totp.enabled", "authenticator set up; recovery codes issued", client_ip(request))
@@ -622,7 +636,7 @@ async def totp_new_recovery_codes(body: TotpCode, request: Request,
     if totp.check(db, principal.subject, body.code) != "totp":
         db.audit(principal.subject, "totp.check_failed", "new recovery codes refused", client_ip(request))
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="that authenticator code is not right")
-    codes = totp.new_recovery_codes(db, principal.subject)
+    codes = await asyncio.to_thread(totp.new_recovery_codes, db, principal.subject)
     db.audit(principal.subject, "totp.recovery_codes", "a new set issued; the old set no longer works",
              client_ip(request))
     return {"ok": True, "recovery_codes": codes}
@@ -638,13 +652,13 @@ async def totp_remove_own(body: TotpRemove, request: Request, principal: Princip
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="the owner requires an authenticator for this account — ask the owner to reset it")
     key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
-    login_throttle.check(key)
-    ok = await asyncio.to_thread(verify_password, body.password, _own_hash(principal))
-    if not ok or totp.check(db, principal.subject, body.code) is None:
-        login_throttle.fail(key)
-        db.audit(principal.subject, "totp.check_failed", "removing the authenticator refused", client_ip(request))
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="the password or the code is not right")
-    login_throttle.succeed(key)
+    with login_throttle.attempt(key):
+        ok = await asyncio.to_thread(verify_password, body.password, _own_hash(principal))
+        if not ok or totp.check(db, principal.subject, body.code) is None:
+            login_throttle.fail(key)
+            db.audit(principal.subject, "totp.check_failed", "removing the authenticator refused", client_ip(request))
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="the password or the code is not right")
+        login_throttle.succeed(key)
     totp.remove(db, principal.subject)
     db.audit(principal.subject, "totp.removed", "own authenticator turned off", client_ip(request))
     _alert("Authenticator removed", f"{principal.subject} turned off the authenticator for signing in to the desk.")

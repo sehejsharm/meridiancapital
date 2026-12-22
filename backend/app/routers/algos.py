@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.algo_store import MAX_SOURCE_BYTES, run_gate, sha256, slugify
+from app.params import NEW_ALGO_ID
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
@@ -218,6 +219,12 @@ async def upload_algo(
     algo_id = (body.algo_id or slugify(body.name)).strip()
     if not algo_id:
         raise HTTPException(status_code=400, detail="could not derive an id from that name")
+    if not db.algo(algo_id) and (not NEW_ALGO_ID.match(algo_id) or algo_id.endswith(SHADOW_SUFFIX)):
+        # The id becomes a folder, file names and a process argument: one too long for a file name stops the
+        # desk's status, and one with slashes cannot be removed from the desk. "-shadow" is the desk's own
+        # name for a paper copy.
+        raise HTTPException(status_code=400, detail="a new algorithm's id is up to 40 small letters, digits and "
+                                                    "hyphens, and does not end in -shadow")
     if algo_id == SYSTEM_ALGO:
         # The journal files desk-wide events under this id.
         raise HTTPException(status_code=400, detail="'system' is reserved; pick another name")

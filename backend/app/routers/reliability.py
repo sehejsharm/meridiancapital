@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app import close_check, crypto_store, escalation, health, notify, reliability, telemetry
 from app.deps import ctx
+from app.params import AlgoId, Day
 from app.security import Principal, client_ip, require_auth
 
 router = APIRouter(prefix="/api/reliability", tags=["reliability"], dependencies=[Depends(require_auth)])
@@ -19,7 +20,7 @@ class AckRequest(BaseModel):
 @router.get("")
 def get_reliability(
     days: int = Query(30, ge=1, le=120),
-    algo: str | None = Query(None, max_length=80),
+    algo: AlgoId | None = None,
 ) -> dict:
     db = ctx().db
     out = reliability.report(db, days=days, algo_id=algo)
@@ -99,7 +100,7 @@ async def host() -> dict:
 
 
 @router.get("/close-check")
-def get_close_check(day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")) -> dict:
+def get_close_check(day: Day | None = None) -> dict:
     """The after-close check for one day (the latest when no day is named)."""
     c = ctx()
     found = c.db.kv_get(close_check.key(day) if day else close_check.K_LATEST, None)

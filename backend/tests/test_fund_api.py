@@ -274,6 +274,9 @@ def test_statement_pdf(client, books, owner):
 # ── investor sign-in ─────────────────────────────────────────────────────────
 def _code(secret: str, offset: int = 0) -> str:
     t = pyotp.TOTP(secret)
+    left = t.interval - time.time() % t.interval
+    if left < 2:                       # made in a step's last moments, it is another step's when it is checked
+        time.sleep(left + 0.05)
     return t.generate_otp(int(time.time() // t.interval) + offset)
 
 

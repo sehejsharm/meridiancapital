@@ -15,6 +15,7 @@ import csv
 import io
 import json
 
+from app.params import csv_row
 from engine.clock import now_ist
 
 MAX_EVENTS = 100_000
@@ -51,21 +52,22 @@ def to_csv(day: str, events: list[dict], algo_id: str | None) -> str:
     summary = summarise(events)
 
     w.writerow([f"Meridian Capital — event log for {day}"])
-    w.writerow(["Algorithm", algo_id or "all"])
+    w.writerow(csv_row(["Algorithm", algo_id or "all"]))
     w.writerow(["Exported", now_ist().isoformat(timespec="seconds")])
     w.writerow(["Events", summary["events"], "Errors", summary["errors"]])
     w.writerow([])
     w.writerow(["Timestamp", "Level", "Source", "Algorithm", "Message", "Detail"])
     for e in events:
         extra = e.get("extra")
-        w.writerow([
+        # What a program prints is anyone's text by the time a spreadsheet opens it.
+        w.writerow(csv_row([
             e.get("ts"),
             e.get("level"),
             e.get("source"),
             e.get("algo_id"),
             e.get("message"),
             json.dumps(extra, default=str) if extra else "",
-        ])
+        ]))
     return buf.getvalue()
 
 

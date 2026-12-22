@@ -15,11 +15,11 @@ from pydantic import BaseModel, Field
 
 from app import alert_centre, premarket, saved_views, trade_reviews
 from app.deps import ctx
+from app.params import Day
 from app.security import Principal, client_ip, require_auth
 
 router = APIRouter(prefix="/api", tags=["desk-tools"], dependencies=[Depends(require_auth)])
 
-_DATE = r"^\d{4}-\d{2}-\d{2}$"
 
 
 # ── saved views ──────────────────────────────────────────────────────────────
@@ -157,19 +157,19 @@ async def ack_alert(body: AlertAckRequest, request: Request, principal: Principa
 
 # ── the pre-market checklist and the week ahead ──────────────────────────────
 class TickRequest(BaseModel):
-    day: str | None = Field(default=None, pattern=_DATE)
+    day: Day | None = None
     item: str = Field(min_length=1, max_length=40)
     checked: bool
     note: str = Field(default="", max_length=premarket.MAX_NOTE + 100)
 
 
 class PlannerNoteRequest(BaseModel):
-    day: str = Field(pattern=_DATE)
+    day: Day
     note: str = Field(default="", max_length=premarket.MAX_NOTE + 100)
 
 
 @router.get("/premarket")
-def get_checklist(day: str | None = Query(None, pattern=_DATE)) -> dict:
+def get_checklist(day: Day | None = None) -> dict:
     try:
         return premarket.checklist(ctx().db, day)
     except premarket.PlanError as e:
@@ -189,7 +189,7 @@ def tick(body: TickRequest, request: Request, principal: Principal = Depends(req
 
 
 @router.get("/planner/week")
-def get_week(start: str | None = Query(None, pattern=_DATE), days: int = Query(7, ge=1, le=14)) -> dict:
+def get_week(start: Day | None = None, days: int = Query(7, ge=1, le=14)) -> dict:
     try:
         return premarket.week(ctx().db, start, days)
     except premarket.PlanError as e:

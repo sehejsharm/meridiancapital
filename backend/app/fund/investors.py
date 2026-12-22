@@ -158,6 +158,14 @@ def _totp_step(secret: str, code: str, last_step: int, at: float | None = None) 
     return None
 
 
+def _spend_step(db, investor_id: int, step: int) -> bool:
+    """Uses an authenticator code up: True for the one request that gets to. Decided by the database in one
+    statement, not from the row read before the password was checked, as in app/totp.py."""
+    with db.conn() as c:
+        return c.execute("UPDATE fund_logins SET last_step = ? WHERE investor_id = ? AND last_step < ?",
+                         (step, investor_id, step)).rowcount == 1
+
+
 def confirm_activation(db, code: str, totp: str) -> dict:
     """The first authenticator code: the account is created (or replaced) and the invite used."""
     inv = _usable_invite(db, code)
@@ -202,24 +210,25 @@ async def authenticate(db, username: str, password: str, totp: str) -> dict:
     usable = row is not None and not row["disabled"]
     stored = row["password_hash"] if usable else operators.dummy_hash()
     ok = await asyncio.to_thread(verify_password, password or "", stored) and usable
-    step = None
+    signed_in = False
     if ok:
         try:
             secret = crypto_store.open_text(row["totp_secret"], _totp_aad(row["investor_id"]))
         except crypto_store.Unreadable:
             secret = None
         step = _totp_step(secret, totp, int(row["last_step"])) if secret else None
-        if step is None and is_recovery_code(totp) and use_recovery_code(db, row["investor_id"], totp):
+        if step is not None:
+            signed_in = _spend_step(db, row["investor_id"], step)
+        elif is_recovery_code(totp) and use_recovery_code(db, row["investor_id"], totp):
             row = {**row, "via_recovery": True}
-            step = int(row["last_step"])
-    if not ok or step is None:
+            signed_in = True
+    if not signed_in:
         raise InvestorAuthError("invalid username, password or authenticator code")
     inv = models.investor_row(db, row["investor_id"])
     if inv is None or inv.get("deleted_at"):
         raise InvestorAuthError("invalid username, password or authenticator code")
     with db.conn() as c:
-        c.execute("UPDATE fund_logins SET last_step = ?, last_login_ms = ? WHERE investor_id = ?",
-                  (step, _now_ms(), row["investor_id"]))
+        c.execute("UPDATE fund_logins SET last_login_ms = ? WHERE investor_id = ?", (_now_ms(), row["investor_id"]))
     return row
 
 
@@ -234,10 +243,8 @@ async def check_credentials(db, investor_id: int, password: str, totp: str) -> N
         raise InvestorAuthError("the current password or authenticator code is not right")
     secret = crypto_store.open_text(row["totp_secret"], _totp_aad(investor_id))
     step = _totp_step(secret, totp, int(row["last_step"]))
-    if step is None:
+    if step is None or not _spend_step(db, investor_id, step):
         raise InvestorAuthError("the current password or authenticator code is not right")
-    with db.conn() as c:
-        c.execute("UPDATE fund_logins SET last_step = ? WHERE investor_id = ?", (step, investor_id))
 
 
 def change_password(db, investor_id: int, new_password: str) -> None:

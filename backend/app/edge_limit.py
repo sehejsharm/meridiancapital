@@ -3,7 +3,7 @@
 Two classes of request are limited, each with its own bucket per (address, account):
 
 * ``auth``  — sign-in and every route that checks a password or a code. Bursts of
-  ``MERIDIAN_RATE_AUTH`` (default 30 per 60 s). The lockouts in app/security.py still
+  ``MERIDIAN_RATE_AUTH`` (default 20 per 60 s). The lockouts in app/security.py still
   count wrong answers; this caps how fast anyone can ask at all.
 * ``write`` — every other change (POST, PUT, PATCH, DELETE). ``MERIDIAN_RATE_WRITE``
   (default 120 per 60 s).

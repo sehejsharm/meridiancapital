@@ -276,6 +276,13 @@ def check_password(password: str) -> str:
 
 
 # ── writes (owner only; the router enforces that) ────────────────────────────
+def _forget_fund_role(c, name: str) -> None:
+    """The role a name held on the fund's books goes with its account, and a new account starts without one,
+    whoever had the name before."""
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fund_roles'").fetchone():
+        c.execute("DELETE FROM fund_roles WHERE subject=? COLLATE NOCASE", (name,))
+
+
 def create(db, name: str, password: str, display: str | None, by: str, role: str | None = None) -> dict:
     from app import rbac
 
@@ -297,6 +304,7 @@ def create(db, name: str, password: str, display: str | None, by: str, role: str
             )
         except Exception as exc:  # the UNIQUE constraint, under a race
             raise OperatorError("that name is taken") from exc
+        _forget_fund_role(c, name)
     return public(_row(db, name))
 
 
@@ -334,6 +342,7 @@ def delete(db, name: str) -> dict:
     with db.conn() as c:
         c.execute("DELETE FROM operators WHERE name=?", (row["name"],))
         c.execute("DELETE FROM operator_device_claims WHERE operator=?", (row["name"],))
+        _forget_fund_role(c, row["name"])
     totp.forget(db, row["name"])
     return public(row)
 

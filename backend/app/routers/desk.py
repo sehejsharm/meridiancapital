@@ -15,6 +15,7 @@ from app import health, logs, market, reports, research, tax, tearsheet
 from app.deps import ctx
 from app.feeds import NewsFeed
 from app.log_redact import redact_events
+from app.params import AlgoId, Day, attachment, real_day
 from app.security import Principal, client_ip, require_auth, require_raw_logs
 from engine.clock import now_ist
 
@@ -89,7 +90,7 @@ def market_flow() -> dict:
 
 
 @router.get("/market/expiry-outlook")
-def market_expiry_outlook(algo: str | None = Query(None, max_length=80)) -> dict:
+def market_expiry_outlook(algo: AlgoId | None = None) -> dict:
     """Whether the program can trade today and on the coming days, given its own expiry window."""
     from app import ledger, program_config
 
@@ -174,7 +175,6 @@ def ticker() -> dict:
 TICKER_FRESH_SEC = 90.0
 
 
-DATE = r"^\d{4}-\d{2}-\d{2}$"
 # Points of the equity curve sent to the results page's chart.
 REPORT_CHART_POINTS = 3000
 # Log lines sent to the results page (it shows this many; the downloads carry all).
@@ -199,8 +199,8 @@ async def _payload(algo_id: str | None, start: str | None, end: str | None, titl
 
 @router.get("/reports")
 async def report_json(
-    start: str | None = Query(None, pattern=DATE), end: str | None = Query(None, pattern=DATE),
-    algo_id: str | None = None, title: str = "Meridian session report",
+    start: Day | None = None, end: Day | None = None,
+    algo_id: AlgoId | None = None, title: str = "Meridian session report",
     rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> dict:
     """The same payload the CSV and PDF are rendered from, for the results page,
@@ -216,22 +216,22 @@ async def report_json(
 
 @router.get("/reports.csv", response_class=PlainTextResponse)
 async def report_csv(
-    start: str | None = Query(None, pattern=DATE), end: str | None = Query(None, pattern=DATE),
-    algo_id: str | None = None, title: str = "Meridian session report",
+    start: Day | None = None, end: Day | None = None,
+    algo_id: AlgoId | None = None, title: str = "Meridian session report",
     rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> Response:
     payload = await _payload(algo_id, start, end, title, rf=rf)
     return Response(
         content=reports.to_csv(payload),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{reports.filename(payload, "csv")}"'},
+        headers=attachment(reports.filename(payload, "csv")),
     )
 
 
 @router.get("/reports.pdf")
 async def report_pdf(
-    start: str | None = Query(None, pattern=DATE), end: str | None = Query(None, pattern=DATE),
-    algo_id: str | None = None, title: str = "Meridian session report",
+    start: Day | None = None, end: Day | None = None,
+    algo_id: AlgoId | None = None, title: str = "Meridian session report",
     rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> Response:
     payload = await _payload(algo_id, start, end, title, rf=rf)
@@ -239,7 +239,7 @@ async def report_pdf(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{reports.filename(payload, "pdf")}"'},
+        headers=attachment(reports.filename(payload, "pdf")),
     )
 
 
@@ -265,7 +265,7 @@ async def tax_csv(fy: str | None = Query(None, max_length=7)) -> Response:
     return Response(
         content=tax.to_csv(report),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{tax.filename(report, "csv")}"'},
+        headers=attachment(tax.filename(report, "csv")),
     )
 
 
@@ -276,7 +276,7 @@ async def tax_pdf(fy: str | None = Query(None, max_length=7)) -> Response:
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{tax.filename(report, "pdf")}"'},
+        headers=attachment(tax.filename(report, "pdf")),
     )
 
 
@@ -284,6 +284,7 @@ async def tax_pdf(fy: str | None = Query(None, max_length=7)) -> Response:
 async def _sheet(period: str, day: str | None, algo_id: str | None) -> dict:
     day = day or now_ist().date().isoformat()
     try:
+        real_day(day)
         tearsheet.period_bounds(period, day)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"{exc}" if "period" in str(exc) else "date must be an ISO date")
@@ -292,33 +293,33 @@ async def _sheet(period: str, day: str | None, algo_id: str | None) -> dict:
 
 @router.get("/tearsheet")
 async def tearsheet_json(period: str = Query("week", max_length=5), date: str | None = Query(None, max_length=10),
-                         algo_id: str | None = Query(None, max_length=80)) -> dict:
+                         algo_id: AlgoId | None = None) -> dict:
     return await _sheet(period, date, algo_id)
 
 
 @router.get("/tearsheet.pdf")
 async def tearsheet_pdf(period: str = Query("week", max_length=5), date: str | None = Query(None, max_length=10),
-                        algo_id: str | None = Query(None, max_length=80)) -> Response:
+                        algo_id: AlgoId | None = None) -> Response:
     sheet = await _sheet(period, date, algo_id)
     content = await asyncio.to_thread(tearsheet.to_pdf, sheet)
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{tearsheet.filename(sheet)}"'},
+        headers=attachment(tearsheet.filename(sheet)),
     )
 
 
 # ── daily log export ─────────────────────────────────────────────────────────
 def _log_payload(day: str, algo_id: str | None):
     try:
-        date.fromisoformat(day)
+        real_day(day)
     except ValueError:
         raise HTTPException(status_code=400, detail="day must be an ISO date, e.g. 2026-09-22")
     return logs.day_events(ctx().db, day, algo_id)
 
 
 @router.get("/logs")
-def log_summary(day: str | None = None, algo_id: str | None = None) -> dict:
+def log_summary(day: str | None = None, algo_id: AlgoId | None = None) -> dict:
     """What a day's log holds, so the page can show it before downloading."""
     day = day or now_ist().strftime("%Y-%m-%d")
     events = _log_payload(day, algo_id)
@@ -326,7 +327,7 @@ def log_summary(day: str | None = None, algo_id: str | None = None) -> dict:
 
 
 @router.get("/logs.csv", response_class=PlainTextResponse)
-def log_csv(day: str | None = None, algo_id: str | None = None,
+def log_csv(day: str | None = None, algo_id: AlgoId | None = None,
                   _owner: Principal = Depends(require_raw_logs)) -> Response:
     """The day's full journal as stored (no display redaction): app.security.can_read_raw_logs."""
     day = day or now_ist().strftime("%Y-%m-%d")
@@ -334,14 +335,12 @@ def log_csv(day: str | None = None, algo_id: str | None = None,
     return Response(
         content=logs.to_csv(day, events, algo_id),
         media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{logs.filename(day, algo_id, "csv")}"'
-        },
+        headers=attachment(logs.filename(day, algo_id, "csv")),
     )
 
 
 @router.get("/logs.txt", response_class=PlainTextResponse)
-def log_text(day: str | None = None, algo_id: str | None = None,
+def log_text(day: str | None = None, algo_id: AlgoId | None = None,
                    _owner: Principal = Depends(require_raw_logs)) -> Response:
     """The day's full journal as stored (no display redaction): app.security.can_read_raw_logs."""
     day = day or now_ist().strftime("%Y-%m-%d")
@@ -349,9 +348,7 @@ def log_text(day: str | None = None, algo_id: str | None = None,
     return Response(
         content=logs.to_text(day, events, algo_id),
         media_type="text/plain; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{logs.filename(day, algo_id, "txt")}"'
-        },
+        headers=attachment(logs.filename(day, algo_id, "txt")),
     )
 
 
@@ -375,7 +372,7 @@ def research_summary() -> dict:
 
 @router.get("/research/execution")
 async def research_execution(
-    algo: str | None = Query(None, max_length=80),
+    algo: AlgoId | None = None,
     mode: str = Query("live", pattern="^(live|paper|all)$"),
 ) -> dict:
     """Each exit fill against the last price the program saw and against that minute's close."""
@@ -385,7 +382,7 @@ async def research_execution(
 
 @router.get("/research/rules")
 async def research_rules(
-    algo: str | None = Query(None, max_length=80),
+    algo: AlgoId | None = None,
     mode: str = Query("live", pattern="^(live|paper|all)$"),
 ) -> dict:
     """The v8, v9 and v10 exit rule sets replayed over each recorded trade's own price path."""

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import re
@@ -18,6 +19,7 @@ import time
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
@@ -180,6 +182,10 @@ async def _not_modified(request: Request, response):
 OPEN_PATHS = frozenset({"/health"})
 
 
+# The largest request body read into memory. The relay stops at 2 MB (frontend/app/api/proxy) and the largest
+# thing sent is a program's source, 512 KB.
+MAX_BODY_BYTES = 4 * 1024 * 1024
+
 # When the relay secret is missing, how often the refusal is written to the service log.
 _RELAY_MISSING_LOG_SEC = 300.0
 _relay_missing_logged = [float("-inf")]   # monotonic time can be under the interval just after boot
@@ -257,6 +263,9 @@ async def relay_lock(request: Request, call_next):
         return JSONResponse(status_code=403, content={"detail": "forbidden"})
     if not relay_ok(request):
         return JSONResponse(status_code=403, content={"detail": "forbidden"})
+    size = request.headers.get("content-length", "")
+    if size.isascii() and size.isdigit() and int(size) > MAX_BODY_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "that is too large to send"})
     return await call_next(request)
 
 
@@ -385,6 +394,23 @@ async def health(request: Request) -> dict:
 @app.exception_handler(StagingOnly)
 async def staging_only(_request: Request, exc: StagingOnly) -> JSONResponse:
     return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(RequestValidationError)
+async def not_valid(_request: Request, exc: RequestValidationError) -> Response:
+    """What is wrong with a request, without repeating what was sent, as FastAPI's own answer does (a mistyped
+    password, or text that cannot be written as UTF-8). Written as plain ASCII, so the answer never fails."""
+    found = [{"type": e.get("type"), "loc": e.get("loc"), "msg": e.get("msg")} for e in exc.errors()]
+    return Response(json.dumps({"detail": found}, default=str), status_code=422, media_type="application/json")
+
+
+@app.exception_handler(OverflowError)
+async def number_too_large(request: Request, exc: OverflowError) -> JSONResponse:
+    """An id or a limit past what the database can hold (more than 63 bits) names nothing: the caller's
+    mistake, answered as one. Any other overflow is ours and goes to the error sink."""
+    if "SQLite INTEGER" not in str(exc):
+        return await unhandled(request, exc)
+    return JSONResponse(status_code=422, content={"detail": "a number in the request is too large"})
 
 
 @app.exception_handler(Exception)

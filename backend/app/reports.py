@@ -20,6 +20,7 @@ from datetime import datetime
 from app import ledger
 from app import slippage
 from app import metrics_core as core
+from app.params import csv_row
 from engine.clock import now_ist
 
 
@@ -244,8 +245,8 @@ def to_csv(payload: dict) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
 
-    w.writerow([payload["title"]])
-    w.writerow(["Algorithm", payload["algo_id"]])
+    w.writerow(csv_row([payload["title"]]))
+    w.writerow(csv_row(["Algorithm", payload["algo_id"]]))
     w.writerow(["Period", f"{payload['start']} to {payload['end']}"])
     w.writerow(["Generated", payload["generated_at"]])
     w.writerow([])
@@ -278,7 +279,7 @@ def to_csv(payload: dict) -> str:
     w.writerow(["TRADES"])
     w.writerow([c.replace("_", " ").title() for c in TRADE_COLUMNS])
     for t in payload["trades"]:
-        w.writerow([t.get(c, "") for c in TRADE_COLUMNS])
+        w.writerow(csv_row(t.get(c, "") for c in TRADE_COLUMNS))
     w.writerow([])
 
     slip = payload.get("slippage")
@@ -289,7 +290,7 @@ def to_csv(payload: dict) -> str:
         if slip["rows"]:
             w.writerow([label for _k, label in slippage.COLUMNS])
             for r in slip["rows"]:
-                w.writerow(["" if r.get(k) is None else r.get(k) for k, _label in slippage.COLUMNS])
+                w.writerow(csv_row("" if r.get(k) is None else r.get(k) for k, _label in slippage.COLUMNS))
         w.writerow([])
 
     w.writerow(["EQUITY MARKS"])
@@ -302,7 +303,7 @@ def to_csv(payload: dict) -> str:
     w.writerow(["EVENT LOG"])
     w.writerow(["Timestamp", "Level", "Source", "Message"])
     for e in payload["events"]:
-        w.writerow([e.get("ts"), e.get("level"), e.get("source"), e.get("message")])
+        w.writerow(csv_row([e.get("ts"), e.get("level"), e.get("source"), e.get("message")]))
 
     return buf.getvalue()
 

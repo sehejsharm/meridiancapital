@@ -91,13 +91,14 @@ async def activate(body: ActivateBody, request: Request) -> dict:
     db = _db()
     ip = client_ip(request)
     key = f"activate:{ip}"
-    investors.throttle.check(key)
-    try:
-        inv, uri = investors.start_activation(db, body.code, body.username, body.password)
-    except InvestorAuthError as exc:
-        investors.throttle.fail(key)
-        db.audit("investor", "investor.activate_failed", str(exc)[:120], ip)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    with investors.throttle.attempt(key):
+        try:
+            # On a worker thread: hashing the chosen password would hold up every other request.
+            inv, uri = await asyncio.to_thread(investors.start_activation, db, body.code, body.username, body.password)
+        except InvestorAuthError as exc:
+            investors.throttle.fail(key)
+            db.audit("investor", "investor.activate_failed", str(exc)[:120], ip)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     db.audit("investor", "investor.activate_started", f"investor {inv['investor_id']}", ip)
     return {"otpauth_uri": uri}
 
@@ -125,22 +126,21 @@ async def login(body: LoginBody, request: Request) -> dict:
     ip = client_ip(request)
     user = body.username.strip().lower()[:64]
     keys = (f"ip:{ip}", f"user:{user}")
-    for k in keys:
-        investors.throttle.check(k)
-    try:
-        row = await investors.authenticate(db, body.username, body.password, body.totp)
-    except InvestorAuthError as exc:
+    with investors.throttle.attempt(*keys):
+        try:
+            row = await investors.authenticate(db, body.username, body.password, body.totp)
+        except InvestorAuthError as exc:
+            for k in keys:
+                investors.throttle.fail(k)
+            known = investors.login_row(db, user)
+            if known:
+                investors.record_login_event(db, known["investor_id"], "login", False, ip, _agent(request))
+            # The typed name is not echoed for an unknown account: people type passwords into it.
+            db.audit(f"investor:{known['username']}" if known else "investor", "investor.login_failed",
+                     "bad password or code" if known else "unknown username", ip)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
         for k in keys:
-            investors.throttle.fail(k)
-        known = investors.login_row(db, user)
-        if known:
-            investors.record_login_event(db, known["investor_id"], "login", False, ip, _agent(request))
-        # The typed name is not echoed for an unknown account: people type passwords into it.
-        db.audit(f"investor:{known['username']}" if known else "investor", "investor.login_failed",
-                 "bad password or code" if known else "unknown username", ip)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
-    for k in keys:
-        investors.throttle.succeed(k)
+            investors.throttle.succeed(k)
     inv = models.investor_row(db, row["investor_id"])
     via = "recovery_code" if row.get("via_recovery") else "login"
     new_device = investors.record_login_event(db, row["investor_id"], via, True, ip, _agent(request))
@@ -175,16 +175,19 @@ async def reset_request(body: ResetBody, request: Request) -> dict:
     answer is the same whether or not they were right; the owner approves it in the control center."""
     db = _db()
     ip = client_ip(request)
-    key = f"reset:{ip}"
-    investors.throttle.check(key)
+    # Per address and per username, as at sign-in. A right password counts like a wrong one, so the limiter
+    # does not tell them apart either.
+    keys = (f"reset:{ip}", f"reset-user:{body.username.strip().lower()[:64]}")
     row = investors.login_row(db, body.username)
     from app import operators
     from app.security import verify_password
 
     stored = row["password_hash"] if row and not row["disabled"] else operators.dummy_hash()
-    ok = await asyncio.to_thread(verify_password, body.password, stored) and row is not None and not row["disabled"]
+    with investors.throttle.attempt(*keys):
+        ok = await asyncio.to_thread(verify_password, body.password, stored) and row is not None and not row["disabled"]
+        for k in keys:
+            investors.throttle.fail(k)
     if not ok:
-        investors.throttle.fail(key)
         return {"ok": True}
     r = investors.request_reset(db, row["investor_id"])
     db.audit(f"investor:{row['username']}", "investor.totp_reset_requested", f"investor {row['investor_id']} "
@@ -215,14 +218,14 @@ async def change_password(body: PasswordBody, request: Request, who: InvestorPri
     """Needs the current password and a fresh authenticator code; every session ends afterwards."""
     db = _db()
     key = f"partner-step:{who.investor_id}"
-    investors.throttle.check(key)
-    try:
-        await investors.check_credentials(db, who.investor_id, body.current, body.totp)
-        investors.change_password(db, who.investor_id, body.new)
-    except InvestorAuthError as exc:
-        investors.throttle.fail(key)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    investors.throttle.succeed(key)
+    with investors.throttle.attempt(key):
+        try:
+            await investors.check_credentials(db, who.investor_id, body.current, body.totp)
+            await asyncio.to_thread(investors.change_password, db, who.investor_id, body.new)
+        except InvestorAuthError as exc:
+            investors.throttle.fail(key)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        investors.throttle.succeed(key)
     db.audit(f"investor:{who.username}", "investor.password_changed", f"investor {who.investor_id}", client_ip(request))
     investors.alert_owner("Partner changed their password", f"Investor #{who.investor_id} changed their portal password.")
     return {"ok": True, "signed_out": True}
@@ -233,13 +236,13 @@ async def recovery_codes(body: ProveBody, request: Request, who: InvestorPrincip
     """Ten new one-time codes (the old ones stop working). Shown once: only hashes are kept."""
     db = _db()
     key = f"partner-step:{who.investor_id}"
-    investors.throttle.check(key)
-    try:
-        await investors.check_credentials(db, who.investor_id, body.password, body.totp)
-    except InvestorAuthError as exc:
-        investors.throttle.fail(key)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    investors.throttle.succeed(key)
+    with investors.throttle.attempt(key):
+        try:
+            await investors.check_credentials(db, who.investor_id, body.password, body.totp)
+        except InvestorAuthError as exc:
+            investors.throttle.fail(key)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        investors.throttle.succeed(key)
     codes = investors.new_recovery_codes(db, who.investor_id)
     db.audit(f"investor:{who.username}", "investor.recovery_codes", f"investor {who.investor_id}: new set issued",
              client_ip(request))

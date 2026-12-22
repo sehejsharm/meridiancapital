@@ -71,7 +71,7 @@ added there. The deck warns the session before a closure and on the day itself.
 # Backend
 cd backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q                    # about 870 tests
+.venv/bin/python -m pytest -q                    # about 1,600 tests
 
 # Generate dashboard secrets
 .venv/bin/python scripts/bootstrap_secrets.py

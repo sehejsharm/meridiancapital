@@ -167,7 +167,9 @@ def test_the_console_command_reports_and_fails_on_tampering(tmp_db, capsys):
 
 
 def test_csv_cells_cannot_run_as_formulas():
-    assert audit_log._csv_cell("=HYPERLINK(1)") == "'=HYPERLINK(1)"
-    assert audit_log._csv_cell("@SUM") == "'@SUM"
-    assert audit_log._csv_cell("plain") == "plain"
-    assert audit_log._csv_cell(None) == ""
+    from app.params import csv_text
+
+    assert csv_text("=HYPERLINK(1)") == "'=HYPERLINK(1)"
+    assert csv_text("@SUM") == "'@SUM"
+    assert csv_text("plain") == "plain"
+    assert csv_text(None) == ""

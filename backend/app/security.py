@@ -4,19 +4,21 @@ The owner's PIN hash lives in the environment; operators the owner creates live
 in their own table (app/operators.py). One signing key, bearer tokens on top,
 each naming its account (``sub``) and role.
 WebSocket connections cannot carry an Authorization header from the browser, so
-they present a one-shot ticket minted over authenticated HTTP instead of putting
+they present a ticket, good once and for a minute, minted over authenticated HTTP instead of putting
 a long-lived token in a URL that lands in proxy logs.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
 import secrets
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request, status
@@ -268,6 +270,25 @@ def _session_problem(payload: dict, db=None) -> str | None:
     return devices.session_problem(db, payload)
 
 
+# The tickets this process has let in and when each runs out: a ticket is a URL parameter, so one read
+# from a proxy's log or a browser's history must not open a second feed in the minute it is good for.
+_spent_tickets: dict[str, float] = {}
+_spent_lock = threading.Lock()
+
+
+def _spend_ticket(payload: dict) -> bool:
+    """True for the first connection a ticket makes here. The feed process and the API's own copy of the
+    feed each remember their own; the dashboard asks for a new ticket for every connection."""
+    now, jti = time.time(), str(payload.get("jti") or "")
+    with _spent_lock:
+        for k in [k for k, exp in _spent_tickets.items() if exp < now]:
+            del _spent_tickets[k]
+        if not jti or jti in _spent_tickets:
+            return False
+        _spent_tickets[jti] = float(payload.get("exp") or now)
+        return True
+
+
 def authenticate_ws_ticket(ticket: str, db=None) -> Principal:
     """``db``: the live-feed process has no API context and passes its own (app/feed_main.py)."""
     payload = decode_token(ticket)
@@ -276,6 +297,8 @@ def authenticate_ws_ticket(ticket: str, db=None) -> Principal:
     problem = _session_problem(payload, db) or _operator_problem(payload, db)
     if problem:
         raise ValueError(problem)
+    if not _spend_ticket(payload):
+        raise ValueError("this ticket has been used")
     from app import devices
 
     return Principal(subject=str(payload.get("sub", "?")), scope="ws",
@@ -387,7 +410,8 @@ def relay_ok(request: Request) -> bool:
     if not secret or not presented or len(presented) > 200:
         return False
     parts = presented.split(".")
-    if len(parts) != 3 or parts[0] != "v1" or not parts[1].isdigit():
+    # isascii first: "²" is a digit to isdigit() and an error to int(), and a header may carry it.
+    if len(parts) != 3 or parts[0] != "v1" or not (parts[1].isascii() and parts[1].isdigit()):
         return False
     ts = int(parts[1])
     if abs(time.time() - ts) > RELAY_WINDOW_SEC:
@@ -480,7 +504,15 @@ class LoginThrottle:
     tries, then a lockout that doubles on each repeat offence up to an hour.
     At the cap an exhaustive search of a 4-digit PIN takes over two months per
     source address.
+
+    A guess is made inside ``attempt(key)``: checking a password takes a fifth of a second on another
+    thread and other requests are served meanwhile, so a guess counts as one of the five from the moment
+    its check starts, not from when it has failed.
     """
+
+    # Past this many addresses and devices on record, those with nothing left to remember are dropped.
+    MAX_KEYS = 10_000
+    STRIKES_KEPT_SEC = 24 * 3600
 
     def __init__(self, max_attempts: int = 5, window_sec: int = 300,
                  lockout_sec: int = 900, max_lockout_sec: int = 3600):
@@ -491,6 +523,9 @@ class LoginThrottle:
         self._hits: dict[str, list[float]] = {}
         self._locked: dict[str, float] = {}
         self._strikes: dict[str, int] = {}
+        self._checking: dict[str, int] = {}      # key -> guesses being checked right now
+        self._prune_at = self.MAX_KEYS
+        self._lock = threading.Lock()
 
     def check(self, key: str) -> None:
         now = time.time()
@@ -501,22 +536,61 @@ class LoginThrottle:
                 detail=f"too many failed attempts; retry in {int(until - now)}s",
             )
 
+    @contextlib.contextmanager
+    def attempt(self, *keys: str) -> Iterator[None]:
+        """Around one guess, from before its password is checked until ``fail`` or ``succeed`` has been
+        called: refuses it (429) while any key is locked, or when the wrong guesses on record and the
+        ones still being checked already make up the allowance. Leaving it, however that happens, frees
+        the place, so a request that breaks off half way never holds anyone out."""
+        now = time.time()
+        with self._lock:
+            for key in keys:
+                self.check(key)
+                recent = sum(1 for h in self._hits.get(key, ()) if now - h < self.window_sec)
+                if recent + self._checking.get(key, 0) >= self.max_attempts:
+                    raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, headers={"Retry-After": "2"},
+                                        detail="too many attempts at once; wait a moment and try again")
+            for key in keys:
+                self._checking[key] = self._checking.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                for key in keys:
+                    left = self._checking[key] - 1
+                    if left > 0:
+                        self._checking[key] = left
+                    else:
+                        del self._checking[key]
+
+    def _prune(self, now: float) -> None:
+        """Forget what no longer limits anyone, once there is a lot of it, so that a flood from many
+        addresses does not stay in memory."""
+        self._hits = {k: v for k, v in self._hits.items() if v and now - v[-1] < self.window_sec}
+        self._locked = {k: t for k, t in self._locked.items() if now < t + self.STRIKES_KEPT_SEC}
+        self._strikes = {k: n for k, n in self._strikes.items() if k in self._locked}
+        self._prune_at = max(self.MAX_KEYS, 2 * (len(self._hits) + len(self._locked)))
+
     def fail(self, key: str) -> None:
         now = time.time()
-        hits = [h for h in self._hits.get(key, []) if now - h < self.window_sec]
-        hits.append(now)
-        self._hits[key] = hits
-        if len(hits) >= self.max_attempts:
-            strikes = self._strikes.get(key, 0) + 1
-            self._strikes[key] = strikes
-            penalty = min(self.lockout_sec * 2 ** (strikes - 1), self.max_lockout_sec)
-            self._locked[key] = now + penalty
-            self._hits[key] = []
+        with self._lock:
+            if len(self._hits) + len(self._locked) > self._prune_at:
+                self._prune(now)
+            hits = [h for h in self._hits.get(key, []) if now - h < self.window_sec]
+            hits.append(now)
+            self._hits[key] = hits
+            if len(hits) >= self.max_attempts:
+                strikes = self._strikes.get(key, 0) + 1
+                self._strikes[key] = strikes
+                penalty = min(self.lockout_sec * 2 ** (strikes - 1), self.max_lockout_sec)
+                self._locked[key] = now + penalty
+                self._hits[key] = []
 
     def succeed(self, key: str) -> None:
-        self._hits.pop(key, None)
-        self._locked.pop(key, None)
-        self._strikes.pop(key, None)
+        with self._lock:
+            self._hits.pop(key, None)
+            self._locked.pop(key, None)
+            self._strikes.pop(key, None)
 
 
 login_throttle = LoginThrottle()

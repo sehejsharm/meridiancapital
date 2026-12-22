@@ -289,10 +289,11 @@ def new_recovery_codes(db, account: str) -> list[str]:
         codes.append(f"{raw[:4]}-{raw[4:]}")
     now = _now_ms()
     ensure(db)
+    # Hashed first (a quarter of a second for the ten), so the old set is not gone before the new one is ready.
+    rows = [(account.strip(), _recovery_hash(account, code), now) for code in codes]
     with db.conn() as c:
         c.execute("DELETE FROM account_recovery_codes WHERE account = ?", (account.strip(),))
-        c.executemany("INSERT INTO account_recovery_codes(account, code_hash, created_ms) VALUES(?,?,?)",
-                      [(account.strip(), _recovery_hash(account, code), now) for code in codes])
+        c.executemany("INSERT INTO account_recovery_codes(account, code_hash, created_ms) VALUES(?,?,?)", rows)
     return codes
 
 

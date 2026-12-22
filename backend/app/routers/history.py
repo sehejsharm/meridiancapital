@@ -9,11 +9,12 @@ from __future__ import annotations
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app import backtests, trade_paths
 from app.deps import ctx
+from app.params import AlgoId
 from app.security import Principal, client_ip, require_auth, require_owner_step_up
 
 router = APIRouter(prefix="/api", tags=["history"], dependencies=[Depends(require_auth)])
@@ -77,7 +78,7 @@ def backtest_one(backtest_id: int) -> dict:
 
 
 @router.get("/backtests/{backtest_id}/compare")
-def backtest_compare(backtest_id: int, algo: str | None = Query(None, max_length=80)) -> dict:
+def backtest_compare(backtest_id: int, algo: AlgoId | None = None) -> dict:
     """Real-money trades against the backtest, day by day."""
     out = backtests.compare(ctx().db, backtest_id, algo)
     if out is None:

@@ -102,7 +102,10 @@ async def set_my_display_name(body: DisplayRequest, request: Request,
 
 @router.post("")
 async def create_operator(body: CreateRequest, request: Request,
-                          owner: Principal = Depends(require_owner)) -> dict:
+                          owner: Principal = Depends(require_owner_step_up)) -> dict:
+    """The password again first, as for a role change: what gives someone access (a new account, which can
+    be a Founder's, a new password, an account switched back on) needs it, and what takes access away
+    (disable, delete) never waits for it."""
     db = ctx().db
     try:
         row = await asyncio.to_thread(operators.create, db, body.name, body.password, body.display_name,
@@ -123,17 +126,17 @@ async def change_my_password(body: ChangeOwnRequest, request: Request,
     sessions (sign in again with the new one); the owner stays signed in."""
     db = ctx().db
     key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
-    login_throttle.check(key)
     if principal.is_owner:
         stored = operators.owner_hash(db)
     else:
         row = operators.get(db, principal.subject)
         stored = row["password_hash"] if row else operators.dummy_hash()
-    if not await asyncio.to_thread(verify_password, body.current, stored):
-        login_throttle.fail(key)
-        _audit(request, principal, "password.change_failed", "current password wrong")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="current password is not right")
-    login_throttle.succeed(key)
+    with login_throttle.attempt(key):
+        if not await asyncio.to_thread(verify_password, body.current, stored):
+            login_throttle.fail(key)
+            _audit(request, principal, "password.change_failed", "current password wrong")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="current password is not right")
+        login_throttle.succeed(key)
     try:
         if principal.is_owner:
             await asyncio.to_thread(operators.set_owner_password, db, body.new, principal.jti)
@@ -148,7 +151,7 @@ async def change_my_password(body: ChangeOwnRequest, request: Request,
 
 @router.post("/{name}/password")
 async def reset_password(name: str, body: PasswordRequest, request: Request,
-                         owner: Principal = Depends(require_owner)) -> dict:
+                         owner: Principal = Depends(require_owner_step_up)) -> dict:
     db = ctx().db
     try:
         row = await asyncio.to_thread(operators.set_password, db, name, body.password)
@@ -169,7 +172,7 @@ async def disable_operator(name: str, request: Request, owner: Principal = Depen
 
 
 @router.post("/{name}/enable")
-async def enable_operator(name: str, request: Request, owner: Principal = Depends(require_owner)) -> dict:
+async def enable_operator(name: str, request: Request, owner: Principal = Depends(require_owner_step_up)) -> dict:
     try:
         row = operators.set_disabled(ctx().db, name, False)
     except (operators.OperatorError, LookupError) as exc:

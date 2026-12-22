@@ -63,13 +63,14 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   the API origin; every REST call is relayed server-side.
 - **WebSocket** — a browser cannot send an `Authorization` header on a WS handshake, and
   putting a session token in a URL leaves it in proxy logs. Instead the dashboard mints a
-  ~60-second, single-purpose ticket over authenticated HTTP. A captured socket URL is
-  worthless within the minute, can never be replayed against the REST API, and the
-  socket closes when the session behind it ends.
+  ~60-second, single-purpose ticket over authenticated HTTP. It opens one feed (the feed
+  process and the API's stand-in each remember the tickets they let in), can never be
+  replayed against the REST API, and the socket closes when the session behind it ends.
 - **Login throttling** — five wrong PINs from an address lock it out, doubling to an
   hour. An approved device has a lockout of its own, so guesses from elsewhere never
   lock the operator out. Wrong PINs from unapproved devices are also capped across all
-  addresses together: past the cap, PIN sign-in from new devices pauses for an hour.
+  addresses together: past the cap, PIN sign-in from new devices pauses for an hour. A
+  guess counts from the moment its check starts, so guesses sent at once get no more tries.
 - **Requests from other sites** — every state-changing route refuses a request whose
   `Origin` / `Sec-Fetch-Site` says it did not come from the desk's own pages.
 - **Audit log** — every sign-in, failed attempt, device approval or removal, control
@@ -85,6 +86,8 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   Signing in with the PIN alone works exactly as before. The owner can set a display
   name, and is the only one who can create, disable, enable or delete operators, set or
   reset their passwords, and enrol or remove passkeys (a passkey signs in as the owner).
+  What gives someone access (creating or enabling an account, a new password, a role) asks
+  for the password again; what takes it away (disable, delete) never waits for it.
   The owner's PIN is changed only with `scripts/bootstrap_secrets.py`, never in the app.
 - **Operator** — an account the owner creates in the app (`app/operators.py`). Nothing
   is seeded: no operator or password comes from the environment, a script or a
@@ -136,9 +139,14 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   without it and the API checks it again (`MERIDIAN_CSRF_REQUIRED=1` makes the API demand
   it too). A tab opened before an update is told to reload.
 - **Rate limits** (`backend/app/edge_limit.py`): token buckets per address and account on
-  sign-in (`MERIDIAN_RATE_AUTH`, default 30 per minute) and on changes
+  sign-in (`MERIDIAN_RATE_AUTH`, default 20 per minute) and on changes
   (`MERIDIAN_RATE_WRITE`, default 120 per minute). Reads and the trading controls (start,
   stop, halt, flatten, sell, the kill switch) are never limited.
+- **What a request may carry** (`backend/app/params.py`, `backend/app/main.py`): bodies up to
+  4 MB, dates that exist, ids without paths or control characters; a refusal says what is
+  wrong without repeating what was sent. Text in every CSV download is written so that a
+  spreadsheet shows it and does not run it. `backend/tests/test_abuse.py` sends odd values to
+  every parameter the API's schema lists.
 - **API headers**: HSTS, a deny-all CSP, Permissions-Policy, COOP/CORP, no framing or
   sniffing, and an `X-Request-ID` on every answer for matching WAF and proxy logs.
 

@@ -8,6 +8,7 @@ one algorithm also carry its id, so a deck can show its own history.
 from __future__ import annotations
 
 from app import operators
+from app.params import csv_text
 
 MAX_LIMIT = 500
 
@@ -104,12 +105,6 @@ def apply_retention(db, today) -> int:
         return audit_chain.prune(c, cutoff)
 
 
-def _csv_cell(value) -> str:
-    """Text a spreadsheet will not run: a leading = + - @ (or tab/CR) is prefixed with '."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
-
 def export_csv(db, actor: str | None = None, action: str | None = None, algo_id: str | None = None):
     """Every entry, oldest first, with its chain fields, as CSV text (a generator of lines)."""
     import csv
@@ -139,6 +134,6 @@ def export_csv(db, actor: str | None = None, action: str | None = None, algo_id:
     for r in rows:
         buf.seek(0)
         buf.truncate()
-        w.writerow([_csv_cell(r[f]) for f in CSV_FIELDS])
+        w.writerow([csv_text(r[f]) for f in CSV_FIELDS])
         out.append(buf.getvalue())
     return out

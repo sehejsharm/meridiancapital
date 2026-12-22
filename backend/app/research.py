@@ -31,6 +31,7 @@ from typing import Any
 
 from app import exit_rules
 from app.log_redact import redact
+from app.params import csv_row
 
 TICK_GAP_SEC = 15.0
 LAST_BAR = "15:09"
@@ -408,7 +409,7 @@ def ticks_csv(db, date_from: str, date_to: str) -> str:
     for t in db.ticks_between(date_from, date_to):
         entry = t.get("entry")
         gain = round(100 * (float(t["premium"]) / float(entry) - 1), 2) if entry else ""
-        w.writerow([t.get(k) if k != "gain_pct" else gain for k in TICK_COLUMNS])
+        w.writerow(csv_row(t.get(k) if k != "gain_pct" else gain for k in TICK_COLUMNS))
     return buf.getvalue()
 
 
@@ -425,8 +426,8 @@ def candles_csv(db, day: str) -> str | None:
         w.writerow((day, "NIFTY", "", "", "", "", "", b[0], b[1], b[2], b[3], b[4], ""))
     for c in data.get("contracts") or []:
         for b in c.get("bars") or []:
-            w.writerow((day, c.get("tsym"), c.get("expiry"), c.get("strike"), c.get("right"), c.get("dte"),
-                        "yes" if c.get("traded") else "", *b[:6]))
+            w.writerow(csv_row((day, c.get("tsym"), c.get("expiry"), c.get("strike"), c.get("right"), c.get("dte"),
+                                "yes" if c.get("traded") else "", *b[:6])))
     return buf.getvalue()
 
 
