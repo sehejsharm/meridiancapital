@@ -8,7 +8,7 @@ history instead, so it cannot drift from what actually happened:
 * a run belongs to the version that was active when it started (recorded on the
   run from now on; for older runs, the newest version uploaded before the run);
 * a day is a *full paper session* for a version when its paper runs covered at
-  least ``FULL_SESSION_MIN`` of the 375 market minutes (09:15–15:30).
+  least ``FULL_SESSION_MIN`` of the 375 market minutes (09:15–15:30), on a day NSE was open.
 
 The desk warns before real money when the count is short. It does not refuse:
 the decision stays the operator's, and the warning is written to the journal.
@@ -19,6 +19,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from app.reliability import _now, _ts, _window
+from shared.market_calendar import is_trading_day
 
 REQUIRED = 3
 FULL_SESSION_MIN = 300
@@ -54,6 +55,7 @@ def by_version(db, algo_id: str, now: datetime | None = None) -> dict[int, dict]
             "SELECT id, version, created_ts FROM algo_versions WHERE algo_id = ? ORDER BY created_ts, id",
             (algo_id,))]
         runs = [dict(r) for r in c.execute("SELECT * FROM engine_runs WHERE algo_id = ? ORDER BY id", (algo_id,))]
+    holidays = {h["day"] for h in db.holidays()}
     spans: dict[tuple[int, str, str], list[tuple[datetime, datetime]]] = {}
     for r in runs:
         vid = _version_of(r, versions)
@@ -66,7 +68,7 @@ def by_version(db, algo_id: str, now: datetime | None = None) -> dict[int, dict]
         while day <= stop.date():
             lo, hi = _window(day)
             a, b = max(start, lo), min(stop, hi, now)
-            if b > a:
+            if b > a and is_trading_day(day, holidays):
                 spans.setdefault((vid, mode, day.isoformat()), []).append((a, b))
             day += timedelta(days=1)
     out = {v["id"]: {"paper_sessions": 0, "paper_days": [], "partial_paper_days": 0, "live_days": 0,

@@ -1278,12 +1278,22 @@ class Database:
             )
         return int(cur.lastrowid)
 
-    def end_run(self, run_id: int, exit_code: int | None, reason: str) -> None:
+    def end_run(self, run_id: int, exit_code: int | None, reason: str, at: str | None = None) -> None:
         with self.conn() as c:
             c.execute(
                 "UPDATE engine_runs SET stopped_ts=?, exit_code=?, reason=? WHERE id=?",
-                (now_ist().isoformat(timespec="seconds"), exit_code, reason[:300], run_id),
+                (at or now_ist().isoformat(timespec="seconds"), exit_code, reason[:300], run_id),
             )
+
+    def open_runs(self, algo_id: str) -> list[dict]:
+        """Its runs with no end on record, newest first, each with when it was started next (``next_ts``)."""
+        with self.conn() as c:
+            rows = c.execute(
+                """SELECT r.*, (SELECT MIN(n.started_ts) FROM engine_runs n
+                                WHERE n.algo_id = r.algo_id AND n.id > r.id) AS next_ts
+                   FROM engine_runs r WHERE r.algo_id = ? AND r.stopped_ts IS NULL ORDER BY r.id DESC""",
+                (algo_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     def recent_runs(self, limit: int = 25, algo_id: str | None = None) -> list[dict]:
         sql, args = "SELECT * FROM engine_runs", []

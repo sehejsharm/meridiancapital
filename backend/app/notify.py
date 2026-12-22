@@ -79,7 +79,7 @@ REPEATED = frozenset({"unprotected", "no_price", "login_lost", "holding", "untra
 REPEAT_SEC = 1800.0
 # The line that ends one of them: sent only when its alert went out.
 ENDS = {"price_back": "no_price", "login_back": "login_lost"}
-CRASH = re.compile(r"^engine stopped \(pid \d+, exit (-?\d+)\)")
+CRASH = re.compile(r"^engine stopped \(pid \d+, exit (-?\d+|unknown)\)")
 AUTOMATION = re.compile(r"^auto start/stop (ARMED|DISARMED) by")
 TITLES = {
     "entry": "Trade entered", "exit": "Trade exited", "kill_daily": "Daily kill switch",
@@ -91,7 +91,7 @@ TITLES = {
     "state_file": "STATE FILE PROBLEM", "ip_changed": "SERVER ADDRESS CHANGED",
     "no_data": "NO DATA from the program", "data_back": "Data back",
     "cut_off": "CUT OFF WHILE STOPPING", "crash": "Engine crashed", "crash_loop": "CRASH LOOP", "automation": "Automation",
-    "not_running": "NOT RUNNING",
+    "not_running": "NOT RUNNING", "ended": "Engine ended, reason unknown",
     "holiday": "NSE holiday ahead", "test": "Test alert",
     "cannot_save": "THE SERVER CANNOT SAVE ANYTHING", "can_save": "The server can save again",
     "db_damaged": "THE DATABASE IS DAMAGED",
@@ -115,8 +115,8 @@ def classify(event: dict) -> tuple[str, str] | None:
     src = event.get("source") or ""
     if src == "supervisor":
         m = CRASH.match(msg)
-        if m and int(m.group(1)) != 0 and "stopped on request" not in msg:
-            return "crash", "critical"
+        if m and m.group(1) != "0" and "stopped on request" not in msg:
+            return ("ended" if m.group(1) == "unknown" else "crash"), "critical"
         if "WAS CUT OFF before it finished stopping" in msg:       # said only with real money (app/supervisor.py)
             return "cut_off", "critical"
         return None
@@ -132,8 +132,12 @@ def classify(event: dict) -> tuple[str, str] | None:
     return None
 
 
-def _after_crash() -> str:
-    """What happens next (app/scheduler.py)."""
+def _what_next(kind: str) -> str:
+    """After a program ended by itself: what the scheduler does (app/scheduler.py), and what the operator should."""
+    if kind == "ended":
+        return "\nDuring the session an armed program is started again at once. Look in Angel for an open trade."
+    if kind != "crash":
+        return ""
     if settings.restart_after_crash:
         return (f"\nIt is started again by itself after {settings.restart_backoff_sec} s, "
                 f"{settings.max_restarts_per_session} times a day at most.")
@@ -367,7 +371,7 @@ class Notifier:
                 algo = names.get(e.get("algo_id"), e.get("algo_id") or "desk")
                 if self._mark(f"event:{e['id']}"):
                     self.sender(TITLES.get(kind, kind), f"{algo} · {str(e.get('ts'))[11:19]} IST\n{e['message']}"
-                                + (_after_crash() if kind == "crash" else ""), kind, level)
+                                + _what_next(kind), kind, level)
                     sent += 1
         if events:
             self._read_to(events[-1]["id"])

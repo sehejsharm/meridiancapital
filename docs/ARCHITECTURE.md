@@ -289,7 +289,8 @@ Failure modes:
 | What fails | What happens |
 |---|---|
 | API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them and files what they printed meanwhile. |
-| A program ends with an error | On the phone at once, with the reason. It stays down, the next mornings too, until somebody looks in Angel and presses Start. `MERIDIAN_RESTART_AFTER_CRASH=1` lets the scheduler start it again: 30 s after each such end, five times a day at most. |
+| A program ends with an error | On the phone at once, with the reason. It stays down, the next mornings too, until somebody looks in Angel and presses Start. `MERIDIAN_RESTART_AFTER_CRASH=1` lets the scheduler start it again: 30 s after each such end, five times a day at most. An API restart forgets how it ended: during the session what is armed is then started at once. |
+| A program ends while the API is down, or after the API had been restarted | On the phone, "reason unknown", with its last output: only the API that started it learns its exit code. Its run gets its end all the same, so the uptime and the paper-session count stay true. Armed and in the session, it is started again at once. |
 | An armed program is down for any other reason (its start is refused) | On the phone within a minute of the open, once a day, with the reason. |
 | VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |

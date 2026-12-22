@@ -95,9 +95,10 @@ def audit(db, actor: str, action: str, detail: str = "", ip: str = "", algo_id: 
     return _put(db, _Record("audit", (actor, action, detail, ip), {"algo_id": algo_id}, text=2))
 
 
-def end_run(db, run_id: int, exit_code: int | None, reason: str) -> bool:
+def end_run(db, run_id: int, exit_code: int | None, reason: str, at: str | None = None) -> bool:
     """The end of a program's run (Database.end_run). True when it is written now, False when it waits."""
-    return _put(db, _Record("end_run", (run_id, exit_code, reason), {}, text=2))
+    return _put(db, _Record("end_run", (run_id, exit_code, reason),
+                            {"at": at or now_ist().isoformat(timespec="seconds")}, text=2))
 
 
 def waiting(db) -> int:

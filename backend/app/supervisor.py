@@ -17,12 +17,14 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
+from datetime import time as clock_time
 from pathlib import Path
 
 from app import child_env, late
 from app.config import settings
 from app.program_output import read_mark, redact
-from engine.clock import now_ist
+from engine.clock import IST, now_ist
 from engine.config import DATA_DIR
 from shared.db import K_MODE, Database
 
@@ -52,6 +54,8 @@ STOP_GRACE_SEC = 25.0
 PROGRAM_STOP_GRACE_SEC = 150.0
 # After SIGTERM, before SIGKILL (which only a forced stop sends).
 TERM_GRACE_SEC = 15.0
+# When a run whose end nobody saw is taken to have ended, at the latest.
+SESSION_OVER = clock_time(15, 30)
 # How long a program just started may take to print its first line before it is told to stop all the same.
 YOUNG_SEC = 5.0
 # How often what the disk would not take (the pid file, the day's hold) is written again.
@@ -195,7 +199,7 @@ class Supervisor:
         self.proc: subprocess.Popen | None = None
         self.state = SupervisorState(mode=self.desired_mode())
         self.state.manual_override = self.db.kv_get(self._hold_key, None) == now_ist().date().isoformat()
-        self.adopt()
+        self._settle_runs(self.adopt())
 
     # ── mode ─────────────────────────────────────────────────────────────────
     def desired_mode(self) -> str:
@@ -264,14 +268,16 @@ class Supervisor:
                 log.error("%s: the %s could not be saved (%s); trying again", self.algo_id, what, e)
 
     # ── discovery ────────────────────────────────────────────────────────────
-    def adopt(self) -> None:
+    def adopt(self) -> int | None:
+        """Take over the program that was running when the API stopped. Returns its pid when it is gone."""
         if not self.pidfile.exists():
-            return
+            return None
         try:
             pid = int(self.pidfile.read_text().strip())
         except (ValueError, OSError):
             self.pidfile.unlink(missing_ok=True)
-            return
+            return None
+        self._asked = self.db.kv_get(self._asked_key, None) or {}
         if _alive(pid) and _is_engine(pid):
             self.state.running = True
             self.state.pid = pid
@@ -291,13 +297,46 @@ class Supervisor:
                 path = program_path(self.algo_id)
                 if str(path) in cmdline:
                     self.program_path = path
-            self._asked = self.db.kv_get(self._asked_key, None) or {}
             late.event(
                 self.db, "info", f"API adopted running engine pid {pid}", source="supervisor",
                 algo_id=self.algo_id,
             )
-        else:
-            self.pidfile.unlink(missing_ok=True)
+            return None
+        self.pidfile.unlink(missing_ok=True)
+        return pid
+
+    def _settle_runs(self, gone: int | None) -> None:
+        """What is on record as running when the API starts. The run of the program taken over is taken over too, so
+        that it gets its end; every other is over, and ``gone`` is the one that ended meanwhile, which is said.
+
+        A run left without an end counted as running ever since: in the uptime, and every later day as one of the
+        full paper sessions a version needs before real money."""
+        said = "it ended while the API was down"
+        if gone is not None:
+            self._say_ended(gone, None, self._requested(gone) + said)
+        try:
+            runs = self.db.open_runs(self.algo_id)
+        except late.FAILED:
+            return
+        for r in runs:
+            if self.state.run_id is None and r["pid"] == self.state.pid:
+                self.state.run_id = r["id"]
+                continue
+            begun = datetime.fromisoformat(str(r["started_ts"])[:19])
+            end = datetime.combine(begun.date(), SESSION_OVER)        # the scheduler lets none run longer
+            why = "its end was not recorded"
+            if r["pid"] == gone:
+                gone, why = None, self._requested(r["pid"]) + said
+                with contextlib.suppress(OSError):                    # its last output
+                    end = datetime.fromtimestamp(self.outfile.stat().st_mtime, IST).replace(tzinfo=None)
+            elif r["next_ts"]:
+                end = min(end, datetime.fromisoformat(str(r["next_ts"])[:19]))
+            late.end_run(self.db, r["id"], None, why, at=max(begun, end).isoformat(timespec="seconds"))
+
+    def _requested(self, pid: int | None) -> str:
+        """How the record of a run begins when the program had been told to stop: never read as a crash."""
+        asked = self.state.stop_requested or ("before the API restarted" if self._asked.get("pid") == pid else "")
+        return f"stopped on request ({asked}); " if asked else ""
 
     def refresh(self) -> None:
         """Reap the child or notice an adopted engine has gone."""
@@ -316,13 +355,12 @@ class Supervisor:
                 self._mark_stopped(code, "process exited")
                 return
             if self.state.pid and not (_alive(self.state.pid) and _is_engine(self.state.pid)):
-                self._mark_stopped(None, "adopted process disappeared")
+                self._mark_stopped(None, "it was gone, and the API has been restarted since its start")
 
     def _mark_stopped(self, code: int | None, reason: str) -> None:
         pid, run_id = self.state.pid, self.state.run_id
-        if self.state.stop_requested:
-            reason = f"stopped on request ({self.state.stop_requested}); {reason}"
-            self.state.stop_requested = ""
+        reason = self._requested(pid) + reason
+        self.state.stop_requested = ""
         # What is known first, then what is written down about it: with the disk full the record failed here,
         # and a program that had gone was still shown running, with every status an error.
         self.state.running = False
@@ -339,14 +377,19 @@ class Supervisor:
             late.end_run(self.db, run_id, code, reason)
         with contextlib.suppress(*late.FAILED), late.trying(self.db):
             self.db.expire_stale_commands(self.algo_id)
-        crashed = code not in (0, None)
-        self.state.stdout_tail = _tail(self.outfile) if crashed else []
+        self._say_ended(pid, code, reason)
+
+    def _say_ended(self, pid: int | None, code: int | None, reason: str) -> None:
+        """The journal's line. How a program ended is known only to the API that started it: without that, and
+        without a stop it had been told of, it is treated as an error. It used to pass without an alert."""
+        bad = code != 0 and not (code is None and reason.startswith("stopped on request"))
+        self.state.stdout_tail = _tail(self.outfile) if bad else []
         # The last line of a traceback is the exception itself, which is the one
         # line an operator needs to see without opening a shell on the box.
         cause = f" — last output: {redact(self.state.stdout_tail[-1])[:300]}" if self.state.stdout_tail else ""
-        level = "error" if crashed else "info"
         late.event(
-            self.db, level, f"engine stopped (pid {pid}, exit {code}): {reason}{cause}",
+            self.db, "error" if bad else "info",
+            f"engine stopped (pid {pid}, exit {'unknown' if code is None else code}): {reason}{cause}",
             source="supervisor", algo_id=self.algo_id,
         )
 
