@@ -102,7 +102,7 @@ def status_time(raw: dict) -> str | None:
     """When the program wrote this, in IST without a zone, or None when what it says cannot be that. The day
     is kept with the account's value for good: a wrong one put a day into the books that never was."""
     at = _clock(raw.get("ts"))
-    if at is None or not FIRST_DAY <= at <= now_ist().replace(tzinfo=None) + timedelta(days=1):
+    if at is None or not FIRST_DAY <= at <= now_ist() + timedelta(days=1):
         return None
     return at.isoformat(timespec="milliseconds" if at.microsecond else "seconds")
 
@@ -326,7 +326,7 @@ def _position(raw: dict, ts: str) -> dict | None:
 def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
                      uptime_sec: float = 0.0) -> dict:
     """The deck's snapshot shape, filled from a program's status file."""
-    ts = status_time(raw) or now_ist().replace(tzinfo=None).isoformat(timespec="seconds")
+    ts = status_time(raw) or now_ist().isoformat(timespec="seconds")
     equity = _equity(raw)
     day = _num(raw.get("day_pnl"))
     start = (equity - day) if equity is not None and day is not None else equity

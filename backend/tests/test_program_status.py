@@ -254,7 +254,7 @@ def desk(tmp_db, tmp_path):
 
 
 def _at(seconds):
-    return (now_ist().replace(tzinfo=None) + timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
+    return (now_ist() + timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
 
 
 @pytest.mark.parametrize("wrong", [float("nan"), float("inf"), "n/a", None, 1e308])

@@ -229,8 +229,9 @@ async def report_csv(
     rf: float = Query(0.0, ge=0.0, le=0.5, description="annual risk-free rate, as a fraction"),
 ) -> Response:
     payload = await _payload(algo_id, start, end, title, rf=rf)
+    # A year is 5 MB: put together on the event loop, it held up every other request, a stop included, for 0.2 s.
     return Response(
-        content=reports.to_csv(payload),
+        content=await asyncio.to_thread(reports.to_csv, payload),
         media_type="text/csv; charset=utf-8",
         headers=attachment(reports.filename(payload, "csv")),
     )

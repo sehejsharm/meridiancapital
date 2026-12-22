@@ -98,8 +98,9 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
     problems = settings.validate()
     if problems:
         raise RuntimeError("configuration errors: " + "; ".join(problems))
-    # The read queue (read_gate below), made on this event loop.
+    # The read queue (RequestPath below), made on this event loop.
     _app.state.read_slots = asyncio.Semaphore(MAX_CONCURRENT_READS)
+    _app.state.long_read = asyncio.Semaphore(1)
     # asyncio.to_thread's threads. The default is 6 on the server's 2 cores, and a stop holds one for as long as
     # the program takes to sell, up to 150 s: a few stops at once left none for the live figures, the scheduler
     # or a sign-in. They are made only as they are needed.
@@ -247,6 +248,9 @@ WORKERS = 32
 # action and change) skips the queue entirely and starts at once.
 MAX_CONCURRENT_READS = max(1, int(os.environ.get("MERIDIAN_MAX_CONCURRENT_READS", "4") or 4))
 READ_WAIT_SEC = 15.0
+# The reads that take most of a second on a year of data go one at a time: four people with a report open
+# took all the slots, and every dashboard's figures waited up to 1.7 s for one (measured 22 Dec 2026).
+LONG_READS = frozenset({"/api/reports", "/api/reports.csv", "/api/reports.pdf"})
 # Reads that spend their time waiting on outside sites (the news feeds, the public index chart and
 # market series), not on this machine's CPU: holding a slot while they wait would slow everything
 # else and protect nothing, so they skip the queue.
@@ -427,40 +431,51 @@ class RequestPath:
                 answer.log(sp)
 
     async def _in_turn(self, request: Request, receive: Receive, send: Send) -> None:
-        """A read waits for one of the slots and keeps it until its answer begins; anything else starts at once."""
+        """A read waits for one of the slots, a long one for its turn before that, and keeps them until its answer
+        begins; anything else starts at once."""
         scope = request.scope
-        slots: asyncio.Semaphore | None = getattr(scope["app"].state, "read_slots", None)
+        state = scope["app"].state
+        slots: asyncio.Semaphore | None = getattr(state, "read_slots", None)
         path = scope.get("path")
         if slots is None or request.method != "GET" or path in OPEN_PATHS or path in NETWORK_READS:
             await self.app(scope, receive, send)
             return
-        if slots.locked():
-            began = time.perf_counter()
-            try:
-                await asyncio.wait_for(slots.acquire(), timeout=READ_WAIT_SEC)
-                telemetry.metrics.record_queued((time.perf_counter() - began) * 1000.0, False)
-            except TimeoutError:
-                telemetry.metrics.record_queued((time.perf_counter() - began) * 1000.0, True)
-                busy = JSONResponse(status_code=503, headers={"Retry-After": "1"},
-                                    content={"detail": "the control plane is busy; try again in a moment"})
-                await busy(scope, receive, send)
-                return
-        else:
-            await slots.acquire()                          # one is free: taken without waiting
-        holding = True
+        holding: list[asyncio.Semaphore] = []
+
+        def let_go() -> None:
+            while holding:
+                holding.pop().release()
 
         async def send_and_let_go(message: Message) -> None:
-            nonlocal holding
-            if holding and message["type"] == "http.response.start":
-                holding = False
-                slots.release()
+            if message["type"] == "http.response.start":
+                let_go()
             await send(message)
 
+        began, waited = time.perf_counter(), False
+        try:
+            for turn in (state.long_read, slots) if path in LONG_READS else (slots,):
+                if turn.locked():
+                    waited = True
+                    await asyncio.wait_for(turn.acquire(), timeout=began + READ_WAIT_SEC - time.perf_counter())
+                else:
+                    await turn.acquire()                   # free: taken without waiting
+                holding.append(turn)
+        except TimeoutError:
+            let_go()
+            telemetry.metrics.record_queued((time.perf_counter() - began) * 1000.0, True)
+            busy = JSONResponse(status_code=503, headers={"Retry-After": "1"},
+                                content={"detail": "the control plane is busy; try again in a moment"})
+            await busy(scope, receive, send)
+            return
+        except BaseException:
+            let_go()
+            raise
+        if waited:
+            telemetry.metrics.record_queued((time.perf_counter() - began) * 1000.0, False)
         try:
             await self.app(scope, receive, send_and_let_go)
         finally:
-            if holding:
-                slots.release()
+            let_go()
 
 
 app.add_middleware(RequestPath)                            # added last: outside CORS, before everything

@@ -164,3 +164,104 @@ def test_a_read_waits_for_a_slot_and_goes_when_one_is_free(api, monkeypatch):  #
     slots, global_app, path = asyncio.Semaphore(1), App(), main.RequestPath(inner)
     asyncio.run(go())
     assert order == [(1, 0), (2, 0)] and slots._value == 1
+
+
+class _Reads:
+    """RequestPath's queue on its own: every read runs until ``done`` is set for it."""
+
+    def __init__(self, slots=4):
+        self.running, self.done, self.answers = [], {}, {}
+        self.app = type("App", (), {"state": type("S", (), {"read_slots": asyncio.Semaphore(slots), "long_read": asyncio.Semaphore(1)})()})()
+        self.path = main.RequestPath(self._work)
+
+    async def _work(self, scope, receive, send):
+        self.running.append(scope["n"])
+        await self.done.setdefault(scope["n"], asyncio.Event()).wait()
+        self.running.remove(scope["n"])
+        await JSONResponse({})(scope, receive, send)
+
+    def ask(self, n, path):
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                self.answers[n] = message["status"]
+
+        scope = {"type": "http", "method": "GET", "path": path, "headers": [], "app": self.app, "n": n}
+        return asyncio.create_task(self.path._in_turn(main.Request(scope), receive, send))
+
+    def finish(self, n):
+        self.done.setdefault(n, asyncio.Event()).set()
+
+
+def test_reports_go_one_at_a_time_and_leave_the_other_slots_free():
+    """Four people with a year's report open took every slot, and each figure on every dashboard waited behind them."""
+    async def go():
+        reads = _Reads()
+        tasks = [reads.ask(f"report {i}", path) for i, path in enumerate(["/api/reports", "/api/reports.csv", "/api/reports.pdf", "/api/reports"])]
+        await asyncio.sleep(0.02)
+        assert reads.running == ["report 0"]
+        tasks += [reads.ask(f"poll {i}", "/api/status") for i in range(3)]
+        await asyncio.sleep(0.02)
+        assert reads.running == ["report 0", "poll 0", "poll 1", "poll 2"], "the polls do not wait for the reports in front of them"
+        reads.finish("report 0")
+        await asyncio.sleep(0.02)
+        assert "report 1" in reads.running and "report 2" not in reads.running
+        for n in ("report 1", "report 2", "report 3", "poll 0", "poll 1", "poll 2"):
+            reads.finish(n)
+        await asyncio.gather(*tasks)
+        assert set(reads.answers.values()) == {200} and len(reads.answers) == 7
+        assert (reads.app.state.long_read._value, reads.app.state.read_slots._value) == (1, 4)
+
+    asyncio.run(go())
+
+
+def test_a_report_that_waited_too_long_or_whose_reader_left_takes_nothing_with_it(monkeypatch):
+    async def go():
+        monkeypatch.setattr(main, "READ_WAIT_SEC", 0.05)
+        reads = _Reads(slots=1)
+        first = reads.ask("first", "/api/reports")
+        await asyncio.sleep(0.01)
+        late, poll = reads.ask("late", "/api/reports"), reads.ask("poll", "/api/status")
+        await asyncio.gather(late, poll)
+        assert reads.answers == {"late": 503, "poll": 503}
+        gone = reads.ask("gone", "/api/reports")
+        await asyncio.sleep(0.01)
+        gone.cancel()
+        await asyncio.gather(gone, return_exceptions=True)
+        reads.finish("first")
+        await first
+        assert (reads.app.state.long_read._value, reads.app.state.read_slots._value) == (1, 1)
+        # A report that got its turn and then no slot gives the turn back.
+        reads.finish("busy")
+        await reads.app.state.read_slots.acquire()
+        await reads.ask("no slot", "/api/reports")
+        assert reads.answers["no slot"] == 503 and reads.app.state.long_read._value == 1
+
+    asyncio.run(go())
+
+
+def test_the_long_reads_exist():
+    """A route renamed here and not there would quietly go back to taking every slot."""
+    assert main.LONG_READS <= set(main.app.openapi()["paths"])
+
+
+def test_a_large_csv_is_put_together_off_the_event_loop(api, monkeypatch):  # noqa: F811
+    import threading
+
+    from app import reports
+
+    where, real = [], reports.to_csv
+    monkeypatch.setattr(reports, "to_csv", lambda payload: where.append(threading.current_thread().name) or real(payload))
+    loop = []
+
+    async def note():
+        loop.append(threading.current_thread().name)
+        return {}
+
+    main.app.add_api_route("/api/test-where", note, methods=["GET"])
+    assert api.get("/api/test-where", headers=console()).status_code == 200
+    main.app.router.routes.pop()
+    assert api.get("/api/reports.csv", headers=console()).status_code == 200
+    assert where and where[0] != loop[0]
