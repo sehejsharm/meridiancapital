@@ -33,6 +33,13 @@ def client(monkeypatch, tmp_path):
     from app import health
 
     monkeypatch.setattr(health, "machine_warnings", lambda db: [])
+    # The desk's own jobs start with the server and run on their own clock. In the middle of a test one would
+    # send a reminder about an alert the test has just made up, or save its bookkeeping: nobody's request did that.
+    from app.notify import Notifier
+    from app.upkeep import Upkeep
+
+    monkeypatch.setattr(Upkeep, "tick", lambda self, now=None: None)
+    monkeypatch.setattr(Notifier, "tick", lambda self: 0)
     alert_centre.clear_cache()
     reliability.clear_cache()
     from app.main import app
@@ -212,14 +219,11 @@ def _crash_loop(day: str):
 
 
 def _kv_and_commands() -> tuple:
-    """Settings, halts and commands. The API's own loops (status publisher, upkeep) write their
-    bookkeeping on their own clock, so a tick between two reads is not a change made by the request."""
+    """Settings, halts and commands. The status is published once a second whatever anyone asks for."""
     from app.feed import K_FEED_STATUS
-    from app.upkeep import K_DONE
 
-    loops = {K_FEED_STATUS, K_DONE}
     with _db().conn() as c:
-        kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv") if r["key"] not in loops}
+        kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv") if r["key"] != K_FEED_STATUS}
         cmds = [tuple(r) for r in c.execute("SELECT * FROM commands")]
     return kv, cmds
 
@@ -246,8 +250,7 @@ def test_the_alert_centre_lists_every_source_and_an_ack_records_who_and_changes_
     alert_centre.clear_cache()
     got = client.get("/api/alerts", headers=asha).json()
     sources = {a["source"] for a in got["alerts"]}
-    # "reminders" may also be there: the test server's own start-up can raise a critical notification.
-    assert {"journal", "reconciliation", "reliability", "upkeep"} <= sources <= set(alert_centre.SOURCES), got
+    assert sources == {"journal", "reconciliation", "reliability", "upkeep"} < set(alert_centre.SOURCES), got
     journal = [a for a in got["alerts"] if a["source"] == "journal"]
     # Error and critical only; the upkeep's own daily copy is left to the upkeep source.
     assert len(journal) == 1 and "exit order" in journal[0]["title"] and journal[0]["level"] == "critical"
