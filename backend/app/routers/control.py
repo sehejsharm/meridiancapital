@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from app import exit_settings, program_config, program_control, special_sessions
 from app.config import settings
 from app.deps import ctx
+from app.fleet import hold
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from shared.nse_holidays import YEARS_COVERED
 
@@ -102,7 +103,7 @@ class HolidayRequest(BaseModel):
 async def engine_start(request: Request, principal: Principal = Depends(require_auth)) -> dict:
     c = ctx()
     _audit(request, principal, "engine.start")
-    c.sup.state.manual_override = False
+    hold(c.sup, False)
     # Through the fleet, which refuses a second algorithm on real money.
     res = await asyncio.to_thread(c.fleet.start, c.sup.algo_id, trigger=f"manual:{principal.subject}")
     if not res.get("ok"):
@@ -118,12 +119,12 @@ async def engine_stop(
 ) -> dict:
     c = ctx()
     _audit(request, principal, "engine.stop", f"force={body.force} reason={body.reason}")
+    # Before the wait: the scheduler must not bring it back up while it is still going down.
+    hold(c.sup)
     res = await asyncio.to_thread(c.sup.stop, reason=body.reason, force=body.force,
                                   trigger=f"manual:{principal.subject}")
     if res.get("ok"):
-        # Keep the scheduler from immediately bringing it back up mid-session,
-        # and from bringing it up tomorrow: a stop disarms it.
-        c.sup.state.manual_override = True
+        # Nor tomorrow: a stop disarms it.
         c.db.set_algo_fields(c.sup.algo_id, enabled=0)
     else:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=res.get("detail"))

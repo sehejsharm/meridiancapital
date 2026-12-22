@@ -210,8 +210,8 @@ Caddy for TLS. Python 3.11.
 - **Process control** (never touched by UI work): `fleet.py` (one `Supervisor` per
   algorithm, isolation by `algo_id`), `supervisor.py` (spawn detached, adopt by pidfile and
   `/proc/<pid>/cmdline`), `scheduler.py` (level-triggered: arms an algorithm on start, brings
-  it up at the open and down after the close; a mid-session stop disarms it for the day;
-  crash budget), `programs.py` (standalone programs run as written, paper/live flag passed
+  it up at the open and down after the close; a mid-session stop disarms it for the day, over
+  an API restart too; crash budget), `programs.py` (standalone programs run as written, paper/live flag passed
   in; one live process at most), `program_control.py` (the control file: `entries: halt`,
   one-shot `exit_now`), `child_env.py`, `paper_first.py` (paper sessions before live),
   `special_sessions.py`, `shared/market_calendar.py`, `shared/nse_holidays.py`.
@@ -266,8 +266,10 @@ The real-money trader is an operator-uploaded Python **program** stored in
 `algo_versions.source` (not in this repository). The API runs it exactly as written as a
 detached process (`start_new_session=True`), so an API restart or redeploy never kills a
 process holding a position; a new API **adopts** running processes by pidfile after checking
-`/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit, and
-from v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
+`/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit. It is
+sent once per stop: a second Stop, an Emergency stop or the 15:25 stop joins the one under way
+(`supervisor.StopUnderWay`, kept beside the pidfile over an API restart), because a second
+interrupt would land inside the sale and leave the trade open with no stop at the broker. From v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
 interrupt a program but cannot square off for it. Real money and paper run side by side,
 same code path, different flag. A change to a program is delivered as a file for the owner
 to upload and must pass its self-test, money harness and backtest equivalence.

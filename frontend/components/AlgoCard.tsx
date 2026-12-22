@@ -9,6 +9,7 @@ import { useLiveFeed } from "@/lib/LiveContext";
 import { accountFigures, valueLabel } from "@/lib/account";
 import { gateText } from "@/lib/gate";
 import { recordedAt } from "@/lib/recorded";
+import { stopState } from "@/lib/stopState";
 import type { Algo, AlgoLast, AlgoLine, PositionGreeks, Snapshot } from "@/lib/types";
 
 /**
@@ -56,6 +57,7 @@ export function AlgoCard({
   const recent = algo.recent ?? [];
   const failed = recent.some((l) => l.level === "error" || l.level === "critical");
   const lines = !compact && !snapshot && (starting || (!running && failed)) ? recent : [];
+  const stop = stopState(algo.runtime, Date.now() / 1000);
   const stoppedClean = !compact && !snapshot && !running && !failed && recent.length > 0 ? recent.at(-1) : null;
 
   return (
@@ -151,6 +153,9 @@ export function AlgoCard({
         </div>
       )}
 
+      {stop.note && (
+        <p role="status" className="border-t border-hairline px-4 py-2.5 text-2xs text-warning">{stop.note}</p>
+      )}
       {lines.length > 0 && <RecentLines lines={lines} starting={starting} />}
       {stoppedClean && (
         <p className="border-t border-hairline px-4 py-2.5 text-2xs text-ink-muted">
@@ -172,8 +177,8 @@ export function AlgoCard({
             </Link>
           )}
           {running ? (
-            <Button variant="danger" onClick={onStop} disabled={busy}>
-              Stop
+            <Button variant="danger" onClick={onStop} disabled={busy || stop.waiting}>
+              {stop.label}
             </Button>
           ) : (
             <Button variant="default" onClick={onStart} disabled={busy}>

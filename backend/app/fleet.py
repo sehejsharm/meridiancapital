@@ -28,6 +28,14 @@ from engine.contract import missing_members
 from shared.db import Database
 
 
+def hold(sup, held: bool = True) -> None:
+    """The operator's stop, kept for the rest of the day (``Supervisor.hold_for_today``)."""
+    if hasattr(sup, "hold_for_today"):
+        sup.hold_for_today(held)
+    else:
+        sup.state.manual_override = held
+
+
 class Fleet:
     """Owns the per-algorithm supervisors and keeps them in step with the registry."""
 
@@ -36,6 +44,9 @@ class Fleet:
         self._factory = supervisor_factory
         self._sups: dict[str, Supervisor] = {}
         self._lock = threading.RLock()
+        # One start at a time. "Only one algorithm on real money" is checked and then acted on, and two starts
+        # at once each passed the check before the other had started.
+        self._start_lock = threading.Lock()
         self.sync()
 
     # ── registry <-> supervisors ─────────────────────────────────────────────
@@ -92,6 +103,10 @@ class Fleet:
         return bool(sup.state.running)
 
     def start(self, algo_id: str, trigger: str = "manual") -> dict:
+        with self._start_lock:
+            return self._start(algo_id, trigger)
+
+    def _start(self, algo_id: str, trigger: str) -> dict:
         if algo_id == DEFAULT_ALGO and self.db.builtin_retired():
             return {"ok": False, "detail": "the built-in algorithm has been removed from this desk"}
         sup = self.get(algo_id)
@@ -194,10 +209,11 @@ class Fleet:
         sup = self.get(algo_id)
         if not sup:
             return {"ok": False, "detail": "no such algorithm"}
-        res = sup.stop(reason=reason, force=force)
-        if res.get("ok") and manual:
-            sup.state.manual_override = True
-        return res
+        if manual:
+            # Noted before the wait, not after it. A program can take a minute to sell, and the scheduler
+            # looking in as it exits found an armed program that was down, and started it again.
+            hold(sup)
+        return sup.stop(reason=reason, force=force)
 
     def refresh(self) -> None:
         for sup in self.all().values():

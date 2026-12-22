@@ -56,7 +56,10 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
 
 ### 2.2 Stop
 - The server stops it at **15:25 IST** (and the desk can stop it any time) by sending **SIGINT**
-  (Ctrl-C).
+  (Ctrl-C), **once per stop**. Stop pressed twice, Emergency stop after Stop, and the 15:25 stop
+  while one is under way all wait for the first; none of them interrupts the program again.
+- Handle SIGINT by **setting a flag** that the main loop acts on, as the template does. An exception
+  raised in the middle of an order leaves you not knowing whether it was placed.
 - On SIGINT the program must:
   1. cancel its resting exchange orders (stop-loss etc.);
   2. **sell any open position** and confirm the fill;

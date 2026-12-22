@@ -365,6 +365,8 @@ STOP_REQUESTED = False
 
 
 def _on_sigint(signum, frame) -> None:
+    """The desk's Stop, sent once per stop. Only a flag: an exception raised here could land inside an order
+    and leave it unknown whether it was placed."""
     global STOP_REQUESTED
     STOP_REQUESTED = True
 
