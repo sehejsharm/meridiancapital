@@ -266,3 +266,19 @@ last hour, and how often the feed was fresh in market hours, from the API's own 
 (they start again when the API restarts). Tracing is off; `docs/adr/` and `app/tracing.py`
 say how to turn on OpenTelemetry later without code changes (`MERIDIAN_OTEL_ENABLED=1` plus
 the packages and an exporter: an owner decision).
+
+## 18. An alert about an open trade
+
+Ganesh Kavach from v23 sends these itself. Open the **Angel One app** first in every case.
+
+| Alert | What it means | What to do |
+|---|---|---|
+| CUT OFF WHILE STOPPING | It ran out of time while selling and was ended by force | Sell anything still open in the app, then cancel its stop order there |
+| OPEN TRADE WITHOUT A WATCH | No stop is resting at Angel, or the server is shutting down with a trade open | If the program is running, it is still watching the price: check that a stop appears. If it is not running, put a stop in the app or sell |
+| NO PRICE for the open trade | It has not been able to read the option's price for 30 seconds | Angel's own stop still protects the trade: check that it is in the order book, and watch the price in the app until "Price back" |
+| ANGEL LOGIN LOST | It cannot sell until it is logged in again, which it keeps trying | The same. If the exit time is near, sell in the app |
+| CHECK THE POSITION IN ANGEL | What Angel holds is not what the program expects | A minus quantity in the app is a short: buy it back at once. A leftover: sell it |
+| EXIT FAILED | A sale did not go through | Section 2 |
+
+Never sell a trade in the app in the same moment as the program is selling it (just after Stop, Sell now or
+Emergency stop): both orders can fill, and the account is then short. Wait for the answer on the screen, then look.

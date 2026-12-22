@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,7 @@ from pathlib import Path
 from app import child_env
 from app.config import settings
 from app.program_output import redact
+from engine.clock import now_ist
 from engine.config import DATA_DIR
 from shared.db import K_MODE, Database
 
@@ -41,9 +43,12 @@ def outfile_for(algo_id: str) -> Path:
 STOP_GRACE_SEC = 25.0
 # A program squares off on Ctrl-C before it exits: cancel its resting exit
 # orders, confirm, sell, book. On a slow broker day that takes longer than an
-# engine's shutdown, and cutting it short with SIGTERM would leave the booking
-# half done.
-PROGRAM_STOP_GRACE_SEC = 75.0
+# engine's shutdown, and cutting it short with SIGTERM leaves the trade open
+# with nothing watching it. 75 s was too short: against a broker that answers
+# late or not at all, the program needed up to 104 s to finish its sale.
+PROGRAM_STOP_GRACE_SEC = 150.0
+# After SIGTERM, before SIGKILL (which only a forced stop sends).
+TERM_GRACE_SEC = 15.0
 OUTPUT_TAIL_LINES = 20
 OUTPUT_TAIL_BYTES = 8192
 
@@ -125,6 +130,16 @@ class SupervisorState:
     stop_requested: str = ""
 
 
+@dataclass
+class _Stop:
+    """One stop in hand. Whoever asks again meanwhile waits for this one."""
+
+    pid: int
+    force: bool = False
+    done: threading.Event = field(default_factory=threading.Event)
+    result: dict | None = None
+
+
 class Supervisor:
     def __init__(
         self,
@@ -144,12 +159,21 @@ class Supervisor:
         # strategy module: its path, and the arguments that select each mode.
         self.program_path: Path | None = None
         self.program_args: dict[str, list[str]] = {}
+        # Held for the short steps that change what is running, never while waiting for a process to go: requests,
+        # the scheduler and the live feed all reach this object from their own threads. Without it two starts at
+        # once each found nothing running and each started a copy, on one Angel account.
+        self._lock = threading.RLock()
+        self._stop_lock = threading.Lock()
+        self._stop: _Stop | None = None
+        # The process last told to stop: {"pid", "ts"} and, once SIGTERM has gone too, "term". Also in the database.
+        self._asked: dict = {}
         self._init(db)
 
     def _init(self, db: Database):
         self.db = db
         self.proc: subprocess.Popen | None = None
         self.state = SupervisorState(mode=self.desired_mode())
+        self.state.manual_override = self.db.kv_get(self._hold_key, None) == now_ist().date().isoformat()
         self.adopt()
 
     # ── mode ─────────────────────────────────────────────────────────────────
@@ -184,6 +208,18 @@ class Supervisor:
             self.db.kv_set(K_MODE, mode)
         self.state.mode = mode
 
+    # ── the operator's stop, for the rest of the day ─────────────────────────
+    @property
+    def _hold_key(self) -> str:
+        return f"stopped_for_today:{self.algo_id}"
+
+    def hold_for_today(self, held: bool = True) -> None:
+        """Keep the scheduler from bringing this back today, or let it. Written down: "off for today" used to
+        live in memory only, so an API restart later that day started the program again."""
+        was, self.state.manual_override = self.state.manual_override, held
+        if held or was:
+            self.db.kv_set(self._hold_key, now_ist().date().isoformat() if held else None)
+
     # ── discovery ────────────────────────────────────────────────────────────
     def adopt(self) -> None:
         if not self.pidfile.exists():
@@ -209,6 +245,7 @@ class Supervisor:
                 path = program_path(self.algo_id)
                 if str(path) in cmdline:
                     self.program_path = path
+            self._asked = self.db.kv_get(self._asked_key, None) or {}
             self.db.add_event(
                 "info", f"API adopted running engine pid {pid}", source="supervisor",
                 algo_id=self.algo_id,
@@ -220,14 +257,17 @@ class Supervisor:
         """Reap the child or notice an adopted engine has gone."""
         if not self.state.running:
             return
-        if self.proc is not None:
-            code = self.proc.poll()
-            if code is None:
+        with self._lock:
+            if not self.state.running:
                 return
-            self._mark_stopped(code, "process exited")
-            return
-        if self.state.pid and not (_alive(self.state.pid) and _is_engine(self.state.pid)):
-            self._mark_stopped(None, "adopted process disappeared")
+            if self.proc is not None:
+                code = self.proc.poll()
+                if code is None:
+                    return
+                self._mark_stopped(code, "process exited")
+                return
+            if self.state.pid and not (_alive(self.state.pid) and _is_engine(self.state.pid)):
+                self._mark_stopped(None, "adopted process disappeared")
 
     def _mark_stopped(self, code: int | None, reason: str) -> None:
         pid = self.state.pid
@@ -257,6 +297,10 @@ class Supervisor:
 
     # ── start / stop ─────────────────────────────────────────────────────────
     def start(self, trigger: str = "manual") -> dict:
+        with self._lock:
+            return self._start(trigger)
+
+    def _start(self, trigger: str) -> dict:
         self.refresh()
         if self.state.running:
             return {"ok": False, "detail": f"engine already running (pid {self.state.pid})"}
@@ -314,6 +358,8 @@ class Supervisor:
             if out is not None:
                 out.close()
 
+        self._asked = {}                           # a recycled pid must not look like one already told to stop
+        self.db.kv_set(self._asked_key, None)
         self.proc = proc
         self.state.running = True
         self.state.pid = proc.pid
@@ -321,7 +367,7 @@ class Supervisor:
         self.state.adopted = False
         self.state.started_ts = time.time()
         self.state.last_start_error = ""
-        self.state.manual_override = False
+        self.hold_for_today(False)
         self.state.stop_requested = ""
         self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
                                               version_id=getattr(self, "version_id", None))
@@ -332,29 +378,81 @@ class Supervisor:
         )
         return {"ok": True, "pid": proc.pid, "mode": mode}
 
+    @property
+    def _asked_key(self) -> str:
+        return f"stop_asked:{self.algo_id}"
+
     def stop(self, reason: str = "manual", force: bool = False, trigger: str = "manual") -> dict:
+        """Stop the process and wait for it to end.
+
+        A process that is already being stopped is never signalled again: a
+        program told to stop is selling, and a second Ctrl-C landing in the
+        middle of that sale killed it with the trade open and its resting stop
+        cancelled. Stop pressed twice, Emergency stop after Stop, and the
+        session's end during a Stop all did exactly that. Each now waits for
+        the stop in hand and gets its answer.
+        """
         self.refresh()
-        if not self.state.running or not self.state.pid:
+        pid = self.state.pid
+        if not self.state.running or not pid:
             return {"ok": True, "detail": "engine was not running"}
 
-        pid = self.state.pid
+        with self._stop_lock:
+            stop = self._stop if self._stop is not None and self._stop.pid == pid else None
+            joined = stop is not None
+            if stop is None:
+                stop = self._stop = _Stop(pid)
+            stop.force = stop.force or force
+        if joined:
+            self.db.add_event(
+                "info", f"already being stopped (pid {pid}) — asked again ({reason}); waiting for it, not interrupting it",
+                source="supervisor", algo_id=self.algo_id,
+            )
+            stop.done.wait(PROGRAM_STOP_GRACE_SEC + 60)
+            return dict(stop.result or {"ok": False, "detail": "still stopping"})
+        try:
+            stop.result = self._stop_process(stop, reason, trigger)
+            return dict(stop.result)
+        finally:
+            with self._stop_lock:
+                self._stop = None
+            stop.done.set()
+
+    def _stop_process(self, stop: _Stop, reason: str, trigger: str) -> dict:
+        pid = stop.pid
+        live = self.state.mode == "live"
         grace = STOP_GRACE_SEC
         self.state.stop_requested = str(reason or "stop")[:120]
         if self.is_program(pid):
             grace = PROGRAM_STOP_GRACE_SEC
-            # A program never reads the engine's command queue. SIGINT is the
-            # Ctrl-C a program is written to handle — it saves its state and
-            # reports before exiting — so it gets that first.
-            self.db.add_event(
-                "info", f"stopping program (pid {pid}) with SIGINT — {reason}",
-                source="supervisor", algo_id=self.algo_id,
-            )
-            try:
-                os.kill(pid, signal.SIGINT)
-            except ProcessLookupError:
-                self._mark_stopped(None, "already gone")
-                return {"ok": True, "detail": "program already gone"}
+            asked = self._asked if self._asked.get("pid") == pid else (self.db.kv_get(self._asked_key, None) or {})
+            if asked.get("pid") == pid:
+                # Told before this API started, or by a stop that ran out of
+                # time: it knows. Only what is left of its time is waited out.
+                self._asked = asked
+                grace = 0.0 if asked.get("term") else max(5.0, grace - (time.time() - float(asked.get("ts") or 0)))
+                self.db.add_event(
+                    "info", f"program (pid {pid}) was already told to stop — waiting for it, not interrupting it "
+                            f"— {reason}", source="supervisor", algo_id=self.algo_id,
+                )
+            else:
+                # A program never reads the engine's command queue. SIGINT is the
+                # Ctrl-C a program is written to handle — it saves its state and
+                # reports before exiting — so it gets that first. Told before
+                # anything is written down: a busy database must not hold up a stop.
+                try:
+                    os.kill(pid, signal.SIGINT)
+                except ProcessLookupError:
+                    self._mark_stopped(None, "already gone")
+                    return {"ok": True, "detail": "program already gone"}
+                self._asked = {"pid": pid, "ts": time.time()}
+                self.db.kv_set(self._asked_key, self._asked)
+                self.db.add_event(
+                    "info", f"stopping program (pid {pid}) with SIGINT — {reason}",
+                    source="supervisor", algo_id=self.algo_id,
+                )
         else:
+            force = stop.force
             self.db.enqueue_command("stop", {"reason": reason, "force": force}, issued_by=trigger)
         deadline = time.time() + grace
         while time.time() < deadline:
@@ -363,24 +461,27 @@ class Supervisor:
             if not self.state.running:
                 return {"ok": True, "detail": "engine stopped gracefully"}
 
-        self.db.add_event(
-            "warn", f"engine did not stop within {grace:.0f}s — sending SIGTERM",
-            source="supervisor", algo_id=self.algo_id,
-        )
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            self._mark_stopped(None, "already gone")
-            return {"ok": True, "detail": "engine already gone"}
+        if not (self._asked.get("pid") == pid and self._asked.get("term")):
+            self.db.add_event(
+                "warn", f"engine did not stop within {grace:.0f}s — sending SIGTERM",
+                source="supervisor", algo_id=self.algo_id,
+            )
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                self._mark_stopped(None, "already gone")
+                return {"ok": True, "detail": "engine already gone"}
+            now = time.time()
+            self._asked = {"pid": pid, "ts": self._asked.get("ts") if self._asked.get("pid") == pid else now, "term": now}
+            self.db.kv_set(self._asked_key, self._asked)
+            deadline = now + TERM_GRACE_SEC
+            while time.time() < deadline:
+                time.sleep(0.5)
+                self.refresh()
+                if not self.state.running:
+                    return self._cut_off(pid, live, "engine stopped after SIGTERM")
 
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            time.sleep(0.5)
-            self.refresh()
-            if not self.state.running:
-                return {"ok": True, "detail": "engine stopped after SIGTERM"}
-
-        if force:
+        if stop.force:
             self.db.add_event("error", f"engine unresponsive — SIGKILL pid {pid}", source="supervisor", algo_id=self.algo_id)
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -388,8 +489,26 @@ class Supervisor:
                 pass
             time.sleep(1.0)
             self.refresh()
-            return {"ok": True, "detail": "engine killed"}
-        return {"ok": False, "detail": "engine did not stop; retry with force=true"}
+            return self._cut_off(pid, live, "engine killed")
+        return {"ok": False, "detail": "it has not stopped yet. If it still holds a trade in a minute, close that "
+                                       "trade in the Angel One app, then use Emergency stop"}
+
+    def _cut_off(self, pid: int, live: bool, detail: str) -> dict:
+        """It is down, but it was made to go. With real money, what it held may
+        not be sold, and "stopped" on its own would say the opposite."""
+        if not live:
+            return {"ok": True, "detail": detail}
+        risk = "A trade may still be open: check the Angel One app now."
+        self.db.add_event("critical", f"the program (pid {pid}) WAS CUT OFF before it finished stopping. {risk}",
+                          source="supervisor", algo_id=self.algo_id)
+        return {"ok": True, "cut_off": True, "detail": f"It did not finish stopping in time and was cut off. {risk}"}
+
+    @property
+    def stopping(self) -> dict | None:
+        """The stop under way, for the card: since when and why."""
+        if not self.state.running or self._asked.get("pid") != self.state.pid:
+            return None
+        return {"since": round(float(self._asked.get("ts") or 0), 1), "reason": self.state.stop_requested}
 
     def is_program(self, pid: int | None = None) -> bool:
         if self.program_path is not None:
@@ -418,5 +537,6 @@ class Supervisor:
             "manual_override": s.manual_override,
             "last_start_error": s.last_start_error,
             "last_output": list(s.stdout_tail),
+            "stopping": self.stopping,
             "kind": "program" if self.is_program(s.pid) else "engine",
         }

@@ -11,7 +11,8 @@ No market data, trade files or results are kept in the repository.
 2. Python with `pandas numpy pyarrow`. Build the trades (about 15 minutes):
    `python -I prep_lean.py <data> trades_all.pkl . 2021-05-01 2026-05-27`  (737 trades, 2021-05-24 .. 2026-05-27)
 3. Check the rebuild: `lab.V19()` and `v20.rule()` must reproduce the v19 and v20 totals and exit-reason counts in
-   the owner's private research report to the rupee before any new result is trusted.
+   the owner's private research report to the rupee before any new result is trusted. That report was written with
+   STT at 0.10%: set `lab.STT = 0.0010` for this check, and leave it at 0.15% for everything else.
 
 ## Files
 - `prep_lean.py`: the entries (90-minute channel breakout 10:15-14:00, 2 strikes ITM, nearest expiry 2-6 days) and

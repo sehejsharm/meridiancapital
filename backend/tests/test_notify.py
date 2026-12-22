@@ -24,6 +24,23 @@ from app import notify, reliability
     ("[11:02:00] MAX DRAWDOWN -45.2% breached. Halting all new entries.", "program", "kill_drawdown"),
     ("[11:02:00] PROFIT LOCK — up Rs 20,300 today. Banking it, done for the day.", "program", "profit_lock"),
     ("[15:10:02] EXIT COULD NOT BE PLACED for NIFTY... : timeout. Square it off in the Angel app.", "program", "exit_failed"),
+    ("[11:04:11] NO PRICE from Angel for NIFTY... for 54s — the bot cannot check its own exits meanwhile. NO STOP IS "
+     "RESTING AT ANGEL: watch it in the Angel app.", "program", "no_price"),
+    ("[11:04:55] the price of NIFTY... is readable again: 112.75", "program", "price_back"),
+    ("[11:02:06] ANGEL LOGIN LOST and logging in again failed (timeout) — trying again in 31s.", "program", "login_lost"),
+    ("[11:02:06] CANNOT LOG IN TO ANGEL with a trade open (timeout) — trying again in 31s", "program", "login_lost"),
+    ("[11:02:37] logged in to Angel again", "program", "login_back"),
+    ("[11:05:00] ANGEL HAS REFUSED THE STOP 5 TIMES. NO STOP IS RESTING AT ANGEL for NIFTY...", "program", "unprotected"),
+    ("[11:03:23] SERVER STOPPING with NIFTY... open — left as it is under Angel's own stop at 131.50", "program",
+     "unprotected"),
+    ("[11:00:24] ENTRY UNVERIFIED for NIFTY...: timeout. Angel has not said whether the BUY went through", "program",
+     "holding"),
+    ("[11:09:00] ANGEL STILL SHOWS 65 of NIFTY... held after the exit — selling the rest", "program", "holding"),
+    ("[11:09:00] ANGEL SHOWS NIFTY... SHORT -130. BUY IT BACK IN THE ANGEL APP NOW.", "program", "holding"),
+    ("[11:00:08] UNTRACKED NIFTY OPTION at Angel: NIFTY... qty 65 — the bot does NOT manage it", "program", "untracked"),
+    ("[15:10:40] STOP EXIT FAILED for NIFTY...: Angel has not confirmed a sale in 55s", "program", "exit_failed"),
+    ("[09:05:00] THE STATE FILE COULD NOT BE READ, nor the copy saved with it", "program", "state_file"),
+    (" IP MISMATCH — orders will be rejected by Angel (AG7002)", "program", "ip_changed"),
     ("engine stopped (pid 4242, exit 1): process exited — last output: KeyError", "supervisor", "crash"),
     ("auto start/stop DISARMED by sehej", "api", "automation"),
 ])
@@ -66,6 +83,48 @@ def test_each_alert_goes_out_once(tmp_db, monkeypatch):
     assert [(t, k) for t, k, _, _ in out.sent] == [("Trade entered", "entry"), ("Trade exited", "exit")]
     assert "ganesh_kavach_og_real (3)" in out.sent[0][3]
     assert n.tick() == 0, "nothing twice"
+
+
+def _say(db, *lines, algo_id="og"):
+    for line in lines:
+        db.add_event("info", line, source="program", algo_id=algo_id)
+
+
+def test_a_trouble_that_lasts_is_said_once_and_its_end_once(tmp_db, monkeypatch):
+    """The program repeats "NO PRICE" every minute; the phone must not."""
+    monkeypatch.setattr(reliability, "_now", lambda: datetime(2026, 11, 6, 9, 0))
+    reliability.clear_cache()
+    out = Outbox()
+    n = notify.Notifier(tmp_db, sender=out)
+    n.tick()
+    _say(tmp_db, "[11:04:11] NO PRICE from Angel for NIFTY17NOV2625500CE for 54s — the bot cannot check its own exits",
+         "[11:05:11] NO PRICE from Angel for NIFTY17NOV2625500CE for 114s — the bot cannot check its own exits",
+         "[11:05:12] UNTRACKED NIFTY OPTION at Angel: NIFTY17NOV2625500PE qty 65 — the bot does NOT manage it")
+    assert n.tick() == 2 and [k for _, k, _, _ in out.sent] == ["no_price", "untracked"]
+    _say(tmp_db, "[11:06:00] the price of NIFTY17NOV2625500CE is readable again: 112.75")
+    assert n.tick() == 1 and out.sent[-1][1] == "price_back"
+    _say(tmp_db, "[12:00:00] NO PRICE from Angel for NIFTY17NOV2625500CE for 35s — the bot cannot check its own exits")
+    assert n.tick() == 1, "a new outage after the first one ended is a new alert"
+
+
+def test_an_ordinary_re_login_is_not_announced(tmp_db, monkeypatch):
+    """Angel ends the login once a day; being back a second later is news only if its loss was."""
+    monkeypatch.setattr(reliability, "_now", lambda: datetime(2026, 11, 6, 9, 0))
+    reliability.clear_cache()
+    n = notify.Notifier(tmp_db, sender=Outbox())
+    n.tick()
+    _say(tmp_db, "[11:02:06] Angel ended this login — logging in again", "[11:02:07] logged in to Angel again")
+    assert n.tick() == 0
+
+
+def test_the_end_of_a_trouble_closes_its_reminders(tmp_db):
+    from app import escalation
+
+    text = "Ganesh Kavach · 11:04:11 IST\n[11:04:11] NO PRICE from Angel for X for 54s"
+    escalation.record("no_price", "critical", "NO PRICE", text, db=tmp_db)
+    escalation.record("no_price", "critical", "NO PRICE", text.replace("Ganesh Kavach", "Trishul"), db=tmp_db)
+    escalation.record("price_back", "info", "Price back", "Ganesh Kavach · 12:31:00 IST\nreadable again", db=tmp_db)
+    assert [a["text"].split(" · ")[0] for a in escalation.open_alerts(tmp_db)] == ["Trishul"]
 
 
 def test_with_no_channel_nothing_is_sent_and_no_backlog_builds(tmp_db, monkeypatch):

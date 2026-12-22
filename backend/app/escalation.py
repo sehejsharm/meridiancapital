@@ -37,7 +37,7 @@ K_ALERTS = "alerts:escalation"
 KEEP = 100                       # alerts kept (open and closed), newest last
 NOT_REPEATED = frozenset({"test"})
 # A later alert that clears an earlier one by itself: kind -> the kind it resolves.
-RESOLVES = {"data_back": "no_data"}
+RESOLVES = {"data_back": "no_data", "price_back": "no_price", "login_back": "login_lost"}
 
 _lock = threading.Lock()
 _db = None
@@ -126,9 +126,9 @@ def record(kind: str, level: str, title: str, text: str, db=None, now: datetime 
 
 
 def _subject_of(text: str) -> str:
-    """The algorithm a "no data" / "data back" line is about: the text up to its first ':' or ' is '."""
+    """The algorithm an alert is about: the text up to its first ' · ' ("name · 11:04:11 IST"), ':' or ' is '."""
     head = str(text).split("\n", 1)[0]
-    for sep in (" is writing", ":", " ("):
+    for sep in (" · ", " is writing", ":", " ("):
         head = head.split(sep, 1)[0]
     return head.strip()
 

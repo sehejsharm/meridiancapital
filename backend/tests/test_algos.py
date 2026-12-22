@@ -55,6 +55,11 @@ class FakeSupervisor:
             self.db.set_algo_fields(self.algo_id, mode=mode)
         self.state.mode = mode
 
+    stopping = None
+
+    def hold_for_today(self, held=True):
+        self.state.manual_override = held
+
     def refresh(self):
         pass
 

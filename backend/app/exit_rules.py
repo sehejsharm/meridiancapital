@@ -122,13 +122,16 @@ def _minutes(hhmm: str) -> int:
 
 
 def charges(entry: float, exit_: float, qty: int = LOT) -> float:
-    """The research harness's charge model (Angel: Rs 20 an order, exchange, SEBI, stamp, STT, GST)."""
+    """Angel's charges on a round trip: Rs 20 an order, exchange, SEBI, stamp, STT, GST.
+
+    STT is 0.15% of an option's sale since 1 April 2026 (NSE circular FATAX73524), as Angel's own ledger
+    shows. It was 0.10% here, about Rs 6 a lot too little on a sale at Rs 190."""
     buy, sell = entry * qty, exit_ * qty
     brokerage = 40.0
     exch = (buy + sell) * 0.0003503
     sebi = (buy + sell) * 1e-6
     stamp = buy * 0.00003
-    stt = sell * 0.001
+    stt = sell * 0.0015
     gst = 0.18 * (brokerage + exch + sebi)
     return brokerage + exch + sebi + stamp + stt + gst
 
