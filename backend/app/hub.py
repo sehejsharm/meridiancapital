@@ -11,12 +11,14 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import sqlite3
 import time
 from typing import Any
 
 from fastapi import WebSocket
 
+from app.file_watch import FileWatch
 from app.log_redact import redact_events
 from shared.db import K_SNAPSHOT, Database
 
@@ -29,6 +31,15 @@ CHECK_SECONDS = 0.02
 # ...and it reads them at least this often whatever SQLite says: the API's own copy of the feed takes
 # its status from the running processes, not the database. The heartbeat is separate (below).
 POLL_SECONDS = 1.0
+# With a dashboard connected, the kernel says when the database's log is written to (app/file_watch.py) and
+# SQLite is asked then, so a new figure does not wait for the next look and nothing wakes the process while
+# nothing is written. It is asked this often all the same, in case a report goes missing. Where the kernel
+# cannot be asked, every CHECK_SECONDS, as before (which is also the most often a busy database is read).
+QUIET_CHECK_SECONDS = 0.25
+# The report comes while a commit is being written; other connections see the commit only when it is
+# complete, which in this database's mode is once the disk has it. So SQLite is asked again after each of
+# these pauses until it shows.
+SETTLE_PAUSES = (0.0, 0.0, 0.001, 0.001, 0.002, 0.004, 0.008, 0.016, 0.02, 0.02, 0.02)
 # The status carries the server's clock and each process's uptime, so its text
 # differed every second and it was pushed every second: 1.6 KB a second to every
 # open dashboard, each one replacing the status at the top of the page and
@@ -87,11 +98,16 @@ class Hub:
         self._error_logged_at = float("-inf")
         self._watch: sqlite3.Connection | None = None     # used only on the event loop's thread
         self._version: int | None = None
-        self._joined: asyncio.Event | None = None         # set by connect(); made in start(), on the loop
+        self._wake: asyncio.Event | None = None           # set by connect() and _heard(); made in start()
+        folder, name = os.path.split(os.path.realpath(db.path))
+        self._folder, self._log_name = folder, f"{name}-wal"
+        self._log_watch = FileWatch(self._heard)
+        self._written = False                             # a write was reported and not looked into yet
+        self._written_at = float("-inf")
 
     async def start(self) -> None:
         self._last_event_id = max((e["id"] for e in self.db.events(limit=1)), default=0)
-        self._joined = asyncio.Event()
+        self._wake = asyncio.Event()
         self._task = asyncio.create_task(self._poll(), name="meridian-hub")
 
     async def stop(self) -> None:
@@ -99,6 +115,7 @@ class Hub:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+        self._log_watch.close()
         self._close_watch()
 
     def _close_watch(self) -> None:
@@ -124,6 +141,25 @@ class Hub:
         self._version = version
         return changed
 
+    def _heard(self, _folder: str, name: str) -> None:
+        """The kernel's report of a write in the database's folder. No name: reports were lost."""
+        if name and name != self._log_name:
+            return
+        self._written, self._written_at = True, time.monotonic()
+        self._wake.set()
+
+    async def _look(self) -> bool | None:
+        """_changed(), asked again for a moment when a write has been reported (SETTLE_PAUSES says why)."""
+        changed = self._changed()
+        if self._written:
+            self._written = False
+            for pause in SETTLE_PAUSES:
+                if changed is not False:
+                    break
+                await asyncio.sleep(pause)
+                changed = self._changed()
+        return changed
+
     async def connect(self, ws: WebSocket) -> None:
         # The hello (the full state) goes first, and only then does the socket join the broadcast
         # list, under the lock broadcasts take: a broadcast waits for it and arrives after, newer.
@@ -135,8 +171,8 @@ class Hub:
             hello = {"type": "hello", "heartbeat": HEARTBEAT_SECONDS, "data": await self._full_state()}
             await asyncio.wait_for(self._send(ws, hello), timeout=HELLO_TIMEOUT_SEC)
             self.clients.add(ws)
-            if self._joined is not None:
-                self._joined.set()                        # the loop may be resting with no one to send to
+            if self._wake is not None:
+                self._wake.set()                          # the loop may be resting with no one to send to
 
     async def disconnect(self, ws: WebSocket) -> None:
         async with self._lock:
@@ -224,14 +260,17 @@ class Hub:
         last_read = float("-inf")
         last_sent = time.monotonic()
         while True:
+            again = False                                 # look again in CHECK_SECONDS, whatever is reported
+            self._wake.clear()                            # a report or a connection from here on cuts the rest short
             try:
                 if self.clients:
+                    changed = await self._look()
                     now = time.monotonic()
-                    changed = self._changed()
+                    again = changed is None
                     # A commit: read now. SQLite cannot say: read every 0.1 s, as before this check.
                     # Neither: read once a second all the same (a status that lives outside the database).
                     if changed or (changed is None and now - last_read >= 0.1) or now - last_read >= POLL_SECONDS:
-                        last_read = now
+                        last_read, again = now, True
                         if await self._tick():
                             last_sent = time.monotonic()
                     if time.monotonic() - last_sent >= HEARTBEAT_SECONDS:
@@ -246,14 +285,23 @@ class Hub:
                     self._error_logged_at = now
                     log.exception("live feed: a poll failed; retrying")
                 last_read = time.monotonic()      # a failing read is retried on the slow schedule, not 50 times a second
-            await self._rest()
+            await self._rest(again, min(last_read + POLL_SECONDS, last_sent + HEARTBEAT_SECONDS))
 
-    async def _rest(self) -> None:
-        """Until the next check: CHECK_SECONDS with a dashboard connected; with none, until one connects
-        or IDLE_CHECK_SECONDS at most."""
-        if self.clients or self._joined is None:
+    async def _rest(self, again: bool, due: float) -> None:
+        """Until the next look: with no dashboard, until one connects (IDLE_CHECK_SECONDS at most); with one,
+        until a write is reported, or the next read or heartbeat is ``due``, QUIET_CHECK_SECONDS at most."""
+        if not self.clients:                              # no await since: connect() cannot slip in
+            self._log_watch.follow(())
+            await self._woken(IDLE_CHECK_SECONDS)
+        elif again or not self._log_watch.follow((self._folder,)):
             await asyncio.sleep(CHECK_SECONDS)
-            return
-        self._joined.clear()                              # no await since the check: connect() cannot slip in
+            # A commit is written in several pieces, each reported: what was reported a while ago is
+            # complete by now, and the look that follows covers it.
+            if time.monotonic() - self._written_at > CHECK_SECONDS / 2:
+                self._written = False
+        else:
+            await self._woken(min(QUIET_CHECK_SECONDS, max(0.001, due - time.monotonic())))
+
+    async def _woken(self, seconds: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(self._joined.wait(), timeout=IDLE_CHECK_SECONDS)
+            await asyncio.wait_for(self._wake.wait(), timeout=seconds)
