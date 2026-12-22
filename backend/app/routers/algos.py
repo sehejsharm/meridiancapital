@@ -621,7 +621,7 @@ async def stop_algo(
     # Stopped is not sold: say so when no sale was booked, while it can still be sold in the app.
     left = await asyncio.to_thread(trade_watch.wait_for_sale, ctx().db, algo_id)
     if left:
-        res = {**res, "detail": f"Stopped, but {trade_watch.left_open_text(left)}"}
+        res = {**res, "detail": f"Stopped, but {trade_watch.left_open_text(left, left['real'])}"}
     return {**res, "open_trade": (left or {}).get("tsym")}
 
 

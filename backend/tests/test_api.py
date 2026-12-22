@@ -513,6 +513,36 @@ def test_a_stop_that_booked_no_sale_does_not_claim_one(client, auth, monkeypatch
     assert "No sale of NIFTY10NOV2624500CE" in said and "Angel One app" in said and "sold it" not in said
 
 
+@pytest.mark.parametrize("path,body", [("/api/control/flatten", {"confirm": "FLATTEN", "algo_id": "og"}),
+                                       ("/api/algos/og/stop", None)], ids=["flatten", "stop"])
+def test_a_paper_trade_is_never_to_be_sold_at_angel(client, auth, monkeypatch, path, body):
+    from app import trade_watch
+    from shared.db import snapshot_key
+
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.2)
+    c, sup = _program(position=HOLDING)
+    sup.state.mode = "paper"
+    snap = c.db.kv_get(snapshot_key("og"))
+    c.db.kv_set(snapshot_key("og"), {**snap, "engine": {**snap["engine"], "mode": "paper"}})
+    said = client.post(path, json=body, headers=auth).json()["detail"]
+    assert "No sale of NIFTY10NOV2624500CE" in said and "nothing of it is at Angel" in said
+    assert "Angel One app" not in said and "square it off" not in said
+
+
+@pytest.mark.parametrize("mode", ["live", "paper"])
+def test_flatten_that_could_not_stop_the_program(client, auth, mode):
+    _, sup = _program(position=HOLDING)
+    sup.state.mode = mode
+    sup.stop = lambda *a, **kw: {"ok": False, "detail": "it would not stop"}
+    r = client.post("/api/control/flatten", json={"confirm": "FLATTEN", "algo_id": "og"}, headers=auth)
+    assert r.status_code == 409
+    said = r.json()["detail"]
+    if mode == "paper":
+        assert "nothing of it is at Angel" in said and "Angel One app" not in said
+    else:
+        assert "if NIFTY10NOV2624500CE is still there, square it off" in said
+
+
 def test_flatten_says_when_it_does_not_know_what_was_held(client, auth):
     _program(status_ts="2026-01-05T10:00:00", position=None)
     r = client.post("/api/control/flatten", json={"confirm": "FLATTEN", "algo_id": "og"}, headers=auth)

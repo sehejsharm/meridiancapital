@@ -34,7 +34,9 @@ export function inOrder(signs: EarlySign[]): EarlySign[] {
 }
 
 export function signText(s: Pick<EarlySign, "now" | "private">): string {
-  return s.private ? sensitive(s.now) : maskMoneyText(s.now);
+  const text = s.private ? sensitive(s.now) : maskMoneyText(s.now);
+  // A word joiner: on a narrow screen "+" was left at the end of a line and its amount began the next.
+  return text.replace(/([+−])₹/g, "$1\u2060₹");
 }
 
 /** The badge over the list. A sign that could not be read is never counted as clear. */

@@ -351,6 +351,28 @@ def test_the_nuke_says_what_a_program_held_and_whether_it_was_sold(client, auth,
     assert f"No sale is on record for {HELD['tsym']}" in body["detail"] and "Angel One app" in body["detail"]
 
 
+def test_the_nuke_never_sends_a_paper_trade_to_angel(client, auth, monkeypatch):
+    """A shadow holds the live program's own contract. It was listed with "square it off in the Angel One app now",
+    and doing that sells the real trade a second time."""
+    from app import trade_watch
+    from app.deps import ctx
+
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.2)
+    _program("shadow", "paper", HELD)
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["paper"] == ["shadow"] and body["still_open"] == [] and body["had_open_positions"] == ["shadow"]
+    assert "a paper trade: nothing of it is at Angel" in body["detail"] and "Angel One app" not in body["detail"]
+    said = " ".join(e["message"] for e in ctx().db.events(limit=20))
+    assert "NO SALE ON RECORD" not in said and "1 a paper trade" in said
+
+    _program("og", "live", HELD)
+    _program("shadow", "paper", {**HELD, "tsym": "NIFTY29DEC2625600CE", "strike": 25600})
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["still_open"] == [{"algo_id": "og", "tsym": HELD["tsym"]}] and body["paper"] == ["shadow"]
+    assert "if the position is there, square it off" in body["detail"] and "25600" not in body["detail"]
+    assert "1 had an open position" in body["detail"]
+
+
 def test_the_nuke_does_not_make_real_money_wait_behind_a_slow_program(client, auth):
     """Stopped one after the other, each may take 95 seconds. Here each stop waits for the other to have begun."""
     import threading

@@ -26,6 +26,10 @@ test("a critical sign colours the whole card", () => {
   assert.deepEqual(overall([sign("quiet", "on"), sign("mismatch", "clear", "critical")]), { text: "1 on", tone: "warning" });
 });
 
+test("an amount is never split from its sign over two lines", () => {
+  assert.equal(signText({ now: "31 trades: +₹8,412; 4 by hand: −₹90", private: true }), "31 trades: +\u2060₹8,412; 4 by hand: −\u2060₹90");
+});
+
 test("presenting hides rupee amounts, and results and sizes altogether", () => {
   setPresenting(true);
   try {

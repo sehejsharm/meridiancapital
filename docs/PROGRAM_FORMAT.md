@@ -207,7 +207,8 @@ then keeps the last figure it had.
 **File:** a CSV whose name contains `trades`, in the program's folder:
 - live: `<algo_id>_trades.csv`;
 - paper: `<algo_id>_trades_paper.csv`. **The word `paper` in the file name is what marks trades
-  as paper.**
+  as paper.** If a run the desk started on paper writes to a file without it, its trades are booked as
+  paper all the same, and the Journal says so.
 
 **Rules:**
 - Write the header once.

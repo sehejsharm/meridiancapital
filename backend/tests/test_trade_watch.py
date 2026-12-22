@@ -151,7 +151,42 @@ def test_on_paper_it_is_a_warning(tmp_db):
     desk.stop()
     desk.run(60, silent=True)
     assert [(m.kind, m.level) for m in desk.out.sent] == [("unmanaged", "warn")]
-    assert "real money" not in desk.out.sent[0].text and desk.open_now() == []
+    said = desk.out.sent[0].text
+    assert "(paper)" in said and "(real money)" not in said and desk.open_now() == []
+    # A shadow takes the live program's own contract: told to sell it, the owner would sell the real trade.
+    assert "nothing of it is at Angel, so sell nothing there" in said and "square it" not in said
+
+
+def test_no_paper_trade_is_ever_sent_to_angel(tmp_db):
+    """Every alert about a trade, on a paper program."""
+    desk = Desk(tmp_db, mode="paper")
+    desk.run(60, {})
+    desk.run(60, {"live_premium": None})
+    _crash_and_back(desk, down=60)
+    kinds = desk.out.kinds()
+    assert {"no_price", "unmanaged", "forgotten"} <= set(kinds)
+    for m in desk.out.sent:
+        assert trade_watch.APP not in m.text and "(paper)" in m.text, m.text
+        assert m.level != "critical", m.text
+
+
+def test_a_paper_run_after_a_real_money_trade_left_open(desk):
+    """The trade left behind is the real one. The paper run after it stops with a trade of its own."""
+    desk.run(60, {})
+    desk.stop()
+    desk.run(30, silent=True)
+    desk.sup.state.running, desk.sup.state.pid, desk.sup.state.mode, desk.mode = True, 5151, "paper", "paper"
+    desk.run(60, {"strike": 25600, "tsym": "NIFTY29DEC2625600CE", "opened_ts": "2026-12-22T11:20:00"}, pid=5151)
+    lost = desk.out.sent[-1]
+    assert (lost.kind, lost.level) == ("forgotten", "critical") and "this run is on paper" in lost.text
+    assert "square it off" in lost.text and "bought twice" not in lost.text
+    desk.stop()
+    desk.run(60, silent=True)
+    said = desk.out.sent[-1]
+    assert (said.kind, said.level) == ("unmanaged", "critical") and "(real money)" in said.text
+    simulated, real = said.text.split("Before that it held a trade with real money.")
+    assert CE in real and "square it off" in real, "the real one is to be looked for at Angel"
+    assert "NIFTY29DEC2625600CE" in simulated and "It is a paper trade" in simulated and "square it" not in simulated
 
 
 def test_a_restart_with_the_trade_open_asks_for_a_look(desk):
@@ -401,7 +436,7 @@ def test_waiting_for_the_sale(desk, monkeypatch):
     assert trade_watch.wait_for_sale(desk.db, "og") is None, "no status, nothing to wait for"
     desk.status({})
     left = trade_watch.wait_for_sale(desk.db, "og")
-    assert left["tsym"] == CE and CE in trade_watch.left_open_text(left)
+    assert left["tsym"] == CE and left["real"] and CE in trade_watch.left_open_text(left, True)
     desk.book_sale()
     assert trade_watch.wait_for_sale(desk.db, "og") is None
 

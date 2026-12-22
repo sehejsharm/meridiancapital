@@ -339,13 +339,14 @@ async def flatten(
                         f"so it sells {tsym or 'any open position'} on its way out", source="api", algo_id=algo["id"])
         res = await asyncio.to_thread(c.fleet.stop, algo["id"], reason=f"flatten from Controls by {principal.subject}")
         if not res.get("ok"):
-            raise HTTPException(status_code=409, detail=(
-                f"{res.get('detail')} — square off {tsym or 'any open position'} in the Angel One app now"))
+            raise HTTPException(status_code=409, detail=f"{res.get('detail')} — " + (
+                trade_watch.ON_PAPER if sup.state.mode == "paper" else
+                f"open the Angel One app now: if {tsym or 'a position'} is still there, square it off"))
         # Stopped is not sold: a sale is only claimed once it is booked.
         left = await asyncio.to_thread(trade_watch.wait_for_sale, c.db, algo["id"])
         if left:
             return {"ok": True, "open_trade": left.get("tsym"),
-                    "detail": f"{_name(algo)} stopped, but {trade_watch.left_open_text(left)}"}
+                    "detail": f"{_name(algo)} stopped, but {trade_watch.left_open_text(left, left['real'])}"}
         held = f"It held {tsym} and its sale is in the blotter" if state == "holding" else (
             "It was flat" if state == "flat" else "What it held is unknown: check the Angel One app")
         return {"ok": True, "open_trade": None, "detail": f"{_name(algo)} stopped. {held}. "
@@ -527,6 +528,8 @@ async def nuke(
         for algo_id, sup in c.fleet.all().items()
         if (sup.refresh() or True) and sup.state.running
     ]
+    # Nothing of these is at Angel: someone told to square a paper trade off there would be selling something else.
+    paper = {algo_id for algo_id, sup in running if sup.state.mode == "paper"}
 
     # 1. Queue an exit everywhere something is open, while the engines still live.
     for algo_id, sup in running:
@@ -577,12 +580,14 @@ async def nuke(
     stopped = list(await asyncio.gather(*(stop_one(algo_id) for algo_id, _sup in running)))
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
+    real = [a for a in held if a not in paper]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
-    unsold = [s for s in stopped if s["open_trade"]]
+    unsold = [s for s in stopped if s["open_trade"] and s["algo_id"] not in paper]
     c.db.add_event(
         "critical",
         f"emergency stop complete — {len(stopped)} engine(s) down, "
-        f"{len(held)} had an open position"
+        f"{len(real)} had an open position"
+        + (f", {len(held) - len(real)} a paper trade" if len(held) > len(real) else "")
         + (f", {len(unsold)} with NO SALE ON RECORD ({', '.join(s['open_trade'] for s in unsold)})" if unsold else "")
         + (f", {len(unknown)} program(s) with unknown position" if unknown else "")
         + ", automation disarmed",
@@ -594,20 +599,25 @@ async def nuke(
         "engines_stopped": stopped,
         "exits_queued": flattened,
         "had_open_positions": held,
+        "paper": sorted(paper),
         "still_open": [{"algo_id": s["algo_id"], "tsym": s["open_trade"]} for s in unsold],
         "position_unknown": unknown,
         "automation_disarmed": True,
         "detail": " ".join(
             [f"{len(stopped)} engine(s) stopped and automation disarmed."]
             + (
-                [f"No sale is on record for {', '.join(s['open_trade'] for s in unsold)}: square it off in the "
-                 f"Angel One app now, and cancel any stop order left for it."]
+                [f"No sale is on record for {', '.join(s['open_trade'] for s in unsold)}. {trade_watch.APP} now: if the "
+                 f"position is there, square it off, and cancel any stop order left for it."]
                 if unsold else []
             )
             + (
-                [f"{len(held)} had an open position — verify in the Angel One app that "
+                [f"{len(real)} had an open position — verify in the Angel One app that "
                  f"every exit filled."]
-                if held else []
+                if real else []
+            )
+            + (
+                [f"{len(held) - len(real)} held a paper trade: nothing of it is at Angel."]
+                if len(held) > len(real) else []
             )
             + (
                 [f"{len(unknown)} standalone program(s) had reported no position to the desk — "

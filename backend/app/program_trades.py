@@ -6,7 +6,9 @@ the paisa against Angel's trade book — never reached the blotter, the reports
 or the equity-and-fills chart, which all read "0 trades" while it traded.
 
 Every ``*trades*.csv`` in a program's folder is read; ``paper`` in the file name
-marks paper trades. A trade already recorded (same algorithm, entry time,
+marks paper trades. So does a run the desk itself started on paper: a simulated
+trade must never be booked as real money because of what its file is called.
+A trade already recorded (same algorithm, entry time,
 side, strike and mode) is never added twice, so the file can be read as often
 as it changes, whether or not the program is running.
 
@@ -115,6 +117,9 @@ class TradeLogs:
         self.db = db
         self._seen: dict[str, tuple[float, int]] = {}  # file -> (mtime, size) last read
 
+    def _on_record(self, algo_id: str, trade: dict) -> bool:
+        return self.db.has_trade(algo_id, trade["entry_ts"], trade["side"], trade["strike"], trade["mode"])
+
     def ingest(self, algo_id: str, folder: Path) -> int:
         """Record any trades in the folder's logs not yet recorded. Returns how many."""
         added = 0
@@ -131,11 +136,21 @@ class TradeLogs:
             if self._seen.get(str(path)) == stamp:
                 continue
             trades, half = _read(path, being_written=time.time() - st.st_mtime < WRITING_SEC)
+            unmarked = 0
             for trade in trades:
-                if self.db.has_trade(algo_id, trade["entry_ts"], trade["side"], trade["strike"], trade["mode"]):
+                if self._on_record(algo_id, trade):
                     continue
+                if trade["mode"] == "live" and self.db.run_mode_at(algo_id, trade["entry_ts"]) == "paper":
+                    trade["mode"] = "paper"
+                    if self._on_record(algo_id, trade):
+                        continue
+                    unmarked += 1
                 self.db.add_trade({**trade, "algo_id": algo_id})
                 added += 1
+            if unmarked:
+                self.db.add_event("warn", f"{unmarked} trade{'s' if unmarked != 1 else ''} in {path.name} booked as paper: "
+                                          f"the program was started on paper, though the file's name has no 'paper' in it "
+                                          f"(docs/PROGRAM_FORMAT.md, section 5)", source="api", algo_id=algo_id)
             if not half:            # else it is looked at again, changed or not
                 self._seen[str(path)] = stamp
         return added

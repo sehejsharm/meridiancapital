@@ -58,6 +58,8 @@ TITLES = {
     "over": "Back to normal",
 }
 APP = "Open the Angel One app"
+# A paper program's shadow takes the live program's own contract: "sell it there" would sell the live trade.
+ON_PAPER = "It is a paper trade: nothing of it is at Angel, so sell nothing there."
 # Not the word "connected" alone: that is also said of the price stream.
 _LOGGED_IN = re.compile(r"\blogged (?:back )?in\b|\b(?:re-?)?login (?:ok|successful|succeeded)\b|\bsession (?:ok|ready|renewed)\b",
                         re.I)
@@ -95,13 +97,16 @@ def _sale_booked(db, algo_id: str, pos: dict) -> bool:
 
 
 def open_on_record(db, algo_id: str, now: datetime | None = None) -> dict | None:
-    """The trade a stopped algorithm's last status of today still shows, when no sale of it was booked."""
+    """The trade a stopped algorithm's last status of today still shows, when no sale of it was booked. ``real``:
+    whether it was made with real money (a run that does not say counts as real)."""
     now = (now or now_ist()).replace(tzinfo=None)
     snap = db.kv_get(snapshot_key(algo_id), None)
     if not isinstance(snap, dict) or str(snap.get("ts") or "")[:10] != now.date().isoformat():
         return None
     pos = snap.get("position")
-    return pos if isinstance(pos, dict) and not _sale_booked(db, algo_id, pos) else None
+    if not isinstance(pos, dict) or _sale_booked(db, algo_id, pos):
+        return None
+    return {**pos, "real": (snap.get("engine") or {}).get("mode") != "paper"}
 
 
 def wait_for_sale(db, algo_id: str) -> dict | None:
@@ -114,28 +119,41 @@ def wait_for_sale(db, algo_id: str) -> dict | None:
         time.sleep(0.25)
 
 
-def left_open_text(pos: dict) -> str:
+def left_open_text(pos: dict, real: bool) -> str:
     """What to do about a trade whose program has gone, in the words every screen and alert uses."""
-    return (f"No sale of {pos.get('tsym') or 'the trade'} ({pos.get('qty') or '?'} qty) is on record, so it may still "
-            f"be open with nothing managing it. {APP} now: if the position is there, square it off, and cancel any "
-            f"stop order left for it.")
+    what = f"No sale of {pos.get('tsym') or 'the trade'} ({pos.get('qty') or '?'} qty) is on record"
+    if not real:
+        return f"{what}. {ON_PAPER} With real money it might still be open with nothing managing it: find out why first."
+    return (f"{what}, so it may still be open with nothing managing it. {APP} now: if the position is there, square it "
+            f"off, and cancel any stop order left for it.")
 
 
-def forgotten_text(lost: dict, shown: dict | None, now: datetime) -> str:
-    """``lost``: the last run's trade. ``shown``: the one the program shows now, if any."""
+def forgotten_text(lost: dict, shown: dict | None, now: datetime, paper_run: bool = False) -> str:
+    """``lost``: the last run's trade. ``shown``: the one the program shows now, if any, on paper or not."""
     opened = str(lost.get("opened_ts") or "")
     when = "" if opened[:10] == now.date().isoformat() else f" on {datetime.fromisoformat(opened[:10]):%-d %b}"
     what = f"{lost.get('tsym')} ({lost.get('qty')} qty)"
+    qty = (shown or {}).get("qty")
+    said = (f"it started again and says it holds nothing, but its last run held {what}{when} and no sale of that is on record."
+            if shown is None else
+            f"it started again and now shows {shown.get('tsym')} ({qty} qty) opened at {str(shown.get('opened_ts'))[11:16]}, "
+            f"but no sale of its last run's trade, {what}{when}, is on record.")
+    if lost.get("mode") == "paper":
+        return (f"{said} {ON_PAPER} With real money that would be an open trade with nothing managing it, and it could buy "
+                f"again: find out why first.")
+    if paper_run:
+        return (f"{said} That was real money and this run is on paper, so it does not look after it. {APP} now: if the "
+                f"position is there, square it off, and cancel any stop order left for it.")
     if shown is None:
-        return (f"it started again and says it holds nothing, but its last run held {what}{when} and no sale of that is on "
-                f"record. It may have forgotten an open trade, and it can buy again. {APP} now: if the position is there, "
+        return (f"{said} It may have forgotten an open trade, and it can buy again. {APP} now: if the position is there, "
                 f"press Stop here first so that it buys nothing, then sell the position there and cancel any stop order "
                 f"left for it.")
-    qty = shown.get("qty")
-    return (f"it started again and now shows {shown.get('tsym')} ({qty} qty) opened at {str(shown.get('opened_ts'))[11:16]}, "
-            f"but no sale of its last run's trade, {what}{when}, is on record. {APP} now: if there is more than {qty} qty "
-            f"there, it has bought twice and looks after only one. Then press Stop, sell what is left there and cancel "
-            f"any stop order left for it.")
+    return (f"{said} {APP} now: if there is more than {qty} qty there, it has bought twice and looks after only one. Then "
+            f"press Stop, sell what is left there and cancel any stop order left for it.")
+
+
+def _who(algo: dict) -> str:
+    return f"{algo['name']}{' (real money)' if algo['live'] else ' (paper)' if algo.get('paper') else ''}"
 
 
 class TradeWatch:
@@ -170,7 +188,7 @@ class TradeWatch:
             return
         known[key] = {"about": about, "ts": now_ist().isoformat(timespec="seconds"), "level": level}
         self.db.kv_set(K_OPEN, known)
-        text = f"{algo['name']}{' (real money)' if algo['live'] else ''}: {text}"
+        text = f"{_who(algo)}: {text}"
         self.db.add_event(level, f"{TITLES[kind]} · {text}", source="api", algo_id=algo["id"])
         self.sender(TITLES[kind], text, kind, level)
         self._sent += 1
@@ -184,7 +202,7 @@ class TradeWatch:
         self.db.kv_set(K_OPEN, known)
         escalation.resolve(self.db, kind, algo["name"])
         if text:
-            text = f"{algo['name']}{' (real money)' if algo['live'] else ''}: {text}"
+            text = f"{_who(algo)}: {text}"
             self.db.add_event("ok", text, source="api", algo_id=algo["id"])
             self.sender(TITLES["over"], text, f"{kind}_over", "info")
             self._sent += 1
@@ -212,8 +230,9 @@ class TradeWatch:
             last = snap.get("position") if isinstance(snap.get("position"), dict) else None
             pos = last if today else None
             st = sup.state
+            mode = st.mode if st.running else (snap.get("engine") or {}).get("mode")
             algo = {"id": algo_id, "name": names.get(algo_id, algo_id), "pid": getattr(st, "pid", None),
-                    "live": (st.mode if st.running else (snap.get("engine") or {}).get("mode")) == "live"}
+                    "live": mode == "live", "paper": mode == "paper"}
             lost = self._follow_trade(algo, snap)
             if not st.running and lost is not None and last is None:
                 # The last status is that of a run which did not know of this trade: no word on it.
@@ -298,10 +317,16 @@ class TradeWatch:
             self._clear(algo, kind)
         if self._lasting(algo["id"], "unmanaged", pos is not None, UNMANAGED_SEC):
             seen = str(snap.get("ts") or "")[11:19]
-            both = (f" The same goes for {lost['tsym']} ({lost['qty']} qty), opened before it." if lost and lost is not pos
-                    else "")
-            self._raise(algo, "unmanaged", about, f"the program is not running (last heard from at {seen}). "
-                                                  f"{left_open_text(pos)}{both}", "critical" if algo["live"] else "warn")
+            # A trade an earlier run left behind keeps that run's mode: a paper run can follow a real-money one.
+            real = (pos.get("mode") or ("paper" if algo["paper"] else "live")) != "paper"
+            said, money = left_open_text(pos, real), real
+            if lost and lost is not pos:
+                money = lost["mode"] != "paper"
+                said += (f" The same goes for {lost['tsym']} ({lost['qty']} qty), opened before it." if money == real
+                         else f" Before that it held a trade with real money. {left_open_text(lost, money)}")
+            self._raise({**algo, "live": real or money, "paper": not (real or money)}, "unmanaged", about,
+                        f"the program is not running (last heard from at {seen}). {said}",
+                        "critical" if real or money else "warn")
         elif sold:
             self._clear(algo, "unmanaged", "the sale of the trade that was left open is on record now.")
 
@@ -326,8 +351,8 @@ class TradeWatch:
                         else "it is running again, and no trade is missing from its record.")
         elif self._lasting(aid, "forgotten", True, UNMANAGED_SEC):
             real, today = lost["mode"] == "live", lost["opened_ts"][:10] == now.date().isoformat()
-            self._raise({**algo, "live": real}, "forgotten", _about(lost), forgotten_text(lost, pos, now),
-                        "critical" if real and today else "warn")
+            self._raise({**algo, "live": real, "paper": lost["mode"] == "paper"}, "forgotten", _about(lost),
+                        forgotten_text(lost, pos, now, algo["paper"]), "critical" if real and today else "warn")
             self._clear(algo, "unmanaged")          # of the same trade: this says more
         self._balance(algo, snap, pos, now, trading)
         if pos is None:
@@ -351,8 +376,9 @@ class TradeWatch:
         if missing or frozen:
             what = (f"no price for {tsym} for {NO_PRICE_SEC:.0f} seconds" if missing
                     else f"the price of {tsym} has not moved from {price} for {FROZEN_SEC / 60:.0f} minutes")
+            do = ON_PAPER if algo["paper"] else f"{APP} and watch the trade there; sell it there if you must."
             self._raise(algo, "no_price", about, f"{what}. The program's own exits, the 15:10 one included, wait for a "
-                                                 f"price. {APP} and watch the trade there; sell it there if you must.", level)
+                                                 f"price. {do}", level)
         if self._lasting(aid, "price_back", pos is not None and price is not None and not frozen, STEADY_SEC):
             self._clear(algo, "no_price", f"the price of {tsym} is being read again.")
 

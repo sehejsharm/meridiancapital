@@ -6,13 +6,16 @@ import { apiPost } from "@/lib/client-api";
 
 const PHRASE = "NUKE ALL";
 
+/** Every list is optional: this panel must draw whatever the server answered, never fail over a missing one. */
 interface NukeResult {
-  engines_stopped: { algo_id: string }[];
-  had_open_positions: string[];
+  engines_stopped?: { algo_id: string }[];
+  had_open_positions?: string[];
   /** Programs with no fresh status, so what they held is unknown. Absent
    *  from control planes older than this field. */
   position_unknown?: string[];
-  /** Stopped, with no sale of what they held on record. Absent from older ones. */
+  /** Which of them ran on paper: nothing of theirs is at Angel. Absent from older ones. */
+  paper?: string[];
+  /** Stopped, with no sale on record of what they held with real money. Absent from older ones. */
   still_open?: { algo_id: string; tsym: string }[];
   automation_disarmed: boolean;
   detail: string;
@@ -51,6 +54,8 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
       setBusy(false);
     }
   }, [phrase, onDone]);
+
+  const held = (result?.had_open_positions ?? []).filter((id) => !result?.paper?.includes(id));
 
   return (
     <section
@@ -93,10 +98,12 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
               id="estop-phrase"
               aria-label="Confirmation phrase"
               value={phrase}
-              onChange={(e) => setPhrase(e.target.value)}
+              // The box shows capitals whatever is typed, so what is typed must count as capitals too.
+              onChange={(e) => setPhrase(e.target.value.toUpperCase())}
               placeholder={PHRASE}
               autoComplete="off"
-              className="min-h-[44px] min-w-0 flex-1 rounded-md border border-critical/60 bg-surface px-3 py-2 font-mono text-sm uppercase tracking-widest text-ink outline-none focus:border-critical"
+              autoCapitalize="characters"
+              className="min-h-[44px] w-full min-w-0 rounded-md border border-critical/60 bg-surface px-3 py-2 font-mono text-sm uppercase tracking-widest text-ink outline-none focus:border-critical sm:w-auto sm:flex-1"
             />
             <button
               type="button"
@@ -134,13 +141,13 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
             <p role="alert" className="font-semibold text-critical">
               No sale on record:{" "}
               <span className="font-mono">{result.still_open!.map((o) => o.tsym).join(", ")}</span>. Open the
-              Angel One app now, square it off there, and cancel any stop order left for it.
+              Angel One app now: if the position is there, square it off, and cancel any stop order left for it.
             </p>
           )}
-          {result.had_open_positions.length > 0 && (
+          {held.length > 0 && (
             <p className="text-critical">
               Verify in the Angel One app that the exit filled for:{" "}
-              <span className="font-mono">{result.had_open_positions.join(", ")}</span>.
+              <span className="font-mono">{held.join(", ")}</span>.
               The desk asks for the sale; it cannot guarantee it filled.
             </p>
           )}

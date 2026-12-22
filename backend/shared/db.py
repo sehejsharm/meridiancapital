@@ -1186,6 +1186,16 @@ class Database:
                                 WHERE n.algo_id = r.algo_id AND n.id > r.id) AS next_start
                    FROM engine_runs r WHERE r.algo_id = ? AND r.stopped_ts IS NULL ORDER BY r.id""", (algo_id,))]
 
+    def run_mode_at(self, algo_id: str, ts: str) -> str | None:
+        """The mode of the run that was up at ``ts`` ("2026-12-22 10:41:00", with or without seconds), if any."""
+        at = str(ts).strip().replace(" ", "T")[:19]
+        at += ":59" if len(at) == 16 else ""
+        with self.conn() as c:
+            row = c.execute("""SELECT mode FROM engine_runs WHERE algo_id = ? AND started_ts <= ?
+                               AND (stopped_ts IS NULL OR stopped_ts >= ?) ORDER BY id DESC LIMIT 1""",
+                            (algo_id, at, at[:16])).fetchone()
+        return row[0] if row else None
+
     def recent_runs(self, limit: int = 25, algo_id: str | None = None) -> list[dict]:
         sql, args = "SELECT * FROM engine_runs", []
         if algo_id:
