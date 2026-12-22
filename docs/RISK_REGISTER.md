@@ -1,7 +1,9 @@
 # Risk register: trading program v21 and v22
 
-Every problem found in the risk review of 22 December 2026. **Nothing here has been fixed**, and
-no program, stop, size or limit was changed. Any fix to the program needs the owner's go-ahead
+Every problem found in the risk review of 22 December 2026, and where each one stands. **The
+trading program has not been changed**: every fault below that is marked as the program's is still
+in v21 and v22. The dashboard around it, the template for the next program and the cost figures
+have been. No stop, size or limit was changed. Any fix to the program needs the owner's go-ahead
 (see [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md), "Before a version trades real money").
 
 This repository is public. Rupee results, the live record, account details and security items stay
@@ -20,6 +22,35 @@ How each item is known:
 - **Measured**: calculated from real NIFTY option prices.
 - **Modelled**: option prices calculated by formula, not real quotes.
 - **Read**: seen in the code, not run.
+
+## Where each item stands
+
+As of 22 December 2026. What the desk (this repository's server and dashboard) does takes effect
+once the server is updated. The alerts are explained in the [runbook](RUNBOOK.md), section 19.
+
+F1 to F15 are handled in the [template](templates/meridian_program_template.py) the next program
+starts from, and tested there against a simulated broker, not against Angel. A fixed v21 can take its
+order handling over.
+
+| Item | In v21 and v22 | What the desk does now |
+|---|---|---|
+| F1, F2 | Not fixed | Critical alert when the program reports a position that differs from Angel's; a warning when the balance moves with no trade |
+| F3, F8 | Not fixed | Warning after three failed requests in five minutes with a trade open |
+| F4, F7 | Not fixed | Critical alert when the program comes back without the trade it held, or has bought again. If it died before its status ever showed the buy, the desk cannot see it (decision 3) |
+| F5 | The desk caused it | **Fixed.** One interrupt per stop, whoever asks and however often |
+| F6 | Not fixed | Critical alert 15 seconds after the login is lost with a trade open |
+| F9, F12 | Not fixed | Critical alert after 30 seconds with no stop order resting at the exchange |
+| F10, F13 | Not fixed; each changes a live exit (decisions 6 and 7) | Nothing it could see in time |
+| F11, F14 | Not fixed | Critical alert after 30 seconds without a price, or 3 minutes at the same one |
+| F15 | Decision 4 | Says what was open once the server is back |
+| F16 | Works as intended | Checks the server's address from 08:30 on trading days, before the program starts |
+| F17 | Works as intended | Warning when the balance moves with no trade; the after-close check lists fills nobody recorded. The cure is a separate account for manual trades |
+| S11 | v22's own estimate still uses 0.10% | **Fixed.** The lab, the replays and the desk's estimates use 0.15% from 1 April 2026, and the rate of the day before that. Real trades were always booked with Angel's own charges |
+| S12 | The desk's figures | **Fixed.** Analytics and the quarterly study judge the program by the trades it closed itself |
+| S1–S10, T1–T4, M2–M5, D7 | Facts about the strategy and the market. No code fixes them | Reads what early signs there are (section 7) |
+| D1–D6, T5, M1 | Decisions 1 and 8 to 11 | The same |
+| D8 | Falls as the F items are fixed | |
+| C1–C5 | Questions for Angel and for counsel: [COMPLIANCE.md](COMPLIANCE.md) | |
 
 ## 1. Order handling and program faults
 
@@ -150,6 +181,10 @@ From search summaries, not the full rules. Not legal advice; the questions for c
 
 Ranked by likelihood times cost. The ranking is judgement; the evidence is above.
 
+The desk reads the early signs of every rank but 6 and 8 by itself: Reliability, "Early signs of
+trouble". One that turns on is said once, after the close, and the weekly message lists those that
+are on. They inform; none of them stops the program or changes a limit.
+
 | Rank | Cause | Items | Early sign | What prevents it |
 |---|---|---|---|---|
 | 1 | The profit was partly fitted to the past | S1–S7 | Average trade below zero after 60 new trades | Paper first; add no more exits to the same data |
@@ -163,11 +198,33 @@ Ranked by likelihood times cost. The ranking is judgement; the evidence is above
 | 9 | Hand-closed trades hid the program's own result | S12 | Program-closed trades negative | Judge only trades the program closed |
 | 10 | Luck was trusted | S9 | Missed trades, downtime | Keep the server up on every trading day |
 
-## 8. How far to trust this
+## 8. Decisions for the owner
+
+Each of these changes what is traded, how a trade ends or how it is sized, so none was made here.
+"Suggested" is advice, not a decision. Anything marked *test* needs a replay on real prices first.
+
+| No. | Decision | Options | For and against | Suggested |
+|---|---|---|---|---|
+| 1 | Which version trades real money (S1–S8, D2) | (a) v21 on paper until decision 2 is done and it has 60 new trades; (b) v21 live with one lot; (c) as now | v21 lost on unseen data too, about half of what v22 lost. F1–F4 and F6 were reproduced in it | (a). v22 stays out in any case |
+| 2 | Fix v21's order handling (F1–F4, F6–F9, F11, F12, F14) | (a) yes; (b) no | Needs the program's file with the credentials blanked. No entry, exit, stop or size changes, and the backtest must give the same trades | (a), before real money |
+| 3 | Ask Angel before a crashed program is started again (F4, F7) | (a) the desk signs in once, read-only, and holds the start if a position is open that the program's record lacks; (b) as now | Covers the case no alert can see. The start comes some seconds later | (a) |
+| 4 | An open trade when the server goes down (F15, T4) | (a) hold: the stop at the exchange protects it, as now; (b) sell: the desk presses Stop before the network goes | With that stop resting, a dead program cost at worst 6% of the account. (b) sells at every restart, planned ones included | (a), and restart the server only outside market hours |
+| 5 | A Stop that takes longer than 75 seconds (F5, F9) | (a) the desk ends the program, sold or not, as now; (b) it waits while the program is still selling, alerts at 75 seconds, and a person can force it | (a) can leave the trade open with its stop already cancelled | (b) |
+| 6 | One wrong price sells (F10) | (a) as now; (b) a price more than 15% from the one before counts only when a second reading agrees | In a real crash (b) sells one reading later. The template does (b) | (b), *test* |
+| 7 | How far below its trigger the resting stop may sell (F13) | (a) 5%, as now; (b) wider | Prices passed 5% in 0.7% of stop crossings. Wider fills more surely, at a worse price | *test* |
+| 8 | The −30% halt (D1, D3, D5) | (a) keep it, and write down now what happens at −20% and at −30%; (b) cut the size at −20%; (c) halt earlier | 38% chance of hitting it within three years (all 878 trades), and it locked in the loss in the 2026 replay | (a) now; (b) *test* |
+| 9 | No limit on the loss of an open trade (D4) | (a) as now; (b) sell when the open trade takes the day past its loss limit | The daily and weekly limits only block the next entry | *test* |
+| 10 | Lots (D6, T5) | (a) as now; (b) a cap on the number of lots; (c) drop a lot only some way below the step | The best buyer covered 650 units (10 lots) 21% of the time | (b), before the balance grows |
+| 11 | Quiet markets (M1) | (a) watch, as now; (b) smaller size or no trade after India VIX closes at 12 or lower | (b) was found in data that has been used before, so it needs new data | (a) |
+| 12 | Market orders (C1) | (a) ask Angel in writing, then decide; (b) change to limit orders past the market price now | A refused sale is the danger | (a), this week |
+| 13 | The retired built-in engine, which has F1 and F2 as well | (a) leave it switched off; (b) remove it; (c) fix it | Nothing uses it | (a) |
+
+## 9. How far to trust this
 
 - The new price data matched the lab's old data on every overlapping trade, and v22's own code gave
   nearly the same June–December 2026 result as the replay.
 - Sudden jumps, volatility falls and everything before December 2020 use modelled option prices.
 - Fault rates in D8 are assumptions.
+- What the desk and the template now do was tested with simulated faults. None of it has met a real one.
 - **Do not pick a new version from the unseen data.** A few variants did better on it, but choosing
   one now would repeat the over-fitting.

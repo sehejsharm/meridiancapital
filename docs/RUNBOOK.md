@@ -308,3 +308,15 @@ again every 15 minutes until acknowledged (section 15), and most close by themse
 sell a second time. If you have already sold in the app while it was running, cancel its stop order there, press Stop,
 and look at the position once more. It is not confirmed that the program asks Angel what is still held before it sells
 on Stop, so it may sell again: a negative quantity means it did, and it must be bought back at once.
+
+## 20. "Early sign of trouble"
+
+One of the risk register's early signs has turned on: said once, after the close, and listed on the Reliability page
+with its figure, its rule and what to do. It is not an emergency, and nothing is stopped or changed by it.
+
+1. Read it on the Reliability page. "Too early" means that there are too few trades to say; "not known" that the desk
+   could not read it, which is not the same as clear.
+2. **Angel's record against the desk's:** find the cause before the next trade. Compare the day's fills in the Angel One
+   app with the Blotter. If you traded by hand, that explains it. If not, an order may have been sent twice.
+3. **Anything else** is about the size, the version or the plan, and is best decided outside market hours, with
+   [RISK_REGISTER.md](RISK_REGISTER.md), section 8.

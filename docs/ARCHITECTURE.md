@@ -227,7 +227,8 @@ Caddy for TLS. Python 3.11.
   `replay.py`, `chain_flow.py` (minute snapshots of the chain), `market.py`, `feeds.py`
   (news, ticker), `metrics_core.py` (the one definition of every performance figure: desk
   metrics, Blotter headline, reports, tear sheet, weekly, quarterly, fund analytics),
-  `trade_paths.py` (each trade's path stored on close, backfilled), `backtests.py`
+  `shared/costs.py`
+  (charges, with each securities tax rate and its date), `trade_paths.py` (each trade's path stored on close, backfilled), `backtests.py`
   (imported backtests and live-vs-backtest by day), `marketdata/` (one provider chain:
   program feed → recorded bars → vendor slot → Yahoo if enabled).
 - **Fund accounting** (`app/fund/`): `models.py`, `nav.py`, `accounting.py`, `fees.py`,
@@ -237,8 +238,10 @@ Caddy for TLS. Python 3.11.
   `MERIDIAN_DATA_KEY`), `code_redact.py` and `log_redact.py` (credential-shaped lines blanked
   for display), `audit.py`, `retention.py` (journal lines older than a year archived then
   removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
-  `backups.py`, `upkeep.py` (outside heartbeat, close check, weekly summary, retention,
-  machine warnings), `build.py`, `hub.py`, `config.py`.
+  `trade_watch.py` (is an open trade being looked after?), `early_signs.py` (the risk register's
+  early signs), `server_address.py` (the address Angel knows, checked before the open),
+  `backups.py`, `upkeep.py` (outside heartbeat, close check, early signs, weekly summary,
+  retention, machine warnings), `build.py`, `hub.py`, `config.py`.
 - **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
   `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget
   `shared/ratelimit.py`), `gate.py` + `gate_runner.py` (acceptance gate, run in a
@@ -269,18 +272,24 @@ process holding a position; a new API **adopts** running processes by pidfile af
 `/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit. It is
 sent once per stop: a second Stop, an Emergency stop or the 15:25 stop joins the one under way
 (`supervisor.StopUnderWay`, kept beside the pidfile over an API restart), because a second
-interrupt would land inside the sale and leave the trade open with no stop at the broker. From v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
+interrupt would land inside the sale and leave the trade open with no stop at the broker. From
+v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
 interrupt a program but cannot square off for it. Real money and paper run side by side,
 same code path, different flag. A change to a program is delivered as a file for the owner
 to upload and must pass its self-test, money harness and backtest equivalence.
+
+The desk asks Angel nothing while a program runs: a second login would end the program's. So
+`trade_watch.py` watches an open trade through what the program writes (status, journal lines,
+trade log) and says when it has lost its program, its price, its stop at the exchange, its login
+or its place in the program's record (`docs/RUNBOOK.md`, section 19). It only reads.
 
 Failure modes:
 
 | What fails | What happens |
 |---|---|
 | API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them. |
-| A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. |
-| VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
+| A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. If it comes back without the trade it held, TRADE FORGOTTEN is raised. |
+| VM reboots | Programs are killed without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
 | Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |
