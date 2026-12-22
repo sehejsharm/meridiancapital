@@ -269,7 +269,7 @@ the packages and an exporter: an owner decision).
 
 ## 18. An alert about an open trade
 
-Ganesh Kavach from v21.1 sends these itself. Open the **Angel One app** first in every case.
+Ganesh Kavach from v23 sends these itself. Open the **Angel One app** first in every case.
 
 | Alert | What it means | What to do |
 |---|---|---|

@@ -2,15 +2,16 @@
 
 Every problem found in the risk review of 22 December 2026, and what was done about each the same day.
 
-- **Fixed in v21.1**: the program file has the fix. It counts once the owner uploads it.
+- **Fixed in v23**: the program file has the fix. It counts once the owner uploads it.
 - **Fixed on the server**: in this repository. It counts once the VM is updated.
 - **Watched**: nothing was changed, but the dashboard now looks for it and says so.
 - **Owner decides**: the fix would change a size, a limit or a rule. Section 9 has the measured options.
 - **No fix**: a property of the strategy or the market.
 
-v21.1 is v21 with its order handling rewritten: the same entries, exits, sizes and halts
+v23 is v21 with its order handling rewritten: the same entries, exits, sizes and halts
 (see [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md)). Its faults were tested against a simulated broker,
-not the real one.
+not the real one. It was first built as v21.1 and renumbered the same day; it is not the "v23 study"
+on the branch `v22-profit-exit`, which changed no program.
 
 This repository is public. Rupee results, the live record, account details and security items stay
 with the owner. Results below are in percent, profit factor or counts. "Account" means a model
@@ -33,22 +34,22 @@ How each item is known:
 
 | ID | Problem | What happens | Seen in | Known by | Status |
 |---|---|---|---|---|---|
-| F1 | The reply to a buy is lost and the broker's position list is 8 or more seconds late | Buys twice | v21, v22 | Reproduced | Fixed in v21.1: a lost answer is looked up in the order list, never sent again blind |
-| F2 | The same on a sell | Sells twice and is left short; only a warning is logged | v21, v22 | Reproduced | Fixed in v21.1, the same way. If the order list itself lags more than about 10 seconds, a second sale is still possible; it is then reported |
-| F3 | The balance request times out | The program stops checking its own stop until the request ends | v21, v22 | Reproduced; also seen in the live log | Fixed in v21.1: the open trade's price is checked first on every pass |
-| F4 | The state file is cut off by a crash or a full disk | Forgets the open trade, can buy again, and resets the drawdown halt and the losing streak. The old stop order stays at the broker | v21, v22 | Reproduced | Fixed in v21.1: written in one step with a copy kept; if neither can be read, no new trades that day |
-| F5 | Stop is pressed twice, or Emergency Stop after Stop | The program can die with the trade open and no stop at the broker | v21, v22 | Reproduced | Fixed in v21.1, and on the server: a second stop waits for the first, and a program that runs out of time is reported as cut off, not as stopped |
-| F6 | The broker ends the login | Cannot sell, even at 15:10. Only the broker's resting stop and its own square-off remain | v21, v22 | Reproduced | Fixed in v21.1: logs in again by itself. Server: alert if it cannot |
-| F7 | The server dies just after a buy | Buys again on restart | v22 (v21 not tested) | Reproduced | Fixed in v21.1: every buy is written down before it is sent and looked for on restart |
-| F8 | The order list cannot be read | Does not sell until the list is back | v22 (v21 not tested) | Reproduced | Fixed in v21.1: sells by moving the broker's own stop up to just under the price |
-| F9 | A market sell does not fill | Keeps retrying, with no resting stop meanwhile | v22 (v21 not tested) | Reproduced | Fixed in v21.1: after a refused or unfilled market sale it tries a limit order 5–10% under the price |
-| F10 | One wrong price reading | Sells at once, with no second check | v22 (v21 not tested) | Reproduced | Fixed in v21.1: a jump of more than 10% is read again before it is acted on |
-| F11 | Repeated price refusals | Each pause doubles, up to 60 seconds, and does not reset that day | v22 (v21 not tested) | Reproduced; not seen live | Fixed in v21.1 |
-| F12 | Just after a buy | No stop at the broker for about 2 seconds. If the broker refuses the stop 5 times, there is none | v22 | Read | Fixed in v21.1: the stop goes in right after the fill, and a missing stop is reported. Server: alert |
+| F1 | The reply to a buy is lost and the broker's position list is 8 or more seconds late | Buys twice | v21, v22 | Reproduced | Fixed in v23: a lost answer is looked up in the order list, never sent again blind |
+| F2 | The same on a sell | Sells twice and is left short; only a warning is logged | v21, v22 | Reproduced | Fixed in v23, the same way. If the order list itself lags more than about 10 seconds, a second sale is still possible; it is then reported |
+| F3 | The balance request times out | The program stops checking its own stop until the request ends | v21, v22 | Reproduced; also seen in the live log | Fixed in v23: the open trade's price is checked first on every pass |
+| F4 | The state file is cut off by a crash or a full disk | Forgets the open trade, can buy again, and resets the drawdown halt and the losing streak. The old stop order stays at the broker | v21, v22 | Reproduced | Fixed in v23: written in one step with a copy kept; if neither can be read, no new trades that day |
+| F5 | Stop is pressed twice, or Emergency Stop after Stop | The program can die with the trade open and no stop at the broker | v21, v22 | Reproduced | Fixed in v23, and on the server: a second stop waits for the first, and a program that runs out of time is reported as cut off, not as stopped |
+| F6 | The broker ends the login | Cannot sell, even at 15:10. Only the broker's resting stop and its own square-off remain | v21, v22 | Reproduced | Fixed in v23: logs in again by itself. Server: alert if it cannot |
+| F7 | The server dies just after a buy | Buys again on restart | v22 (v21 not tested) | Reproduced | Fixed in v23: every buy is written down before it is sent and looked for on restart |
+| F8 | The order list cannot be read | Does not sell until the list is back | v22 (v21 not tested) | Reproduced | Fixed in v23: sells by moving the broker's own stop up to just under the price |
+| F9 | A market sell does not fill | Keeps retrying, with no resting stop meanwhile | v22 (v21 not tested) | Reproduced | Fixed in v23: after a refused or unfilled market sale it tries a limit order 5–10% under the price |
+| F10 | One wrong price reading | Sells at once, with no second check | v22 (v21 not tested) | Reproduced | Fixed in v23: a jump of more than 10% is read again before it is acted on |
+| F11 | Repeated price refusals | Each pause doubles, up to 60 seconds, and does not reset that day | v22 (v21 not tested) | Reproduced; not seen live | Fixed in v23 |
+| F12 | Just after a buy | No stop at the broker for about 2 seconds. If the broker refuses the stop 5 times, there is none | v22 | Read | Fixed in v23: the stop goes in right after the fill, and a missing stop is reported. Server: alert |
 | F13 | A fast fall jumps past the resting stop | The stop will not sell more than 5% below its trigger, so it can stay unfilled. In 17 recorded sessions, prices passed that limit in 0.7% of stop crossings | v22 | Read, measured | No change needed while the program runs: it sells by itself, 1.5 seconds after such a jump in the test. It matters only if the program is down at that moment |
-| F14 | The option price cannot be read | The program's own exits go quiet, with no alert | v22 | Read | Fixed in v21.1: reported after 30 seconds. Server: alert |
-| F15 | The server reboots | The program is killed without selling | v22 | Read | Fixed in v21.1: leaves the trade under the broker's stop and takes it up again when the server is back |
-| F16 | The server's IP address changes | The program refuses to start | v22 | Read | Fixed in v21.1: also accepts the address in the server's settings, so no new file is needed |
+| F14 | The option price cannot be read | The program's own exits go quiet, with no alert | v22 | Read | Fixed in v23: reported after 30 seconds. Server: alert |
+| F15 | The server reboots | The program is killed without selling | v22 | Read | Fixed in v23: leaves the trade under the broker's stop and takes it up again when the server is back |
+| F16 | The server's IP address changes | The program refuses to start | v22 | Read | Fixed in v23: also accepts the address in the server's settings, so no new file is needed |
 | F17 | Manual trades in the same account | Distort the program's profit, limits and lot size | v22 | Read | Watched: an option the program did not buy is reported. Owner decides whether to stop manual trades in this account |
 | F18 | Two starts at once: the Start button and the scheduler, or two algorithms | Two copies, or two algorithms on real money, on one account | The server | Reproduced | Fixed on the server: starts are taken one at a time |
 | F19 | The API restarts after "off for today" (Halt, Flatten) | The program is started again the same day | The server | Reproduced | Fixed on the server: the day's stop is written down |
@@ -77,15 +78,15 @@ Real option prices, two lots, ₹0.30 slippage a side, broker charges with STT a
 |---|---|---|---|
 | S1 | v22 loses on unseen data | 141 unseen trades, profit factor 0.85. If the backtest were true, seven months as bad as June–December 2026 would come up about once in 200 tries or less | Confirmed. No fix: more exits fitted to the same data would make it worse |
 | S2 | v22 hits its own −30% halt | Replaying June–December 2026 with the program's own sizing, it halts on 23 September 2026. v21 falls 28.4% and just misses | Confirmed, and worse: with STT at 0.15% v21 halts on the same day |
-| S3 | v22's profit floor looks over-fitted | Added about 3% to the backtest profit; made the unseen result worse | v21.1 does not have it |
-| S4 | v22's volatility exit is untested | Fired on about 7 backtest trades and on no unseen trade | v21.1 does not have it |
+| S3 | v22's profit floor looks over-fitted | Added about 3% to the backtest profit; made the unseen result worse | v23 does not have it |
+| S4 | v22's volatility exit is untested | Fired on about 7 backtest trades and on no unseen trade | v23 does not have it |
 | S5 | v21's previous-day exit (`PDAY_LOST`) looks over-fitted | Added about 8% to the backtest profit; made the unseen result worse | Confirmed. Left in: choosing a version from the unseen data would repeat the mistake |
 | S6 | Good backtest settings do not carry over | Of 30,000 random settings, the best 1% in the backtest did worse on unseen data than the average setting | No fix |
 | S7 | Re-tuning does not help | Re-choosing settings every six months gave 40% of the promised profit | No fix |
 | S8 | Bad for the whole type of strategy, not only these versions | Only 5% of the 30,000 settings made money in June–December 2026 | No fix |
 | S9 | Profit depends on a few trades | The best 20 of 737 trades made 56% of the backtest profit. Without the best 40, about 7% of it is left | No fix. At today's costs on all 873 trades, the best 20 made 72% |
 | S10 | The sample is small | 141 unseen trades show the backtest is too optimistic, not that the edge is zero. Being sure would take about 360 trades, or 2.5 years | Watched: average of the last 60 real trades |
-| S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v21.1, on the dashboard, in the program template and in the research lab |
+| S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v23, on the dashboard, in the program template and in the research lab |
 | S12 | Live results are a mix | Some live trades were closed by hand. Judge the program only on trades it closed itself | Fixed on the server: Analytics counts the two apart |
 
 October–December 2026 was profitable for both versions; the losses came from June to September.
@@ -113,7 +114,7 @@ backtest and hurt the unseen result.
 | D5 | The halt counts from the highest unrealised balance | Once hit, it stays until someone resets it | Watched: a message at −20%. Owner decides |
 | D6 | Size drops at each ₹1,00,000 step | Just below a step the program trades one lot fewer, so losses are taken at the larger size and recovered at the smaller | Accepted by the owner, 22 December 2026: size stays at one lot per ₹1,00,000 |
 | D7 | Long waits and losing streaks | 297 days without a new high and 20 of 61 losing months in the backtest. Expect 8–9 losses in a row in a 1-in-20 year | No fix. At today's costs: 315 days, and 29 of 72 months |
-| D8 | Faults make it worse | With assumed rates of order faults, missed trades and heavy slippage, a losing year rises from 17% to 33% | Fixed in v21.1 as far as the order faults go |
+| D8 | Faults make it worse | With assumed rates of order faults, missed trades and heavy slippage, a losing year rises from 17% to 33% | Fixed in v23 as far as the order faults go |
 
 ## 4. Stress
 
@@ -132,7 +133,7 @@ NIFTY jumps against an open trade before the stop can act (modelled, sold 5% bel
 | T1 | Slippage removes the profit | Break-even is ₹3.53 a side on all trades. Against the assumed ₹0.30, ₹1 a side takes away 22% of the profit and ₹2 takes 53% | Watched: a message when real fills cost more than ₹1. At today's costs break-even is ₹3.07 |
 | T2 | Stops slip more than assumed | Real quotes were 0.8% below the stop level on average, and 2.6% in a 1-in-20 case. That takes away about 11% of the profit | No fix |
 | T3 | Late exits | 5 minutes late on every trade costs 10% of the profit; 15 minutes costs 35% | Alerts are quicker (F6, F12, F14) |
-| T4 | The program dies with a trade open | With the broker's stop resting, it costs 69–84% of an average trade's profit, worst 6% of the account. With no stop at the broker, worst 14% | Fixed in v21.1 (F12, F15) |
+| T4 | The program dies with a trade open | With the broker's stop resting, it costs 69–84% of an average trade's profit, worst 6% of the account. With no stop at the broker, worst 14% | Fixed in v23 (F12, F15) |
 | T5 | Size can outgrow the market | The best buyer covered 130 units 89% of the time, but 650 units (10 lots) only 21%. Quotes are from Oct–Nov 2026, not a panic | Not yet a problem at two lots. Owner decides on a lower cap before the account grows |
 
 Real crash days were not the problem: v22 won on 6 of the 8 trades it took on the ten biggest NIFTY falls.
@@ -154,7 +155,7 @@ From search summaries, not the full rules. Not legal advice; the questions for c
 
 | ID | Problem | Why it matters | Status |
 |---|---|---|---|
-| C1 | Market orders from algorithms | The broker's pages conflict: one says prohibited, another says converted to limit orders. A refused exit is the danger. Get the answer in writing | Owner: ask the broker in writing. v21.1 falls back to a limit order if a market order is refused |
+| C1 | Market orders from algorithms | The broker's pages conflict: one says prohibited, another says converted to limit orders. A refused exit is the danger. Get the answer in writing | Owner: ask the broker in writing. v23 falls back to a limit order if a market order is refused |
 | C2 | API access rules | A fixed IP address is required and there is an order-rate limit. The program is far below the limit; a breach could block API access | Owner. The address can now be changed without a new file |
 | C3 | Trading other people's money | A self-built algorithm is for its owner and close family. Managing outside money needs registration | Owner and counsel, before more outside money |
 | C4 | Showing returns to investors | Backtests and reports may count as advertising | Owner and counsel |
