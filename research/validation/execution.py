@@ -31,7 +31,7 @@ def impact(S, t):
     out = {"median_day_volume_lots": round(float(np.median(V)) / S.lot), "median_minute_volume_lots": round(float(np.median(v5)) / S.lot), "p5_minute_volume_lots": round(float(np.percentile(v5, 5)) / S.lot)}
     base = t["net"].sum()
     for Y in (0.5, 1.0, 2.0):
-        rows, prev, ceil = {}, None, None
+        rows, ceil = {}, None
         for L in (1, 2, 5, 10, 20, 27, 50, 100, 200, 500, 1000, 2000, 5000):
             q = L * S.lot
             I = Y * sd * np.sqrt(q / np.maximum(V, q))

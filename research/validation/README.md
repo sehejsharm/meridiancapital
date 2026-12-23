@@ -1,0 +1,28 @@
+# Validation of the live rules
+
+Code behind [docs/VALIDATION.md](../../docs/VALIDATION.md). Research only: nothing here talks to a broker or changes a
+program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committed before the tests ran.
+
+| File | What it does |
+|---|---|
+| `store.py` | Builds one store of real 1-minute prices from the public downloads |
+| `engine.py` | v23.2's entries and exits, compiled; `check.py` compares it with the lab's own trades |
+| `stats.py` | Section 1. Parts: `overfit`, `sens`, `noise`, `search`, `boot`, `ablate` |
+| `quotes.py`, `execution.py` | Section 2 |
+| `regimes.py` | Section 3 |
+| `hygiene.py` | Section 4 and the repeat-run check (5.3) |
+| `faults.py` | Section 5.2, on a program template that has `simulation()` (the one on `claude/great-shannon-l6z5m7`) |
+| `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
+
+Needs Python 3.12 with numpy, pandas, pyarrow, scipy, numba, duckdb and orjson. Each script's first lines give its arguments.
+Run from outside the data folders with `python -I`. The whole set takes about 2 minutes on 4 cores once the store is built.
+
+**Checking the live trades** (the file stays private: never commit it):
+
+    python -I research/validation/track.py live <trades.csv> research/validation/baseline.json [store folder]
+
+It prints percentages only. With the store folder it also compares each day's contract, minute and price.
+
+Price sources (Hugging Face): thetrademarkk/india-index-options-1m, artist-23/nifty-options-data, rissin/nse-options-intraday,
+manishbaliii/nifty-options-data, deep776/FYERS_NSE_NIFTY50_INDEX, nagarhimanshu37/nifty-session-logs,
+BharathPESU/nifty50-1min-data, average-developer (VIX and NIFTY daily).

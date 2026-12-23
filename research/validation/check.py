@@ -25,5 +25,5 @@ for d in sorted(set(ref) & set(m)):
     if x != (r["why"], r["entry"], r["exit"]) or abs(mine["net"][j] - r["net"]) > 0.01:
         bad.append((d, x, (r["why"], r["entry"], r["exit"])))
 print(f"lab {len(ref)} trades, engine {len(span)} in the same span; only lab {only_lab}; only engine {only_me}; different {len(bad)}")
-for b in bad[:12]:
+for b in bad:
     print("  ", b)
