@@ -40,9 +40,9 @@ test("what is said with a deletion reaches the control plane", async ({ page, co
   });
   const { token } = (await login.json()) as { token: string };
   await context.addCookies([{ name: "meridian_session", value: await sealSession(token, 1800), domain: new URL(BASE_URL).hostname, path: "/" }]);
-  await page.goto("/offline");
+  await context.addInitScript(() => sessionStorage.setItem("meridian_tab_signed_in", "1"));    // or the page signs out
+  await page.goto("/management");                                // a signed-in page hands the session its check value
   const answers = await page.evaluate(async () => {
-    await fetch("/api/proxy/status");                           // hands this session its check value
     const csrf = /(?:^|; )meridian_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
     const ask = async (body?: string) => {
       const r = await fetch("/api/proxy/fund/investors/99999999", { method: "DELETE", headers: { "X-Meridian-CSRF": csrf }, body });
