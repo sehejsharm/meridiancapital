@@ -205,6 +205,38 @@ credential-shaped text (`backend/scripts/secret_scan.py`, the `security` job, wh
 keeps CycloneDX SBOMs of what the VM installs and what the dashboard ships) and the build fails on a high or critical advisory in the
 dashboard's runtime dependencies. The workflow's token is read-only.
 
+## Testing it yourself
+
+Never test the live addresses: behind them is a desk that trades real money, and the companies that host it have rules
+of their own for security tests. A copy with made-up data runs on any Linux machine with Python 3.11 or newer, Node.js 22
+and git, in a few minutes:
+
+```bash
+git clone https://github.com/sehejsharm/meridiancapital && cd meridiancapital
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+(cd frontend && npm ci && MERIDIAN_API_URL=http://127.0.0.1:8090 npm run build)
+.venv/bin/python backend/scripts/site_check_server.py /tmp/meridian-copy        # the control plane; a new folder each time
+```
+
+In a second terminal, the dashboard:
+
+```bash
+cd meridiancapital/frontend
+export MERIDIAN_API_URL=http://127.0.0.1:8090 MERIDIAN_RELAY_SECRET="site-check-relay-$(printf 'r%.0s' {1..32})"
+npx next start -p 3100
+```
+
+- **The desk**: `http://127.0.0.1:3100/login`, name `sehej`, password `site-check`. A browser it has not seen shows a
+  code; `.venv/bin/python backend/scripts/site_check_server.py /tmp/meridian-copy --approve <code>` lets it in.
+  Accounts of every other role are made on Admin → Operators.
+- **The partner portal**: `http://127.0.0.1:3100/investor/login`; its name, password and authenticator seed are at the top
+  of `backend/scripts/site_check_server.py`.
+- **The server's set-up** (Caddy, systemd, firewall, backups): `backend/deploy/install.sh --staging` on a fresh Ubuntu 24.04
+  machine of your own. `--staging` refuses real money for good.
+
+There is no broker behind any of it and nothing on it is secret. Tell the owner privately what you find; do not open a
+public issue.
+
 ## If something looks wrong
 
 1. **Flatten** from the dashboard, or square off in the Angel One app.

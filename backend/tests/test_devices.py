@@ -309,6 +309,28 @@ def test_the_console_approves_by_code(client, capsys):
     assert "iPhone · Safari" in capsys.readouterr().out
 
 
+def test_the_testers_copy_lets_a_browser_in_by_its_code(tmp_path):
+    """SECURITY.md, "Testing it yourself": the short command, on the throwaway copy."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "site_check_server.py"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MERIDIAN_")}
+    ask = ("import os, sys; os.environ.update(MERIDIAN_DATA_DIR=sys.argv[1], MERIDIAN_DB_PATH=sys.argv[1] + '/site-check.db',"
+           " MERIDIAN_JWT_SECRET='site-check-' + 'x' * 40); from shared.db import Database; from app import devices;"
+           f" print(devices.request_approval(Database(sys.argv[1] + '/site-check.db'), {NEW!r}, 'Tester', '127.0.0.1')[1])")
+    asked = subprocess.run([sys.executable, "-c", ask, str(tmp_path)], cwd=script.parent.parent, env=env, capture_output=True, text=True)
+    code = asked.stdout.strip()
+    assert code, asked.stderr[-500:]
+    tell = [sys.executable, str(script), str(tmp_path), "--approve"]
+    said = subprocess.run([*tell, code], env=env, capture_output=True, text=True)
+    assert (said.returncode, said.stdout[:9]) == (0, "approved:"), said.stderr[-500:]
+    again = subprocess.run([*tell, code], env=env, capture_output=True, text=True)
+    assert again.returncode and again.stderr.startswith("not approved: no device is waiting"), again.stderr[-500:]
+
+
 def test_labels_are_cleaned():
     from app.devices import clean_label
 

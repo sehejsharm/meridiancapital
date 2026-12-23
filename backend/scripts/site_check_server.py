@@ -1,6 +1,7 @@
 """A throwaway API with a little made-up desk data, for the all-pages check in CI.
 
     python scripts/site_check_server.py <empty data dir>      # serves on 127.0.0.1:8090
+    python scripts/site_check_server.py <that dir> --approve <code>      # lets in the browser that shows this code
 
 Not for production: the password is fixed and public ("site-check"), nothing
 trades, and the data directory is whatever empty folder it is given. It talks to
@@ -35,6 +36,17 @@ os.environ.update(MERIDIAN_DATA_DIR=data, MERIDIAN_DB_PATH=os.path.join(data, "s
 os.environ["MERIDIAN_MARKETDATA_PUBLIC_FALLBACK"] = "0"
 os.environ.setdefault("MERIDIAN_RELAY_SECRET", "site-check-relay-" + "r" * 32)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+if sys.argv[2:3] == ["--approve"]:
+    from app import devices
+    from shared.db import Database
+
+    try:
+        who = devices.approve_by_code(Database(os.environ["MERIDIAN_DB_PATH"]), " ".join(sys.argv[3:]), by="console", via="site check")
+    except devices.DeviceError as e:
+        sys.exit(f"not approved: {e}")
+    print(f"approved: {who['label']}. Its sign-in page goes on by itself within a few seconds")
+    sys.exit()
 
 from app.config import settings  # noqa: E402
 from app.security import hash_password  # noqa: E402
