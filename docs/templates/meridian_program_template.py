@@ -1627,6 +1627,8 @@ def begin(mode: str) -> Trader | None:
     if s.position:
         t.last = s.position["entry"]
         log(f"carrying on with an open trade: {s.position['qty']} {s.position['tsym']} from {s.position['entry']:.2f}")
+        if s.position["leaving"]:            # its sale was not done, and the last words asked the owner to sell it: he may have (F43)
+            s.position.setdefault("told_at", 0.0)
     if s.intent:
         log(f"a {s.intent['side']} order was on its way when the last run ended: looking for it")
     return t
@@ -2361,6 +2363,27 @@ def order_checks(ck) -> None:
         sim.run(200)
         ck("orders: what the order list shows as sold in the app is not sold again, just after another sale either (F45)",
            (sim.angel.held, sim.angel.lowest, [r["reason"] for r in sim.trades()]) == (0, 0, ["OUTSIDE"]))
+    for sells in (False, True):          # a Stop that ends with the trade open, by lists 100 s late. He sells it by hand, and starts the program again
+        with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+            sim.run(60)
+            book, past = sim.angel.orderBook, []
+
+            def late(name, now):
+                past.append((sim.clock.time(), name, json.loads(json.dumps(now()))))
+                return [r for t, n, r in past if n == name and (t <= sim.clock.time() - 100 or r is next(x for _, m, x in past if m == name))][-1]
+            sim.angel.orderBook, sim.angel.late = lambda: late("orderBook", book), 100.0
+            sim.angel.faults = ["refused"] * 60
+            code = sim.stop()
+            sim.run(10)
+            if sells:
+                sim.angel.by_hand()
+            sim.angel.faults = []
+            sim.start()
+            sim.run(200)
+            held, sim.angel.orderBook, sim.angel.late = sim.angel.held, book, 0.0        # its lists are right again
+            sim.run(60)
+            ck(f"orders: started again after a Stop that could not sell{', and he did by hand: it is not sold once more' if sells else ', it sells once a list of now shows it held'} (F43)",
+               code == 3 and held == (0 if sells else 130) and sim.angel.lowest == 0 and (sim.angel.held, [r["reason"] for r in sim.trades()]) == (0, ["OUTSIDE" if sells else "STOPPED"]))
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # Angel refuses the stop, he sells by hand, and it takes orders again
         sim.angel.faults = ["", *["refused"] * 9]
         sim.run(20)

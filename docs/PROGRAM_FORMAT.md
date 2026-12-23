@@ -435,7 +435,8 @@ and write only the strategy.
 19. **Told to look, a person may have sold by hand.** From 15 seconds after such a message, each further try to sell needs a new
     bid (rule 16) and a list no more than 10 seconds behind that shows the trade still held. No new stop is put in place from
     then on: the person has cancelled the old one before selling, and a new one would sell the trade once more. The last words
-    of a program that ends with a trade open say whether a stop still rests at Angel. (F43)
+    of a program that ends with a trade open say whether a stop still rests at Angel, and ask for a sale by hand: so the next
+    start of a program that ended during a sale begins by this rule too. (F43)
 20. **A stop that somebody else cancelled is not put back at once.** In the app a person cancels the stop first and sells some
     seconds later, and a stop put back in between sells the trade once more. Place none for 60 seconds, say that none rests
     and watch the level yourself; then place it only for what a list that is up to date (rule 19) shows as still held. A sale
