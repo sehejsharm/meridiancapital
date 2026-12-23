@@ -12,6 +12,7 @@ program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committe
 | `regimes.py` | Section 3 |
 | `hygiene.py` | Section 4 and the repeat-run check (5.3) |
 | `faults.py` | Section 5.2, on a program template that has `simulation()` (the one on `claude/great-shannon-l6z5m7`) |
+| `versions.py` | Every version's trading rules on the same days and scenarios (7) |
 | `program.py` | Runs a private program file's own trading loop on recorded prices and simulated faults (2.5, 5.2). Keep the file outside the repository |
 | `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
 
