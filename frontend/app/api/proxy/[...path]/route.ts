@@ -63,8 +63,11 @@ async function relay(request: NextRequest, segments: string[]) {
   const search = request.nextUrl.search;
   const target = `${apiBase()}/api/${segments.map(encodeURIComponent).join("/")}${search}`;
 
+  // Whatever changes something may carry a body: a deletion or a void its reason, turning one's
+  // authenticator off the password and a code. It used to be left out of a DELETE, so those were
+  // refused by the control plane, and a void was kept without its reason.
   let body: string | undefined;
-  if (request.method === "POST" || request.method === "PATCH") {
+  if (request.method !== "GET") {
     body = await request.text();
     // The largest legitimate body is an uploaded program (the control plane caps it too).
     if (body.length > 2 * 1024 * 1024) {

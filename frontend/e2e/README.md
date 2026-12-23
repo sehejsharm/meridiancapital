@@ -10,6 +10,7 @@ credentials). Never point it at a real deployment.
 | `layout.spec.ts` | The header at 390 to 1440 px, the rail's More menu, the splash once per tab |
 | `session.spec.ts` | The warning before a session ends, and "Stay signed in" |
 | `lost-answer.spec.ts` | An action whose answer never comes says that it may have been done, and what to do |
+| `relay.spec.ts` | What needs a session and what opens without one; what is said with a deletion reaches the control plane |
 | `headers.spec.ts` | CSP with `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` on pages, redirects and the relay; HSTS through `next.config.mjs` with `VERCEL=1`; the control plane's headers; a real cross-origin iframe refused |
 | `known-issues.json` | Today's axe violations and console errors per route (findings F-… in `docs/ROADMAP.md`). Anything not listed fails |
 | `global-setup.ts` | Signs in once: desk (relay token + sealed `meridian_session` cookie + the tab marker in sessionStorage) and partner (through `/api/investor/session` with a TOTP code) |

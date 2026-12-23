@@ -35,9 +35,7 @@ export async function proxy(request: NextRequest) {
   if (isInvestorZone(pathname)) {
     const held = request.cookies.get(investorCookieName())?.value;
     if (await openInvestorSession(held)) return NextResponse.next();
-    const response = pathname.startsWith("/api/")
-      ? NextResponse.json({ detail: "not signed in" }, { status: 401 })
-      : redirectTo(request, INVESTOR_LOGIN_PATH);
+    const response = pathname.startsWith("/api/") ? notSignedIn() : redirectTo(request, INVESTOR_LOGIN_PATH);
     for (const name of [investorCookieName(), ...staleInvestorCookieNames()]) {
       if (request.cookies.get(name)) dropCookie(response, request, name, "strict");
     }
@@ -60,14 +58,19 @@ export async function proxy(request: NextRequest) {
   }
 
   // API relays answer with a status the client can act on; pages redirect.
-  const response = pathname.startsWith("/api/")
-    ? NextResponse.json({ detail: "not signed in" }, { status: 401 })
-    : redirectToLogin(request, pathname);
+  const response = pathname.startsWith("/api/") ? notSignedIn() : redirectToLogin(request, pathname);
   // A cookie that failed the check is worthless: drop it rather than send it again.
   for (const name of [sessionCookieName(), ...staleSessionCookieNames()]) {
     if (request.cookies.get(name)) dropCookie(response, request, name, "lax");
   }
   return response;
+}
+
+// A refusal is about this request's session, never about the address: no cache keeps it.
+const NO_STORE = { headers: { "Cache-Control": "no-store" } };
+
+function notSignedIn() {
+  return NextResponse.json({ detail: "not signed in" }, { status: 401, ...NO_STORE });
 }
 
 function dropCookie(response: NextResponse, request: NextRequest, name: string, sameSite: "lax" | "strict") {
@@ -78,14 +81,14 @@ function redirectTo(request: NextRequest, pathname: string) {
   const target = request.nextUrl.clone();
   target.pathname = pathname;
   target.search = "";
-  return NextResponse.redirect(target);
+  return NextResponse.redirect(target, NO_STORE);
 }
 
 function redirectToLogin(request: NextRequest, pathname: string) {
   const target = request.nextUrl.clone();
   target.pathname = "/login";
   target.search = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;
-  return NextResponse.redirect(target);
+  return NextResponse.redirect(target, NO_STORE);
 }
 
 // Everything a browser or home screen fetches *without* the session cookie has
@@ -94,9 +97,10 @@ function redirectToLogin(request: NextRequest, pathname: string) {
 // they receive HTML instead of an image, and the installed app shows a letter
 // instead of the logo. iOS also probes /apple-touch-icon.png and
 // /apple-touch-icon-precomposed.png at the root on its own, whatever the page
-// declares, so any static image or manifest by extension is let through too.
+// declares, so any image, manifest or text file at the root is let through too.
+// Only there: a page further down whose last part ends that way is a page.
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|icons/|.*\\.(?:png|ico|svg|webmanifest|txt)$).*)",
+    "/((?!_next/static|_next/image|icons/|[^/]*\\.(?:png|ico|svg|webmanifest|txt)$).*)",
   ],
 };
