@@ -87,3 +87,16 @@ B, about 775), the chance that the pick's average trade makes money after costs:
 **Reported, but not used to decide:** each rule's own effect on the old and the fresh trades; other channel lengths and strikes on the
 fresh NIFTY days; the program's real first candle (10:14); the probability that the best version of one half of the data is below the
 middle of the pack on the other half.
+
+## Added after the results above were known, 23 December 2026
+
+**A mistake in the table.** Set A was not fully unseen. v11's study had looked at NIFTY's 7-8 day trades up to 27 May 2026 (476 of
+the 513) as one group under v10's exits, saw that they lost money, and dropped them. Nobody had looked at them with the later exits.
+But a group set aside because the old exits lost on it favours exits unlike the old ones, and v23.2's are among the least like them.
+The rule and its answer stand as written. Beside them two other readings are reported: corrected for the total that had been seen, and
+with those 476 trades left out.
+
+**The fixed loss was not defined.** Defined here, before it is computed: the fall from the best point so far (closed trades, one lot)
+that a year of trades drawn from the old years reaches 1 time in 20. A year is 147 trades, the old years' average, drawn in whole
+weeks. If the backtest is true, stopping there is a mistake in 1 year out of 20. How often the live-like trades and the fresh NIFTY
+trades reach it is reported with it. The unit is one average premium.
