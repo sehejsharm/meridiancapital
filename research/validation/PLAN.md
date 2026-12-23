@@ -100,3 +100,25 @@ with those 476 trades left out.
 that a year of trades drawn from the old years reaches 1 time in 20. A year is 147 trades, the old years' average, drawn in whole
 weeks. If the backtest is true, stopping there is a mistake in 1 year out of 20. How often the live-like trades and the fresh NIFTY
 trades reach it is reported with it. The unit is one average premium.
+
+---
+
+# v18's exits inside v23.2: what would make it a yes, written before the run (23 December 2026)
+
+The owner asked about v18's trading logic with v23.2's safety. That is v23.2 with two exits switched off: v19's failed-breakout exits
+and v20's previous-day level exit. Its size, limits, halts and order handling stay.
+
+**Known already, per lot (section 8 of docs/VALIDATION.md):** v18 failed one of the four checks against v23.2, made -0.02% of premium a
+trade on the 775 trades nearest to the live one, and passed the one-lot stop line on 2 September 2026.
+**Not known:** what the program's own size and halts do to it. That is the run here: a whole account, trade by trade, with the
+program's lot ladder, rupee caps, weekly limit, pause after 4 losses in a row and -30% halt, at its real first candle (10:14).
+
+**It is a yes, for one lot at most, only if both hold:**
+- started on 28 May 2026 from Rs 2,00,000 and from Rs 1,55,000 (one lot), the account never reaches its -30% halt;
+- a year of 147 trades drawn from the 775, in whole weeks, ends in profit more often than not, from both balances.
+
+Otherwise the call stays as it is. v23.2's own exits are run beside it on the same draws. Reported, not used to decide: the same with
+the backtest's first candle (10:15), years drawn from the fresh NIFTY days and from the old years, and the whole record.
+
+**That it can be built:** the program file at hand (v23.1) with the two switches off must make v18's trades in its own loop on the 140
+days since 28 May 2026, and behave as v23.1 did in the fault runs.
