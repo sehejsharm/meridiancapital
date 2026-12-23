@@ -370,14 +370,18 @@ and write only the strategy.
    goes to Angel as `ordertag` (at most 20 characters). (F1, F2, F7)
 2. **No answer is not a refusal.** After a timeout or an unreadable reply, look the order up by its tag. Send nothing else
    until it is found, or has been missing from a list you could read for 20 seconds. (F1, F2)
+   **A day's order list only grows.** One that lacks an order Angel gave you a number for is old, empty or cut short: it
+   counts as "could not be read", and says nothing about any other order. (F23, F27)
 3. **A buy is never sent twice.** If it cannot be found, there is no other buy that day; if it turns up, manage it.
    (F1, F7)
 4. **A sale never sells more than Angel shows.** A position list that is late or cannot be read is "not known", never
-   "nothing held". (F2, F8)
+   "nothing held". (F2, F8) **A blank is not zero**, in any field: `complete` without a count is the whole order, and
+   another final state without one is "not known". (F24)
 5. **One seller at a time.** The resting stop is off the exchange before the program sells, and back on it if the sale
    does not fill. (F2, F9)
 6. **A stop rests at the exchange from the pass in which the buy fills**, and is asked for again as long as the position
-   is open. It is a stop-limit order, so the price can jump past it: the program watches the same level itself. (F12, F13)
+   is open. It is a stop-limit order, so the price can jump past it: the program watches the same level itself. (F12, F13,
+   F30)
 7. **An order that does not fill is cancelled and sent again** after a few seconds, at the new price, without long pauses.
    (F9, F11)
 8. **Nothing slow in the main loop.** Balance and index are read beside it, every call has a short timeout, and a login that
@@ -387,6 +391,12 @@ and write only the strategy.
 11. **Compare with Angel's position list** every 15 seconds while nothing is on its way. Fewer than expected: somebody
     else sold (`OUTSIDE`). More, or fewer than none: print `MISMATCH:` and leave it to a person.
 12. **After every exit** keep comparing for a few minutes: nothing may still be held, and nothing may be short.
+13. **Angel takes 1,000 order requests an hour**, 500 a minute and 9 a second, for the whole account: orders placed, changed
+    and cancelled count together, refused ones too, and past the limit every one is refused, the sale included. Space out
+    whatever repeats: a sale that keeps being refused, a stop that follows the price, a cancel that is never confirmed. (F22)
+14. **An order number is not yet an order.** If the list never shows it, Angel refuses to change or cancel it, and the
+    position list still shows every unit half a minute later, there is nothing behind it: send another. (F26)
+15. **Writing to the log can fail** (a full disk, a closed pipe) and must never end the program. (F28)
 
 What code cannot remove: if a sale is never answered *and* the order list is down, nobody can tell whether that sale is
 still waiting. The template waits 50 seconds, sells what the position list still shows, and cancels the first order as soon
