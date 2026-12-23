@@ -1,9 +1,9 @@
 """Operator control surface.
 
-Two actions can lose real money if triggered by accident — switching to LIVE and
-flattening an open position — so both require the operator to type an exact
-confirmation phrase that the UI does not prefill. Everything here is written to
-the audit log with the caller's IP before it takes effect.
+What can lose real money when it is triggered by accident asks for more than a click:
+selling and the emergency stop for an exact phrase that the UI does not prefill,
+switching to LIVE for a confirmation and the password again. Everything here is
+written to the audit log with the caller's IP before it takes effect.
 
 What stops or sells is given even when nothing can be written (_told, app/late.py):
 with the server's disk full its records wait, and the answer says so. Everything

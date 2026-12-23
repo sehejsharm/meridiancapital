@@ -52,8 +52,9 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   (`deploy/devices.sh`). Requiring the code means approval cannot be given by
   accident or to a request the operator never saw. A passkey sign-in approves the
   device it is used on (passkeys are enrolled only from a signed-in session).
-- **Sessions** — HS256 tokens, 12-hour expiry, renewed while the desk is open but never
-  past a week from the last PIN. Every token names its device, and the server checks
+- **Sessions** — HS256 tokens. A session ends 30 minutes after its sign-in, and after 5 minutes
+  without use; a renewal never moves the 30 minutes (`MAX_SESSION_SEC`, `IDLE_SEC` in
+  `app/security.py`, and `lib/sessionPolicy.ts`). Every token names its device, and the server checks
   that device on every call: removing a device, signing out, or "sign out everywhere"
   ends sessions on the server immediately, open live feeds included.
 - **The cookie** — the token is sealed with AES-256-GCM under a key only the dashboard
@@ -85,17 +86,16 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
 ## Operators and roles
 
 - **Owner** — the PIN account above (`MERIDIAN_OPERATOR`, `MERIDIAN_PASSWORD_HASH`).
-  Signing in with the PIN alone works exactly as before. The owner can set a display
-  name, and is the only one who can create, disable, enable or delete operators, set or
-  reset their passwords, and enrol or remove passkeys (a passkey signs in as the owner).
+  The owner signs in with their name and the PIN, can set a display name, and is the only one
+  who can enrol or remove passkeys (a passkey signs in as the owner). The owner and founders
+  create, disable, enable and delete operators, give them roles, and set or reset their passwords.
   What gives someone access (creating or enabling an account, a new password, a role) asks
   for the password again; what takes it away (disable, delete) never waits for it.
   The owner's PIN is changed only with `scripts/bootstrap_secrets.py`, never in the app.
 - **Operator** — an account the owner creates in the app (`app/operators.py`). Nothing
   is seeded: no operator or password comes from the environment, a script or a
   migration. Passwords are at least 8 characters, stored as PBKDF2 hashes (same rounds
-  as the PIN), and never logged or returned. Operators use the desk like the owner,
-  except the owner-only actions above (they get 403 "owner only").
+  as the PIN), and never logged or returned. What an operator may do is their role (below).
 - **Sign-in** — `{operator, password}`. An unknown or disabled name is checked against
   a hash nobody can match and answers "invalid password", the same work and the same
   reply as a wrong password, so names cannot be discovered. The same lockouts and the
@@ -111,12 +111,13 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
 
 ## Roles, authenticator codes and the audit chain (Phase 4)
 
-- **Desk roles** (`backend/app/rbac.py`): Owner, Admin, Trader, Risk, Ops, Auditor. Every
+- **Desk roles** (`backend/app/rbac.py`): Owner, Founder (everything the owner can do, except the
+  owner's own PIN and passkeys), Admin, Trader, Risk, Ops, Auditor. Every
   route the API serves has one permission in a single map, checked in `require_auth` on
   every call; a route missing from the map is refused. The owner-only gates, the step-up
   and the fund's management roles still run after it. Operators from before roles read as
-  Trader, which is exactly what they could do before. Only the owner changes a role (the
-  password again within five minutes), it applies on the next request, and it is audited.
+  Trader, which is exactly what they could do before. Only the owner and founders change a role
+  (the password again within five minutes), it applies on the next request, and it is audited.
   `tests/test_rbac.py` walks every route for every role. What makes today a trading day or a
   closed one starts or stops programs, so it needs the permission to do that as well.
 - **Phone alerts** go to phones that an active account added on a device that is still approved;
@@ -169,15 +170,21 @@ before it is trusted, gets no secret at all — broker credentials included
 
 ## Guarded actions
 
-Two actions can lose money if triggered by accident, so both require an exact typed
-phrase the UI does not prefill:
+What can lose money when it is done by accident asks for more than a click. The words are typed
+by hand; the page never fills them in.
 
-| Action | Phrase | Extra guard |
+| Action | Who | What it asks for |
 |---|---|---|
-| Flatten an open position | `FLATTEN` | Refused when the book is empty |
+| Flatten, or sell now | roles that may sell | `FLATTEN` |
+| Stop everything | roles that may stop | `NUKE ALL` |
+| An algorithm on real money | owner, founders | a confirmation and the password again |
+| New code, or another version of it | owner, founders | the password again |
+| Exit settings | owner, founders | `CHANGE EXITS` and the password again |
+| Risk settings, upwards | owner, founders | `RETUNE` and the password again |
 
-Stopping the engine is refused outright while a position is open, since an unmanaged
-position has no stop-loss watcher. Flatten first, or square off in the Angel One app.
+What stops or sells never waits for a password, a rate limit or a full disk. **Stop** tells a program to sell
+what it holds and end. **Halt** keeps a program from opening new trades while it manages the one it has;
+a program that cannot do that (it reads no control file) is stopped instead, and only while it holds nothing.
 
 ## Network exposure
 
@@ -189,9 +196,10 @@ carries an HMAC over the current time, valid for five minutes, so nothing copied
 a proxy log can be replayed later. `/health` stays open for monitoring and says only that the
 service is up; the live WebSocket stays reachable and requires a valid ticket.
 
-The dashboard serves a strict Content-Security-Policy: no third-party script, frame,
-font or image, and connections only to itself and the live feed, so even an injected
-script would have nowhere to send what it read. Responses carry HSTS, `nosniff`,
+The dashboard's Content-Security-Policy allows no script, frame, font or image from anywhere else, and
+connections only to itself and the live feed. Inline script is allowed, because Next.js needs it, so the
+policy alone would not stop one injected into a page: what does is that no text from users, programs or
+news is ever written into a page as HTML. Responses carry HSTS, `nosniff`,
 `frame-ancestors 'none'`, COOP/CORP same-origin and `noindex`.
 
 Two separate gates control inbound traffic on Oracle Cloud and traffic needs both: the OCI

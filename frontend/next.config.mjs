@@ -21,8 +21,7 @@ function socketOrigin() {
 const socket = socketOrigin();
 
 // What a page of the desk may load and talk to. Everything comes from this site
-// except the live socket; no third-party script, frame, font or image at all,
-// so even an injected script would have nowhere to send what it read.
+// except the live socket; no third-party script, frame, font or image at all.
 // 'unsafe-inline' scripts: Next's own inline bootstrap needs it without per-request
 // nonces, which would force every page to render dynamically.
 const contentSecurityPolicy = [
