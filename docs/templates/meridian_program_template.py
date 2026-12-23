@@ -2109,6 +2109,16 @@ def order_checks(ck) -> None:
        [x[:3] for x in got[3:]] == [(0, 0, ["EOD"])] * 2 and 150 < got[3][3] < 215 and got[4][3] <= 30)
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
         sim.run(60)
+        sim.angel.still_for, sim.angel.faults, sim.t.s.position["leaving"] = 500.0, ["vanished"], "EOD"
+        sim.run(3)                                   # a sale that never reached Angel, and was never answered
+        sim.angel.stand_still()
+        sim.run(100)                                 # by now it has asked the owner to look
+        sim.angel.stand_still()                      # a newer list, which stands still as well: it shows the bids up to now ...
+        sim.angel.by_hand()                          # ... and not this
+        sim.run(120)
+        ck("orders: so it is when the owner was asked to look because the lists stand still (F43)", sim.angel.lowest == 0 and any("cannot confirm" in x for x in sim.lines))
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
         got = []
         for late in (0, 8, 12):
             sim.clock.sleep(60)
