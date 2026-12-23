@@ -87,7 +87,7 @@ NO_ANSWER_SEC = 10.0           # a cancel nobody answers for this long: Angel's 
 UNSOLD_SEC = 90.0              # a sale that is not done after this long is told
 HAND_SEC = 15.0                # told to look, the owner may have sold by hand after this long ...
 FRESH_SEC = 10.0               # ... and only a list no older than this shows it
-OFF_HOLD_SEC = 60.0            # somebody else cancelled the stop: he may be selling the trade in the app. No new stop for this long,
+OFF_HOLD_SEC = 60.0            # somebody else cancelled the stop: they may be selling the trade in the app. No new stop for this long,
 OFF_SELL_SEC = 30.0            # ... and no sale of our own for this long
 LOST_ORDER_SEC = 20.0          # an unanswered order that Angel's list does not show is given up after this
 LIST_LATE_SEC = 30.0           # Angel's position list can be this late
@@ -453,7 +453,7 @@ def is_probe(o: dict) -> bool:
 
 
 def told_to_sell(p: dict) -> bool:
-    """May the owner have sold this trade in the app? He was told to, long enough ago, or somebody has cancelled its stop."""
+    """May the owner have sold this trade in the app? They were told to, long enough ago, or somebody has cancelled its stop."""
     return bool(p.get("off_by")) or time.time() - p.get("told_at", time.time()) >= HAND_SEC
 
 
@@ -1164,15 +1164,15 @@ class Trader:
 
     def by_others(self, p: dict, rows: list[dict] | None) -> tuple[list[dict], int]:
         """What this list has of the contract that is not this program's: the orders to sell it that still wait at the exchange,
-        and how much of the trade was sold in the app, beyond what is booked already. An order for lots that somebody bought in
-        the app himself is none of ours."""
+        and how much of the trade was sold in the app, beyond what is booked already. An order for lots that were bought in the
+        app as well is none of ours."""
         own, sign = [x for x in (p["stop"], *self.s.loose) if x], {"BUY": -1, "SELL": 1}
         rows = [o for o in rows or [] if o.get("tradingsymbol") == p["tsym"] and str(o.get("orderid")) not in self.s.order_ids
                 and not is_probe(o) and not any(same_order(o, x) for x in own)]
         waiting = [o for o in rows if str(o.get("transactiontype")).upper() == "SELL" and str(o.get("status") or "").lower() not in FINAL]
         n = sum(sign.get(str(o.get("transactiontype")).upper(), 0) * int(_num(o.get("filledshares")) or 0) for o in rows)
         if any(not x["oid"] for x in own) or sum(int(_num(o.get("quantity")) or 0) for o in waiting) <= -n:
-            waiting = []                     # one of ours has no number yet, so it could be that one; or they are for lots of his own
+            waiting = []                     # one of ours has no number yet, so it could be that one; or they are for lots bought by hand
         return waiting, n - p.get("outside", 0)
 
     def clear_theirs(self, p: dict, rows: list[dict] | None) -> int | None:
@@ -1630,7 +1630,7 @@ def begin(mode: str) -> Trader | None:
     if s.position:
         t.last = s.position["entry"]
         log(f"carrying on with an open trade: {s.position['qty']} {s.position['tsym']} from {s.position['entry']:.2f}")
-        if s.position["leaving"]:            # its sale was not done, and the last words asked the owner to sell it: he may have (F43)
+        if s.position["leaving"]:            # its sale was not done, and the last words asked the owner to sell it: they may have (F43)
             s.position.setdefault("told_at", 0.0)
     if s.intent:
         log(f"a {s.intent['side']} order was on its way when the last run ended: looking for it")
@@ -1752,7 +1752,7 @@ class SimAngel:
         self.trade(2 * n)
 
     def stop_by_hand(self, trig: float, n: int | None = None) -> dict:
-        """The owner places a stop of his own in the app."""
+        """The owner places another stop in the app."""
         self.book.append({"orderid": f"88{len(self.book)}", "ordertag": "", "transactiontype": "SELL", "ordertype": "STOPLOSS_LIMIT",
                           "tradingsymbol": self.TSYM, "quantity": str(n or self.held), "filledshares": "0", "status": "trigger pending",
                           "averageprice": "0", "price": str(trig * 0.95), "triggerprice": str(trig), "variety": "STOPLOSS", "text": "", "stuck": False})
@@ -2300,71 +2300,71 @@ def order_checks(ck) -> None:
     ck("orders: a stop that somebody else cancelled is put back after a minute, one that Angel refused at once (F44)",
        len(a[0]) == 1 and 58 <= a[0][0] <= 75 and any("no stop rests at the exchange" in x for x in a[4]) and b[0][0] <= 15)
     got = [cancelled(100, 4.0), cancelled(100, 50.0), cancelled(100, 4.0, crash=True), cancelled(100, 20.0, leaving="STOP")]
-    ck("orders: he sold the trade as well: no new stop, no second sale, and it is booked as his (F44)", [x[:4] for x in got] == [([], 0, 0, ["OUTSIDE"])] * 4)
+    ck("orders: the trade was sold by hand as well: no new stop, no second sale, and it is booked as that (F44)", [x[:4] for x in got] == [([], 0, 0, ["OUTSIDE"])] * 4)
     a = cancelled(200, 4.0, n=65)
-    ck("orders: he sold half of it: the new stop is for the other half (F44)", len(a[0]) == 1 and a[1] == 65 and a[2] == 0 and a[5]["qty"] == 65 and a[5]["stop"]["qty"] == 65)
+    ck("orders: half of it was sold by hand: the new stop is for the other half (F44)", len(a[0]) == 1 and a[1] == 65 and a[2] == 0 and a[5]["qty"] == 65 and a[5]["stop"]["qty"] == 65)
     a = cancelled(50, leaving="EOD")
     ck("orders: when the program has to sell just then it waits half a minute, looks, and sells what is still held (F44)", a[1] == 0 and a[2] == 0 and a[3] == ["EOD"])
     got = [cancelled(400, still="both"), cancelled(400, 4.0, still="both"), cancelled(400, 4.0, still="positions"), cancelled(400, 4.0, still="positions", fails=True)]
-    ck("orders: while Angel's lists stand still no stop is placed for it, nor when only the order list shows his sale (F44)",
+    ck("orders: while Angel's lists stand still no stop is placed for it, nor when only the order list shows the sale by hand (F44)",
        [x[0] for x in got] == [[]] * 4 and all(x[2] == 0 for x in got))
     def two_stops(then, trig: float = 150.0):
         """A stop placed by hand beside the program's. `then` goes on from there. -> what Angel holds and held at the least, the reasons, ..."""
         with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
             sim.run(60)
-            his = sim.angel.stop_by_hand(trig)
-            got = then(sim, his)
+            hand_stop = sim.angel.stop_by_hand(trig)
+            got = then(sim, hand_stop)
             return sim.angel.held, sim.angel.lowest, [r["reason"] for r in sim.trades()], got
 
-    def falls(sim, his):
+    def falls(sim, hand_stop):
         sim.run(20)
         alone = waiting(sim)
         for px in (145.0, 137.0):
             sim.angel.move(px)
             sim.run(20)
-        return alone, his["status"]
+        return alone, hand_stop["status"]
     ck("orders: beside a stop that was placed by hand its own comes off: hit, both would sell (F45)",
        [two_stops(falls, trig) for trig in (150.0, 140.0)] == [(0, 0, ["OUTSIDE"], (1, "complete"))] * 2)
 
-    def sells(sim, his):
+    def sells(sim, hand_stop):
         sim.run(20)
         sim.t.s.position["leaving"] = "EOD"
         sim.run(20)
-        return his["status"], waiting(sim)
+        return hand_stop["status"], waiting(sim)
     ck("orders: before it sells it takes a stop off that was placed by hand (F45)", two_stops(sells) == (0, 0, ["EOD"], ("cancelled", 0)))
 
-    def sells_at_once(sim, his):                                         # placed by hand just before the sale, seen first by the sale itself
+    def sells_at_once(sim, hand_stop):                                         # placed by hand just before the sale, seen first by the sale itself
         sim.t.s.position["leaving"] = "EOD"
         sim.run(20)
-        return his["status"], waiting(sim)
+        return hand_stop["status"], waiting(sim)
     ck("orders: also one placed just before the sale (F45)", two_stops(sells_at_once) == (0, 0, ["EOD"], ("cancelled", 0)))
 
-    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # a stop for as many lots as he has bought there himself
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # a stop for as many lots as were bought there by hand
         sim.run(60)
         sim.angel.buy_by_hand(65)
-        his = sim.angel.stop_by_hand(150.0, 65)
+        hand_stop = sim.angel.stop_by_hand(150.0, 65)
         sim.run(40)
         both = waiting(sim)
         sim.t.s.position["leaving"] = "EOD"
         sim.run(30)
-        ck("orders: a stop for lots he bought himself is left alone (F45)", both == 2 and (sim.angel.held, his["status"], [r["reason"] for r in sim.trades()]) == (65, "trigger pending", ["EOD"]))
+        ck("orders: a stop for lots bought by hand is left alone (F45)", both == 2 and (sim.angel.held, hand_stop["status"], [r["reason"] for r in sim.trades()]) == (65, "trigger pending", ["EOD"]))
 
-    def his_goes(sim, his):
+    def hand_stop_goes(sim, hand_stop):
         sim.run(20)
-        his["status"], began, first = "cancelled", sim.clock.time(), len(sim.angel.book)
+        hand_stop["status"], began, first = "cancelled", sim.clock.time(), len(sim.angel.book)
         while len([o for o in sim.angel.book[first:] if float(o["triggerprice"] or 0) > 0]) < 1 and sim.clock.time() < began + 200:
             sim.run(2)
         return 58 <= sim.clock.time() - began <= 90, waiting(sim)
-    ck("orders: he cancels it again: its own rests after a minute (F45)", two_stops(his_goes)[3] == (True, 1))
+    ck("orders: cancelled by hand again: its own rests after a minute (F45)", two_stops(hand_stop_goes)[3] == (True, 1))
 
-    def stays(sim, his):
+    def stays(sim, hand_stop):
         cancel, asked = sim.angel.cancelOrder, []
-        sim.angel.cancelOrder = lambda oid, variety: asked.append(oid) or {"status": False, "message": "not now"} if oid == his["orderid"] else cancel(oid, variety)
+        sim.angel.cancelOrder = lambda oid, variety: asked.append(oid) or {"status": False, "message": "not now"} if oid == hand_stop["orderid"] else cancel(oid, variety)
         sim.run(20)
         sim.t.s.position["leaving"] = "EOD"
         sim.run(600)
         told = sum("IS STILL OPEN — square it off" in x for x in sim.lines)
-        return sim.angel.held, len(asked) <= 24, 8 <= told <= 10, sim.stop() == 3 and any(f"cancel its stop order {his['orderid']} there first" in x for x in sim.lines)
+        return sim.angel.held, len(asked) <= 24, 8 <= told <= 10, sim.stop() == 3 and any(f"cancel its stop order {hand_stop['orderid']} there first" in x for x in sim.lines)
     ck("orders: when Angel does not cancel it nothing is sold beside it, that is told, and the last words name it (F45)", two_stops(stays)[3] == (130, True, True, True))
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # half sold by hand and booked; the other half by hand too, just before the program sells
         sim.run(60)
@@ -2381,7 +2381,7 @@ def order_checks(ck) -> None:
         sim.run(200)
         ck("orders: what the order list shows as sold in the app is not sold again, just after another sale either (F45)",
            (sim.angel.held, sim.angel.lowest, [r["reason"] for r in sim.trades()]) == (0, 0, ["OUTSIDE"]))
-    for sells in (False, True):          # a Stop that ends with the trade open, by lists 100 s late. He sells it by hand, and starts the program again
+    for sells in (False, True):          # a Stop that ends with the trade open, by lists 100 s late. The owner sells it by hand, and starts the program again
         with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
             sim.run(60)
             book, past = sim.angel.orderBook, []
@@ -2400,9 +2400,9 @@ def order_checks(ck) -> None:
             sim.run(200)
             held, sim.angel.orderBook, sim.angel.late = sim.angel.held, book, 0.0        # its lists are right again
             sim.run(60)
-            ck(f"orders: started again after a Stop that could not sell{', and he did by hand: it is not sold once more' if sells else ', it sells once a list of now shows it held'} (F43)",
+            ck(f"orders: started again after a Stop that could not sell{', and the owner did by hand: it is not sold once more' if sells else ', it sells once a list of now shows it held'} (F43)",
                code == 3 and held == (0 if sells else 130) and sim.angel.lowest == 0 and (sim.angel.held, [r["reason"] for r in sim.trades()]) == (0, ["OUTSIDE" if sells else "STOPPED"]))
-    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # Angel refuses the stop, he sells by hand, and it takes orders again
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # Angel refuses the stop, the owner sells by hand, and it takes orders again
         sim.angel.faults = ["", *["refused"] * 9]
         sim.run(20)
         sim.angel.by_hand()
