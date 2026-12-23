@@ -330,8 +330,18 @@ def set_password(db, name: str, password: str) -> dict:
     return public(_row(db, row["name"]))
 
 
+def _forget_phones(db, name: str) -> None:
+    """No alerts for them any more (app/webpush.py checks again before each one). Outside a save of several parts:
+    the list of phones has a lock of its own."""
+    from app import webpush
+
+    webpush.forget(db, account=name)
+
+
 def set_disabled(db, name: str, disabled: bool) -> dict:
     row = _require(db, name)
+    if disabled:
+        _forget_phones(db, row["name"])
     with db.conn() as c:
         c.execute("UPDATE operators SET disabled=? WHERE name=?", (1 if disabled else 0, row["name"]))
     return public(_row(db, row["name"]))
@@ -342,6 +352,7 @@ def delete(db, name: str) -> dict:
 
     row = _require(db, name)
     totp.ensure(db)
+    _forget_phones(db, row["name"])
     with db.tx() as c:
         c.execute("DELETE FROM operators WHERE name=?", (row["name"],))
         c.execute("DELETE FROM operator_device_claims WHERE operator=?", (row["name"],))

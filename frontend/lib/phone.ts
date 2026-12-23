@@ -26,6 +26,38 @@ export function pushSupport(env: { hasServiceWorker: boolean; hasPushManager: bo
   return env.permission === "denied" ? "blocked" : "ready";
 }
 
+/** A device that gets the alerts, as the server lists it. A server that was not updated yet sends the first three only. */
+export interface PushDevice {
+  label: string;
+  added: string | null;
+  service: string | null;
+  id?: string;                // phoneId() of its address
+  account?: string | null;    // whose it is; null: switched on before that was recorded
+  mine?: boolean;
+  removable?: boolean;
+}
+
+/** What the server calls a phone (backend app/webpush.py phone_id): its address at the push service is never listed. */
+export async function phoneId(endpoint: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint)));
+  return Array.from(hash.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Whether this browser gets the alerts. That the browser holds a subscription does not say so: the server
+ * stops sending to it when the account or the device behind it is removed.
+ *   off     no subscription here, or the server does not know it (any more)
+ *   on      the server sends to it
+ *   claim   it does, from before it kept whose phone it is: ask again once, and it is this account's
+ */
+export function alertsHere(devices: PushDevice[], here: string | null): "off" | "on" | "claim" {
+  if (here === null) return "off";
+  if (devices.length > 0 && devices.every((d) => d.id === undefined)) return "on";     // a server before the update
+  const known = devices.find((d) => d.id === here);
+  if (!known) return "off";
+  return known.account ? "on" : "claim";
+}
+
 /** A base64url public key as the bytes the browser's subscribe() wants. */
 export function keyBytes(base64url: string): Uint8Array {
   const b64 = base64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (base64url.length % 4)) % 4);

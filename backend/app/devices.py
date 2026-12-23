@@ -392,6 +392,9 @@ def revoke(db, device_id: str) -> dict:
             (REVOKED, now, device_id),
         )
     _forget(device_id)
+    from app import webpush
+
+    webpush.forget(db, device=device_id)            # a phone that was lost gets no more alerts either
     return get(db, device_id, fresh=True) or {}
 
 

@@ -99,7 +99,7 @@ _P = {
         ("POST", "/api/auth/verify"), ("POST", "/api/auth/ws-ticket"), ("PATCH", "/api/operators/me"),
         ("POST", "/api/operators/me/password"), ("POST", "/api/audit/presentation"),
         ("GET", "/api/push"), ("POST", "/api/push/subscribe"), ("POST", "/api/push/unsubscribe"),
-        ("POST", "/api/push/test"), ("DELETE", "/api/auth/totp"), ("POST", "/api/auth/totp/recovery-codes"),
+        ("POST", "/api/push/remove"), ("POST", "/api/push/test"), ("DELETE", "/api/auth/totp"), ("POST", "/api/auth/totp/recovery-codes"),
         # One's own saved views (Blotter, Journal, Reports filters); the owner may also delete anyone's.
         ("POST", "/api/views"), ("DELETE", "/api/views/{view_id}"),
     ],

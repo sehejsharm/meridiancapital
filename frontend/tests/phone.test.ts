@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { ageText, keyBytes, parseLastFigures, pushSupport } from "../lib/phone.ts";
+import { ageText, alertsHere, keyBytes, parseLastFigures, phoneId, pushSupport } from "../lib/phone.ts";
 
 const base = { hasServiceWorker: true, hasPushManager: true, hasNotification: true, permission: "default", isIos: false, standalone: false };
 
@@ -43,4 +43,19 @@ test("the service worker never keeps a page or an API answer", () => {
   for (const p of puts) assert.ok(/OFFLINE|icons|req, res\.clone\(\)|\(f\)/.test(p), p);
   assert.match(sw, /url\.pathname\.startsWith\("\/_next\/static\/"\)/);   // the only thing answered from the cache
   assert.ok(!/\/api/.test(sw.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")));   // the API is not mentioned in code at all
+});
+
+test("a phone has the same name here and on the server", async () => {
+  // backend/tests/test_webpush.py test_the_dashboard_and_the_server_call_a_phone_the_same
+  assert.equal(await phoneId("https://fcm.googleapis.com/fcm/send/phone-number-1"), "8762e5265f44805b");
+});
+
+test("alerts are on here only if the server says so", () => {
+  const d = { label: "iPhone", added: null, service: null };
+  assert.equal(alertsHere([], "a"), "off");                                          // taken off the list on the server
+  assert.equal(alertsHere([{ ...d, id: "b", account: "Asha" }], "a"), "off");
+  assert.equal(alertsHere([{ ...d, id: "a", account: "Asha" }], null), "off");         // this browser has no subscription
+  assert.equal(alertsHere([{ ...d, id: "b", account: "Asha" }, { ...d, id: "a", account: "Ravi" }], "a"), "on");
+  assert.equal(alertsHere([{ ...d, id: "a", account: null }], "a"), "claim");         // from before it was recorded whose it is
+  assert.equal(alertsHere([d], "a"), "on");                                          // a server that was not updated yet
 });

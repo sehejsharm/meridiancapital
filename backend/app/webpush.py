@@ -11,6 +11,11 @@ the push service knows who is sending.
   backup encrypts before it leaves the machine). No account, no third party.
 * Only addresses at the known push services are accepted: a subscription cannot
   point the server at an arbitrary host.
+* A phone belongs to the account that switched its alerts on and to the device it did so on. It gets none once
+  that account is disabled or deleted, or that device is removed. Phones from before this was recorded belong to
+  nobody until the desk is opened on them again.
+* MAX_SUBSCRIPTIONS phones at most. The next one is refused; only an owner's or a founder's takes the place of
+  another (_make_room()).
 * A subscription the push service says is gone (404, 410) is forgotten.
 * Sending never raises and never blocks trading: it runs in the notifier's
   thread, with a short timeout, beside Telegram and the webhook.
@@ -21,9 +26,11 @@ Nothing here can start, stop or change an algorithm.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -49,6 +56,7 @@ PUSH_HOSTS = ("fcm.googleapis.com", ".push.apple.com", "updates.push.services.mo
 
 _db = None
 _subject = "https://localhost"
+_changing = threading.RLock()       # the list is read, changed and saved again by requests and by the sender's thread
 
 
 def attach(db, subject: str = "") -> None:
@@ -128,10 +136,31 @@ def encrypt(payload: bytes, p256dh: str, auth: str, *, salt: bytes | None = None
 
 
 # ── subscriptions ────────────────────────────────────────────────────────────
+def phone_id(endpoint: str) -> str:
+    """What the dashboard calls a phone: its address at the push service is as good as a key and stays here."""
+    return hashlib.sha256(endpoint.encode()).hexdigest()[:16]
+
+
+def _allowed(db, s: dict) -> bool:
+    """Its account may still use the desk, and its device is still approved."""
+    from app import devices, operators
+
+    account, device = s.get("account"), s.get("device")
+    if account and not operators.is_owner_name(account):
+        row = operators.get(db, account)
+        if row is None or row["disabled"]:
+            return False
+    if device:
+        row = devices.get(db, device)
+        if row is None or row["status"] != devices.APPROVED:
+            return False
+    return True
+
+
 def subscriptions(db) -> list[dict]:
-    """The phones that asked for alerts. Sealed at rest; unreadable (wrong data key) reads as none."""
+    """The phones that get the alerts. Sealed at rest; unreadable (wrong data key) reads as none."""
     try:
-        return list(crypto_store.kv_get_secret(db, K_SUBS, None) or [])
+        return [s for s in crypto_store.kv_get_secret(db, K_SUBS, None) or [] if _allowed(db, s)]
     except crypto_store.Unreadable:
         return []
 
@@ -144,28 +173,92 @@ def subscribed() -> bool:
         return False
 
 
-def subscribe(db, endpoint: str, p256dh: str, auth: str, label: str = "") -> int:
+def _full_power(db, account: str | None) -> bool:
+    from app import operators, rbac
+
+    if operators.is_owner_name(account):
+        return True
+    row = operators.get(db, account) if account else None
+    return row is not None and rbac.normalize(row["role"]) in rbac.FULL_POWER
+
+
+def _make_room(db, subs: list[dict], account: str) -> None:
+    """The list is full. The one whose place is taken: the oldest of an account without owner powers, then the
+    oldest of one's own, then one nobody is known to use. Never another owner's or founder's."""
+    if _full_power(db, account):
+        for may_go in (lambda s: s.get("account") and not _full_power(db, s["account"]),
+                       lambda s: (s.get("account") or "").lower() == account.lower(),
+                       lambda s: not s.get("account")):
+            oldest = next((s for s in subs if may_go(s)), None)
+            if oldest is not None:
+                subs.remove(oldest)
+                return
+    raise ValueError(f"{MAX_SUBSCRIPTIONS} devices get the alerts already: turn them off on one of those first, or ask "
+                     "the owner to remove one")
+
+
+def subscribe(db, endpoint: str, p256dh: str, auth: str, label: str = "", account: str = "",
+              device: str | None = None) -> int:
     if not allowed_endpoint(endpoint):
         raise ValueError("that is not an address at a known push service")
     encrypt(b"check", p256dh, auth)                                   # the keys must be usable
-    subs = [s for s in subscriptions(db) if s["endpoint"] != endpoint]
-    subs.append({"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "label": label[:60],
-                 "added": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-    crypto_store.kv_set_secret(db, K_SUBS, subs[-MAX_SUBSCRIPTIONS:])
-    return len(subs[-MAX_SUBSCRIPTIONS:])
+    with _changing:
+        # A browser that asks again has a new address: its old one goes.
+        subs = [s for s in subscriptions(db) if s["endpoint"] != endpoint and not (device and s.get("device") == device)]
+        if len(subs) >= MAX_SUBSCRIPTIONS:
+            _make_room(db, subs, account)
+        subs.append({"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "label": label[:60],
+                     "account": account or None, "device": device,
+                     "added": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        crypto_store.kv_set_secret(db, K_SUBS, subs)
+        return len(subs)
+
+
+def _drop(db, which) -> int:
+    """Take the phones off the list for which ``which`` is true. Returns how many went."""
+    with _changing:
+        try:
+            had = list(crypto_store.kv_get_secret(db, K_SUBS, None) or [])
+        except crypto_store.Unreadable:
+            return 0
+        left = [s for s in had if not which(s)]
+        if len(left) != len(had):
+            crypto_store.kv_set_secret(db, K_SUBS, left)
+        return len(had) - len(left)
 
 
 def unsubscribe(db, endpoint: str) -> int:
-    subs = [s for s in subscriptions(db) if s["endpoint"] != endpoint]
-    crypto_store.kv_set_secret(db, K_SUBS, subs)
-    return len(subs)
+    return _drop(db, lambda s: s["endpoint"] == endpoint)
 
 
-def status(db) -> dict:
+def remove(db, phone: str, account: str | None = None) -> int:
+    """One phone, by what the dashboard calls it; with ``account``, only if it is that account's."""
+    return _drop(db, lambda s: phone_id(s["endpoint"]) == phone
+                 and (account is None or (s.get("account") or "").lower() == account.lower()))
+
+
+def forget(db, account: str | None = None, device: str | None = None) -> int:
+    """An account that was disabled or deleted, or a device that was removed: their phones go for good, so that
+    a later account of the same name does not bring them back."""
+    return _drop(db, lambda s: bool(account and (s.get("account") or "").lower() == account.strip().lower())
+                 or bool(device and s.get("device") == device))
+
+
+def status(db, account: str | None = None, everyones: bool = False) -> dict:
+    """The key and the phones; ``mine`` marks those of ``account``, ``removable`` the ones it may take off the list:
+    its own, or with owner powers (``everyones``) all of them."""
+    from app import operators
+
     _key, public = keypair(db)
-    return {"public_key": public,
-            "devices": [{"label": s.get("label") or "phone", "added": s.get("added"),
-                         "service": urlsplit(s["endpoint"]).hostname} for s in subscriptions(db)]}
+    me = (account or "").lower()
+    out = []
+    for s in subscriptions(db):
+        mine = bool(me) and (s.get("account") or "").lower() == me
+        out.append({"id": phone_id(s["endpoint"]), "label": s.get("label") or "phone", "added": s.get("added"),
+                    "service": urlsplit(s["endpoint"]).hostname,
+                    "account": operators.display_name(db, s["account"]) if s.get("account") else None,
+                    "mine": mine, "removable": mine or everyones})
+    return {"public_key": public, "most": MAX_SUBSCRIPTIONS, "devices": out}
 
 
 # ── sending ──────────────────────────────────────────────────────────────────
@@ -178,15 +271,16 @@ def _deliver(endpoint: str, body: bytes, headers: dict) -> int:
         return e.code
 
 
-def send_all(title: str, text: str, kind: str = "info", level: str = "info", db=None, deliver=None) -> dict:
-    """Send to every subscribed device. Returns {"sent", "failed", "removed"}; never raises."""
+def send_all(title: str, text: str, kind: str = "info", level: str = "info", db=None, deliver=None,
+             account: str | None = None) -> dict:
+    """Send to every subscribed device, or to those of ``account``. Returns {"sent", "failed", "removed"}; never raises."""
     db = db or _db
     deliver = deliver or _deliver
     out = {"sent": 0, "failed": 0, "removed": 0}
     if db is None:
         return out
     try:
-        subs = subscriptions(db)
+        subs = [s for s in subscriptions(db) if account is None or (s.get("account") or "").lower() == account.lower()]
         if not subs:
             return out
         key, public = keypair(db)
@@ -211,7 +305,7 @@ def send_all(title: str, text: str, kind: str = "info", level: str = "info", db=
             except Exception:
                 out["failed"] += 1
         if gone:
-            crypto_store.kv_set_secret(db, K_SUBS, [s for s in subscriptions(db) if s["endpoint"] not in gone])
+            _drop(db, lambda s: s["endpoint"] in gone)
             out["removed"] = len(gone)
     except Exception:
         out["failed"] += 1

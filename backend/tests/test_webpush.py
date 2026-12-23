@@ -132,8 +132,116 @@ def test_the_routes(client, auth):  # noqa: F811
     body = {"endpoint": ENDPOINT, "keys": {"p256dh": phone.p256dh, "auth": phone.auth_b64}, "label": "my phone"}
     assert client.post("/api/push/subscribe", headers=auth, json={**body, "endpoint": "https://example.com/aaaaaaaaaaaaaaaa"}).status_code == 400
     r = client.post("/api/push/subscribe", headers=auth, json=body).json()
-    assert r["devices"] == [{"label": "my phone", "added": r["devices"][0]["added"], "service": "fcm.googleapis.com"}]
+    assert r["devices"] == [{"id": webpush.phone_id(ENDPOINT), "label": "my phone", "added": r["devices"][0]["added"],
+                             "service": "fcm.googleapis.com", "account": r["devices"][0]["account"], "mine": True,
+                             "removable": True}]
     assert r["public_key"] == first["public_key"]
     assert "auth" not in json.dumps(r["devices"]) and "p256dh" not in json.dumps(r)   # the keys never come back out
     assert any(a["action"] == "push.subscribe" for a in ctx().db.audit_tail(5))
     assert client.post("/api/push/unsubscribe", headers=auth, json={"endpoint": ENDPOINT}).json()["devices"] == []
+
+
+# ── whose phone it is ────────────────────────────────────────────────────────
+def _on(db, n: int, account: str = "", device: str | None = None, label: str = "") -> str:
+    phone, address = Phone(), f"https://fcm.googleapis.com/fcm/send/phone-number-{n}"
+    webpush.subscribe(db, address, phone.p256dh, phone.auth_b64, label or f"phone {n}", account=account, device=device)
+    return address
+
+
+def _labels(db) -> list[str]:
+    return [s["label"] for s in webpush.subscriptions(db)]
+
+
+def test_a_phone_stops_with_its_account_and_a_later_account_of_that_name_does_not_get_it(db):
+    from app import operators
+    from app.config import settings
+
+    operators.create(db, "asha", "a-long-password-1", None, by="test")
+    operators.create(db, "ravi", "a-long-password-2", None, by="test")
+    _on(db, 1, settings.operator)
+    _on(db, 2, "asha")
+    _on(db, 3, "ravi")
+    operators.set_disabled(db, "Asha", True)
+    assert _labels(db) == ["phone 1", "phone 3"]
+    assert webpush.send_all("t", "x", db=db, deliver=lambda *_: 201)["sent"] == 2
+    operators.set_disabled(db, "asha", False)
+    operators.delete(db, "ravi")
+    operators.create(db, "ravi", "a-long-password-3", None, by="test")
+    assert _labels(db) == ["phone 1"]
+
+
+def test_a_phone_stops_when_its_device_is_removed(db):
+    from app import devices
+    from app.config import settings
+
+    lost = devices.approve_secret(db, "l" * 43, "Lost phone", "127.0.0.1", by="test", via="test")["id"]
+    kept = devices.approve_secret(db, "k" * 43, "Kept phone", "127.0.0.1", by="test", via="test")["id"]
+    _on(db, 1, settings.operator, lost)
+    _on(db, 2, settings.operator, kept)
+    devices.revoke(db, lost)
+    assert _labels(db) == ["phone 2"]
+
+
+def test_a_browser_that_asks_again_is_on_the_list_once(db):
+    from app import devices
+    from app.config import settings
+
+    device = devices.approve_secret(db, "k" * 43, "Phone", "127.0.0.1", by="test", via="test")["id"]
+    for n in range(12):
+        _on(db, n, settings.operator, device)
+    assert _labels(db) == ["phone 11"]
+
+
+def test_nobody_pushes_the_owners_phone_off_the_list(db):
+    from app import operators
+    from app.config import settings
+
+    operators.create(db, "asha", "a-long-password-1", None, by="test")
+    _on(db, 0, settings.operator)
+    for n in range(1, webpush.MAX_SUBSCRIPTIONS):
+        _on(db, n, "asha")
+    with pytest.raises(ValueError, match="turn them off on one of those first"):
+        _on(db, 50, "asha")
+    assert _labels(db)[0] == "phone 0" and len(_labels(db)) == webpush.MAX_SUBSCRIPTIONS
+    _on(db, 60, settings.operator)                    # the owner's next one always finds a place
+    assert _labels(db) == ["phone 0", *(f"phone {n}" for n in range(2, webpush.MAX_SUBSCRIPTIONS)), "phone 60"]
+
+
+def test_phones_from_before_accounts_were_recorded_keep_working(db):
+    from app import crypto_store
+
+    phone = Phone()
+    crypto_store.kv_set_secret(db, webpush.K_SUBS, [{"endpoint": ENDPOINT, "p256dh": phone.p256dh, "auth": phone.auth_b64,
+                                                     "label": "iPhone", "added": "2026-11-30T10:00:00Z"}])
+    assert webpush.send_all("t", "x", db=db, deliver=lambda *_: 201)["sent"] == 1
+    d = webpush.status(db, "sehej")["devices"][0]
+    assert d["account"] is None and d["mine"] is False
+
+
+def test_a_test_goes_to_ones_own_devices_and_a_colleagues_cannot_be_removed(client, auth, monkeypatch):  # noqa: F811
+    from app import operators
+    from app.config import settings
+    from app.deps import ctx
+    from tests.auth_helpers import approve, device_headers
+
+    db, got = ctx().db, []
+    monkeypatch.setattr(webpush, "_deliver", lambda url, *_: got.append(url) or 201)
+    operators.create(db, "asha", "a-long-password-1", None, by="test")
+    mine, hers = _on(db, 1, settings.operator), _on(db, 2, "asha")
+    assert client.post("/api/push/test", headers=auth).json()["ok"] is True
+    assert got == [mine]
+    approve("asha-device-" + "a" * 40)
+    t = client.post("/api/auth/login", json={"operator": "asha", "password": "a-long-password-1"},
+                    headers=device_headers("asha-device-" + "a" * 40)).json()["token"]
+    her = {"Authorization": f"Bearer {t}"}
+    assert client.post("/api/push/remove", json={"id": webpush.phone_id(mine)}, headers=her).status_code == 404
+    listed = client.get("/api/push", headers=her).json()["devices"]
+    assert [(d["label"], d["mine"], d["removable"]) for d in listed] == [("phone 1", False, False), ("phone 2", True, True)]
+    assert mine not in json.dumps(listed) and hers not in json.dumps(listed)      # the address is as good as a key
+    left = client.post("/api/push/remove", json={"id": webpush.phone_id(hers)}, headers=auth).json()["devices"]
+    assert [d["label"] for d in left] == ["phone 1"]                              # the owner may remove anybody's
+
+
+def test_the_dashboard_and_the_server_call_a_phone_the_same():
+    """frontend/tests/phone.test.ts has the same pair: it is how the page finds the browser it runs in on the list."""
+    assert webpush.phone_id("https://fcm.googleapis.com/fcm/send/phone-number-1") == "8762e5265f44805b"
