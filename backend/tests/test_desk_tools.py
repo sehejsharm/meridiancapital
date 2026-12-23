@@ -219,11 +219,13 @@ def _crash_loop(day: str):
 
 
 def _kv_and_commands() -> tuple:
-    """Settings, halts and commands. The status is published once a second whatever anyone asks for."""
+    """Settings, halts and commands. The status is published once a second whatever anyone asks for, and in market hours the
+    index's candles ("market:...") are stored in the background: neither is a setting."""
     from app.feed import K_FEED_STATUS
 
     with _db().conn() as c:
-        kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv") if r["key"] != K_FEED_STATUS}
+        kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv")
+              if r["key"] != K_FEED_STATUS and not r["key"].startswith("market:")}
         cmds = [tuple(r) for r in c.execute("SELECT * FROM commands")]
     return kv, cmds
 
