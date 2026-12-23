@@ -1,9 +1,10 @@
-# Risk register: the trading program, v21 to v23.2
+# Risk register: the trading program, v21 to v23.3
 
 Every problem found in the risk review of 22 December 2026, and what was done about each the same day.
 
 - **Fixed in v23**, **Fixed in v23.2**: the program file has the fix. It counts once the owner uploads it. v23.2 is v23
-  with more order-handling fixes; it has every fix of v23.
+  with more order-handling fixes; it has every fix of v23. v23.3 has every fix of v23.2 too, built a second time from v23.
+- **Fixed in v23.3**: only that file is known to have it. v23.2 was not checked for it.
 - **Fixed on the server**: in this repository. It counts once the VM is updated.
 - **Watched**: nothing was changed, but the dashboard now looks for it and says so.
 - **Server: alert**: the dashboard notices it from what the program writes, whichever version runs, and sends a message
@@ -17,7 +18,8 @@ not the real one. It was first built as v21.1 and renumbered the same day; it is
 on the branch `v22-profit-exit`, which changed no program.
 
 On 23 December 2026 the owner had v23 put through five tests (section 10). They found nine more faults, F22 to F30, in
-its order handling. They are fixed in v23.2, which changes nothing else.
+its order handling. They are fixed in v23.2, which changes nothing else. Building the same fixes again as v23.3 found three
+more, F32 to F34.
 
 This repository is public. Rupee results, the live record, account details and security items stay
 with the owner. Results below are in percent, profit factor or counts. "Account" means a model
@@ -71,6 +73,9 @@ How each item is known:
 | F29 | The balance is read while a buy is not yet confirmed | The cost of that buy is taken for money withdrawn, which moves the day's limits | v23 | Reproduced | Fixed in v23.2: no such check until the buy is confirmed |
 | F30 | Angel refuses the stop several times | Up to about 4 minutes without a stop at the exchange; the program watches the price meanwhile | v23 | Reproduced | Fixed in v23.2: tried again every 30 seconds. Server: alert |
 | F31 | The program crashes, is killed, or cannot start (one failed login at 09:05 is enough) | The server wrote "restarting" five times and never started it. An open trade was left to its stop at the exchange, and the program stayed down, the next mornings too, until someone pressed Start | The server | Reproduced: found by killing v23.2 with a trade open under the real server | Fixed on the server: one wait of 30 seconds, then a real start, at most 5 times a session; the count ends with the session. TRADE LEFT OPEN is not sent while a restart is due, so nobody sells by hand just as the program takes the trade up again |
+| F32 | Angel's gateway answers a cancel instead of Angel ("too many requests", an error page) while the order list is down | Taken for a cancelled stop: the program sells while the stop still rests, and that can sell the same lots again | v23 | Reproduced | Fixed in v23.3: an answer without a status is no answer |
+| F33 | Angel answers no cancel request, while its order list is fine | The sale waits for that answer. If Stop is pressed, the program ends with the trade open | v23 | Reproduced | Fixed in v23.3: after 10 seconds Angel's own stop does the selling, moved up to just under the price |
+| F34 | The answer to a stop order is lost and the trade is sold before Angel's list shows that order | The stop stays resting after the sale; if it is hit it sells what is no longer held | v23 | Reproduced | Fixed in v23.3: looked for after the sale and cancelled. If the program is being stopped and Angel's list cannot be read for 2 minutes, a message says so |
 
 Where the fixes are tested. The program: on a simulated Angel that runs its own trading loop, every fault above at least
 once (section 10). The server, in `backend/tests/`: `test_stop_once.py` (F5, F18, F19), `test_crash_restart.py` (F31), `test_server_address.py` (F16),
@@ -283,3 +288,7 @@ numbers and cut-short lists, and 1,200 days with random faults. None ended with 
 | The halt locks in a loss | A message at −20% | Section 9 | Owner decides beforehand what happens at −30% |
 | The real Angel does something the simulated one does not | Paper sessions send no orders, so they cannot show it | Not tested | **Yes.** One real lot first: [RUNBOOK.md](RUNBOOK.md), section 21; then one lot a day with the app open |
 | Angel stops taking market orders from algorithms (C1) | A refused market sale goes again as a limit order | Bench | Owner asks Angel in writing |
+
+v23.3 has all of these guards, with two differences: after Stop it tries for 90 seconds, not 55, and it says so when the open
+trade's price has not moved for 3 minutes. It also buys nothing while the best offer is more than 3% above the last price. How it
+was tested is in [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md).
