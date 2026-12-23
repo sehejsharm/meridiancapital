@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Query, WebSocket, status
 
-from app import feed, gc_tuning, telemetry
+from app import feed, gc_tuning, telemetry, ws_compress
 from app.config import settings
 from app.hub import Hub
 from app.routers.ws import serve_live
@@ -63,6 +63,7 @@ async def _watch_publisher() -> None:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if not settings.jwt_secret or len(settings.jwt_secret) < 32:
         raise RuntimeError("MERIDIAN_JWT_SECRET must be set (the same environment file as the API)")
+    ws_compress.use_small_windows()
     db = Database(settings.db_path)
     state.db = db
     state.hub = Hub(db, status_provider=lambda: feed.published_status(db),
@@ -70,9 +71,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await state.hub.start()
     watcher = asyncio.create_task(_watch_publisher(), name="meridian-feed-watch")
     gc_tuning.settle_after_startup()     # startup's objects, frozen: the collector's full passes skip them
+    tidying = gc_tuning.start_tidying()
     try:
         yield
     finally:
+        if tidying:
+            tidying.cancel()
         gc_tuning.release()
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):

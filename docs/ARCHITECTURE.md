@@ -41,6 +41,11 @@ Both processes collect once after startup and then freeze what is left (`app/gc_
 Python's cycle collector stops the process while it works, and a full pass over everything the API
 held paused it for 65–76 ms under load; with startup's objects frozen it takes about 10 ms.
 `MERIDIAN_GC_FREEZE=0` turns it off (the test suite does, because it starts the app hundreds of times).
+Every five minutes both collect what only reference cycles still hold and hand the freed memory back
+(about 20–30 ms): the collector of Python 3.14.0–3.14.4, which Ubuntu 26.04 has, lets the closed
+connections of the live feed pile up. Each open dashboard has a compressor of about 32 KB
+(`app/ws_compress.py`) instead of uvicorn's 256 KB. Before both, the feed grew by about 1 GB a day
+in a long run with 30 connections a minute.
 
 The journal (`events`) reaches about a million lines a year (365 days are kept), so reads of it must not
 grow with it. Measured on a year of data (20 Dec 2026), three traps, each now avoided in `shared/db.py`:

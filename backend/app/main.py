@@ -28,7 +28,7 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import (crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, outbox, room, telemetry, tracing,
-                 webpush)
+                 webpush, ws_compress)
 from app.config import settings
 from app.deps import build_context, ctx
 from app.feed import StatusPublisher
@@ -123,6 +123,7 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
     if not settings.relay_secret:
         log.critical(relay_secret_missing_note())
         late.event(c.db, "critical", "security: " + relay_secret_missing_note(), source="api")
+    ws_compress.use_small_windows()
     await c.hub.start()
     # The status, written once a second for the live feed's own process (app/feed.py, app/feed_main.py).
     publisher = StatusPublisher(c.db, c.hub.status_provider, c.hub.snapshot_key)
@@ -153,12 +154,15 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
         log.exception("the first scheduler tick failed")
     # Startup's objects live as long as the process: frozen, so the collector's full passes skip them.
     gc_tuning.settle_after_startup()
+    tidying = gc_tuning.start_tidying()
     shared_db.on_damage = notify.database_damaged     # ...nor this one. Until here, lifespan() says it.
     try:
         yield
     finally:
         shared_db.on_damage = None
         outbox.journal = None
+        if tidying:
+            tidying.cancel()
         gc_tuning.release()
         await c.upkeep.stop()
         await archiver.stop()
