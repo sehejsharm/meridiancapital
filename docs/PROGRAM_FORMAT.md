@@ -442,6 +442,11 @@ and write only the strategy.
     of the program's own waits 30 seconds after such a cancel, and looks first too. Write down that a cancel is the program's
     own before it is sent, or a restart takes it for somebody else's. What is already booked as sold by hand must not count
     a second time. (F44)
+21. **Orders that somebody else placed to sell the same contract sell it too.** With a stop placed by hand at Angel, rest none
+    of your own beside it: hit, both would sell. Take yours off, watch the level yourself, and name that order in your last
+    words. When that stop is cancelled, rule 20 holds. Before a sale, cancel every order that would sell the contract,
+    whoever placed it, and do not sell while one of them still waits. And place no stop for what the order list already shows
+    as sold: that list shows a sale by hand before the position list does. (F45)
 
 What code cannot remove: with a sale never answered, or lists that stand still, nobody can tell whether the trade has been
 sold. The program then waits and says so, up to Angel's own square-off if need be, and a person looks in the app. That can
