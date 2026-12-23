@@ -13,28 +13,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import hash_password
+from app.supervisor import Supervisor, SupervisorState
 
 PASSWORD = "meridian-test-password"
 os.environ["MERIDIAN_PASSWORD_HASH"] = hash_password(PASSWORD, rounds=1000)
 
 
-class FakeSupervisorState:
-    def __init__(self):
-        self.running = False
-        self.pid = None
-        self.mode = "paper"
-        self.manual_override = False
-        self.last_exit_code = None
-        self.restarts_this_session = 0
-
-
 class FakeSupervisor:
+    # What happens after a crash is the real thing: a stand-in without the wait hid that no program ever came back (F31).
+    note_crash, new_session, restart_due = Supervisor.note_crash, Supervisor.new_session, Supervisor.restart_due
+
     def __init__(self, db, algo_id="gk50k", mode_provider=None, strategy_path=None):
         self.db = db
         self.algo_id = algo_id
         self.mode_provider = mode_provider
         self.strategy_path = strategy_path
-        self.state = FakeSupervisorState()
+        self.state = SupervisorState()
         self.calls: list[tuple] = []
 
     def desired_mode(self):
@@ -68,9 +62,6 @@ class FakeSupervisor:
     def restart(self, trigger="manual"):
         self.stop(force=True)
         return self.start(trigger)
-
-    def note_crash(self):
-        self.state.restarts_this_session += 1
 
     def snapshot(self):
         return {"running": self.state.running, "pid": self.state.pid, "mode": self.state.mode}

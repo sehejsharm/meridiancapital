@@ -70,9 +70,10 @@ How each item is known:
 | F28 | The log cannot be written (a full disk, a closed pipe) | The program ends with the trade open | v23 | Reproduced | Fixed in v23.2: printing can no longer end it |
 | F29 | The balance is read while a buy is not yet confirmed | The cost of that buy is taken for money withdrawn, which moves the day's limits | v23 | Reproduced | Fixed in v23.2: no such check until the buy is confirmed |
 | F30 | Angel refuses the stop several times | Up to about 4 minutes without a stop at the exchange; the program watches the price meanwhile | v23 | Reproduced | Fixed in v23.2: tried again every 30 seconds. Server: alert |
+| F31 | The program crashes, is killed, or cannot start (one failed login at 09:05 is enough) | The server wrote "restarting" five times and never started it. An open trade was left to its stop at the exchange, and the program stayed down, the next mornings too, until someone pressed Start | The server | Reproduced: found by killing v23.2 with a trade open under the real server | Fixed on the server: one wait of 30 seconds, then a real start, at most 5 times a session; the count ends with the session. TRADE LEFT OPEN is not sent while a restart is due, so nobody sells by hand just as the program takes the trade up again |
 
 Where the fixes are tested. The program: on a simulated Angel that runs its own trading loop, every fault above at least
-once (section 10). The server, in `backend/tests/`: `test_stop_once.py` (F5, F18, F19), `test_server_address.py` (F16),
+once (section 10). The server, in `backend/tests/`: `test_stop_once.py` (F5, F18, F19), `test_crash_restart.py` (F31), `test_server_address.py` (F16),
 `test_api.py` and `test_trade_watch.py` (F20 and the alerts), `test_program_records.py` (F21), `test_early_signs.py` (S12).
 
 What the worst cases cost, at two lots:

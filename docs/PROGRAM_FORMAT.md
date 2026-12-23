@@ -84,7 +84,10 @@ code 3 when a trade is left open, two copies of the state file, `equity` left em
   as the emergency path, not the normal exit.
 
 ### 2.3 Crash
-- A non-zero exit is reported and the program is restarted, within a crash budget.
+- A non-zero exit is reported and the program is started again 30 to 60 seconds later, at most 5 times a session. A start
+  that fails (no login, no funds) counts too, so end it with a non-zero code and the reason as the last line.
+- Never end with code 0 during the session, not even when done for the day: the program is then started again within 15
+  seconds, without a limit. Keep running and say why nothing is traded.
 - On restart it must **re-read its state file and Angel's positions** and resume managing any open
   position, never open a second one.
 - It can be killed at any moment, between an order and its reply too. So the state file is written atomically and flushed

@@ -292,7 +292,7 @@ Failure modes:
 | What fails | What happens |
 |---|---|
 | API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. |
-| A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. If it comes back without the trade it held, TRADE FORGOTTEN is raised. |
+| A program crashes | Reported; the scheduler starts it again after 30 s (it looks every 15 s), at most 5 times a session, then waits for a human. If it comes back without the trade it held, TRADE FORGOTTEN is raised. |
 | VM reboots | Programs end without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |

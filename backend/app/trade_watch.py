@@ -37,7 +37,7 @@ from shared.market_calendar import in_special_session, is_trading_day
 
 log = logging.getLogger("meridian.trade_watch")
 
-UNMANAGED_SEC = 20.0      # the scheduler restarts a crash within 15 s, and a sale is booked within 2 or 3
+UNMANAGED_SEC = 20.0      # a sale is booked within 2 or 3 s. A crash the scheduler is about to restart waits for that
 NO_PRICE_SEC = 30.0
 FROZEN_SEC = 180.0        # the same price to the paisa for this long is a dead feed, not a quiet option
 NO_STOP_SEC = 30.0        # placing a stop after a buy takes seconds; a sale cancels it first
@@ -249,7 +249,9 @@ class TradeWatch:
         now = (now or now_ist()).replace(tzinfo=None)
         self._sent = 0
         lines = self._new_lines()
-        names = {a["id"]: a.get("name") or a["id"] for a in self.db.algos()}
+        algos = self.db.algos()
+        names = {a["id"]: a.get("name") or a["id"] for a in algos}
+        armed = {a["id"] for a in algos if a.get("enabled")}
         trading = self._market_open(now)
         for algo_id, sup in self.fleet.all().items():
             snap = self.db.kv_get(snapshot_key(algo_id), None)
@@ -270,7 +272,8 @@ class TradeWatch:
             if not st.running:
                 if last is not None and _sale_booked(self.db, algo_id, last):
                     last = pos = None
-                self._stopped(algo, snap, pos, about, sold=last is None, lost=lost)
+                self._stopped(algo, snap, pos, about, sold=last is None, lost=lost,
+                              coming_back=algo_id in armed and sup.restart_due())
                 continue
             age = _seconds_old(snap.get("ts"), now)
             mine = (snap.get("engine") or {}).get("pid") == algo["pid"]
@@ -332,15 +335,20 @@ class TradeWatch:
         return lost
 
     # ── a program that has stopped ───────────────────────────────────────────
-    def _stopped(self, algo: dict, snap: dict, pos: dict | None, about: str, sold: bool, lost: dict | None = None) -> None:
+    def _stopped(self, algo: dict, snap: dict, pos: dict | None, about: str, sold: bool, lost: dict | None = None,
+                 coming_back: bool = False) -> None:
         """``pos``: a trade of today with no sale on record. ``sold``: its last trade, of any day, has one. ``lost``:
-        an earlier run's trade that its last run did not know of."""
+        an earlier run's trade that its last run did not know of. ``coming_back``: it crashed, that alert has gone
+        out, and the scheduler starts it again within the minute. "Square it off in the app" would then reach the
+        operator just as the program takes the trade up again."""
         for kept in (self._price, self._errors, self._flat, self._logged_out):
             kept.pop(algo["id"], None)
         for kind in ("no_price", "no_stop", "login", "api_errors"):       # said of a program that ran
             self._since.pop((algo["id"], kind), None)
             self._clear(algo, kind)
         if self._lasting(algo["id"], "unmanaged", pos is not None, UNMANAGED_SEC):
+            if coming_back:
+                return
             seen = str(snap.get("ts") or "")[11:19]
             # A trade an earlier run left behind keeps that run's mode: a paper run can follow a real-money one.
             real = (pos.get("mode") or ("paper" if algo["paper"] else "live")) != "paper"

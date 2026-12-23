@@ -42,7 +42,8 @@ class Desk:
     def __init__(self, db, mode="live", name="ganesh (21)"):
         self.db, self.mode = db, mode
         db.upsert_algo("og", name)
-        self.sup = SimpleNamespace(state=SimpleNamespace(running=True, mode=mode, pid=4242, started_ts=None))
+        self.sup = SimpleNamespace(state=SimpleNamespace(running=True, mode=mode, pid=4242, started_ts=None),
+                                   restart_due=lambda: False)
         self.out = Outbox(db)
         self.t = 0.0
         self.at = datetime.fromisoformat(f"{DAY}T11:00:00")
@@ -133,6 +134,31 @@ def test_a_program_that_stops_with_a_trade_open_is_said_once_and_until_the_sale_
     assert desk.open_now() == [], "the reminders stop with it"
     desk.run(120, silent=True)
     assert len(desk.out.sent) == 2
+
+
+def test_a_crash_that_is_about_to_be_restarted_is_not_said_to_be_left_open(desk, tmp_db):
+    """The scheduler starts a crashed program again after 30 to 60 s. "Square it off in the app" after 20 s sent the
+    operator to sell by hand just as the program took the trade up again. The crash itself is an alert of its own."""
+    tmp_db.set_algo_fields("og", enabled=1)
+    due = {"back": True}
+    desk.sup.restart_due = lambda: due["back"]
+    desk.run(60, {})
+    desk.stop()
+    desk.run(45, silent=True)
+    assert desk.out.sent == []
+    due["back"] = False                                    # overdue, or its budget is used up: nobody is coming
+    desk.run(5, silent=True)
+    said, = desk.out.sent
+    assert (said.kind, said.level) == ("unmanaged", "critical") and "Angel One app" in said.text
+
+
+def test_a_crash_after_stop_was_pressed_is_left_open_at_once(desk):
+    """Not armed: no restart follows, whatever the supervisor still has noted."""
+    desk.sup.restart_due = lambda: True
+    desk.run(60, {})
+    desk.stop()
+    desk.run(25, silent=True)
+    assert desk.out.kinds() == ["unmanaged"]
 
 
 def test_midnight_is_not_a_sale(desk):

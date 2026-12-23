@@ -294,7 +294,8 @@ again every 15 minutes until acknowledged (section 15), and most close by themse
 
 | Alert | What it means | What to do |
 |---|---|---|
-| **TRADE LEFT OPEN** | The program is not running and no sale of its trade is on record | Position there: square it off, then cancel any stop order left for it. Position gone: the exchange's stop sold it. Only then start the program again |
+| **Engine crashed** | The program ended by itself or was killed. The server starts it again by itself, 30 to 60 seconds later, at most 5 times a session, and it takes an open trade up again | Wait a minute, then look at the card. Do not sell by hand meanwhile. **TRADE LEFT OPEN** or a line that ends in "press Start" means that nothing is coming: do what it says |
+| **TRADE LEFT OPEN** | The program is not running, no restart is due, and no sale of its trade is on record | Position there: square it off, then cancel any stop order left for it. Position gone: the exchange's stop sold it. Only then start the program again |
 | **CUT OFF WHILE STOPPING** | It ran out of time while selling and was ended by force | The same |
 | **EXIT FAILED** | A sale did not go through | Section 2 |
 | **CHECK THE POSITION IN ANGEL** | What Angel holds is not what the program expects: bought or sold twice, or an order it cannot find | **A minus quantity is a short: buy it back at once;** a short option has no limit on its loss. More than the card shows: press Stop, then sell what is left. Then cancel any stop order left |
