@@ -5,7 +5,9 @@
 Options: thetrademarkk/india-index-options-1m, stocks_options/. A minute with volume 0 is no trade. The stock's own minutes:
 BharathPESU/nifty50-1min-data. That source is adjusted for later splits, bonuses and dividends and the options are not, so each
 expiry's prices are brought to the option's scale with put-call parity (the median of strike + call - put over the recorded price, on
-minutes when both traded). An expiry without such a minute takes its neighbours' figure when the two agree within 1%, or is left out."""
+minutes when both traded). An expiry without such a minute takes its neighbours' figure when the two agree within 1%, or is left out.
+
+Each stock-day also carries the 90 minutes before its open: the breakout channel runs across sessions, as in the program."""
 import glob
 import multiprocessing as mp
 import os
@@ -17,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 RAW, OUT = (sys.argv + ["", ""])[1:3]
-NEAR, OPEN, NM = .07, 555, 375                       # strikes kept: within 7% of the day's first price
+NEAR, OPEN, NM, BACK = .07, 555, 375, 90                       # strikes kept: within 7% of the day's first price
 ordn = lambda s: date.fromisoformat(s).toordinal()  # noqa: E731
 
 
@@ -35,7 +37,7 @@ def one(s):
     con.execute("SET threads=1")
     sp = con.execute(f"SELECT t,o,h,l,c FROM '{RAW}/spot.parquet' WHERE s='{s}' ORDER BY t").df()
     sp["d"], sp["m"] = sp.t.dt.strftime("%Y-%m-%d"), sp.t.dt.hour * 60 + sp.t.dt.minute
-    sp = sp[(sp.m >= OPEN) & (sp.m < OPEN + NM)]
+    sp = sp[(sp.m >= OPEN) & (sp.m < OPEN + NM)].reset_index(drop=True)
     g = {d: x for d, x in sp.groupby("d")}
     ds = sorted(g)
     files, opt, ratio = sorted(glob.glob(f"{RAW}/opt/{s}_*.parquet")), {}, {}
@@ -59,16 +61,20 @@ def one(s):
             r = (a + b) / 2
         for d in [q for q in ds if 2 <= ordn(e) - ordn(q) <= 6]:
             x, i = g[d], ds.index(d)
+            first = x.index[0]
+            if first < BACK or x.m.values[-1] < 909:          # the source's last day for a stock can stop before the 15:10 sale
+                continue
+            y = sp.iloc[first - BACK:first + len(x)]          # the 90 candles before the open, then the day
             prev = g[ds[i - 1]] if i else x[:0]
             full = len(prev) >= 300
             a = opt[e][(opt[e].d == d) & ((opt[e].strike / (x.o.values[0] * r) - 1).abs() < NEAR)]
             cs = []
-            for (k, t), y in a.groupby(["strike", "option_type"]):
+            for (k, t), q in a.groupby(["strike", "option_type"]):
                 p, v = np.full((NM, 4), -1, np.int32), np.zeros(NM, np.int64)
-                p[y.m.values - OPEN] = np.rint(y[["open", "high", "low", "close"]].values * 100).astype(np.int32)
-                v[y.m.values - OPEN] = y.volume.values
+                p[q.m.values - OPEN] = np.rint(q[["open", "high", "low", "close"]].values * 100).astype(np.int32)
+                v[q.m.values - OPEN] = q.volume.values
                 cs.append((float(k), int(t == "PE"), p, v))
-            rows.append(dict(s=s, d=d, e=e, dte=ordn(e) - ordn(d), m=x.m.values.astype(np.int32), x=np.rint(x[["o", "h", "l", "c"]].values * r * 100).astype(np.int32),
+            rows.append(dict(s=s, d=d, e=e, dte=ordn(e) - ordn(d), m=y.m.values.astype(np.int32), x=np.rint(y[["o", "h", "l", "c"]].values * r * 100).astype(np.int32),
                              ph=prev.h.max() * r if full else np.nan, pl=prev.l.min() * r if full else np.nan, cs=cs, r=r))
     return rows
 
@@ -81,8 +87,9 @@ def main():
     rows.sort(key=lambda r: (r["d"], r["s"]))
     con = [(i, k, pe) for i, r in enumerate(rows) for k, pe, _, _ in r["cs"]]
     np.savez(f"{OUT}/STOCKS.npz", s=np.array([r["s"] for r in rows]), d=np.array([r["d"] for r in rows]), e=np.array([r["e"] for r in rows]), dte=np.array([r["dte"] for r in rows]),
-             ph=np.array([r["ph"] for r in rows]), pl=np.array([r["pl"] for r in rows]), scale=np.array([r["r"] for r in rows]), d0=np.cumsum([0] + [len(r["m"]) for r in rows]),
-             m=np.concatenate([r["m"] for r in rows]), x=np.concatenate([r["x"] for r in rows]), con=np.array(con), c0=np.cumsum([0] + [len(r["cs"]) for r in rows]))
+             ph=np.array([r["ph"] for r in rows]), pl=np.array([r["pl"] for r in rows]), scale=np.array([r["r"] for r in rows]), d0=np.cumsum([0] + [len(r["m"]) for r in rows]),    # a stock-day's rows start here; its own first minute is BACK rows later
+            
+             back=BACK, m=np.concatenate([r["m"] for r in rows]), x=np.concatenate([r["x"] for r in rows]), con=np.array(con), c0=np.cumsum([0] + [len(r["cs"]) for r in rows]))
     np.save(f"{OUT}/STOCKS_p.npy", np.stack([p for r in rows for _, _, p, _ in r["cs"]]))
     np.save(f"{OUT}/STOCKS_v.npy", np.stack([v for r in rows for _, _, _, v in r["cs"]]))
     print(len(names), "stocks", len(rows), "stock-days", rows[0]["d"], rows[-1]["d"], len(con), "contract-days", len({r["e"] for r in rows}), "expiries")

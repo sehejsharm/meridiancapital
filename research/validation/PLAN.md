@@ -164,3 +164,8 @@ K alone cannot change the call: it is another kind of contract, dearer to trade.
 
 **Reported, not used to decide:** results by year, month, exit, side, days to expiry, weekday, time of entry, volatility and stock; the
 harsh costs, no slippage, buying one minute late; the side picked against the other side at the same minute; whole accounts.
+
+**Correction, same day, after the first run of set K:** that run restarted the 90-minute channel each morning, so no trade could
+start before 10:45. v23.2's channel runs across sessions and it can buy from 10:15, which is the rule set above. The store now carries
+the 90 candles before each open. The first run's average trade was -0.57% over all 40 expiries and -0.28% over the last 24; the
+corrected one is -0.17% and +0.14%. Nothing else was changed. Three stock-days whose candles stop before 15:10 were dropped.

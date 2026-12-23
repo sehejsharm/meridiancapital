@@ -27,12 +27,12 @@ def delta(s, k, t, v, call, r=.065):
 
 
 @njit(cache=True)
-def pick(i, sg, a, x, m, p, con, c0, c1, dte):
+def pick(i, sg, x, m, p, con, c0, c1, dte):
     """The contract to buy at row i for side sg: (index, delta), or -1."""
-    s, t, best, at, dl = x[a + i, 3] / 100.0, (dte * 1440 + 930 - m[a + i]) / 525600.0, 9.0, -1, math.nan
+    s, t, best, at, dl = x[i, 3] / 100.0, (dte * 1440 + 930 - m[i]) / 525600.0, 9.0, -1, math.nan
     for c in range(c0, c1):
         k = con[c, 1]
-        q = p[c, m[a + i] - 555, 3]
+        q = p[c, m[i] - 555, 3]
         if (con[c, 2] == 0) != (sg > 0) or (s - k) * sg <= 0 or q <= 0:
             continue
         iv = E.implied(q / 100.0, s, k, t, sg > 0)
@@ -45,42 +45,42 @@ def pick(i, sg, a, x, m, p, con, c0, c1, dte):
 
 
 @njit(cache=True)
-def next_fill(px, xr, c, k, sg, a, b, x, m, p):
+def next_fill(px, xr, c, k, sg, b, x, m, p):
     """A sale the contract did not trade in: its next trade that day, or min(last price, value if exercised)."""
-    if p[c, m[a + xr] - 555, 3] > 0:
+    if p[c, m[xr] - 555, 3] > 0:
         return px, xr
-    for g in range(a + xr + 1, b):
+    for g in range(xr + 1, b):
         if p[c, m[g] - 555, 0] > 0:
-            return p[c, m[g] - 555, 0] / 100.0, g - a
-    return min(px, max(0.0, (x[b - 1, 3] / 100.0 - k) * sg)), b - 1 - a
+            return p[c, m[g] - 555, 0] / 100.0, g
+    return min(px, max(0.0, (x[b - 1, 3] / 100.0 - k) * sg)), b - 1
 
 
 @njit(cache=True)
-def stocks_run(P, other, late, x, m, d0, p, con, c0, dte, ph, pl):
-    """late: buy at the contract's first trade after the signal's minute instead of in it."""
+def stocks_run(P, other, late, x, m, d0, p, con, c0, dte, ph, pl, back):
+    """One row per stock-day; rows of x and m are absolute. late: buy at the contract's first trade after the signal's minute."""
     out = np.full((len(dte), 13), np.nan)
     for j in range(len(dte)):
-        a, b = d0[j], d0[j + 1]
-        i, sg, chh, chl = E.signal(P, x[a:b], m[a:b], 0, b - a)
+        a, b = d0[j] + back, d0[j + 1]
+        i, sg, chh, chl = E.signal(P, x, m, a, b)
         out[j, 0] = 1
         if i < 0:
             continue
         if other:
             sg = -sg
-        c, dl = pick(i, sg, a, x, m, p, con, c0[j], c0[j + 1], dte[j])
+        c, dl = pick(i, sg, x, m, p, con, c0[j], c0[j + 1], dte[j])
         out[j, 0], out[j, 7], out[j, 5] = 4, sg, i
         if c < 0:
             continue
         Q = P.copy()
         if late:
-            for g in range(a + i + 1, b):
+            for g in range(i + 1, b):
                 if p[c, m[g] - 555, 0] > 0:
-                    Q[21] = g - a - i
+                    Q[21] = g - i
                     break
-        r = E.trade(Q, i, b - a, sg, c, con[c, 1], dte[j], chh, chl, ph[j] if sg > 0 else pl[j], x[a:b], m[a:b], p)
+        r = E.trade(Q, i, b, sg, c, con[c, 1], dte[j], chh, chl, ph[j] if sg > 0 else pl[j], x, m, p)
         out[j, 0] = r[0]
         if r[0] == 0:
-            px, xr = next_fill(r[2], r[5], c, con[c, 1], sg, a, b, x, m, p)
+            px, xr = next_fill(r[2], r[5], c, con[c, 1], sg, b, x, m, p)
             out[j, 1:] = [r[1], px, r[3], r[4], r[4], xr, sg, c, r[8], r[10], dl, r[2]]
     return out
 
@@ -122,17 +122,17 @@ def row(v, block=None):
 def stocks(folder, dst):
     z = np.load(f"{folder}/STOCKS.npz")
     p = np.load(f"{folder}/STOCKS_p.npy")
-    a = (z["x"], z["m"], z["d0"], p, z["con"], z["c0"], z["dte"], z["ph"], z["pl"])
+    a = (z["x"], z["m"], z["d0"], p, z["con"], z["c0"], z["dte"], z["ph"], z["pl"], int(z["back"]))
     P = E.cfg(PMAX=1e9, **REAL)
     o = stocks_run(P, False, False, *a)
     ok = o[:, 0] == 0
-    d0, m = z["d0"], z["m"]
+    m = z["m"]
     t = pd.DataFrame(dict(date=z["d"], stock=z["s"], expiry=z["e"], dte=z["dte"])).loc[ok].reset_index(drop=True)
-    q, base = o[ok], d0[:-1][ok]
+    q = o[ok]
     con = z["con"][q[:, 8].astype(int)]
-    t["side"], t["strike"], t["price"] = np.where(q[:, 7] > 0, "call", "put"), con[:, 1], z["x"][base + q[:, 5].astype(int), 3] / 100
+    t["side"], t["strike"], t["price"] = np.where(q[:, 7] > 0, "call", "put"), con[:, 1], z["x"][q[:, 5].astype(int), 3] / 100
     clock = lambda v: [f"{int(u) // 60:02d}:{int(u) % 60:02d}" for u in v]  # noqa: E731
-    mi, mx = m[base + q[:, 5].astype(int)] + 1, m[base + q[:, 6].astype(int)] + 1
+    mi, mx = m[q[:, 5].astype(int)] + 1, m[q[:, 6].astype(int)] + 1
     t["bought_at"], t["entry"], t["sold_at"], t["exit"], t["exit_reason"] = clock(mi), q[:, 1], clock(mx), q[:, 2].round(2), [EXITS[int(k)] for k in q[:, 3]]
     t["minutes_held"], t["best_gain"], t["iv"], t["delta"] = mx - mi, q[:, 9].round(4), q[:, 10].round(4), q[:, 11].round(3)
     for name, s in (("net", .005), ("net_harsh", .014), ("net_no_slippage", 0.0)):
