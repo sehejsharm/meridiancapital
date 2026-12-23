@@ -1,6 +1,6 @@
 """Builds one dense store of real one-minute prices for the validation suite (research only).
 
-    python -I store.py <raw dir> <store dir> NIFTY|BANKNIFTY|SENSEX
+    python -I store.py <raw dir> <store dir> NIFTY|BANKNIFTY|SENSEX [fresh]
 
 Index rows and, for every day and every expiry 0-8 calendar days away, both rights of every strike within `band` of the
 day's range. Prices are whole paise (int32), so a comparison with a stop level is exact; -1 means no trade that minute.
@@ -14,6 +14,10 @@ Each day comes from one source, in this order of preference:
          23 Sep - 22 Dec 2026       deep776/FYERS_NSE_NIFTY50_INDEX. Its clock is Indian time stored as if it were UTC:
                                     no 5:30 is added. Every other source here is true UTC
   BANKNIFTY, SENSEX   thetrademarkk/india-index-options-1m
+  with "fresh"        the same to 27 May 2026, then rissin/nse-options-intraday (SENSEX to 16 July, BANKNIFTY to 30 June) and
+                      deep776/FYERS_BSE_SENSEX_INDEX (1 October to 17 December) and FYERS_NSE_NIFTYBANK_INDEX (the September,
+                      October and November monthly contracts), 1-minute files, one parquet per run in <raw>/deep1m. That source
+                      repeats the last price in a minute without a trade: such minutes (volume 0) count as no trade here
 """
 from __future__ import annotations
 
@@ -27,6 +31,7 @@ import duckdb
 import numpy as np
 
 RAW, OUT, SYM = sys.argv[1], sys.argv[2], sys.argv[3]
+FRESH = sys.argv[4:] == ["fresh"] and SYM != "NIFTY"
 STEP = {"NIFTY": 50, "BANKNIFTY": 100, "SENSEX": 100}[SYM]
 BAND = {"NIFTY": 500, "BANKNIFTY": 1100, "SENSEX": 1700}[SYM]
 OPEN, NM, MAX_DTE = 555, 375, 8              # 09:15, one session, furthest expiry kept
@@ -64,8 +69,26 @@ def index_rows():
         parts.append(f"""SELECT strftime(to_timestamp(time) AT TIME ZONE 'UTC','%Y-%m-%d') d,
             (hour(to_timestamp(time) AT TIME ZONE 'UTC')*60+minute(to_timestamp(time) AT TIME ZONE 'UTC'))::INT m, open o, high h, low l, close c
             FROM read_parquet([{lst}]) WHERE to_timestamp(time)>='2026-07-03' QUALIFY row_number() OVER (PARTITION BY time ORDER BY volume DESC)=1""")
+    if FRESH:
+        parts.append(f"""SELECT time[1:10] d,(time[12:13]::INT*60+time[15:16]::INT) m,open o,high h,low l,close c
+            FROM read_parquet('{RAW}/deep1m/*_{'NIFTYBANK' if SYM == 'BANKNIFTY' else SYM}_INDEX_*.parquet')
+            WHERE name LIKE '%-INDEX' AND time>='2026-07-03' QUALIFY row_number() OVER (PARTITION BY time ORDER BY volume DESC)=1""")
     q = " UNION ALL ".join(f"({p})" for p in parts)
     return frame(f"SELECT d,m,last(o) o,last(h) h,last(l) l,last(c) c FROM ({q}) WHERE m>=555 AND m<=930 GROUP BY d,m ORDER BY d,m")
+
+
+def fresh_sources():
+    """BANKNIFTY and SENSEX after 27 May 2026."""
+    con.execute(f"""CREATE TEMP TABLE ris AS SELECT date d, expiry e, strike::INT k, option_type r,
+        (hour(timestamp AT TIME ZONE 'UTC' + {IST})*60+minute(timestamp AT TIME ZONE 'UTC' + {IST}))::INT m, open o, high h, low l, close c, volume v
+        FROM '{RAW}/rissin/upstox_intraday/{SYM}/{SYM}_2026.parquet' WHERE date>='2026-05-28'""")
+    for (e,) in con.execute("SELECT DISTINCT e FROM ris ORDER BY 1").fetchall():
+        yield "rissin", e, f"SELECT * FROM ris WHERE e='{e}'", "2026-05-28", "2026-07-16"
+    for f in sorted(glob.glob(f"{RAW}/deep1m/*_{'NIFTYBANK' if SYM == 'BANKNIFTY' else SYM}_INDEX_*.parquet")):
+        exp = con.execute(f"SELECT max(time)[1:10] FROM '{f}' WHERE name LIKE '%E' AND volume>0").fetchone()[0]   # a run ends on its expiry day
+        name = r"^[A-Z]+26(?:[OND]\d\d|SEP|OCT|NOV|DEC)(\d+)(CE|PE)$"
+        yield "deep", exp, f"""SELECT time[1:10] d,'{exp}' e,regexp_extract(name,'{name}',1)::INT k,regexp_extract(name,'{name}',2) r,
+            (time[12:13]::INT*60+time[15:16]::INT) m,open o,high h,low l,close c,volume v FROM '{f}' WHERE volume>0 AND regexp_matches(name,'{name}')""", "2026-07-17", "2026-12-31"
 
 
 def option_sources():
@@ -73,7 +96,9 @@ def option_sources():
     fd = f"SELECT trading_day d, expiry e, strike::INT k, option_type r, (hour(timestamp AT TIME ZONE 'UTC' + {IST})*60+minute(timestamp AT TIME ZONE 'UTC' + {IST}))::INT m, open o, high h, low l, close c, volume v FROM read_parquet('{{f}}')"
     folder = "main" if SYM == "NIFTY" else "main2"
     for f in sorted(glob.glob(f"{RAW}/{folder}/options/{SYM}/*.parquet")):
-        yield "main", os.path.basename(f)[:10], fd.format(f=f), "2021-05-24", "2026-05-27" if SYM == "NIFTY" else "2026-07-02"
+        yield "main", os.path.basename(f)[:10], fd.format(f=f), "2021-05-24", "2026-05-27" if SYM == "NIFTY" or FRESH else "2026-07-02"
+    if FRESH:
+        yield from fresh_sources()
     if SYM != "NIFTY":
         return
     exps = [x[0] for x in con.execute(f"SELECT DISTINCT expiry FROM read_parquet('{RAW}/rissin/historical_daily/NIFTY/NIFTY_202[01].parquet') WHERE expiry>='2020-12-29' AND expiry<'2021-06-10' ORDER BY 1").fetchall()]

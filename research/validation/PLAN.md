@@ -35,3 +35,55 @@ Base case for every test unless it says otherwise: one lot of 65, Rs 0.30 slippa
 
 Test 1.5a uses made-up prices and test 3.1's March 2020 part uses option prices from a formula. Both are asked for by
 the test itself; no setting may be chosen from them, and they are marked wherever they appear.
+
+---
+
+# Which version: the rule for the decision, written before the results (23 December 2026)
+
+The owner asked for a decision between the versions without paper trading: test on data nobody has used, then decide.
+From v12 on the versions buy the same contract at the same minute. Only the exits differ, so this is a test of exits.
+
+**Versions compared:** v12-v16, v17, v18, v19, v20 (the same trades as v21, v23, v23.1 and v23.2) and v22. Older ones broke even or
+lost on the years they were built on and are not candidates.
+
+**Trades.** One lot. Slippage Rs 0.30 a side on NIFTY and Rs 1 on BANKNIFTY and SENSEX. The Rs 600 premium cap is for the size of a
+NIFTY account and is switched off on the other two.
+
+| Set | What it is | Trades, about | Seen before? |
+|---|---|---|---|
+| Old | NIFTY, 24 May 2021 to 27 May 2026, contract 2-6 days from expiry | 737 | Every exit was built on it |
+| A | NIFTY on the days the program skips because the nearest contract is 7-8 days from expiry, using that contract | 524 | No. The exit studies used only the 737 trades |
+| B | SENSEX and BANKNIFTY after 27 May 2026, and their 7-8 day days before it | 430 | No |
+| F | NIFTY outside the old years, 2-6 days | 144 | Yes: section 7 of docs/VALIDATION.md. It favours v17 and v18 |
+| C | SENSEX and BANKNIFTY to 27 May 2026, 2-6 days | 567 | Partly: the studies used it as a check. Reported, not counted |
+
+"Fresh" is A + B + F, each trade counted once. The measure is the net result as a share of the premium paid, averaged over trades.
+Chances and ranges come from resampling whole calendar weeks, all markets together.
+
+**1. The pick.**
+- How far a backtest can be believed is measured, not assumed. For 3,000 random exit settings: how much of an advantage on the old
+  years shows up on the fresh trades (a straight line through the 3,000 points; a slope below 0 counts as 0, above 1 as 1).
+- A version's estimate is its own fresh result, pulled towards what that line predicts from its old years. The pull is set by the two
+  uncertainties: the scatter about the line, and the sampling error of the version's fresh result.
+- The version with the highest estimate is the pick. Within 0.1% of premium a trade, the one with fewer rules.
+
+**2. A pick other than v23.2's exits must also pass all of these, or v23.2's exits stay:**
+- ahead of v23.2 on A + B alone, the trades nobody had looked at;
+- ahead of v23.2 on the fresh trades in at least two of: buying one minute late, stops filled at the worst price of the minute, triple
+  slippage;
+- still ahead when the three trades that helped it most are taken out;
+- its worst fall over all NIFTY 2-6 day trades is at most a quarter deeper than v23.2's.
+
+**3. Whether to trade it, and how big.** On the trades most like the live ones but outside the old years (F, C and the 2-6 day part of
+B, about 775), the chance that the pick's average trade makes money after costs:
+
+| Chance | Call |
+|---|---|
+| 95% or more | Trade; size may follow the program's ladder |
+| 80% to 95% | Trade one lot |
+| 50% to 80% | One lot at most, with a fixed loss at which it stops for good |
+| under 50% | No real money |
+
+**Reported, but not used to decide:** each rule's own effect on the old and the fresh trades; other channel lengths and strikes on the
+fresh NIFTY days; the program's real first candle (10:14); the probability that the best version of one half of the data is below the
+middle of the pack on the other half.
