@@ -122,3 +122,45 @@ the backtest's first candle (10:15), years drawn from the fresh NIFTY days and f
 
 **That it can be built:** the program file at hand (v23.1) with the two switches off must make v18's trades in its own loop on the 140
 days since 28 May 2026, and behave as v23.1 did in the fault runs.
+
+---
+
+# v23.2 on data nobody here has used: 2 years and 5 years, written before any result (23 December 2026)
+
+The owner asked for v23.2 to be traded on completely new data for 2 years and for 5 years. No version was built on, and no study or
+test here has used, the option prices below. Only v23.2 is run, so the data stays unused for any other version.
+
+| Set | What it is | 2 years | 5 years |
+|---|---|---|---|
+| N | NIFTY's own options, January 2017 to December 2020 (Zenodo record 10899828, one-minute trades). Not downloaded yet: the site needs the owner's permission. NIFTY had weekly options from February 2019, monthly ones before | 2019-2020 | 2017-2020, which is 4 years. With the 144 NIFTY trades outside the tuned years, already tested in sections 7 and 8, it makes 5; those are shown apart |
+| K | Monthly options on 55 NSE stocks, July 2021 to March 2026, 40 expiries (the source has none from April 2024 to August 2025) | The last 24 expiries | All 40 |
+
+NIFTY's index path for 2015-2020 was used once before, with option prices from a formula (test 3.1). Its real option prices were not.
+
+**Rules:** v23.2's own, at the program's real first candle (10:14): entries, exits, 2-6 days to expiry, one trade a day. N is run like
+every NIFTY day before it: Rs 0.30 slippage a side, premium cap Rs 600, a lot of 65.
+
+**What had to be set for stocks**, from NIFTY's trades and from which contracts traded, before any result was computed:
+- Contract: in the money, delta nearest to 0.64 and between 0.50 and 0.80, traded in the signal's minute. On NIFTY v23.2 buys a delta
+  of 0.56 to 0.74, middle 0.63. "Two strikes in the money" cannot be copied: the source has only some strikes. No such contract, no
+  trade; that leaves 62% of the signals.
+- Slippage: 0.5% of the premium a side. The same measure of the buy/sell gap reads three times NIFTY's on these contracts (2.8% of the
+  price against 0.9%), and NIFTY's Rs 0.30 is 0.16%. Harsh case: 1.4% a side, the measured gap taken at face value.
+- A sale when the contract is not trading fills at its next trade, or at the lower of its last price and its value if exercised when it
+  does not trade again that day. The premium cap is off, as for SENSEX and BANKNIFTY. Fixed costs are those of one average NIFTY lot.
+
+**Measure:** the net result as a share of the premium, averaged over trades. Chances and ranges: whole calendar weeks resampled for N;
+whole expiry months, all stocks together, for K, because stocks move together.
+
+**Marks**, the table used for the call before: the chance that the average trade makes money after costs is 95% or more, 80% to 95%,
+50% to 80%, or under 50%. Given for each set and each window.
+
+**The call "no real money" changes to "one lot" only if all three hold:**
+- N, 2017-2020: that chance is 80% or more;
+- N pooled with the 775 trades nearest to the live one: 80% or more;
+- an account started from Rs 1,55,000, with the program's own size and halts, does not reach its -30% halt in 2019-2020.
+
+K alone cannot change the call: it is another kind of contract, dearer to trade. If N cannot be had, the call stays.
+
+**Reported, not used to decide:** results by year, month, exit, side, days to expiry, weekday, time of entry, volatility and stock; the
+harsh costs, no slippage, buying one minute late; the side picked against the other side at the same minute; whole accounts.

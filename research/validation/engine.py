@@ -119,36 +119,11 @@ def signal(P, x, m, a, b):
 
 
 @njit(cache=True)
-def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
-    """One session. fi/fs: a forced entry row and side (fi < 0: the program's own signal).
-    -> (fail code, entry, exit, reason, entry row, exit row, side, contract, peak gain, days to expiry, entry IV)"""
+def trade(P, i, b, sg, c, k, dte, chh, chl, lv, x, m, p):
+    """One trade from its signal row i to its sale, once the contract c (strike k) is known. b: the session's end, lv: the previous
+    session's high (call) or low (put). Same result tuple as one_day."""
     no = (0.0, 0.0, 8, -1, -1, 0, -1, 0.0, -1, math.nan)
-    a, b = d0[d], d0[d + 1]
-    if fi >= 0:
-        i, sg = fi, fs
-        ch, cl = x[i, 3], x[i, 3]
-        for j in range(max(0, i - int(P[0])), i):
-            ch, cl = max(ch, x[j, 3]), min(cl, x[j, 3])
-        chh, chl = ch / 100.0, cl / 100.0
-    else:
-        i, sg, chh, chl = signal(P, x, m, a, b)
-    if i < 0:
-        return (1,) + no
-    best = -1
-    for q in range(b0[d], b0[d + 1]):
-        if P[4] <= blocks[q, 2] <= P[5] and (best < 0 or blocks[q, 2] < blocks[best, 2]):
-            best = q
-    if best < 0:
-        return (2,) + no
     spot = x[i, 3] / 100.0
-    k = int(math.floor(spot / step + 0.5) * step) - sg * int(P[3]) * step
-    if not (lo[d] / 100.0 - band <= k <= hi[d] / 100.0 + band):
-        return (3,) + no
-    s = (k - blocks[best, 3]) // step
-    if s < 0 or s >= blocks[best, 4]:
-        return (3,) + no
-    c = blocks[best, 5] + 2 * s + (0 if sg > 0 else 1)
-    dte = blocks[best, 2]
     if p[c, m[i] - 555, 3] <= 0:
         return (4,) + no
     e = p[c, m[i] - 555, 3] / 100.0
@@ -160,10 +135,9 @@ def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
     if left < 5:
         return (6,) + no
     t = max((dte * 1440 + 930 - m[i]) / 525600.0, 1.0 / 525600.0)
-    iv = implied(e, spot, float(k), t, sg > 0)
+    iv = implied(e, spot, k, t, sg > 0)
     ivd = iv if iv == iv else 0.15
     sig = ivd / math.sqrt(252.0 * 375.0)
-    lv = ph[d] if sg > 0 else pl[d]
     if not (lv == lv and ((chl < lv < spot) if sg > 0 else (spot < lv < chh))):
         lv = math.nan
     buf = P[18] * ivd * spot * math.sqrt(60.0 / 375.0 / 252.0)
@@ -253,6 +227,40 @@ def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
         if g > xr:
             px, xr = p[c, m[g] - 555, 3] / 100.0, g
     return 0, e, px, why, i, xr, sg, c, peak / e - 1.0, dte, iv
+
+
+@njit(cache=True)
+def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
+    """One session. fi/fs: a forced entry row and side (fi < 0: the program's own signal).
+    -> (fail code, entry, exit, reason, entry row, exit row, side, contract, peak gain, days to expiry, entry IV)"""
+    no = (0.0, 0.0, 8, -1, -1, 0, -1, 0.0, -1, math.nan)
+    a, b = d0[d], d0[d + 1]
+    if fi >= 0:
+        i, sg = fi, fs
+        ch, cl = x[i, 3], x[i, 3]
+        for j in range(max(0, i - int(P[0])), i):
+            ch, cl = max(ch, x[j, 3]), min(cl, x[j, 3])
+        chh, chl = ch / 100.0, cl / 100.0
+    else:
+        i, sg, chh, chl = signal(P, x, m, a, b)
+    if i < 0:
+        return (1,) + no
+    best = -1
+    for q in range(b0[d], b0[d + 1]):
+        if P[4] <= blocks[q, 2] <= P[5] and (best < 0 or blocks[q, 2] < blocks[best, 2]):
+            best = q
+    if best < 0:
+        return (2,) + no
+    spot = x[i, 3] / 100.0
+    k = int(math.floor(spot / step + 0.5) * step) - sg * int(P[3]) * step
+    if not (lo[d] / 100.0 - band <= k <= hi[d] / 100.0 + band):
+        return (3,) + no
+    s = (k - blocks[best, 3]) // step
+    if s < 0 or s >= blocks[best, 4]:
+        return (3,) + no
+    c = blocks[best, 5] + 2 * s + (0 if sg > 0 else 1)
+    dte = blocks[best, 2]
+    return trade(P, i, b, sg, c, float(k), dte, chh, chl, ph[d] if sg > 0 else pl[d], x, m, p)
 
 
 @njit(cache=True)
