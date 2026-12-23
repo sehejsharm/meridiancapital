@@ -4,6 +4,8 @@ The full institutional checklist, run on the live strategy's rules with real NIF
 to December 2026. Pass marks were committed before any test ran ([PLAN.md](../research/validation/PLAN.md)). Nothing in the
 program, its stops, its size or its halts was changed. Updated the same day with runs of a real program file, v23.1.
 
+**The call, 23 December 2026 (section 8): no real money on these rules. Of the versions, keep v23.2.**
+
 **Result: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** The code, the data
 and the fills hold up. The statistics do not: the good result sits on the years the settings were chosen on.
 
@@ -132,22 +134,83 @@ old exits, kept in the retired built-in engine.
   comes from a few large winners. v23.2 minus v18 lies between −3.1% and +0.3% of premium a day (95% range).
 - v22 has the best figures on the old years and the worst of all on the unseen ones. It stays rejected.
 - For handling Angel's failures v23.2 is the best on record, by the change log's own tests. It has not been tested here.
-- Going back to v17's or v18's exits because of the unseen days would be choosing settings on them, and then nothing unseen is left.
-  The fair test is to follow both on paper from now on.
+- Going back to v17's or v18's exits because of these unseen days would be choosing settings on them. Section 8 tests all of them on
+  other trades.
 - Check on the rebuild: the profit change at each step from v16 to v22 is within 7 points of what the change log recorded
   (−3%, +47%, +15%, +10%, +7% against −2%, +40%, +14%, +9%, +6%).
+
+## 8. The call
+
+The owner ruled out paper trading and asked for a decision. The rule for it was committed before any result
+([PLAN.md](../research/validation/PLAN.md), "the rule for the decision"); `research/validation/decide.py` runs it.
+
+**Version: v23.2. Real money: none.**
+
+### Which version
+
+Average trade after costs, % of the premium paid:
+
+| | Trades | v12-v16 | v17 | v18 | v19 | v20-v23.2 | v22 |
+|---|---|---|---|---|---|---|---|
+| Old years: every exit was built on these | 737 | 1.65 | 1.65 | 2.55 | 3.07 | 3.44 | 3.65 |
+| A: NIFTY, contracts 7-8 days from expiry, which the program skips | 513 | -0.76 | -0.59 | 0.02 | 0.38 | 0.97 | 1.11 |
+| B: SENSEX and BANKNIFTY after 27 May 2026, and their 7-8 day contracts | 428 | 1.45 | 1.60 | 1.71 | 1.42 | 1.11 | 1.30 |
+| F: NIFTY days outside the old years | 144 | 0.44 | 1.72 | 1.54 | 0.44 | -0.58 | -1.22 |
+| **All fresh trades (A + B + F)** | 1,085 | 0.27 | 0.58 | 0.89 | 0.80 | 0.82 | 0.88 |
+| C: SENSEX and BANKNIFTY to 27 May 2026, which the studies had used as a check | 567 | 0.15 | -0.09 | -0.08 | 0.41 | 1.00 | 1.20 |
+
+- **No other version passed all four checks against v23.2, so v23.2 stays.** v18 was behind it on the trades counted as untouched
+  (A + B). v22's small lead is gone without its three best trades.
+- **It is close to a tie, and the plan had a mistake in it.** 476 of the A trades were not fully unseen: v11's study had seen that
+  they lost money with the old exits, which is why the program skips them. Corrected for that, v18 trails v23.2 by 0.08% a trade on
+  A + B instead of 0.25%. With those trades left out, the same rule picks v17, and v18 passes too.
+- **Tuning the exits does not carry over.** Over 3,000 random exit settings, 18% of an advantage on the old years shows up on the
+  fresh trades (95% range -21% to 41%).
+- Choosing a version by its latest results is worse than guessing: on the fresh trades, the best version of one half of the time is
+  below the middle on the other half 78% of the time.
+
+### Whether to trade it
+
+- **The nearest thing to the live trade makes nothing.** On contracts 2-6 days from expiry outside the old years (775 trades) the
+  average is +0.1% of premium (95% range -1.7% to +1.9%), with a 55% chance that it is above zero. For that the rule allows one lot at
+  most, with a fixed loss at which it stops for good.
+- **That fixed loss was already passed.** It is 3.57 average premiums below the best point for one lot; a year as good as the
+  backtest falls that far 1 time in 20. One lot started on 28 May 2026 passed it on 3 September and was 4.79 down on 23 September.
+  The deepest fall in the five old years was 3.42. If the backtest were true, 87 trades would fall that far 3 times in 1,000.
+- **No version escaped it.** v12 to v22 all passed the line between 7 August and 3 September.
+- **From one lot to none is judgement.** The committed rule allows one lot at most, and did not say what to do if its stop line had
+  already been passed. A strategy past the line at which it would be shut for good is not started again without new evidence.
+- The 55% does not survive a harder look: 46% buying one minute late, 24% at triple slippage, 18% if stops fill at the worst price of
+  the minute, and 9% without the SENSEX and BANKNIFTY trades the studies had used (208 trades left).
+
+| A year at one lot, in average premiums | Expected | Luck, either way | Sharpe |
+|---|---|---|---|
+| If the old years were true | +5.1 | 3.2 | 1.59 |
+| All fresh trades | +1.2 | 2.8 | 0.44 |
+| Nearest to the live trade | +0.2 | 3.1 | 0.05 |
+| Fresh NIFTY days | -0.9 | 3.0 | -0.29 |
+
+### If it is kept on anyway
+
+- v23.2's order handling, not v23's, and one lot.
+- Neither needs a change to the program. It buys one lot per Rs 1,00,000 of balance, so a balance under Rs 2,00,000 holds it at one
+  lot. Its own -30% halt sits on the line above when the balance is about 12 average premiums.
+- After that halt a deposit starts it again: the peak moves up with the money, so the fall shrinks (checked on v23.1's own functions:
+  -30.3% became -26.9%).
+- Expect to reach the line within a year 39% of the time if the future is like the 775 trades, 50% if it is like the fresh NIFTY days.
+
+### What would change the call
+
+Rules that pass this checklist on trades they were not built on. More tuning of these exits is unlikely to get there.
 
 ## For the owner to decide
 
 Nothing below has been done.
 
-1. **Size.** One lot is the smallest pilot there is, so "1–5% of capital" is not possible on a small account. On this evidence:
-   stay at one lot until the live record supports more.
-2. **A rule for the bands.** For example: 2 sigma below, no size increase; 3 sigma below, stop and review. It could message
-   only, or halt.
-3. **Which version runs.** Neither v23 nor v23.1 should be the long-term one, because of the request limit. v23.2 is the fix, once it
+1. **Whether to follow the call in section 8.** Nothing was halted from here.
+2. **If it stays on:** v23 and v23.1 should not be the long-term version, because of the request limit. v23.2 is the fix, once its file
    has been through the same test.
-4. **Two guards, approved on 23 December 2026 for v23.2.** Built and tested on v23.1; not yet in v23.2, whose file has not been
+3. **Two guards, approved on 23 December 2026 for v23.2.** Built and tested on v23.1; not yet in v23.2, whose file has not been
    available here. Neither is live.
    - *Frozen price:* a message when an open trade's price has not changed for 3 minutes. It sells nothing.
    - *Wide spread:* no buy while the best offer is more than 3% above the last price; it looks again every 20 seconds. If the
@@ -155,7 +218,7 @@ Nothing below has been done.
    - In the fault runs, the 15% offer was refused on 6 of 6 days, a 2% offer was bought, and the frozen price was reported after 3
      minutes. On the 140 days since 28 May 2026 the guarded program made the same 87 trades, same second, price and exit, with
      no guard message.
-5. **Do not pick new settings from the unseen days.** They would stop being unseen.
+4. **Do not pick new settings from the unseen days.** They would stop being unseen.
 
 ## What this cannot show
 

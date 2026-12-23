@@ -13,6 +13,7 @@ program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committe
 | `hygiene.py` | Section 4 and the repeat-run check (5.3) |
 | `faults.py` | Section 5.2, on a program template that has `simulation()` (the one on `claude/great-shannon-l6z5m7`) |
 | `versions.py` | Every version's trading rules on the same days and scenarios (7) |
+| `decide.py` | The call between the versions, and whether to trade (8). Needs a store with the newer SENSEX and BANKNIFTY prices: `store.py <raw> <store> SENSEX fresh`, the same for BANKNIFTY, and NIFTY as usual |
 | `program.py` | Runs a private program file's own trading loop on recorded prices and simulated faults (2.5, 5.2). Keep the file outside the repository |
 | `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
 
@@ -26,5 +27,5 @@ Run from outside the data folders with `python -I`. The whole set takes about 2 
 It prints percentages only. With the store folder it also compares each day's contract, minute and price.
 
 Price sources (Hugging Face): thetrademarkk/india-index-options-1m, artist-23/nifty-options-data, rissin/nse-options-intraday,
-manishbaliii/nifty-options-data, deep776/FYERS_NSE_NIFTY50_INDEX, nagarhimanshu37/nifty-session-logs,
+manishbaliii/nifty-options-data, deep776/FYERS_NSE_NIFTY50_INDEX, FYERS_BSE_SENSEX_INDEX and FYERS_NSE_NIFTYBANK_INDEX, nagarhimanshu37/nifty-session-logs,
 BharathPESU/nifty50-1min-data, average-developer (VIX and NIFTY daily).
