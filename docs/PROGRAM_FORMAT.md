@@ -372,11 +372,11 @@ and write only the strategy.
 1. **Write the order down, then send it.** Side, contract, quantity and a unique tag go to the state file first; the tag
    goes to Angel as `ordertag` (at most 20 characters). (F1, F2, F7)
 2. **No answer is not a refusal.** After a timeout or an unreadable reply, look the order up by its tag. Send nothing else
-   until it is found, or has been missing from a list you could read for 20 seconds. (F1, F2)
+   until it is found, or has been missing for 20 seconds from a list that has proved to be up to date (rule 16). (F1, F2)
    **A day's order list only grows.** One that lacks an order Angel gave you a number for is old, empty or cut short: it
    counts as "could not be read", and says nothing about any other order. (F23, F27)
-3. **A buy is never sent twice.** If it cannot be found, there is no other buy that day; if it turns up, manage it.
-   (F1, F7)
+3. **A buy is never sent twice.** If it cannot be found, there is no other buy that day; if it turns up, in the order list
+   or the position list, manage it. (F1, F7)
 4. **A sale never sells more than Angel shows.** A position list that is late or cannot be read is "not known", never
    "nothing held". (F2, F8) **A blank is not zero**, in any field: `complete` without a count is the whole order, and
    another final state without one is "not known". (F24)
@@ -397,13 +397,18 @@ and write only the strategy.
 13. **Angel takes 1,000 order requests an hour**, 500 a minute and 9 a second, for the whole account: orders placed, changed
     and cancelled count together, refused ones too, and past the limit every one is refused, the sale included. Space out
     whatever repeats: a sale that keeps being refused, a stop that follows the price, a cancel that is never confirmed. (F22)
-14. **An order number is not yet an order.** If the list never shows it, Angel refuses to change or cancel it, and the
-    position list still shows every unit half a minute later, there is nothing behind it: send another. (F26)
+14. **An order number is not yet an order.** If a list that is up to date does not show it, Angel refuses to change or
+    cancel it, and the position list still shows every unit, there is nothing behind it: send another. (F26)
 15. **Writing to the log can fail** (a full disk, a closed pipe) and must never end the program. (F28)
+16. **All of Angel's lists can stand still**, and nothing in them says so: they go on showing a trade that has been sold.
+    So before anything that sells goes out a second time (a sale, or a stop in place of one that seems to be missing),
+    send an order that can do no harm, a `BUY` of one lot at ₹0.05, and cancel it at once. An order list that shows it has
+    every order Angel took before it. Until then nothing more is sold, also while that list gives only errors, and the
+    program says every minute that it cannot confirm what is held. Angel's "success" on a cancel proves nothing. (F32)
 
-What code cannot remove: if a sale is never answered *and* the order list is down, nobody can tell whether that sale is
-still waiting. The template waits 50 seconds, sells what the position list still shows, and cancels the first order as soon
-as it can see it. If both should fill, the account is short until a person buys the units back.
+What code cannot remove: with a sale never answered, or lists that stand still, nobody can tell whether the trade has been
+sold. The program then waits and says so, up to Angel's own square-off if need be, and a person looks in the app. That can
+cost part of the premium. Selling again could leave the account short, and a short option has no limit on its loss.
 
 **Choices for the owner, not for whoever writes the program:**
 

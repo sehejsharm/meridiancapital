@@ -84,6 +84,7 @@ UNFILLED_SEC = 8.0             # an order still working after this is cancelled,
 LOST_ORDER_SEC = 20.0          # an unanswered order that Angel's list does not show is given up after this
 LIST_LATE_SEC = 30.0           # Angel's position list can be this late
 UNSEEN_SEC = 60.0              # a stop that Angel's list has not shown for this long is asked after
+PROBE_PRICE = 0.05             # the lowest price there is: a BUY at it cannot fill. It shows whether Angel's list is up to date
 RETRY_SEC, RETRY_SLOW_SEC = 3.0, 15.0   # between tries to sell; the slow one only after 20 refusals in a row
 STOP_STEP = 0.01                # the stop at the exchange follows a rising one in steps of 1%. Angel takes 1,000 order
 #                                 requests an hour, placed, changed and cancelled together, and then refuses every one
@@ -228,6 +229,7 @@ class State:
     intent: dict | None = None     # the order sent, or about to be, until it is known what became of it
     loose: list[dict] = field(default_factory=list)       # orders left behind before Angel's list said that they ended
     order_ids: list[str] = field(default_factory=list)    # every order id of ours today
+    probes: list[dict] = field(default_factory=list)      # the orders of proved(), which only show how old Angel's list is
     changed_at: float = 0.0        # when the position last changed (epoch)
 
 
@@ -276,7 +278,7 @@ def new_day(s: State, today: datetime) -> None:
     if s.day != d:
         s.day, s.trades_today, s.buy_refusals, s.realised_today, s.day_start_equity = d, 0, 0, 0.0, 0.0
         s.sit_out_day, s.sit_out_next = (d if s.sit_out_next else ""), False
-        s.intent, s.loose, s.order_ids = None, [], []      # yesterday's orders ended with yesterday
+        s.intent, s.loose, s.order_ids, s.probes = None, [], [], []      # yesterday's orders ended with yesterday
         if s.position:
             s.position["stop"] = None
     if s.week != w:
@@ -433,6 +435,15 @@ def order_terms(side: str, price: float, refusals: int) -> tuple[str, float]:
     return (kind, tick(price * through)) if kind == "LIMIT" else (kind, 0.0)
 
 
+def is_probe(o: dict) -> bool:
+    """One of the orders that only show whether Angel's list is up to date (Trader.proved)."""
+    return str(o.get("transactiontype")).upper() == "BUY" and _num(o.get("price")) == PROBE_PRICE
+
+
+def same_order(o: dict, it: dict) -> bool:
+    return bool(it["oid"]) and str(o.get("orderid")) == it["oid"] or str(o.get("ordertag") or "") == it["tag"]
+
+
 def new_tag(side: str) -> str:
     """An order's own name, at most 20 letters and digits (Angel's limit)."""
     return f"M{side[0]}{now_ist():%d%H%M%S}{secrets.token_hex(3)}"
@@ -460,6 +471,7 @@ class Broker:
     def __init__(self):
         self.api, self.alive, self.tried_at, self.failed = None, False, 0.0, {}
         self.bars: tuple[str, list[float]] = ("", [])
+        self.listed: list[dict] | None = None       # Angel's order list as last read, old or not; None: it could not be
 
     def login(self) -> bool:
         """Logged in, or trying again every LOGIN_GAP_SEC. Never prints a credential or Angel's whole answer."""
@@ -565,15 +577,15 @@ class Broker:
     def find(self, it: dict, ours: list[str]) -> tuple[str, dict | None]:
         """('found', order), ('absent', None) or ('unreadable', None), by order id or tag. A day's list only grows: one that
         lacks an order Angel has given us a number for is an old or an empty copy, and says nothing about any other."""
-        rows = self.rows("orderBook")
+        self.listed = rows = self.rows("orderBook")
         if rows is None or {it["oid"], *ours} - {""} - {str(o.get("orderid")) for o in rows}:
             return "unreadable", None
-        hit = next((o for o in rows if (it["oid"] and str(o.get("orderid")) == it["oid"])
-                    or str(o.get("ordertag") or "") == it["tag"]), None)
+        hit = next((o for o in rows if same_order(o, it)), None)
         if hit is None and not it["oid"] and not any(o.get("ordertag") for o in rows):
             # A list that leaves the tags out: ours is the new one for the same contract, side and quantity.
             hit = next((o for o in rows if str(o.get("orderid")) not in ours and o.get("tradingsymbol") == it["tsym"]
                         and str(o.get("transactiontype")).upper() == it["side"] and _num(o.get("quantity")) == it["qty"]
+                        and not is_probe(o)
                         and (str(o.get("variety")).upper() == "STOPLOSS") == bool(it.get("trig"))), None)
         if hit is None:
             return "absent", None
@@ -685,7 +697,7 @@ class Trader:
         self.price = None            # the option's price, read in this pass; None when it could not be
         self.last = self.odd = None  # the last good price, and one so far from it that it must be read twice
         self.price_at = 0.0
-        self.next_sale = self.next_stop = self.next_look = self.next_compare = self.next_loose = 0.0
+        self.next_sale = self.next_stop = self.next_look = self.next_compare = self.next_loose = self.next_tidy = 0.0
         self.refusals, self.fewer_since = 0, None
         self.said: dict[str, float] = {}
 
@@ -699,6 +711,7 @@ class Trader:
         if self.s.position:
             self.part(self.manage, now)
         self.part(self.loose_ends)
+        self.part(self.tidy)
         self.part(self.compare)
         if self.s.unrecorded:
             self.part(self.record)
@@ -788,7 +801,7 @@ class Trader:
         s = self.s
         s.intent = it = {"side": side, "tag": new_tag(side), "oid": "", "had": 0, "tsym": c["tsym"], "token": c["token"], "qty": qty,
                          "ref": price, "sent": time.time(), "at": now_ist().isoformat(timespec="seconds"),
-                         "reply": "unknown", "looks": 0, "text": "", **more}
+                         "reply": "unknown", "text": "", **more}
         if not self.save() and side == "BUY":
             s.intent = None
             return
@@ -819,19 +832,65 @@ class Trader:
                     return self.done(it, o["filled"], o["avg"], o["text"] or o["status"])
                 if age >= UNFILLED_SEC:
                     self.b.cancel(o["oid"])          # the next look says how much of it had filled
-            elif where == "absent" and it["reply"] != "sent":
-                it["looks"] += 1
-                if it["looks"] >= 3 and age >= LOST_ORDER_SEC:
-                    if it["side"] == "SELL":
-                        return self.done(it, 0, None, "it never reached Angel")
-                    # A buy is not sent again. Looking goes on all day: if it turns up after all, it is ours to manage.
-                    it["given_up"], self.next_look = True, time.time() + 30
-                    return self.say("lost buy", "WARNING: the buy did not reach Angel. No other buy today", 1e9)
             elif self.settled_by_positions(it, age):
                 return
+            elif where == "absent" and it["reply"] != "sent" and age >= LOST_ORDER_SEC and self.proved(it) is not False:
+                if it["side"] == "SELL":
+                    return self.done(it, 0, None, "it never reached Angel")
+                # A buy is not sent again. Looking goes on all day: if it turns up after all, it is ours to manage.
+                it["given_up"], self.next_look = True, time.time() + 30
+                return self.say("lost buy", "WARNING: the buy did not reach Angel. No other buy today", 1e9)
             if time.time() >= until:
                 return
             pause(1.0)
+
+    def proved(self, it: dict, since: float | None = None) -> bool | None:
+        """Does the order list just read hold every order sent up to this one, or up to `since`? False: not yet, look again.
+        None: there is no way to tell.
+
+        No list says how old it is. When Angel's lists stand still they go on showing a trade that has been sold, and to sell
+        it again leaves the account short. So before anything that sells goes out a second time, an order goes out that can do
+        no harm: a BUY of one lot at 0.05, cancelled at once. A list that shows it has every order Angel took before it. Angel's
+        answer to a cancel proves nothing: it has said "Success" for orders that had long ended. Nor do its positions while
+        the order list gives errors: they may stand still (F32)."""
+        rows, now, since = self.b.listed, time.time(), since or it["sent"]
+        mine = [x for x in self.s.probes if x["sent"] >= since]
+        if any(same_order(o, x) for x in mine for o in rows or []):
+            return True
+        if [x["reply"] for x in mine[-3:]] == ["refused"] * 3:
+            return None                      # Angel takes no such order: its other lists decide
+        gap = 30 if len(mine) < 3 else 300 if mine[-1]["oid"] else 60        # one without a number may not be known again
+        if not mine or now - mine[-1]["sent"] >= gap:
+            x = {"side": "BUY", "tag": new_tag("BUY"), "oid": "", "tsym": it["tsym"], "token": it["token"], "qty": LOT_SIZE,
+                 "sent": now, "reply": "unknown"}
+            self.s.probes.append(x)
+            self.save()
+            x["reply"], text = self.b.place(x, "LIMIT", PROBE_PRICE)
+            if x["reply"] == "sent":
+                x["oid"] = text
+                self.b.cancel(text)
+            log(f"is Angel's order list up to date? One lot of {it['tsym']} bid at {PROBE_PRICE} to see: it cannot fill and is "
+                f"cancelled at once ({text})")
+        if now - since >= 60:
+            self.say("still", f"WARNING: cannot confirm what is held of {it['tsym']}: Angel's order list "
+                              f"{'cannot be read' if rows is None else 'stands still'}. Nothing more is bought or sold until it is "
+                              "back. Look in the Angel One app")
+        return False
+
+    def tidy(self) -> None:
+        """Take the bids of proved() off again. They can do no harm, and a list that moves shows them sooner or later."""
+        x, now = next((x for x in self.s.probes if not x.get("ended")), None), time.time()
+        if x is None or now < self.next_tidy:
+            return
+        x["asked"] = x.get("asked", 0) + 1
+        self.next_tidy = now + (5 if x["asked"] < 12 else 60)
+        rows = self.b.rows("orderBook")
+        bids = [o for o in rows or [] if is_probe(o) and o.get("tradingsymbol") == x["tsym"]]
+        working = [str(o.get("orderid")) for o in bids if str(o.get("status") or "").lower() not in FINAL]
+        for oid in working or ([x["oid"]] if x["oid"] and not bids and x["asked"] < 4 else []):
+            self.b.cancel(oid)
+        if rows is not None and not working and (now - x["sent"] >= 300 or any(same_order(o, x) for o in bids)):
+            x["ended"] = True
 
     def look(self, it: dict) -> tuple[str, dict | None]:
         """This order in Angel's list, and its id kept as one of ours."""
@@ -861,8 +920,8 @@ class Trader:
     def settled_by_positions(self, it: dict, age: float) -> bool:
         """The order list says nothing, so go by the position list. What it shows as bought or sold has happened: a late
         list does not show the future. What it does not show is believed only for a sale, once the list has had time to
-        catch up: the rest is sold again, and this order stays in `loose` until its end is known. A buy is never taken as
-        failed on this evidence, so it is never sent twice."""
+        catch up and the order list has proved to be up to date: the rest is sold again, and this order stays in `loose`
+        until its end is known. A buy is never taken as failed on this evidence, so it is never sent twice."""
         if it["oid"] and age >= UNFILLED_SEC and not it.get("ended") and self.b.cancel(it["oid"]) is not None:
             it["ended"] = time.time()
         held, buy = self.held(it), it["side"] == "BUY"
@@ -870,7 +929,7 @@ class Trader:
         if did is None or buy and did <= 0:
             return False
         ended = it.get("ended") or (0 if it["oid"] else it["sent"] + LOST_ORDER_SEC)
-        if did < it["qty"] and not (ended and time.time() - ended >= LIST_LATE_SEC):
+        if did < it["qty"] and not (ended and time.time() - ended >= LIST_LATE_SEC and (buy or self.proved(it) is not False)):
             return False
         did = max(0, min(did, it["qty"]))
         price = self.average(it, did, "buy" if buy else "sell")
@@ -1059,11 +1118,13 @@ class Trader:
                 if not s.position:
                     return
             elif where == "absent" and st["reply"] != "sent" and time.time() - st["sent"] >= LOST_ORDER_SEC:
+                if self.proved(st) is False:
+                    return                   # it may rest there all the same: two of them would sell twice
                 p["stop"] = None
             elif st["reply"] == "sent" and time.time() - st.get("seen", st["sent"]) >= UNSEEN_SEC:
                 # Angel gave it a number, and its list does not have it. An order that is there takes a change of nothing.
                 st["seen"] = time.time()
-                if self.b.move_stop(st, st["trig"], st["px"]):
+                if self.b.move_stop(st, st["trig"], st["px"]) or self.proved(st) is False:
                     return
                 self.say("no stop", f"ERROR: Angel does not show the stop order {st['oid']} and will not change it: placing "
                                     f"another; this program is watching {want:.2f} itself", 120)
@@ -1121,12 +1182,16 @@ class Trader:
                 if o["status"] in FINAL:
                     self.stop_ended(st, o)
                     return s.position is not None
-                if time.time() - st.get("ended", time.time()) >= CONFIRM_SEC:
-                    st["ended"] = 0                  # it is still waiting after all: ask again
+                if st.get("ended") and time.time() - st["ended"] >= CONFIRM_SEC:
+                    if self.proved(st, st["ended"]):
+                        st["ended"] = 0              # it is still waiting after all: ask again
+                    else:
+                        where = "unreadable"         # an old list
             elif where == "absent" and st["reply"] != "sent" and time.time() - st["sent"] >= LOST_ORDER_SEC:
-                p["stop"] = None                     # it never got there
-                return True
-            elif where == "unreadable" and st.get("took") and untouched:
+                if self.proved(st) is not False:
+                    p["stop"] = None                 # it never got there
+                    return True
+            if where == "unreadable" and st.get("took") and untouched:
                 self.let_go(st, 0)
                 self.save()
                 return True
@@ -1134,7 +1199,7 @@ class Trader:
                 break
             pause(1.0)
         held = self.held(p) if where == "unreadable" and st.get("ended") else None
-        if held is not None and (held <= 0 or time.time() - st["ended"] >= LIST_LATE_SEC):
+        if held is not None and (held <= 0 or time.time() - st["ended"] >= LIST_LATE_SEC and self.proved(st) is not False):
             n = p["qty"] - max(0, held)              # the order list stays silent; the position list shows what it sold
             price = self.average(p, n, "sell") if n > 0 else None
             self.let_go(st, n)
@@ -1173,7 +1238,7 @@ class Trader:
             elif more > 0:
                 log(f"MISMATCH: the earlier order {it['oid']} sold {more} {it['tsym']} as well: the account may be SHORT. "
                     "Check the Angel One app now")
-        elif where != "absent" or it["reply"] == "sent":
+        elif where != "absent" or it["reply"] == "sent" or self.proved(it) is False:
             self.b.cancel(it["oid"], stop=bool(it.get("trig")))
             s.loose.append(it)
         self.save()
@@ -1376,6 +1441,8 @@ class SimAngel:
         self.asked: list[float] = []                # when each order request came: placed, changed or cancelled
         self.blank: set[str] = set()                # fields its lists leave empty
         self.hollow = False                         # its order list answers, with nothing in it
+        self.still: dict[str, dict] = {}            # its lists stand still: what they said last, and until when
+        self.still_for, self.still_until = 40.0, 0.0
 
     held = property(lambda self: sum(q for _, q, _ in self.deals))
 
@@ -1396,6 +1463,12 @@ class SimAngel:
         """Someone trades the same contract in the app."""
         self.deals.append((self.clock.time(), qty, self.px))
 
+    def stand_still(self) -> None:
+        self.still, self.still_until = {"orderBook": self._orders(), "position": self._positions()}, self.clock.time() + self.still_for
+
+    def _old(self, name: str) -> dict | None:
+        return self.still.get(name) if self.clock.time() < self.still_until else None
+
     def _fill(self, o: dict, qty: int) -> None:
         o.update(filledshares=str(qty), averageprice=str(self.px))
         signed = qty if o["transactiontype"] == "BUY" else -qty
@@ -1409,7 +1482,7 @@ class SimAngel:
         if trig and o["status"] != "open":
             o["status"] = "trigger pending" if self.px > trig else "open"
         if o["status"] == "trigger pending" or o["ordertype"] != "MARKET" and (self.px > limit if buy else self.px < limit):
-            return
+            return                                  # a price that cannot be had
         o["status"] = "complete"
         self._fill(o, int(o["quantity"]))
 
@@ -1439,15 +1512,17 @@ class SimAngel:
             raise TimeoutError
         if fault == "phantom":
             return {"status": True, "data": {"orderid": f"99{len(self.asked)}"}}     # a number, with no order behind it
+        if fault.startswith("still"):               # its lists stop moving just before this order
+            self.stand_still()
         row = {**o, "orderid": str(1001 + len(self.book)), "status": "", "filledshares": "0", "averageprice": "0",
                "text": "", "stuck": fault in ("stuck", "partial")}
         self.book.append(row)
         if fault in ("stuck", "partial"):
             row["status"] = "open"
-        if fault == "partial":
+        if fault == "partial" and not is_probe(o):
             self._fill(row, int(o["quantity"]) // 2)
         self._match(row)
-        if fault in ("lost", "killed"):
+        if fault in ("lost", "killed", "still lost"):
             raise Killed if fault == "killed" else TimeoutError
         return {"status": True, "data": {"orderid": row["orderid"]}}
 
@@ -1468,17 +1543,23 @@ class SimAngel:
         return {"status": True}
 
     def orderBook(self):
-        rows = [{k: "" if k in self.blank else v for k, v in o.items() if k != "stuck" and (self.tags or k != "ordertag")}
-                for o in self.book if not self.hollow]
-        return self._down("orderBook") or {"status": True, "data": rows or None}
+        return self._down("orderBook") or self._old("orderBook") or self._orders()
 
     def position(self):
+        return self._down("position") or self._old("position") or self._positions()
+
+    def _orders(self) -> dict:
+        rows = [{k: "" if k in self.blank else v for k, v in o.items() if k != "stuck" and (self.tags or k != "ordertag")}
+                for o in self.book if not self.hollow]
+        return {"status": True, "data": rows or None}
+
+    def _positions(self) -> dict:
         seen, row = [(q, px) for t, q, px in self.deals if t <= self.clock.time() - self.late], {"tradingsymbol": self.TSYM}
         for side, sign in (("buy", 1), ("sell", -1)):
             qty = sum(q * sign for q, _ in seen if q * sign > 0)
             row[f"{side}qty"], row[f"{side}avgprice"] = str(qty), str(sum(q * sign * px for q, px in seen if q * sign > 0) / (qty or 1))
         row["netqty"] = "" if "netqty" in self.blank else str(sum(q for q, _ in seen))
-        return self._down("position") or {"status": True, "data": [row] if seen else None}
+        return {"status": True, "data": [row] if seen else None}
 
     def ltpData(self, exchange, tsym, token):
         got = 24_500.0 if exchange == "NSE" else self.misread.pop(0) if self.misread else self.px
@@ -1563,7 +1644,8 @@ def order_checks(ck) -> None:
             if before:
                 before(sim)
             sim.run(60)
-            bought, stop = len(sim.angel.fills("BUY")), sim.angel.book[-1] if sim.angel.book else {}
+            bought = len(sim.angel.fills("BUY"))
+            stop = next((o for o in sim.angel.book if o["ordertype"] == "STOPLOSS_LIMIT"), {})
             if after:
                 after(sim)
             sim.run((datetime(2026, 12, 18, 15, 11) - sim.clock.now()).total_seconds())
@@ -1607,6 +1689,22 @@ def order_checks(ck) -> None:
     case("the order list comes back empty (F23)", None, lambda sim: setattr(sim.angel, "hollow", True))
     case("a sale's number has no order behind it (F26)", None, fault("phantom"), by="15:10:50")
     case("Angel leaves the tags out of its list", lambda sim: (setattr(sim.angel, "tags", False), fault("lost")(sim)))
+
+    def hit(sim) -> None:
+        sim.angel.still_for = 300.0
+        sim.angel.stand_still()
+        sim.angel.move(138.0)
+
+    for what, how in (("", "still"), (" and it is not answered", "still lost")):
+        case(f"Angel's lists stand still from the sale on{what} (F32)", None, fault(how), by="15:10:50")
+        case(f"they do from the stop's placing on{what} (F32)", fault("", how))
+    case("they do while the stop at the exchange sells (F32)", None, hit, reason="SL@EXCH", by="15:02:00")
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
+        sim.angel.faults, sim.angel.still_for = ["still lost"], 1e9
+        sim.run(1500)
+        ck("orders: with its lists standing still to the end of the day a sale goes out once, and it says so (F32)",
+           sim.angel.held == 0 and sim.angel.lowest == 0 and any("cannot confirm what is held" in x for x in sim.lines))
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
         sim.run(60)
         g = globals()
@@ -1622,7 +1720,7 @@ def order_checks(ck) -> None:
         sim.angel.faults = ["", "phantom"]
         sim.run(180)
         ck("orders: a stop whose number has no order behind it is placed again (F26)", sim.angel.held == 130 and
-           [(o["ordertype"], o["status"]) for o in sim.angel.book[1:]] == [("STOPLOSS_LIMIT", "trigger pending")])
+           [o["status"] for o in sim.angel.book if o["ordertype"] == "STOPLOSS_LIMIT"] == ["trigger pending"])
         sim.angel.faults, asked = ["phantom"], len(sim.angel.asked)
         drop(sim)
         sim.run(1200)

@@ -1,4 +1,4 @@
-"""The template's order handling against a simulated Angel with faults put in (docs/RISK_REGISTER.md, F1 to F17).
+"""The template's order handling against a simulated Angel with faults put in (docs/RISK_REGISTER.md, F1 to F32).
 
 The template's own self-test puts the register's faults in one at a time. Here they come at random and together, and
 in the situations a person makes: a trade sold in the app, a Stop at a bad moment, the next morning. What must hold
@@ -50,6 +50,11 @@ def working(sim, T) -> list[dict]:
     return [o for o in sim.angel.book if o["status"] not in T.FINAL]
 
 
+def without_probes(orders: list[dict], T) -> list[dict]:
+    """All but the bids at 0.05, which only show whether Angel's list is up to date (F32)."""
+    return [o for o in orders if not T.is_probe(o)]
+
+
 CALLS = ["orderBook", "position", "cancelOrder", "ltpData", "getMarketData", "rmsLimit", "placeOrderFullResponse",
          "modifyOrder", "getCandleData"]
 FAULTS = ["", "", "lost", "vanished", "refused", "stuck", "partial", "killed"]
@@ -70,6 +75,9 @@ def trouble(T, sim, rnd, until_hhmm: str) -> None:
             a.faults.append(rnd.choice(FAULTS))
         if rnd.random() < 0.10:
             a.misread.append(rnd.choice([None, 20.0, 900.0]))
+        if rnd.random() < 0.10:
+            a.still_for = rnd.choice([15.0, 60.0, 240.0])
+            a.faults.insert(0, rnd.choice(["still", "still lost"])) if rnd.random() < 0.5 else a.stand_still()
         a.move(T.tick(max(5.0, a.px * rnd.choice([1.0, 1.01, 0.99, 1.05, 0.95, 0.9, 0.7]))))
         sim.run(rnd.choice([4, 10, 30]))
 
@@ -81,7 +89,7 @@ def test_random_faults_never_leave_the_account_short_or_doubled(T, tmp_path, see
     with T.simulation(tmp_path) as sim:
         a = sim.angel
         trouble(T, sim, random.Random(seed), "15:09")
-        a.down, a.faults, a.misread, a.dead, a.kill_in = set(), [], [], False, -1
+        a.down, a.faults, a.misread, a.dead, a.kill_in, a.still = set(), [], [], False, -1, {}
         until(sim, "15:13:00")
         story = "\n".join(sim.lines[-40:])
         assert never_short(sim), story
@@ -111,7 +119,7 @@ def test_random_stop_in_the_middle_of_trouble_never_claims_a_sale_it_did_not_mak
         code, story = sim.stop(), "\n".join(sim.lines[-25:])
         assert never_short(sim), story
         if code == 0:
-            assert sim.angel.held == 0 and working(sim, T) == [], story
+            assert sim.angel.held == 0 and without_probes(working(sim, T), T) == [], story
         else:
             assert code == 3 and any(m.startswith("ERROR: stopped") or "MAY STILL BE RESTING" in m for m in sim.lines), story
             assert "critical" in {(notify.classify({"message": m, "source": "program"}) or ("", ""))[1] for m in sim.lines[-6:]}, story
@@ -191,22 +199,43 @@ def test_a_buy_that_never_reached_angel_is_not_sent_again_that_day(T, tmp_path):
     with T.simulation(tmp_path) as sim:
         sim.angel.faults = ["vanished"]
         sim.run(240)
-        assert sim.angel.book == [] and sum("No other buy today" in m for m in sim.lines) == 1
+        assert without_probes(sim.angel.book, T) == [] and working(sim, T) == []
+        assert sum("No other buy today" in m for m in sim.lines) == 1
         assert sim.stop() == 3                            # and a Stop says that one order's fate is unknown
         assert any("without knowing what became of the order BUY" in m for m in sim.lines)
 
 
 def test_a_buy_that_turns_up_late_is_taken_on_and_given_a_stop(T, tmp_path):
     with T.simulation(tmp_path) as sim:
-        sim.angel.faults, sim.angel.down = ["lost"], set()
-        hide, sim.angel.orderBook = sim.angel.orderBook, lambda: {"status": True, "data": None}
+        sim.angel.faults, sim.angel.still_for = ["still lost"], 90.0
+        sim.run(80)
+        assert sim.angel.held == 130 and sim.t.s.position is None                # both lists stand still, and it says so
+        assert any("cannot confirm what is held" in m for m in sim.lines) and not any("No other buy" in m for m in sim.lines)
         sim.run(60)
-        assert sim.angel.held == 130 and sim.t.s.position is None
-        sim.angel.orderBook = hide
-        sim.run(40)
         assert sim.t.s.position["qty"] == 130 and len(working(sim, T)) == 1
         until(sim, "15:10:30")
-        assert sim.angel.held == 0 and never_short(sim)
+        assert sim.angel.held == 0 and never_short(sim) and len(sim.trades()) == 1
+
+
+def test_a_buy_that_only_the_position_list_shows_is_taken_on(T, tmp_path):
+    with T.simulation(tmp_path) as sim:
+        sim.angel.faults, sim.angel.hollow = ["lost"], True
+        sim.run(20)
+        assert sim.t.s.position["qty"] == 130 and len(working(sim, T)) == 1
+
+
+def test_no_order_list_and_positions_that_stand_still_do_not_sell_twice(T, tmp_path):
+    """The sale is done and never answered. From then on the order list gives errors, and the position list is an old one."""
+    with T.simulation(tmp_path) as sim:
+        sim.run(60)
+        sim.angel.faults, sim.angel.still_for = ["still lost"], 1e9
+        until(sim, "15:10:04")
+        sim.angel.down = {"orderBook"}
+        until(sim, "15:20:00")
+        assert sim.angel.held == 0 and never_short(sim) and any("order list cannot be read" in m for m in sim.lines)
+        sim.angel.down, sim.angel.still = set(), {}
+        sim.run(60)
+        assert sim.t.s.position is None and len(sim.trades()) == 1 and never_short(sim) and working(sim, T) == []
 
 
 def test_the_stop_sold_while_the_program_was_down(T, tmp_path):
@@ -345,7 +374,7 @@ def test_the_server_going_down_in_the_middle_of_trouble(T, tmp_path, seed):
         code, story = sim.stop("SERVER_STOPPING"), "\n".join(sim.lines[-25:])
         assert never_short(sim), story
         if code == 0:
-            assert sim.angel.held == 0 and working(sim, T) == [], story
+            assert sim.angel.held == 0 and without_probes(working(sim, T), T) == [], story
         elif any("SERVER STOPPING with" in m for m in sim.lines):
             assert [int(o["quantity"]) for o in working(sim, T)] == [sim.angel.held], story
         else:
