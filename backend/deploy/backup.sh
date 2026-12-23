@@ -134,8 +134,8 @@ done
 name="$PREFIX-$stamp.db"
 snap="$work/$name"
 
-PY_BIN="${MERIDIAN_PYTHON:-/opt/meridian/backend/.venv/bin/python3}"
-[[ -x "$PY_BIN" ]] || PY_BIN="$(command -v python3)"
+# The system's Python: this runs as root, and the desk's own packages are the service account's to change.
+PY_BIN="${MERIDIAN_PYTHON:-$(command -v python3)}"
 
 # Everything large is written through gently.py, a piece at a time, so the trading program and the desk never
 # wait behind the backup for the disk. Low priority alone does not do that (it says why, with the figures).

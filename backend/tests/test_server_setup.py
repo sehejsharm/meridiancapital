@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -110,7 +111,7 @@ def test_what_the_desk_reads_waits_out_an_api_restart_and_an_action_never_waits(
     assert pause + 5 < 8 < 30
 
 
-@pytest.mark.parametrize("already", ["nothing yet", "the live feed's address", "both of the feed's steps"])
+@pytest.mark.parametrize("already", ["nothing yet", "the live feed's address", "both of the feed's steps", "all but the log"])
 def test_an_existing_caddyfile_ends_up_saying_what_a_new_one_says(vm, tmp_path, already):
     """An update leaves the VM's Caddyfile in place, so what a new one has is added to it, once."""
     vm.tool("caddy")
@@ -118,13 +119,17 @@ def test_an_existing_caddyfile_ends_up_saying_what_a_new_one_says(vm, tmp_path, 
     path = tmp_path / "Caddyfile"
     path.write_text(OLDEST)
     own = CADDY_STEPS.index("# What the desk reads waits out")
+    keys = CADDY_STEPS.index("# What works as a key stays out")
     if already == "the live feed's address":
         vm(CADDY_STEPS[:CADDY_STEPS.index("# The live feed's own process")], caddyfile=str(path))
     elif already == "both of the feed's steps":
         vm(CADDY_STEPS[:own], caddyfile=str(path))
+    elif already == "all but the log":
+        vm(CADDY_STEPS[:keys], caddyfile=str(path))
     r = vm(CADDY_STEPS, caddyfile=str(path))
     assert said(path.read_text()) == said(TEMPLATE)
-    assert "what the desk reads waits" in r.stdout and vm.calls()[-1] == "systemctl reload caddy"
+    assert ("what the desk reads waits" in r.stdout) is (already != "all but the log")
+    assert "device secrets and signatures are left out" in r.stdout and vm.calls()[-1] == "systemctl reload caddy"
     after = path.read_text()
     vm(CADDY_STEPS, caddyfile=str(path))
     assert path.read_text() == after and vm.calls() == [], "a second update changes nothing and reloads nothing"
@@ -215,15 +220,14 @@ def test_the_snaps_hour_is_outside_the_session_and_after_ubuntus_own_updates():
     assert ubuntu < start
 
 
-COMPILE = step('(cd "$APP_DIR/backend" && sudo -u "$APP_USER"', 'log "Environment file"')
+COMPILE = step('(umask 022 && cd "$APP_DIR/backend" && python3 -I -m compileall', 'log "Environment file"')
 
 
 def test_the_installer_compiles_the_code_and_a_changed_file_still_runs_as_changed(vm, tmp_path):
     """The service may not write in its own folder, so without this every start compiled everything again."""
-    vm.tool("sudo", 'shift 2; exec "$@"')
+    vm.tool("python3", f'exec "{sys.executable}" "$@"')          # on the server the service's Python is the system's
     root = tmp_path / "app" / "backend"
-    (root / ".venv" / "bin").mkdir(parents=True)
-    (root / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    root.mkdir(parents=True)
     folders = re.search(r"checked-hash (.+)\)", COMPILE)[1].split()
     imported = {p.name for p in DEPLOY.parent.iterdir() if any(p.glob("*.py"))} - {"tests", "deploy"}   # deploy: run, not imported
     assert set(folders) == imported
@@ -242,7 +246,99 @@ def test_the_installer_compiles_the_code_and_a_changed_file_still_runs_as_change
 
 
 def test_code_that_does_not_compile_does_not_stop_the_update(vm, tmp_path):
-    vm.tool("sudo", "exit 1")
-    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "app").mkdir(parents=True)
+    (tmp_path / "backend" / "app" / "broken.py").write_text("def (")
     r = vm(f'APP_DIR="{tmp_path}"\nAPP_USER=someone\n{COMPILE}')
     assert "[!] Could not compile the code beforehand" in r.stdout
+
+
+def test_what_works_as_a_key_is_not_in_caddys_log():
+    """Caddy leaves out Authorization and cookies by itself; the desk's own headers it does not know."""
+    fields = said(TEMPLATE)
+    log = fields[fields.index("log {"):]
+    read = "".join(p.read_text() for p in (DEPLOY.parent / "app").rglob("*.py")).lower()
+    left_out = {x.split(">")[-1].split()[0].lower() for x in log if x.endswith(" delete")}
+    assert left_out == {"x-meridian-device", "x-meridian-relay", "x-meridian-csrf"}
+    assert all(f'"{h}"' in read for h in left_out), "a header was renamed: name it here too"
+    assert "replace ticket REDACTED" in log and "wrap console" in log
+
+
+def test_the_data_folder_is_closed_to_other_users_of_the_machine():
+    """systemd sets the mode of a StateDirectory at every start: 0755 unless told otherwise."""
+    for name in ("meridian-api.service", "meridian-feed.service"):
+        unit = (DEPLOY / name).read_text()
+        assert "\nStateDirectory=meridian\n" in unit and "\nStateDirectoryMode=0750\n" in unit, name
+
+
+@pytest.mark.parametrize("caddyfile, says", [
+    ("desk.example.org {\n\trespond 200\n}\n", "An update: the domain and the dashboard's address stay as they are"),
+    ("# nothing\n:80 {\n}\n", "names none"), (None, "names none")])
+def test_an_update_does_not_ask_for_the_domain_again(vm, tmp_path, caddyfile, says):
+    path = tmp_path / "Caddyfile"
+    if caddyfile is not None:
+        path.write_text(caddyfile)
+    part = step('if [[ -n "$DOMAIN" ]]; then\n    sed', "# An existing Caddyfile (an update run")
+    r = vm('DOMAIN=""\nDASHBOARD_ORIGIN=""\n' + part, caddyfile=str(path))
+    assert says in r.stdout and ("[!]" in r.stdout) is (says == "names none")
+
+
+def test_the_service_reads_its_code_and_cannot_change_it(vm, tmp_path):
+    """Root runs the nightly backup from the installed folder, and trading programs run as the service."""
+    vm.tool("chown")
+    app = tmp_path / "opt"
+    for name, mode in (("backend/deploy/backup.sh", 0o777), ("backend/app/main.py", 0o600), ("own-notes.txt", 0o666),
+                       ("backend/.venv/bin/python", 0o775), (".cache/pip/x", 0o600)):
+        (app / name).parent.mkdir(parents=True, exist_ok=True)
+        (app / name).write_text("x")
+        (app / name).chmod(mode)
+    vm(f'APP_DIR="{app}"\nAPP_USER="svc"\n' + step("# The code is root's and the service only reads it", 'log "Python environment"'))
+    mode = {str(p.relative_to(app)): p.stat().st_mode & 0o777 for p in app.rglob("*")} | {".": app.stat().st_mode & 0o777}
+    assert mode["."] == mode["backend"] == mode["backend/app"] == 0o750
+    assert mode["backend/deploy/backup.sh"] == 0o750 and mode["backend/app/main.py"] == mode["own-notes.txt"] == 0o640
+    assert mode["backend/.venv/bin/python"] == 0o775 and mode[".cache/pip/x"] == 0o600, "pip's own business"
+    root, service = (" ".join(c for c in vm.calls() if c.startswith(who)) for who in ("chown -h root:svc ", "chown -R svc:svc "))
+    assert "backend/deploy/backup.sh" in root and "backend/app/main.py" in root and ".venv" not in root and ".cache" not in root
+    assert service.split()[3:] == [f"{app}/backend/.venv", f"{app}/.cache"]
+
+
+def test_root_runs_none_of_the_services_python_at_night():
+    """The packages in the service's Python are the service account's to change."""
+    for unit in DEPLOY.glob("*.service"):
+        text = unit.read_text()
+        if "\nUser=root\n" not in text:
+            continue
+        script = DEPLOY / re.search(r"ExecStart=/bin/bash /opt/meridian/backend/deploy/(\S+)", text)[1]
+        assert ".venv" not in script.read_text(), script.name
+    assert "-u \"$APP_USER\" \"$APP_DIR/backend/.venv/bin/python\" -m compileall" not in INSTALL
+
+
+def test_the_look_at_the_server_gives_nothing_away_and_changes_nothing(tmp_path):
+    """deploy/server_check.py: its report is copied out of the server, and it is run as root on the one that trades."""
+    from shared.db import Database
+
+    data, app, etc = (tmp_path / d for d in ("var/lib/meridian", "opt/meridian/backend/app", "etc/meridian"))
+    for d in (data, app, etc, tmp_path / "etc/caddy", tmp_path / "var/log/caddy"):
+        d.mkdir(parents=True)
+    kept = {"MERIDIAN_JWT_SECRET": "jwt-" + "s" * 40, "MERIDIAN_RELAY_SECRET": "short-relay", "ANGEL_API_KEY": "angel-key-77",
+            "ANGEL_PASSWORD": "4711", "MERIDIAN_TELEGRAM_BOT_TOKEN": "12345:telegram-token", "MERIDIAN_MISSPELT": "typed-by-hand",
+            "MERIDIAN_OPERATOR": "the-owners-name"}
+    (etc / "meridian.env").write_text("".join(f"{k}={v}\n" for k, v in kept.items()) + "MERIDIAN_TRADING_MODE=live\n")
+    (app / "config.py").write_text(" ".join(k for k in (*kept, "MERIDIAN_TRADING_MODE") if k != "MERIDIAN_MISSPELT"))
+    (tmp_path / "etc/caddy/Caddyfile").write_text(OLDEST.replace("api.meridiancapital.example", "private-name.example.org"))
+    db = Database(tmp_path.with_name(tmp_path.name + "-made") / "meridian.db")
+    db.upsert_algo("secret-strategy", "Secret Strategy")
+    db.add_event("info", "an event nobody else should read")
+    with db.conn() as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    shutil.copy(db.path, data / "meridian.db")               # as while the desk is down: no side files, and none may appear
+    was = {p: (p.stat().st_mtime_ns, p.stat().st_mode) for p in tmp_path.rglob("*")}
+    r = subprocess.run([sys.executable, "-I", str(DEPLOY / "server_check.py"), "--root", str(tmp_path)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stderr == "", r.stderr
+    for value in (*kept.values(), "private-name", "ecret", "nobody else"):
+        assert value not in r.stdout.replace("_SECRET", "").replace("secrets", "").replace("a secret", ""), value
+    assert "ok   MERIDIAN_JWT_SECRET: there" in r.stdout and "LOOK MERIDIAN_RELAY_SECRET: there, and short" in r.stdout
+    assert "BAD  MERIDIAN_DATA_KEY: missing" in r.stdout and "TRADING_MODE=live" in r.stdout
+    assert "perhaps misspelt: MERIDIAN_MISSPELT\n" in r.stdout
+    assert "approved devices: 0" in r.stdout and "holds the secrets of signed-in devices" in r.stdout
+    assert {p: (p.stat().st_mtime_ns, p.stat().st_mode) for p in tmp_path.rglob("*")} == was

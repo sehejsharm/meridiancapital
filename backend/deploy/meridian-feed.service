@@ -38,6 +38,8 @@ RestrictRealtime=true
 LockPersonality=true
 ReadWritePaths=/var/lib/meridian
 StateDirectory=meridian
+# As the API's: for this service and root only.
+StateDirectoryMode=0750
 
 StandardOutput=journal
 StandardError=journal

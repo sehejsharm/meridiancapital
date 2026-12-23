@@ -14,6 +14,8 @@ the last word; the dashboard and the program are conveniences on top of it.
 2. In the app's order book, cancel any stop order still resting for that contract, so
    it cannot sell again after you have sold.
 3. Only then look at the VM: `ssh` in and run `sudo bash ~/meridiancapital/backend/deploy/diagnose.sh`.
+   For its state as a whole (updates, who can get in, settings that are missing, rights, backups, the database):
+   `sudo python3 -I ~/meridiancapital/backend/deploy/server_check.py`. It changes nothing, and its report holds no secret.
 4. If the API is down but the VM is up: `sudo systemctl restart meridian-api`. A running
    program is a separate process and is adopted again when the API comes back. The live
    feed has its own service, `meridian-feed`: if only the feed is stuck,

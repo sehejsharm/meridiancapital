@@ -65,6 +65,18 @@ api.meridiancapital.example {
 			roll_size 10MiB
 			roll_keep 5
 		}
-		format console
+		# What works as a key stays out of the log, as Authorization and cookies do by Caddy's own rule: the device's
+		# secret, the dashboard's signature, a session's check value and a live-feed ticket.
+		format filter {
+			wrap console
+			fields {
+				request>headers>X-Meridian-Device delete
+				request>headers>X-Meridian-Relay delete
+				request>headers>X-Meridian-Csrf delete
+				request>uri query {
+					replace ticket REDACTED
+				}
+			}
+		}
 	}
 }

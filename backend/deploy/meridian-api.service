@@ -54,6 +54,9 @@ RestrictRealtime=true
 LockPersonality=true
 ReadWritePaths=/var/lib/meridian
 StateDirectory=meridian
+# Without a mode of its own systemd opens the folder to every user of the machine at each start, whatever the
+# installer set: the database, the programs and their output are for this service and root.
+StateDirectoryMode=0750
 
 StandardOutput=journal
 StandardError=journal

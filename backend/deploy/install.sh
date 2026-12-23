@@ -113,7 +113,14 @@ if git -C "$REPO_DIR" rev-parse HEAD >/dev/null 2>&1; then
     git -C "$REPO_DIR" log -1 --format='%h %cI' --abbrev=7 > "$APP_DIR/BUILD"
     echo "    commit $(cut -d' ' -f1 "$APP_DIR/BUILD")"
 fi
-chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+# The code is root's and the service only reads it: root runs the nightly backup from this folder, so nothing that
+# runs as the service, a trading program included, may be able to change it. The modes are set here, not taken from
+# the checkout: closed to everybody else, and readable for the service whatever the checkout's umask was. The Python
+# packages and pip's downloads stay the service's: they are fetched, and only ever run, without root's rights.
+mkdir -p "$APP_DIR/backend/.venv" "$APP_DIR/.cache"
+find "$APP_DIR" -path "$APP_DIR/backend/.venv" -prune -o -path "$APP_DIR/.cache" -prune -o -exec chown -h "root:$APP_USER" {} +
+find "$APP_DIR" -path "$APP_DIR/backend/.venv" -prune -o -path "$APP_DIR/.cache" -prune -o ! -type l -exec chmod u=rwX,g=rX,o= {} +
+chown -R "$APP_USER:$APP_USER" "$APP_DIR/backend/.venv" "$APP_DIR/.cache"
 
 log "Python environment"
 sudo -u "$APP_USER" python3 -m venv "$APP_DIR/backend/.venv"
@@ -121,7 +128,8 @@ sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q --upgrade pip wh
 sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q -r "$APP_DIR/backend/requirements.txt"
 # Compiled here, once: the service may not write in this folder, so every start compiled the desk's own code again
 # (a quarter of the time a start takes). Checked by content: an old copy is never run in place of a changed file.
-(cd "$APP_DIR/backend" && sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/python" -m compileall -q \
+# With the system's Python, which the service's is made from: this only reads the code and runs none of it.
+(umask 022 && cd "$APP_DIR/backend" && python3 -I -m compileall -q \
     --invalidation-mode checked-hash app engine oms sandbox scripts shared) \
     || warn "Could not compile the code beforehand: it works the same and starts a little later."
 
@@ -226,8 +234,10 @@ if [[ -n "$DOMAIN" ]]; then
         warn "placeholder https://meridian.vercel.app, which will 403 your live feed."
         warn "Re-run as: sudo bash deploy/install.sh ${DOMAIN} https://your-app.vercel.app"
     fi
+elif grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}' /etc/caddy/Caddyfile 2>/dev/null; then
+    echo "    An update: the domain and the dashboard's address stay as they are"
 else
-    warn "No domain argument given — /etc/caddy/Caddyfile left as-is."
+    warn "No domain argument given, and /etc/caddy/Caddyfile names none: HTTPS will not come up."
     warn "Re-run as: sudo bash deploy/install.sh api.your-host.example https://your-app.vercel.app"
 fi
 
@@ -315,6 +325,39 @@ if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q '@reads' /etc/caddy/Caddyfile \
     else
         cp -p /etc/caddy/Caddyfile.bak-reads /etc/caddy/Caddyfile
         warn "Could not let reads wait out an API restart; left the Caddyfile as it was."
+    fi
+fi
+
+# What works as a key stays out of Caddy's log (the Caddyfile says which): an existing Caddyfile gets that once too.
+# Validated before use; restored if it fails. Lines written before roll off by size.
+if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q 'X-Meridian-Device delete' /etc/caddy/Caddyfile \
+        && grep -qE '^[[:space:]]*format console[[:space:]]*$' /etc/caddy/Caddyfile; then
+    cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-log
+    awk '
+        /^[[:space:]]*format console[[:space:]]*$/ {
+            match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH)
+            print ind "# What works as a key stays out of the log, as Authorization and cookies do by the rule of Caddy itself."
+            print ind "format filter {"
+            print ind "\twrap console"
+            print ind "\tfields {"
+            print ind "\t\trequest>headers>X-Meridian-Device delete"
+            print ind "\t\trequest>headers>X-Meridian-Relay delete"
+            print ind "\t\trequest>headers>X-Meridian-Csrf delete"
+            print ind "\t\trequest>uri query {"
+            print ind "\t\t\treplace ticket REDACTED"
+            print ind "\t\t}"
+            print ind "\t}"
+            print ind "}"
+            next
+        }
+        { print }
+    ' /etc/caddy/Caddyfile.bak-log > /etc/caddy/Caddyfile
+    if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+        systemctl reload caddy || systemctl restart caddy || true
+        echo "    Caddy's log: device secrets and signatures are left out from now on"
+    else
+        cp -p /etc/caddy/Caddyfile.bak-log /etc/caddy/Caddyfile
+        warn "Could not keep the device secrets out of Caddy's log; left the Caddyfile as it was."
     fi
 fi
 

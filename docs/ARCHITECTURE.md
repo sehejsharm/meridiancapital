@@ -323,7 +323,7 @@ Failure modes:
 | `meridian-sysctl.conf` | How much unwritten data the machine may hold in memory: 8 MB, not a fifth of it. One large write by any other program (900 MB on a 48 MB/s disk) stopped every other save on the VM, the trading program's included, for 19.5 s; now 0.35 s at worst. |
 | `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
 | `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
-| `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |
+| `devices.sh`, `diagnose.sh`, `server_check.py` | Device approvals from the VM; a performance report; a report on the server itself (read-only, safe to pass on). |
 | `backend/scripts/purge_test_records.py` | One-off: removes the UAT test fund and investor (dry run by default; backup, rehearsal on a copy, one transaction, audit entry). |
 | `meridian-api.service`, `Caddyfile`, `meridian.env.example` | The unit (hardened, `KillMode=process`), TLS proxy, the environment template (no values). |
 

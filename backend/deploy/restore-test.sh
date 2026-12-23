@@ -49,8 +49,8 @@ PASSPHRASE="$(setting MERIDIAN_BACKUP_PASSPHRASE)"
 LOCAL_ONLY=0
 [[ "${1:-}" == "--local" ]] && LOCAL_ONLY=1
 
-PY_BIN="${MERIDIAN_PYTHON:-/opt/meridian/backend/.venv/bin/python3}"
-[[ -x "$PY_BIN" ]] || PY_BIN="$(command -v python3)"
+# The system's Python: this runs as root, and the desk's own packages are the service account's to change.
+PY_BIN="${MERIDIAN_PYTHON:-$(command -v python3)}"
 
 if [[ -L "$BACKUP_DIR" ]]; then
     echo "refusing: $BACKUP_DIR is a symbolic link" >&2
