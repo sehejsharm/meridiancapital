@@ -35,6 +35,7 @@ def auth(owner):
     ("[09:06:41] drawdown halt -45% from peak | deploy 40%/trade | position cap 60% | max 10 lots",
      "config.loaded"),
     ("MAX_FAILED_ORDERS = 3", "config.loaded"),
+    ("[09:06:41] EXIT SETTINGS: built-in", "config.loaded"),
     # Trading events.
     ("[10:30:01] ENTER BUY CE 25500 x1 lot @ 150.00", "trade.entry"),
     ("[13:16:40] EXIT TRAIL  CE 24500 x65  150.00->210.96  P&L Rs 3962.250", "trade.exit"),
@@ -42,7 +43,25 @@ def auth(owner):
     ("[15:10:02] EXIT COULD NOT BE PLACED for NIFTY17NOV2625500CE: timeout", "order.failed"),
     ("[14:42:59] exchange STOP filled 65 of 65 on NIFTY06OCT2622700CE @ 111.45 — cancelling the other exit order",
      "order.filled"),
+    ("[11:03:38] cancelling SELL order 24 on NIFTY17NOV2625500CE: not filled after 10s", "order.cancelled"),
+    ("[11:03:39] order 24 cancelled: SELL filled 0 of 130 NIFTY17NOV2625500CE", "order.cancelled"),
+    ("[11:10:35] exchange STOP filled 65 of 130 on NIFTY17NOV2625500CE @ 131.5 — finishing the trade", "order.filled"),
     ("[12:00:00] order REJECTED by Angel: insufficient funds", "order.rejected"),
+    # An open trade that is not being watched, or not what the program thinks it is. All were plain output.
+    ("[11:04:11] NO PRICE from Angel for NIFTY17NOV2625500CE for 54s — the bot cannot check its own exits meanwhile.",
+     "risk.unprotected"),
+    ("[11:02:06] ANGEL LOGIN LOST and logging in again failed (Read timed out) — trying again in 31s.",
+     "risk.unprotected"),
+    ("[11:03:23] SERVER STOPPING with NIFTY17NOV2625500CE open — left as it is under Angel's own stop at 131.50",
+     "risk.unprotected"),
+    ("[15:10:02] stopped by user. NIFTY17NOV2625500CE IS STILL OPEN — square it off in the Angel app.",
+     "risk.unprotected"),
+    ("[11:00:24] ENTRY UNVERIFIED for NIFTY17NOV2625500CE: Read timed out. Angel has not said whether the BUY went "
+     "through", "risk.mismatch"),
+    ("[11:00:08] UNTRACKED NIFTY OPTION at Angel: NIFTY17NOV2625500PE qty 65 — the bot does NOT manage it",
+     "risk.mismatch"),
+    ("[11:09:00] ANGEL SHOWS NIFTY17NOV2625500CE SHORT -130. The bot will send NO more orders on it. BUY IT BACK IN "
+     "THE ANGEL APP NOW. New entries halted for the day.", "risk.mismatch"),
     ("[11:02:00] DAILY KILL — realised -Rs 12,400 today. Done for the day.", "risk.kill_switch"),
     ("[11:02:00] MAX DRAWDOWN -45.2% breached. Halting all new entries.", "risk.kill_switch"),
     ("[11:02:00] 4 losses in a row — pausing new entries for the day.", "risk.halt"),

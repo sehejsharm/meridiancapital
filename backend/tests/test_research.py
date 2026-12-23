@@ -160,8 +160,8 @@ def test_rule_sets_are_totalled_on_the_same_trades_only(tmp_db):
     assert rep["rules"] == [rs.name for rs in exit_rules.STANDARD]
     assert rep["comparable_trades"] == 1 and rep["enough"] is False and rep["actual_net"] == 450.0
     # (157.20 - 150) x 65 = 468.00 gross. Charges: 40 brokerage; exchange 19,968 x 0.0003503 = 6.9948;
-    # SEBI 0.0200; stamp 0.2925; STT 10.2180; GST 18% of 47.0148 = 8.4627: 65.99. Net 402.01.
-    assert rep["totals"]["v9"] == {"net": 402.01, "wins": 1}
+    # SEBI 0.0200; stamp 0.2925; STT 15.3270; GST 18% of 47.0148 = 8.4627: 71.10. Net 396.90.
+    assert rep["totals"]["v9"] == {"net": 396.9, "wins": 1}
     assert rep["totals"]["v8"] == rep["totals"]["v10"] == rep["totals"]["v9"]
 
 
@@ -292,9 +292,9 @@ def test_the_open_position_carries_v20s_nifty_lines_from_the_programs_enter_line
     assert "exit_plan" in s2["position"] and "nifty" not in s2["position"]["exit_plan"]
 
 
-def test_the_charge_model_is_the_research_harnesss():
-    # 150 -> 166 on 65: 40 + 7.1952 + 0.0205 + 0.2925 + 10.7900 + 8.4988 = 66.80
-    assert pytest.approx(exit_rules.charges(150.0, 166.0), abs=0.005) == 66.80
+def test_the_charge_model_has_the_tax_in_force():
+    # 150 -> 166 on 65: 40 + 7.1952 + 0.0205 + 0.2925 + 16.1850 (0.15% of 10,790) + 8.4988 = 72.19
+    assert pytest.approx(exit_rules.charges(150.0, 166.0), abs=0.005) == 72.19
 
 
 def test_the_expectation_is_stored_and_returns_the_real_money_trades_since_its_date(client, auth):  # noqa: F811

@@ -3,6 +3,8 @@ Description=Meridian Capital — live feed (the dashboard's WebSocket, in its ow
 Documentation=https://github.com/sehejsharm/meridiancapital
 After=network-online.target meridian-api.service
 Wants=network-online.target
+# Always come back, as the API's.
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
@@ -20,6 +22,8 @@ ExecStart=/opt/meridian/backend/.venv/bin/uvicorn app.feed_main:app \
 Restart=always
 RestartSec=2
 TimeoutStopSec=10
+# Not the first to go when the machine runs out of memory, as the API's.
+OOMScoreAdjust=-400
 
 # Hardening, as the API's. It reads the database (SQLite readers still write its -shm file).
 NoNewPrivileges=true

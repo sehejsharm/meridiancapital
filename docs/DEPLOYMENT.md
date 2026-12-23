@@ -281,6 +281,10 @@ nothing about how a program runs changes (the file it runs from holds the same b
 - No key: code is stored as plaintext, as before, and the Server card warns.
 - `migrate.sh` carries it to a new VM with the rest of `meridian.env`.
 
+Ubuntu installs its own security updates every day and restarts the services they touch. `install.sh` moves that
+from 11:30–12:30 IST, Ubuntu's own time, to 00:45–01:00 IST (`systemctl list-timers 'apt-daily*'` shows it). Snaps
+follow at 01:30–02:30 IST (`snap refresh --time`), unless you have set a time yourself.
+
 Backups: with `MERIDIAN_BACKUP_PASSPHRASE` set, the copy kept on the VM is encrypted too
 (`meridian-*.db.gz.enc`), and no copy leaves the VM unencrypted (HTTPS or scp). To open one:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in FILE.gz.enc -out FILE.gz -pass env:MERIDIAN_BACKUP_PASSPHRASE`.
@@ -380,8 +384,9 @@ another in the same region, so after the move none of those change.
    `PUBLIC_IP` all stay as they are.**
 
    *Only if the old IP was ephemeral rather than reserved:* whitelist the new IP at
-   Angel, set `ANGEL_PUBLIC_IP` to it, change it inside each program `import` listed and
-   upload them again, and point the hostname at it.
+   Angel, set `ANGEL_PUBLIC_IP` to it, and point the hostname at it. A program that reads
+   `ANGEL_PUBLIC_IP` (Ganesh Kavach from v23) needs nothing more; change the address inside
+   each other program `import` listed and upload it again.
 6. **Check** `curl -s https://<hostname>/health` from your laptop, sign in, and confirm
    the blotter and journal show your history. Run a paper session first.
 7. **Clean up** once you are satisfied: delete the bundle on all three machines (it holds

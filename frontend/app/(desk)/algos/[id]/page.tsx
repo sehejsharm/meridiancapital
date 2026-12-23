@@ -15,6 +15,7 @@ import { fetchAlgo } from "@/lib/algos";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istDateTime } from "@/lib/format";
 import { gateText } from "@/lib/gate";
+import { stopState } from "@/lib/stopState";
 import { switchPlan } from "@/lib/switchLive";
 import type { Algo, GateReport as Report } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
@@ -215,13 +216,22 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
 
           <div className="mt-4 flex flex-wrap gap-2">
             {running ? (
-              <Button variant="danger" disabled={busy} onClick={() => act(() => apiPost(`/algos/${id}/stop`), "Stopped.")}>
-                Stop
+              <Button
+                variant="danger"
+                disabled={busy || stopState(algo.runtime, Date.now() / 1000).waiting}
+                onClick={() => act(() => apiPost(`/algos/${id}/stop`), "Stopped.")}
+              >
+                {stopState(algo.runtime, Date.now() / 1000).label}
               </Button>
             ) : (
               <Button variant="primary" disabled={busy} onClick={() => setAsking(true)}>
                 Start
               </Button>
+            )}
+            {stopState(algo.runtime, Date.now() / 1000).note && (
+              <p role="status" className="basis-full text-2xs text-warning">
+                {stopState(algo.runtime, Date.now() / 1000).note}
+              </p>
             )}
             {owner && algo.kind !== "builtin" && (
               <Link

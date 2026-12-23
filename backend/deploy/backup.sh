@@ -108,28 +108,17 @@ chmod 700 -- "$work"
 name="$PREFIX-$stamp.db"
 snap="$work/$name"
 
-# A consistent snapshot of a live, actively-written database, then verified
-# before anything old is pruned — an unverified backup is not a backup.
 PY_BIN="${MERIDIAN_PYTHON:-/opt/meridian/backend/.venv/bin/python3}"
 [[ -x "$PY_BIN" ]] || PY_BIN="$(command -v python3)"
 
-"$PY_BIN" - "$DB" "$snap" <<'PYEOF'
-import sqlite3
-import sys
+# Everything large is written through gently.py, a piece at a time, so the trading program and the desk never
+# wait behind the backup for the disk. Low priority alone does not do that (it says why, with the figures).
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+gently() { "$PY_BIN" -I "$HERE/gently.py" "$@"; }
 
-src_path, dst_path = sys.argv[1], sys.argv[2]
-src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
-dst = sqlite3.connect(dst_path)
-with dst:
-    src.backup(dst)
-src.close()
-
-check = dst.execute("PRAGMA integrity_check").fetchone()[0]
-dst.close()
-if check != "ok":
-    sys.exit(f"integrity check failed: {check}")
-PYEOF
-gzip "-$GZIP_LEVEL" -f -- "$snap"
+# A consistent snapshot of a live, actively-written database, then verified
+# before anything old is pruned — an unverified backup is not a backup.
+gently snapshot "$DB" "$snap"
 
 # The engine's crash-recovery files are small and matter on a restore. Globbed,
 # never parsed from `ls`; links and names that could read as options are skipped.
@@ -146,9 +135,11 @@ if [[ ${#state_files[@]} -gt 0 ]]; then
     tar -czf "$state" -C "$DATA_DIR" -- "${state_files[@]}" 2>/dev/null || rm -f -- "$state"
 fi
 
-encrypt() {  # in out
+compressed() { gzip "-$GZIP_LEVEL" -c -- "$snap"; }
+
+encrypted_stream() {  # stdin to stdout
     MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE" openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
-        -in "$1" -out "$2" -pass env:MERIDIAN_BACKUP_PASSPHRASE
+        -pass env:MERIDIAN_BACKUP_PASSPHRASE
 }
 
 off="not set up"      # ok | failed | not set up
@@ -157,11 +148,11 @@ encrypted=false
 keep="$work/$name.gz"           # what is kept on the VM, and what is sent
 
 if [[ -n "$PASSPHRASE" ]]; then
-    if encrypt "$work/$name.gz" "$work/$name.gz.enc"; then
+    # Compressed and encrypted in one pass (pipefail: any part failing fails it), so the disk is written once.
+    if compressed | encrypted_stream | gently write "$work/$name.gz.enc"; then
         keep="$work/$name.gz.enc"
         encrypted=true
-        rm -f -- "$work/$name.gz"
-        if [[ -f "$state" ]] && encrypt "$state" "$state.enc"; then
+        if [[ -f "$state" ]] && encrypted_stream < "$state" > "$state.enc"; then
             rm -f -- "$state"; state="$state.enc"
         fi
     else
@@ -169,6 +160,8 @@ if [[ -n "$PASSPHRASE" ]]; then
         [[ -n "$REMOTE" || -n "$URL" ]] && off="failed"
     fi
 fi
+[[ "$encrypted" == true ]] || compressed | gently write "$keep"
+rm -f -- "$snap"
 
 final="$BACKUP_DIR/$(basename -- "$keep")"
 # rename(2) into place: a link planted at the destination is replaced, never followed.

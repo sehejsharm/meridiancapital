@@ -116,6 +116,7 @@ _P = {
             "/api/tuning", "/api/tuning/programs",
             "/api/algos", "/api/algos/gate-catalogue", "/api/algos/{algo_id}", "/api/algos/{algo_id}/shadow",
             "/api/health/detail", "/api/news", "/api/market/nifty", "/api/market/chain", "/api/desk/metrics",
+            "/api/desk/early-signs",
             "/api/market/flow", "/api/market/expiry-outlook", "/api/ticker", "/api/reports", "/api/reports.csv",
             "/api/reports.pdf", "/api/tax", "/api/tax.csv", "/api/tax.pdf", "/api/tearsheet", "/api/tearsheet.pdf",
             "/api/logs", "/api/research", "/api/research/execution", "/api/research/rules",

@@ -373,6 +373,8 @@ CONTAINING_MAX_IDS = 200_000
 GROUPS_NEWEST_FIRST_MIN_DAYS = 31
 GROUPS_NEWEST_FIRST_FACTOR = 250      # lines looked through per group wanted: repeats collapse many into one
 GROUPS_NEWEST_FIRST_MIN_ROWS = 20000
+_EVENT_INSERT = "INSERT INTO events(ts, level, source, message, extra, algo_id, type, fp) VALUES(?,?,?,?,?,?,?,?)"
+
 # A journal group: one algorithm's IST day of lines with the same type and fingerprint (event_groups()).
 _GROUP_KEY = "algo_id, substr(ts, 1, 10), COALESCE(type, ''), COALESCE(fp, 'id:' || id)"
 _GROUP_COLUMNS = ("algo_id AS g_algo, substr(ts, 1, 10) AS g_day, COALESCE(type, '') AS g_type, "
@@ -465,15 +467,28 @@ class Database:
                     c.close()
 
     # ── key/value (engine snapshot + operator settings) ──────────────────────
-    def kv_set(self, key: str, value: Any) -> int:
+    def kv_set(self, key: str, value: Any, *, wait_for_disk: bool = True) -> int:
+        """Store a value; returns its revision.
+
+        ``wait_for_disk`` False is for a value that is replaced every few seconds anyway (a running program's
+        live figures, the feed's status), never for a record. Every reader sees it at once, but the save does
+        not wait for the disk to confirm it, which is most of what a live figure waits for on a slow disk. A
+        power cut or a crash of the machine in the next seconds can lose it, and then the value before it is
+        what is read; the rest of the database is not at risk (SQLite's NORMAL mode, for this one save), and
+        the next ordinary save puts it on the disk along with its own."""
         payload = json.dumps(value, default=str)
         with self.conn() as c:
+            if not wait_for_disk:
+                usual = c.execute("PRAGMA synchronous").fetchone()[0]
+                c.execute("PRAGMA synchronous=NORMAL")
             c.execute(
                 """INSERT INTO kv(key, value, rev, updated_ts) VALUES(?,?,1,?)
                    ON CONFLICT(key) DO UPDATE SET
                      value=excluded.value, rev=kv.rev+1, updated_ts=excluded.updated_ts""",
                 (key, payload, now_ist().isoformat(timespec="seconds")),
             )
+            if not wait_for_disk:                 # had the save failed, conn() would close this connection
+                c.execute(f"PRAGMA synchronous={int(usual)}")
             row = c.execute("SELECT rev FROM kv WHERE key=?", (key,)).fetchone()
         return int(row["rev"]) if row else 1
 
@@ -508,6 +523,28 @@ class Database:
         (shared/redact.py), so a credential or an address a program printed never reaches the table, the
         live tape or the archive. The line's structured type is inferred when the caller gives none
         (shared/event_types.py). Neither step can stop the line being written."""
+        values = self._event_values(level, message, extra, source, algo_id, type)
+        with self.conn() as c:
+            cur = c.execute(_EVENT_INSERT, values)
+        return int(cur.lastrowid)
+
+    def add_events(self, lines: list[dict]) -> int:
+        """File several journal lines, in order, in one save; each is the arguments add_event() takes.
+        Returns how many. All of them wait for the disk once, not once each: a program prints in bursts
+        (its start, an exit, the end of the day), and a burst of 100 lines took 100 waits. If the save
+        fails, none is filed."""
+        rows = [self._event_values(**line) for line in lines]
+        if rows:
+            with self.conn() as c:
+                c.execute("BEGIN IMMEDIATE")
+                c.executemany(_EVENT_INSERT, rows)
+                c.execute("COMMIT")
+        return len(rows)
+
+    @staticmethod
+    def _event_values(level: str, message: str, extra: dict | None = None, source: str = "engine",
+                      algo_id: str = SYSTEM_ALGO, type: str | None = None) -> tuple:  # noqa: A002
+        """The row add_event() describes, redacted and typed."""
         message = safe_redact(message)
         if extra:
             try:
@@ -519,21 +556,8 @@ class Database:
             fp = event_types.fingerprint(etype, message)
         except Exception:
             etype, fp = None, None
-        with self.conn() as c:
-            cur = c.execute(
-                "INSERT INTO events(ts, level, source, message, extra, algo_id, type, fp) VALUES(?,?,?,?,?,?,?,?)",
-                (
-                    now_ist().isoformat(timespec="seconds"),
-                    level,
-                    source,
-                    message,
-                    json.dumps(extra, default=str) if extra else None,
-                    algo_id,
-                    etype,
-                    fp,
-                ),
-            )
-        return int(cur.lastrowid)
+        return (now_ist().isoformat(timespec="seconds"), level, source, message,
+                json.dumps(extra, default=str) if extra else None, algo_id, etype, fp)
 
     @staticmethod
     def _event_where(

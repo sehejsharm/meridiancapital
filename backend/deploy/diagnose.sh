@@ -24,6 +24,7 @@ echo "== machine"
 echo "cpus: $(nproc)   $(uptime | sed 's/.*load average/load average/')"
 free -m | sed 's/^/  /'
 echo "  swap in/out since boot (pages): $(grep -E '^(pswpin|pswpout)' /proc/vmstat | tr '\n' ' ')"
+echo "  unwritten data it may hold: $(( $(cat /proc/sys/vm/dirty_bytes) / 1048576 )) MB (install.sh sets 8; 0 is Linux's own, 20% of memory)"
 
 echo
 echo "== busiest processes (cpu %, memory %, resident MB)"

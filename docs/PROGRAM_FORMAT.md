@@ -37,7 +37,7 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   `numpy`. Anything else must be installed on the server by the owner first. The dashboard lists
   missing packages after upload.
 - It is uploaded on the dashboard's **Algorithms** page. Every upload becomes a new version of
-  that algorithm.
+  that algorithm **and switches it off**: press Start once, or it will not run the next morning.
 
 ---
 
@@ -62,7 +62,15 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   2. **sell any open position** and confirm the fill;
   3. write the trade to the trades CSV and a final status;
   4. exit with code 0.
-- It has **75 seconds**. After that it gets SIGTERM, then SIGKILL, which could leave a position open.
+- It gets **one** SIGINT. Asked to stop again meanwhile (Stop pressed twice, Emergency stop, the session's
+  end), the server waits for the stop already in hand. Ignore every further signal anyway while you sell.
+- Handle it by **setting a flag** that the main loop acts on, as the template does. An exception raised in the
+  middle of an order leaves you not knowing whether it was placed.
+- It has **150 seconds** (aim for under 75). After that it gets SIGTERM, then, for a forced stop, SIGKILL,
+  which could leave a position open.
+- **SIGTERM on its own** means the server is shutting down, and the network may go first. Leave an open trade
+  under its resting stop at the exchange (sell only if none rests there) and exit; the program is started
+  again when the server is back and must pick the trade up.
 - **Your own strategy must be flat before 15:25.** Ganesh Kavach flattens at 15:10. Treat SIGINT
   as the emergency path, not the normal exit.
 
@@ -183,6 +191,8 @@ If `equity` is wrong, every investor's capital account is wrong.
 **Rules:**
 - Write the header once.
 - **Append one row when a trade closes.** Never rewrite or reorder old rows.
+- **Write the whole row, close the file, then print the `EXIT` line** (as the template does). The desk
+  books a trade as soon as the file is closed, and re-reads the trade list when the line arrives.
 - The desk de-duplicates on (`entry_ts`, `right`, `strike`, mode), so each trade must have a
   unique entry time.
 
@@ -213,8 +223,8 @@ If `equity` is wrong, every investor's capital account is wrong.
 
 ## 6. Printed output (the Journal)
 
-Everything printed goes to the Journal and the live tape. Lines are typed by pattern, so use these
-forms:
+Everything printed goes to the Journal and the live tape as it is printed. Lines are
+typed by pattern, so use these forms:
 
 | Print this | Filed as |
 |---|---|
@@ -296,6 +306,29 @@ Each guard is checked by the program itself, before every entry (and the daily o
 Guard values go in **named constants at the top of the file** (UPPER_CASE), so they can be read and
 reviewed.
 
+### When Angel misbehaves
+
+Angel's API times out, answers late and ends sessions. Each of these has to be handled, and tested with a
+fake broker, before real money:
+
+- **An order's answer is lost.** Never send it again blind: look for it in the order list first (give every
+  order its own tag). If it cannot be found out, take no new trade and say so.
+- **The order list or position book lags or cannot be read.** An empty answer is not "nothing held". Do not
+  buy then; an open trade must still be able to sell.
+- **A stop order fills in part.** Track what Angel holds, and sell the rest.
+- **The program is killed between an order and its record.** Write the intent down before sending; look for it
+  on restart.
+- **The state file is cut off.** Write to a temporary file, then rename; keep the previous copy. If neither can
+  be read, take no new trade that day.
+- **A slow request** (balance, candles) must not hold up the check on the open trade's price.
+- **One wrong price** must not sell the trade: confirm a jump with a second reading.
+- **The session ends.** Log in again.
+- **After every exit** check for a few minutes that Angel holds nothing and nothing is short.
+
+Say it in the log when an open trade is not protected; the desk turns these words into an alert on the
+phone (`backend/app/notify.py`): `NO PRICE from Angel for …`, `NO STOP IS RESTING AT ANGEL`,
+`ANGEL LOGIN LOST`, `ENTRY UNVERIFIED …`, `STOP EXIT FAILED …`, `IS STILL OPEN — square it off`.
+
 ---
 
 ## 9. Self-test, money harness, backtest
@@ -322,9 +355,10 @@ reviewed.
 - [ ] Accepts `--paper` / `--live` and reads `MERIDIAN_TRADING_MODE`; paper never places real orders
 - [ ] No credentials in the file; reads `ANGEL_*` from the environment; refuses live if missing
 - [ ] All files are relative to its own folder
-- [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s
+- [ ] SIGINT → cancel resting orders, sell, record, final status, exit 0 within 75 s; a second one changes nothing
 - [ ] Flat by its own cut-off time, before 15:25
 - [ ] Restarts safely with an open position
+- [ ] Every case in section 8, "When Angel misbehaves", tested against a fake broker
 - [ ] `*status*.json` written atomically every 2–5 s with `ts`, `pid`, `equity` (real Angel value in live)
 - [ ] `*trades*.csv` appended on each close; `paper` in the name for paper
 - [ ] Reads `gk50k_control.json` via `control_state()`

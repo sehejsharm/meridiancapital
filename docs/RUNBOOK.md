@@ -47,6 +47,9 @@ After 15:30 IST only, when nothing is running:
 The installer refuses while the market is open or an algorithm is running. `--force`
 overrides that; use it only when the alternative is worse.
 
+While the API restarts (a few seconds), the pages wait for it. A button pressed in that moment
+fails and says so: press it again.
+
 ## 5. Restoring the database
 
 1. Stop the API and the live feed: `sudo systemctl stop meridian-api meridian-feed` (nothing must be running).
@@ -69,7 +72,7 @@ target on 2 Dec 2026 (D8): lose at most about an hour, by hourly backups during 
 
 | | Today | Why |
 |---|---|---|
-| **RPO** (data that can be lost) | **about 1 hour** on weekdays 09:00–16:00 IST (the hourly copies), and up to the last nightly backup outside those hours (nothing is written then but the nightly upkeep). | `meridian-backup-hourly.timer` (09:00–16:00 IST, weekdays, lowest priority, copies kept 48 h) and `meridian-backup.timer` (22:30 IST, kept 30 days). SQLite has no continuous log shipping. |
+| **RPO** (data that can be lost) | **about 1 hour** on weekdays 09:00–16:00 IST (the hourly copies), and up to the last nightly backup outside those hours (nothing is written then but the nightly upkeep). | `meridian-backup-hourly.timer` (09:00–16:00 IST, weekdays, lowest priority and a little at a time so nothing waits for it, copies kept 48 h) and `meridian-backup.timer` (22:30 IST, kept 30 days). SQLite has no continuous log shipping. |
 | **RPO if the VM itself is lost** | the same **only if** `MERIDIAN_BACKUP_URL` or `MERIDIAN_BACKUP_REMOTE` *and* `MERIDIAN_BACKUP_PASSPHRASE` are set; otherwise **everything** (every copy is on the lost disk). The Reliability page says which. | `backup.sh` never sends an unencrypted copy off the machine. |
 | **RTO, same VM** (bad database, disk intact) | minutes: the restore test's measured `duration_sec` plus an API restart (section 5). | |
 | **RTO, new VM** | not measured yet; budget an evening (`migrate.sh`, `docs/DEPLOYMENT.md` → "Moving to a new VM"). The reserved IP and Angel's whitelist decide most of it. | |
@@ -98,6 +101,20 @@ If any step does not do what it says, do not trade real money until it does.
 Three full paper sessions before real money. The algorithm's page shows the count for
 the active version, and the switch to real money warns when it is short. What each version
 changed and why is in `docs/PROGRAM_CHANGELOG.md`.
+
+**An upload switches the algorithm off.** It does not start by itself the next morning until
+Start is pressed once. After uploading, on **Algorithms**:
+
+1. Press **Start** and pick paper or real money. Outside market hours the program starts, the
+   server stops it again within about 15 seconds, and it stays armed. That is normal.
+2. The badge must read **Armed · real money at 09:05**. "Off" means it will not start; "Armed ·
+   automation off" means the switch on the Controls page is off.
+3. Under **Versions**, the active version's code (12 characters) must match the first 12
+   characters of the delivered file's SHA-256.
+4. There must be one card per program. A second card with the same name means the file went in as
+   a new algorithm: it has none of the old one's state, and the old one may still be armed.
+
+Whether the server itself was updated is on the desk: **Backend health → Server code: up to date**.
 
 ## 8. The quarterly study (read-only, two minutes)
 
@@ -266,3 +283,19 @@ last hour, and how often the feed was fresh in market hours, from the API's own 
 (they start again when the API restarts). Tracing is off; `docs/adr/` and `app/tracing.py`
 say how to turn on OpenTelemetry later without code changes (`MERIDIAN_OTEL_ENABLED=1` plus
 the packages and an exporter: an owner decision).
+
+## 18. An alert about an open trade
+
+Ganesh Kavach from v23 sends these itself. Open the **Angel One app** first in every case.
+
+| Alert | What it means | What to do |
+|---|---|---|
+| CUT OFF WHILE STOPPING | It ran out of time while selling and was ended by force | Sell anything still open in the app, then cancel its stop order there |
+| OPEN TRADE WITHOUT A WATCH | No stop is resting at Angel, or the server is shutting down with a trade open | If the program is running, it is still watching the price: check that a stop appears. If it is not running, put a stop in the app or sell |
+| NO PRICE for the open trade | It has not been able to read the option's price for 30 seconds | Angel's own stop still protects the trade: check that it is in the order book, and watch the price in the app until "Price back" |
+| ANGEL LOGIN LOST | It cannot sell until it is logged in again, which it keeps trying | The same. If the exit time is near, sell in the app |
+| CHECK THE POSITION IN ANGEL | What Angel holds is not what the program expects | A minus quantity in the app is a short: buy it back at once. A leftover: sell it |
+| EXIT FAILED | A sale did not go through | Section 2 |
+
+Never sell a trade in the app in the same moment as the program is selling it (just after Stop, Sell now or
+Emergency stop): both orders can fill, and the account is then short. Wait for the answer on the screen, then look.

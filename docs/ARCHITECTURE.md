@@ -85,16 +85,24 @@ to the audit log (`/api/audit/presentation`).
 the API served the feed itself a flood of reads slowed the heartbeat to 2–5 s. The API publishes
 the system status to the database once a second (`app/feed.py`); the feed process reads it, with
 snapshots and events, and pushes the latest snapshot (`rev`) and new events (`id > last_seen`).
-It asks SQLite every 20 ms whether anything was committed (`PRAGMA data_version`, microseconds,
-no lock) and reads only then, or once a second regardless; with no dashboard connected it sleeps
-until one connects. The program follower checks a running program's status file every 20 ms (one
-`stat()`) and reads it the moment it changes, and reads every running program's status every 0.1 s
-regardless (that is how a new status file is found); with no program running it wakes only for its
-2-second round, which finds a program that has just started. Idle, the two used to wake 50 times a
-second for nothing: the API and the feed now use about 0.3 s of CPU a minute between them, from
-0.9 s (measured 21 Dec 2026). From the program writing its file to the dashboard's socket: about
-25 ms median, under 0.13 s worst (measured with the real follower and feed). A status older than
-30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
+It asks SQLite whether anything was committed (`PRAGMA data_version`, microseconds, no lock) when the
+kernel reports a write to the database's log (`app/file_watch.py`, inotify), and reads only when something
+was, or once a second regardless; with no dashboard connected it sleeps until one connects. The program
+follower hears of a running program's writes the same way: a status is read when it is written, a trade
+booked when its row is finished and a printed line filed when it is printed (ten times a second at most, the
+trade before its line: the dashboard re-reads the trade list when the line arrives). A report is only a hint:
+both still look four times a second, everything is still read in the 2-second round, and where the kernel
+cannot be asked they look every 20 ms, as they did before. With no program running the follower wakes only
+for its 2-second round, which finds a program that has just started. The live figures and the feed's status
+are replaced every few seconds, so saving them does not wait for the disk (`kv_set(…, wait_for_disk=False)`);
+every record (trades, journal, equity samples, settings) does.
+
+Measured 22 Dec 2026 in a simulated session (the real supervisor, follower and feed, a stand-in program, one
+dashboard, a year of data), before and after: a figure from the program's file to the dashboard's socket,
+22 ms to 4 ms (median); a printed line, up to 2 s to 4 ms; a booked trade, up to 2 s to 25 ms; CPU of the API
+and the feed together, 2.0 s to 0.9 s a minute.
+
+A status older than 30 s (the API down) is never passed off as current: the feed closes its sockets and refuses new
 ones, and the dashboard reads the API directly. With the feed process down, Caddy uses the
 API's own copy of `/ws/live`. If the socket fails, the client
 falls back to polling `/snapshot` and `/events?limit=80` and says so in the header. Polls
@@ -169,6 +177,10 @@ Caddy for TLS. Python 3.11.
 
 ### Request path
 
+Steps 1 and 3, the rate limits, the read queue and the access log are one class (`RequestPath` in
+`app/main.py`). Do not add `@app.middleware("http")`: each one starts a task and a message channel of
+its own for every request (five of them were more than half of a small request's cost).
+
 1. **Relay lock** (`app/main.py`): every path except `/health` needs a valid
    `X-Meridian-Relay` HMAC of the shared secret; without `MERIDIAN_RELAY_SECRET` it fails
    closed (403) while the scheduler keeps running.
@@ -176,7 +188,7 @@ Caddy for TLS. Python 3.11.
    lockout, device approval `app/devices.py`, passkeys `app/passkeys.py`, step-up for owner
    writes); investor tokens with scope `investor` (`app/fund/investors.py`); one-minute WS
    tickets.
-3. **Security headers** and ETag/304 middleware; slow requests logged.
+3. **Security headers** and ETag/304 on the way out; slow requests logged.
 
 ### Routers (`app/routers/`)
 
@@ -185,7 +197,7 @@ Caddy for TLS. Python 3.11.
 | `auth` | `/api/auth` | login, device/claim, renew, me, verify, ws-ticket, logout, sessions/revoke-all, devices (list/approve/deny/delete), passkeys (available, register, authenticate, list, delete) |
 | `operators` | `/api/operators` | list, add, `me` (rename, password), per-operator password/disable/enable/delete |
 | `data` | `/api` | status, snapshot, trades, events, equity, reports/eod, runs, commands, audit, audit/presentation, replay |
-| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/metrics, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
+| `desk` | `/api` | health/detail, news, ticker, market/{nifty,chain,flow,expiry-outlook}, desk/{metrics,early-signs}, reports(.csv/.pdf), tax(.csv/.pdf), tearsheet(.pdf), logs(.csv/.txt), research (execution, rules, expectation, ticks.csv, candles.csv), trades/<id>/detail |
 | `control` | `/api/control` | engine start/stop/restart, mode, halt, resume, flatten, sell-now, reload-scrip, schedule, holidays, special-sessions, nuke, exit-settings (get/set/reset) |
 | `algos` | `/api/algos` | list, upload, gate-catalogue, get, versions, patch, diff, activate, mode, start, switch, stop, delete, shadow |
 | `tuning` | `/api/tuning` | get, programs, set, reset |
@@ -202,8 +214,8 @@ Caddy for TLS. Python 3.11.
 - **Process control** (never touched by UI work): `fleet.py` (one `Supervisor` per
   algorithm, isolation by `algo_id`), `supervisor.py` (spawn detached, adopt by pidfile and
   `/proc/<pid>/cmdline`), `scheduler.py` (level-triggered: arms an algorithm on start, brings
-  it up at the open and down after the close; a mid-session stop disarms it for the day;
-  crash budget), `programs.py` (standalone programs run as written, paper/live flag passed
+  it up at the open and down after the close; a mid-session stop disarms it for the day, over
+  an API restart too; crash budget), `programs.py` (standalone programs run as written, paper/live flag passed
   in; one live process at most), `program_control.py` (the control file: `entries: halt`,
   one-shot `exit_now`), `child_env.py`, `paper_first.py` (paper sessions before live),
   `special_sessions.py`, `shared/market_calendar.py`, `shared/nse_holidays.py`.
@@ -258,8 +270,11 @@ The real-money trader is an operator-uploaded Python **program** stored in
 `algo_versions.source` (not in this repository). The API runs it exactly as written as a
 detached process (`start_new_session=True`), so an API restart or redeploy never kills a
 process holding a position; a new API **adopts** running processes by pidfile after checking
-`/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit, and
-from v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
+`/proc/<pid>/cmdline`. Programs read no command queue: SIGINT makes them sell and exit. It is
+sent once per process: a second Stop, an Emergency stop or the session's end waits for the stop in
+hand (remembered over an API restart), because a second interrupt would land inside the sale and
+leave the trade open with no stop at the broker. Starts are taken one at a time, so two at once
+cannot put two copies, or two algorithms on real money, on one account. From v13 a control file carries "halt new entries" and a one-shot "sell now". The desk can
 interrupt a program but cannot square off for it. Real money and paper run side by side,
 same code path, different flag. A change to a program is delivered as a file for the owner
 to upload and must pass its self-test, money harness and backtest equivalence.
@@ -268,7 +283,7 @@ Failure modes:
 
 | What fails | What happens |
 |---|---|
-| API crashes or redeploys | Programs keep trading; systemd restarts the API, which re-adopts them. |
+| API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. |
 | A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. |
 | VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
@@ -284,7 +299,10 @@ Failure modes:
 | `install.sh` | Idempotent provisioning and update (`git pull && sudo bash backend/deploy/install.sh`); never rewrites values in `/etc/meridian/meridian.env`; refuses inside market hours or while an algorithm runs unless `--force` (`market-hours.sh`). |
 | `market-hours.sh` | `update_blocked_reason`: a running algorithm, or a weekday 09:00–15:30 IST that is not an NSE holiday. |
 | `configure.sh` | Owner-only settings: outside heartbeat, Telegram alerts, off-VM backup target and passphrase. |
-| `backup.sh` + `meridian-backup.{service,timer}` | Nightly (22:30 IST) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `backup.sh` + `meridian-backup.{service,timer}`, `meridian-backup-hourly.{service,timer}` | Nightly (22:30 IST) and hourly (09:00–16:00 IST, weekdays) consistent SQLite copy, kept on disk and sent off the machine when configured. |
+| `gently.py` | How `backup.sh` writes: 256 KB at a time, each confirmed by the disk, which then rests for twice as long. In one go, a year of data held up every other write on the VM, the trading program's included, for up to 7.7 s each hour (2.4 ms now). Anything new that writes a lot during the session should go through it. |
+| `apt-daily.timer.conf`, `apt-daily-upgrade.timer.conf` | Ubuntu's own daily updates, moved from 11:30–12:30 IST to just after midnight. Snaps, which looked four times a day at any hour, follow at 01:30–02:30 IST (a line in `install.sh`). |
+| `meridian-sysctl.conf` | How much unwritten data the machine may hold in memory: 8 MB, not a fifth of it. One large write by any other program (900 MB on a 48 MB/s disk) stopped every other save on the VM, the trading program's included, for 19.5 s; now 0.35 s at worst. |
 | `restore-test.sh` + `meridian-restore-test.{service,timer}` | Monthly restore of the newest backup into a scratch folder, opened and checked. |
 | `migrate.sh` | Move to a new VM: export/import database, programs, state, credentials. |
 | `devices.sh`, `diagnose.sh` | Device approvals from the VM; a performance report. |

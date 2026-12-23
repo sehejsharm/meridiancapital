@@ -316,6 +316,80 @@ def test_the_nuke_never_reports_a_program_as_flat(client, auth):
     assert not [c for c in ctx().db.recent_commands() if c["action"] == "flatten"]
 
 
+def _two_programs(client, monkeypatch, stop):
+    """A paper program and one on real money, both running, with `stop` as what stopping them does."""
+    from app.deps import ctx
+
+    c = ctx()
+    for algo_id, mode in (("a-paper", "paper"), ("z-live", "live")):
+        c.db.upsert_algo(algo_id, algo_id, kind="uploaded")
+        c.db.set_algo_fields(algo_id, mode=mode, enabled=1)
+        sup = c.fleet.get(algo_id)
+        sup.program, sup.state.running, sup.state.pid, sup.state.mode = True, True, 4242, mode
+    monkeypatch.setattr(c.fleet, "stop", stop)
+    return c
+
+
+def test_the_nuke_tells_everything_at_once_real_money_first(client, auth, monkeypatch):
+    """They were told one after another: a paper program slow to end held back the one with the real trade."""
+    import threading
+
+    told, live_told = [], threading.Event()
+
+    def stop(algo_id, reason="", force=False, manual=True):
+        told.append(algo_id)
+        if algo_id == "z-live":
+            live_told.set()
+        # The paper one ends only after the real one has been told.
+        return {"ok": live_told.wait(5), "detail": "stopped"}
+
+    c = _two_programs(client, monkeypatch, stop)
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["ok"] is True, "the paper program's stop held back the real one"
+    assert told[0] == "z-live" and sorted(told) == ["a-paper", "z-live"]
+    assert not c.db.algo("z-live")["enabled"] and not c.db.algo("a-paper")["enabled"]
+
+
+def test_the_nuke_says_which_program_did_not_stop(client, auth, monkeypatch):
+    def stop(algo_id, reason="", force=False, manual=True):
+        if algo_id == "z-live":
+            raise RuntimeError("no answer")
+        return {"ok": True, "detail": "stopped"}
+
+    _two_programs(client, monkeypatch, stop)
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["ok"] is False and body["did_not_stop"] == ["z-live"]
+    assert "z-live did NOT stop" in body["detail"]
+
+
+CUT_OFF = {"ok": True, "cut_off": True,
+           "detail": "It did not finish stopping in time and was cut off. A trade may still be open: check the Angel One app now."}
+
+
+def test_a_program_that_was_cut_off_is_named_by_the_nuke_and_by_its_stop_button(client, auth, monkeypatch):
+    """It is down, so both said "stopped": the one thing to do, look in Angel, was nowhere."""
+    _two_programs(client, monkeypatch, lambda algo_id, **_: CUT_OFF if algo_id == "z-live" else {"ok": True, "detail": "stopped"})
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["cut_off"] == ["z-live"] and body["did_not_stop"] == []
+    assert "z-live did not finish in time and was cut off: a trade may still be open" in body["detail"]
+    r = client.post("/api/algos/z-live/stop", headers=auth)
+    assert r.status_code == 409 and "A trade may still be open" in r.json()["detail"]
+    assert client.post("/api/algos/a-paper/stop", headers=auth).status_code == 200
+
+
+def test_real_money_does_not_move_while_the_last_ones_trade_may_be_open(client, auth, monkeypatch):
+    """Two programs' trades on one account cannot be told apart: the new one could sell or double the old one's."""
+    c = _two_programs(client, monkeypatch, lambda algo_id, **_: CUT_OFF)
+    started = []
+    monkeypatch.setattr(c.fleet, "start", lambda algo_id, **_: started.append(algo_id) or {"ok": True})
+    vid = c.db.add_version("a-paper", "print('x')", "sha", "tester")
+    c.db.set_algo_fields("a-paper", active_version=vid)
+    r = client.post("/api/algos/a-paper/switch", json={"confirm": True}, headers=auth)
+    assert r.status_code == 409 and "real money was not moved" in r.json()["detail"], r.text
+    assert started == [] and c.db.algo("a-paper")["mode"] == "paper"
+    assert not c.db.algo("z-live")["enabled"]
+
+
 def test_the_nuke_is_safe_with_nothing_running(client, auth):
     r = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth)
     assert r.status_code == 200

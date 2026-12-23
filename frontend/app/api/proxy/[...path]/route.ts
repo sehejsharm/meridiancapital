@@ -29,9 +29,9 @@ const SLOW_READS = new Set(["research", "reports", "tax", "tearsheet", "replay",
 /**
  * How long the relay waits for the control plane. Polled reads should fail fast and let the
  * next poll try again. Downloads (log CSVs, PDF reports) and the slow reads get two minutes.
- * Actions are never cut short here: a stop can take 75 s of grace before the program is
- * signalled, a switch two of those, and cutting one off would not undo it on the server, only
- * lose its answer. They get as long as the hosting platform allows.
+ * Actions are never cut short here: a stop can take 150 s of grace while a program sells what
+ * it holds, and cutting one off would not undo it on the server, only lose its answer. They get
+ * as long as the hosting platform allows.
  */
 function timeLimitMs(method: string, segments: string[]): number {
   if (method !== "GET") return 290_000;

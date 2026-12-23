@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOT = 65
+STT = 0.0015          # of an option's sale, since 1 April 2026. Every study before 22 December 2026 used 0.0010
 STOP, BE, TRAIL, RUN_AT, RUN_GAP, LATE_MIN, LATE = 0.45, 0.20, 0.20, 0.90, 0.10, 180, 0.40
 
 
@@ -28,7 +29,7 @@ def charges(e: float, x: float, q: int = LOT) -> float:
     br = 40.0
     ex = (b + s) * 0.0003503
     sb = (b + s) * 1e-6
-    return br + ex + sb + b * 0.00003 + s * 0.001 + 0.18 * (br + ex + sb)
+    return br + ex + sb + b * 0.00003 + s * STT + 0.18 * (br + ex + sb)
 
 
 def mins(hm: str) -> int:

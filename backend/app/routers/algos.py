@@ -578,6 +578,13 @@ async def switch_live(
                 detail=f"could not stop '{name}' ({res.get('detail')}) — nothing was switched; it is still trading",
             )
         db.set_algo_fields(other_id, enabled=0)
+        if res.get("cut_off"):
+            # Its trade may still be on the account the next one would trade.
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{name}' is stopped, but real money was not moved. {res.get('detail')} "
+                       "Once nothing is open there, switch again.",
+            )
         db.add_event("critical", f"SWITCH: '{name}' stopped by {who} to move real money to '{algo['name']}'",
                      source="api", algo_id=other_id)
     if me.state.running:
@@ -611,11 +618,13 @@ async def stop_algo(
     if not ctx().db.algo(algo_id):
         raise HTTPException(status_code=404, detail="no such algorithm")
     _audit(request, principal, "algo.stop", algo_id)
-    # Off the event loop: a program gets up to 75s to square off, and the whole
+    # Disarmed before it is told: the scheduler ticks while it winds up, and would
+    # start an armed program it found down.
+    ctx().db.set_algo_fields(algo_id, enabled=0)
+    # Off the event loop: a program gets up to 150s to square off, and the whole
     # desk (every request, the live feed) used to freeze while it did.
     res = await asyncio.to_thread(ctx().fleet.stop, algo_id, reason=f"manual:{principal.subject}")
-    ctx().db.set_algo_fields(algo_id, enabled=0)
-    if not res.get("ok"):
+    if not res.get("ok") or res.get("cut_off"):
         raise HTTPException(status_code=409, detail=res.get("detail"))
     return res
 

@@ -15,9 +15,15 @@ from __future__ import annotations
 
 import csv
 from datetime import date
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 SOURCE = "program trade log"
+TRADE_LOGS = "*trades*.csv"
+
+
+def is_trade_log(name: str) -> bool:
+    return fnmatchcase(name, TRADE_LOGS)
 
 
 def _f(v) -> float | None:
@@ -99,7 +105,7 @@ class TradeLogs:
         """Record any trades in the folder's logs not yet recorded. Returns how many."""
         added = 0
         try:
-            files = sorted(p for p in folder.glob("*trades*.csv") if p.is_file())
+            files = sorted(p for p in folder.glob(TRADE_LOGS) if p.is_file())
         except OSError:
             return 0
         for path in files:

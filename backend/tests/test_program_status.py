@@ -389,6 +389,7 @@ class _Sup:
         from types import SimpleNamespace
 
         self.program_path = folder / "program.py"
+        self.outfile = folder.parent / "program.out"
         self.state = SimpleNamespace(running=True, pid=4242, mode="live", started_ts=None, adopted=False)
 
     def is_program(self, pid=None):

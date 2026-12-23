@@ -41,6 +41,11 @@ class FakeSupervisor:
         self.starts = 0
         self.stops = 0
 
+    stopping = None
+
+    def hold_for_today(self, held=True):
+        self.state.manual_override = held
+
     def refresh(self):
         pass
 

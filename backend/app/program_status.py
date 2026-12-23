@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from engine.config import RATE_LIMITS as ENGINE_CAPS
@@ -29,10 +30,17 @@ PHASES = {
 MAX_AGE_SEC = 120.0
 
 
+STATUS_FILES = "*status*.json"
+
+
+def is_status_file(name: str) -> bool:
+    return fnmatchcase(name, STATUS_FILES)
+
+
 def find_status_file(folder: Path) -> Path | None:
     """The status file the program is writing now: the newest of its kind."""
     try:
-        files = [p for p in folder.glob("*status*.json") if p.is_file()]
+        files = [p for p in folder.glob(STATUS_FILES) if p.is_file()]
     except OSError:
         return None
     if not files:

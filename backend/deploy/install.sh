@@ -119,6 +119,11 @@ log "Python environment"
 sudo -u "$APP_USER" python3 -m venv "$APP_DIR/backend/.venv"
 sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q --upgrade pip wheel
 sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q -r "$APP_DIR/backend/requirements.txt"
+# Compiled here, once: the service may not write in this folder, so every start compiled the desk's own code again
+# (a quarter of the time a start takes). Checked by content: an old copy is never run in place of a changed file.
+(cd "$APP_DIR/backend" && sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/python" -m compileall -q \
+    --invalidation-mode checked-hash app engine oms sandbox scripts shared) \
+    || warn "Could not compile the code beforehand: it works the same and starts a little later."
 
 log "Environment file"
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -174,6 +179,28 @@ systemctl enable --now meridian-backup.timer
 systemctl enable --now meridian-backup-hourly.timer
 # Once a month the newest backup is restored to a scratch copy and checked.
 systemctl enable --now meridian-restore-test.timer
+
+log "Disk writes: no program may hold up the others"
+# See the file for what it prevents and the figures. Kept over a reboot; in force at once.
+install -m 644 "$APP_DIR/backend/deploy/meridian-sysctl.conf" /etc/sysctl.d/99-meridian.conf
+sysctl -q -p /etc/sysctl.d/99-meridian.conf \
+    || warn "Could not set the limits now; they take effect at the next reboot."
+
+log "Operating-system updates: at night"
+# Ubuntu's own time for installing them is 11:30-12:30 IST. Still every day, after the nightly backup.
+for timer in apt-daily.timer apt-daily-upgrade.timer; do
+    systemctl cat "$timer" >/dev/null 2>&1 || continue
+    mkdir -p "/etc/systemd/system/${timer}.d"
+    install -m 644 "$APP_DIR/backend/deploy/${timer}.conf" "/etc/systemd/system/${timer}.d/meridian.conf"
+    systemctl daemon-reload
+    systemctl try-restart "$timer"      # only if it is running: one switched off by hand stays off
+    echo "    ${timer}: $(grep '^OnCalendar=.' "$APP_DIR/backend/deploy/${timer}.conf" | cut -d= -f2)"
+done
+# Snaps (Oracle's own agent is one) look for updates four times a day, at any hour of the session. Here: once a
+# night, 01:30-02:30 IST, after Ubuntu's own. A time already set by hand stays.
+if command -v snap >/dev/null 2>&1 && ! snap get system refresh.timer >/dev/null 2>&1; then
+    snap set system refresh.timer=20:00-21:00 >/dev/null 2>&1 && echo "    snaps: 20:00-21:00 UTC" || true
+fi
 
 log "Caddy (TLS termination)"
 if ! command -v caddy >/dev/null 2>&1; then
@@ -250,6 +277,44 @@ if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q '127\.0\.0\.1:8081' /etc/caddy/Cad
     else
         cp -p /etc/caddy/Caddyfile.bak-feed /etc/caddy/Caddyfile
         warn "Could not add the live-feed route to the Caddyfile; left it as it was (the API serves the feed)."
+    fi
+fi
+
+# What the desk reads waits out an API restart instead of failing (the Caddyfile says why actions do not): an
+# existing Caddyfile gets that once too, with the settings its route to the API already has. Validated before use;
+# restored if it fails, and reads then fail during a restart exactly as before.
+if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q '@reads' /etc/caddy/Caddyfile \
+        && grep -qE '^[[:space:]]*reverse_proxy 127\.0\.0\.1:8080 \{' /etc/caddy/Caddyfile; then
+    cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-reads
+    awk '
+        !done && !inside && /^[[:space:]]*reverse_proxy 127\.0\.0\.1:8080 \{/ {
+            match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH); settings = ""; inside = 1
+            next
+        }
+        inside && substr($0, 1, length(ind) + 1) == ind "}" {
+            print ind "# What the desk reads waits out an API restart; actions fail at once and say so, because"
+            print ind "# two of them held back together could arrive in the wrong order."
+            print ind "@reads {"
+            print ind "\tmethod GET HEAD"
+            print ind "\tnot path /ws/*"
+            print ind "}"
+            print ind "reverse_proxy @reads 127.0.0.1:8080 {"
+            print ind "\tlb_try_duration 8s"
+            printf "%s", settings
+            print ind "}"
+            print ind "reverse_proxy 127.0.0.1:8080 {"
+            printf "%s", settings
+            inside = 0; done = 1
+        }
+        inside { settings = settings $0 "\n"; next }
+        { print }
+    ' /etc/caddy/Caddyfile.bak-reads > /etc/caddy/Caddyfile
+    if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+        systemctl reload caddy || systemctl restart caddy || true
+        echo "    API restarts: what the desk reads waits for them"
+    else
+        cp -p /etc/caddy/Caddyfile.bak-reads /etc/caddy/Caddyfile
+        warn "Could not let reads wait out an API restart; left the Caddyfile as it was."
     fi
 fi
 
