@@ -433,7 +433,8 @@ and write only the strategy.
 18. **A sale that is not done is always told**, whatever holds it up: `IS STILL OPEN — square it off` after 90 seconds
     without another message about it, and every minute from then on. (F40)
 19. **Told to look, a person may have sold by hand.** From 15 seconds after such a message, each further try to sell needs a new
-    bid (rule 16) and a list no more than 10 seconds behind that shows the trade still held. (F43)
+    bid (rule 16) and a list no more than 10 seconds behind that shows the trade still held. Where Angel refuses the bids
+    as well, nothing can show it: the sale is tried again, but no new stop is put in place for a trade that may be gone. (F43)
 
 What code cannot remove: with a sale never answered, or lists that stand still, nobody can tell whether the trade has been
 sold. The program then waits and says so, up to Angel's own square-off if need be, and a person looks in the app. That can

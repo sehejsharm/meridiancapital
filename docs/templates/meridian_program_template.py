@@ -1030,7 +1030,8 @@ class Trader:
             self.sold(filled, price, it["why"])
         self.next_sale = time.time() + (RETRY_SEC if self.refusals < 20 else RETRY_SLOW_SEC)
         self.save()
-        self.rest_stop()              # whatever is left has its stop back while the next try waits
+        if not (s.position or {}).get("blind"):       # sold by hand by now, a new stop would sell it once more (F43)
+            self.rest_stop()          # whatever is left has its stop back while the next try waits
 
     def bought(self, it: dict, qty: int, price: float) -> None:
         s, p = self.s, self.s.position
@@ -1141,9 +1142,11 @@ class Trader:
         elif now - p["ask_at"] > FRESH_SEC:
             return None
         self.b.listed = rows = self.b.rows("orderBook")
-        if self.proved(p, p["ask_at"]) is False:
+        sure = self.proved(p, p["ask_at"])
+        if sure is False:
             return None
         del p["ask_at"]                      # good for one try at selling: the next one asks again
+        p["blind"] = sure is None            # Angel takes no bid, so nothing tells whether it is still held
         sign = {"BUY": -1, "SELL": 1}
         return sum(sign.get(str(o.get("transactiontype")).upper(), 0) * int(_num(o.get("filledshares")) or 0) for o in rows or []
                    if o.get("tradingsymbol") == p["tsym"] and str(o.get("orderid")) not in self.s.order_ids and not is_probe(o))
@@ -2117,6 +2120,26 @@ def order_checks(ck) -> None:
         sim.angel.by_hand()                          # ... and not this
         sim.run(120)
         ck("orders: so it is when the owner was asked to look because the lists stand still (F43)", sim.angel.lowest == 0 and any("cannot confirm" in x for x in sim.lines))
+    got = []
+    for blind in (True, False):
+        with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+            sim.run(60)
+            place, sim.t.s.position["leaving"] = sim.angel.placeOrderFullResponse, "EOD"
+            sim.angel.placeOrderFullResponse = lambda o, place=place, blind=blind: (       # it takes a stop, and refuses every sale and perhaps the bids
+                place(o) if float(o["triggerprice"]) or is_probe(o) and not blind else {"status": False, "errorcode": "AB4001", "message": "refused"})
+            sim.run(150)
+            for o in sim.angel.book:                 # told to sell by hand, the owner cancels its stop first ...
+                o["status"] = "cancelled" if o["status"] == "trigger pending" else o["status"]
+            sim.angel.still_for = 900.0              # ... and Angel's lists show no more than that
+            sim.angel.stand_still()
+            sim.angel.by_hand()
+            n = len(sim.angel.book)
+            sim.run(60)
+            got.append(sum(float(o["triggerprice"] or 0) > 0 for o in sim.angel.book[n:]))
+            sim.angel.move(100.0)
+            sim.run(60)
+            got.append(sim.angel.lowest)
+    ck("orders: nor is a new stop placed for it (F43)", got == [0, 0, 0, 0])
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
         sim.run(60)
         got = []
