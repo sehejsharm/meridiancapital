@@ -76,14 +76,29 @@ class Angel:
         t = self.clock.now()
         return t.hour * 60 + t.minute, t.second
 
-    @staticmethod
-    def within(r, s):
+    path = False                                            # True: the price moves in lines through a minute, and a stop fills on the way
+
+    def within(self, r, s):
         o, h, low, c = r
         a, b = (low, h) if c >= o else (h, low)
-        return (o, a, b, c)[min(3, s // 15)] / 100.0
+        if not self.path:
+            return (o, a, b, c)[min(3, s // 15)] / 100.0
+        q, j = (o, a, b, c), min(2, s // 20)
+        return round((q[j] + (q[j + 1] - q[j]) * (s - 20 * j) / 20) / 5) / 20
 
-    def tick(self, table, key):
-        m, s = self.hm()
+    def on_the_way(self, o, trig):
+        """The first price at or under the trigger since this stop was last looked at, second by second; None if it was not reached."""
+        c, now = int(o["symboltoken"]), int(self.clock.t)
+        since, o["looked"] = max(int(o.get("looked", now)), now - 120), now
+        for t in range(since + 1, now + 1):
+            at = DAY0 + timedelta(seconds=t) + IST
+            px = self.tick(self.S.p[c], c, (at.hour * 60 + at.minute, at.second))
+            if px is not None and px <= trig:
+                return px
+        return None
+
+    def tick(self, table, key, when=None):
+        m, s = when or self.hm()
         for back in range(0, 60):
             j = m - back - 555
             if 0 <= j < len(table) and table[j, 3] > 0:
@@ -111,6 +126,8 @@ class Angel:
             buy, lim, trig = o["transactiontype"] == "BUY", float(o["price"]), float(o.get("triggerprice") or 0)
             px = round(px * (1 + self.ask_over), 2) if buy else px
             if o["status"] == "trigger pending":
+                if self.path:
+                    px = self.on_the_way(o, trig) or px
                 if px > trig:
                     continue
                 o["status"] = "open"
@@ -136,6 +153,8 @@ class Angel:
 
     def modifyOrder(self, o):
         self.asked.append(self.clock.t)
+        if self.path:
+            self.match()                                    # what the old trigger still caught
         r = next((r for r in self.book if r["orderid"] == str(o["orderid"])), None)
         if r is None or r["status"] in DONE:
             return {"status": False, "message": "no such order"}
@@ -152,7 +171,7 @@ class Angel:
 
     def orderBook(self):
         self.match()
-        return {"status": True, "data": [{k: v for k, v in o.items() if k not in ("stuck", "at")} for o in self.book] or None}
+        return {"status": True, "data": [{k: v for k, v in o.items() if k not in ("stuck", "at", "looked")} for o in self.book] or None}
 
     def tradeBook(self):
         return {"status": True, "data": [dict(tradingsymbol=o["tradingsymbol"], transactiontype=o["transactiontype"], orderid=o["orderid"], fillsize=o["filledshares"],

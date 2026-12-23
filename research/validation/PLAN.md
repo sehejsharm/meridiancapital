@@ -208,3 +208,31 @@ the account.
 `every_day.py` prices the other 210 (from 11 February 2019, NIFTY's first weekly options) with the formula of test 3.1. It was not
 planned, and its prices are not real, so it cannot change the call; it shows how to read the result. The 210 average +0.85%, so the
 +7.0% of the 65 flatters the rules. With them the conditions read 97%, 87% and no halt, the account falling 22.5%.
+
+---
+
+# The file that is to be armed (v24): what passes, and what counts as an edge (written 23 December 2026, before the runs it judges)
+
+The owner sent the program file itself. Until now the rules were judged by a backtest; here the file's own loop makes every trade, on a
+simulated Angel with recorded prices. **Known before this was written:** its self-test, the fault runs, and its 87 trades since 28 May
+2026 with a stop filled at the worst price of its minute. Those 87 do worse than the backtest, which fills a stop exactly at its
+trigger. The truth is in between, so a second fill is added: inside a minute the price moves in lines from open to one extreme to the
+other to close, and a resting stop fills at the first second at or under its trigger. That one decides; the worst price is reported too.
+Both lose a further Rs 0.30 a side and today's charges.
+
+**The file passes if**
+- its own self-test passes in full;
+- over every recorded day with a backtest trade it trades on 95% of them and buys the same contract on 90%, never ends a day with a
+  trade open and never sells more than it holds;
+- it does not buy on candles more than 3 minutes old or at an offer 15% above the last price, says so when an open trade's price stands
+  still, and sends fewer than 1,000 order requests in any hour when every sale is refused;
+- run for months on its own saved state, it stops buying at -30% from the peak and sits out the session after four losses in a row.
+
+**There is an edge only if** the chance that the average trade makes money after costs is 95% or more on the 268 NIFTY trades the rules
+were not built on (2017-2020, December 2020 to May 2021, and since 28 May 2026), whole calendar weeks resampled. 80% to 95% is
+promising, not proven; 50% to 80% is not established; under 50% is none.
+
+**The call stays at one lot only if** section 9's three conditions also hold on the file's own fills: 80% on 2017-2020; 80% on those
+pooled with the 775 trades nearest to the live one (the 631 on SENSEX and BANKNIFTY, which the file cannot trade, lose per kind of exit
+what the file's NIFTY trades lose against the backtest); and no -30% halt in 2019-2020 from Rs 1,55,000. If one fails, the call goes
+back to no real money.
