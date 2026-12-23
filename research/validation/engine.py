@@ -149,7 +149,7 @@ def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
         return (3,) + no
     c = blocks[best, 5] + 2 * s + (0 if sg > 0 else 1)
     dte = blocks[best, 2]
-    if p[c, m[i] - 555, 3] < 0:
+    if p[c, m[i] - 555, 3] <= 0:
         return (4,) + no
     e = p[c, m[i] - 555, 3] / 100.0
     if e > P[6]:

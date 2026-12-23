@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import orjson
 
-T, Q = [], []
+T, Q, exp = [], [], ""
 for line in gzip.open(sys.argv[1], "rb"):
     try:
         d = orjson.loads(line)
@@ -24,6 +24,6 @@ for line in gzip.open(sys.argv[1], "rb"):
             for r, k in enumerate(("call", "put")):
                 y = x[k]
                 Q.append((n, x["strike"], r, y["bid"], y["bid_qty"], y["ask"], y["ask_qty"], y["ltp"], y["volume"]))
-    exp = ch[0]["expiry"]
+    exp = ch[0].get("expiry") or exp
 np.savez_compressed(sys.argv[2], t=np.array(T), q=np.array(Q, dtype=np.float64), exp=exp)
 print(sys.argv[1][-30:], len(T), len(Q), exp)

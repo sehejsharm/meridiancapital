@@ -81,10 +81,16 @@ def option_sources():
     con.execute(f"CREATE TEMP TABLE xp AS SELECT * FROM (VALUES {listed}) t(e)")
     con.execute(f"""CREATE TEMP TABLE art AS SELECT strftime(datetime + {IST},'%Y-%m-%d') d, strike_price::INT k, CASE option_type WHEN 'CALL' THEN 'CE' ELSE 'PE' END r,
         (hour(datetime + {IST})*60+minute(datetime + {IST}))::INT m, open o, high h, low l, close c, volume v
-        FROM read_parquet('{RAW}/artist/NIFTY/WEEK/*.parquet') WHERE datetime<'2021-05-24'""")
-    con.execute("CREATE TEMP TABLE art2 AS SELECT a.*, (SELECT min(e) FROM xp WHERE e>=a.d) e FROM art a")
-    for e in exps:
-        yield "artist", e, f"SELECT d,e,k,r,m,o,h,l,c,v FROM art2 WHERE e='{e}'", "2020-12-29", "2021-05-23"
+        FROM read_parquet('{RAW}/artist/NIFTY/{{f}}/*.parquet') WHERE datetime<'2021-05-24'""".replace("TABLE art ", "TABLE week ").format(f="WEEK"))
+    con.execute(f"""CREATE TEMP TABLE month AS SELECT strftime(datetime + {IST},'%Y-%m-%d') d, strike_price::INT k, CASE option_type WHEN 'CALL' THEN 'CE' ELSE 'PE' END r,
+        (hour(datetime + {IST})*60+minute(datetime + {IST}))::INT m, open o, high h, low l, close c, volume v
+        FROM read_parquet('{RAW}/artist/NIFTY/MONTH/*.parquet') WHERE datetime<'2021-05-24'""")
+    for i, e in enumerate(exps):
+        # this source's WEEK series leaves the monthly contract out: in a month's last week it is the week after.
+        # Those weeks come from its MONTH series (checked against the exchange's daily high and low by hygiene.py).
+        last = i + 1 == len(exps) or exps[i + 1][:7] != e[:7]
+        a = exps[i - 1] if i else "2020-12-24"
+        yield "artist", e, f"SELECT d,'{e}' e,k,r,m,o,h,l,c,v FROM {'month' if last else 'week'} WHERE d>'{a}' AND d<='{e}'", "2020-12-29", "2021-05-23"
     con.execute(f"""CREATE TEMP TABLE ris AS SELECT date d, expiry e, strike::INT k, option_type r,
         (hour(timestamp AT TIME ZONE 'UTC' + {IST})*60+minute(timestamp AT TIME ZONE 'UTC' + {IST}))::INT m, open o, high h, low l, close c, volume v
         FROM '{RAW}/rissin/upstox_intraday/NIFTY/NIFTY_2026.parquet' WHERE date>='2026-05-28' AND date<='2026-07-02' AND expiry<='2026-07-14'""")

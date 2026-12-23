@@ -1,6 +1,6 @@
 """Section 1 of PLAN.md: is the profit real, or found by searching?   python -I stats.py <store dir> <out.json> <part>
 
-Parts: overfit (1.1-1.3), sens (1.4), noise (1.5a), boot (1.5b), ablate (1.6). Research only.
+Parts: overfit (1.1-1.3), sens (1.4), noise and search (1.5a), boot (1.5b), ablate (1.6). Research only.
 """
 from __future__ import annotations
 
@@ -210,8 +210,10 @@ def sens(S):
 
 
 @njit(cache=True)
-def _noise_day(P, d, x, m, d0, b0, blocks, lo, hi, ph, pl, step, band, iv):
-    """The rules on one made-up session; the option is priced by Black-Scholes at that day's real at-the-money volatility."""
+def _noise_day(P, d, x, m, d0, b0, blocks, lo, hi, ph, pl, step, band, iv, fair):
+    """The rules on one made-up session; the option is priced by Black-Scholes at that day's real at-the-money volatility.
+    fair: its time value runs off in trading minutes, at the pace the made-up index moves, so that holding it is worth
+    nothing before costs. Otherwise in calendar time, as real quotes are read."""
     a, b = d0[d], d0[d + 1]
     i, sg, _h, _l = E.signal(P, x, m, a, b)
     if i < 0:
@@ -222,20 +224,25 @@ def _noise_day(P, d, x, m, d0, b0, blocks, lo, hi, ph, pl, step, band, iv):
             best = q
     if best < 0:
         return 2, 0.0, 0.0
-    k = int(math.floor(x[i, 3] / 100.0 / step + 0.5) * step) - sg * int(P[3]) * step
+    k = math.floor(x[i, 3] / 100.0 / step + 0.5) * step - sg * int(P[3]) * step
     dte = blocks[best, 2]
     p = np.full((2, 375, 4), -1, dtype=np.int32)
     side = 0 if sg > 0 else 1
     for j in range(i, b):
         t = max((dte * 1440 + 929.5 - m[j]) / 525600.0, 1.0 / 525600.0)
+        if fair:
+            t = max((929.5 - m[j]) / (252.0 * 375.0) + dte / 365.0, 1e-7)
         for q in range(4):
             u = q if sg > 0 or q in (0, 3) else 3 - q      # a put is dearest at the index's low
             p[side, m[j] - 555, q] = int(round(E.bs(x[j, u] / 100.0, float(k), t, iv, sg > 0) * 20.0)) * 5
     bl = np.zeros((1, 7), dtype=np.int64)
-    bl[0, 2], bl[0, 3], bl[0, 4] = dte, k, 1
+    bl[0, 2], bl[0, 4] = dte, 1
     b1 = np.zeros(len(b0), dtype=np.int64)
     b1[d + 1:] = 1
-    z = E.one_day(P, d, x, m, d0, b1, bl, p, lo, hi, ph, pl, step, 10**7, i, sg)
+    # one contract, in the first slot: the engine is told a strike grid that lands on it
+    g = int(step) if step == int(step) else 50
+    bl[0, 3] = int(math.floor(x[i, 3] / 100.0 / g + 0.5) * g) - sg * int(P[3]) * g
+    z = E.one_day(P, d, x, m, d0, b1, bl, p, lo, hi, ph, pl, g, 10**7, i, sg)
     return z[0], z[1], z[2]
 
 
@@ -285,7 +292,7 @@ def _noise(P, days, kind, runs, seed, x, m, d0, b0, blocks, step, band, ivs, sli
                 if d and d0[d] - d0[d - 1] >= 300:
                     ph[d], pl[d] = hi[d - 1] / 100.0, lo[d - 1] / 100.0
         for q in range(len(days)):
-            f, e, s = _noise_day(P, days[q], y, m, d0, b0, blocks, lo, hi, ph, pl, step, band, ivs[days[q]])
+            f, e, s = _noise_day(P, days[q], y, m, d0, b0, blocks, lo, hi, ph, pl, step, band, ivs[days[q]], True)
             if f == 0:
                 e, s = e + slip, s - slip
                 out[r, q] = ((s - e) * lot - E.charges(e, s, lot, stt)) / (e * lot)      # share of the premium
@@ -330,6 +337,24 @@ def noise(S, runs=300):
                          pf=round(float(np.median(pf)), 3), pf_p95=round(float(np.percentile(pf, 95)), 3), runs_in_profit=round(float((mean > 0).mean()), 3),
                          share_beating_real=round(float((mean >= real["mean"]).mean()), 4), share_beating_real_pf=round(float((pf >= real["pf"]).mean()), 4))
     return out
+
+
+def search(S, runs=16, tries=150):
+    """How good the best of `tries` settings looks on prices with no trend in them at all, and what the live search found."""
+    days = np.flatnonzero(S.has)
+    iv, U = day_iv(S), universe(tries, seed=77)
+    best = np.zeros((runs, 2))
+    A = np.stack([_noise(P, days, 1, runs, 9000, S.x, S.m, S.d0, S.b0, S.blocks, S.step, S.band, iv, E.SLIP, float(S.lot), E.STT) for P in U], 1)
+    for r in range(runs):
+        half = len(days) // 2
+        sh = [E.sharpe(v) if (v != 0).sum() > 200 else -9 for v in A[r]]
+        first = [E.sharpe(v[:half]) if (v != 0).sum() > 200 else -9 for v in A[r]]
+        best[r] = max(sh), E.sharpe(A[r][int(np.argmax(first))][half:])
+    t = E.trades(S)
+    d = np.zeros(len(days))
+    d[np.searchsorted(days, t["day"])] = t["ret"]
+    return dict(runs=runs, tries=tries, best_sharpe_median=round(float(np.median(best[:, 0])), 2), best_sharpe_max=round(float(best[:, 0].max()), 2),
+                then_out_of_sample_median=round(float(np.median(best[:, 1])), 2), live_sharpe_same_measure=round(E.sharpe(d), 2))
 
 
 def boot(S, B=20000):
@@ -390,6 +415,6 @@ def ablate(S, runs=2000):
 
 if __name__ == "__main__":
     S_ = E.Store(sys.argv[1])
-    res = {"overfit": overfit, "sens": sens, "noise": noise, "boot": boot, "ablate": ablate}[sys.argv[3]](S_)
+    res = {"overfit": overfit, "sens": sens, "noise": noise, "search": search, "boot": boot, "ablate": ablate}[sys.argv[3]](S_)
     json.dump(res, open(sys.argv[2], "w"), indent=1)
     print(json.dumps(res, indent=1))
