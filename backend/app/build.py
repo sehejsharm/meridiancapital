@@ -33,7 +33,7 @@ def _git(*args: str) -> str | None:
 
 # What counts as the server's code: every module it runs, and its pins.
 CODE_DIRS = ("app", "engine", "shared")
-CODE_FILES = ("requirements.txt",)
+CODE_FILES = ("requirements.lock", "requirements.txt")
 
 
 def code_fingerprint(backend: Path | None = None) -> str | None:

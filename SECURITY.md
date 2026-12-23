@@ -230,7 +230,7 @@ In a second terminal, the dashboard:
 
 ```bash
 cd meridiancapital/frontend
-export MERIDIAN_API_URL=http://127.0.0.1:8090 MERIDIAN_RELAY_SECRET="site-check-relay-$(printf 'r%.0s' {1..32})"
+export MERIDIAN_API_URL=http://127.0.0.1:8090 MERIDIAN_RELAY_SECRET=$(printf 'site-check-relay-'; printf 'r%.0s' {1..32})
 npx next start -p 3100
 ```
 

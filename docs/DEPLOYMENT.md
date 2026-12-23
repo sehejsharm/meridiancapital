@@ -12,7 +12,7 @@ In the OCI console, in your **home region**, create a **Compute instance**:
   4 / 24), shared across every A1 instance in the tenancy. Twelve times the memory of an
   `E2.1.Micro`, and ample for this.
 - **Image** — Canonical Ubuntu 24.04. With an A1 shape the console picks the `aarch64`
-  build; every package in `requirements.txt` has an ARM wheel.
+  build; every package in `requirements.lock` has an ARM wheel.
 - **Boot volume** — *Specify a custom size*: 100 GB, performance **Balanced** (10 VPU).
   See the storage note below before going higher.
 - **Networking** — assign a public IPv4 address.
@@ -327,6 +327,18 @@ The frontend redeploys itself on push.
 
 Update outside market hours. `install.sh` restarts the API, and although the engine
 survives that (it runs detached), there is no reason to do it with money on the table.
+
+**Python packages.** `backend/requirements.txt` names what the desk itself needs; `backend/requirements.lock` has those
+and everything they bring along, each at the version CI tested and with its checksum. A new server is installed from
+the lock. An update changes only what `requirements.txt` asks for, because the trading programs run with the same
+packages. To bring a running server to the tested versions, on an evening and with a session on paper after it:
+
+```bash
+sudo bash backend/deploy/install.sh --packages
+```
+
+`server_check.py` says whether they differ. When a package cannot be downloaded, the update stops before it touches
+the code. After a change to `requirements.txt`, make the lock again (the command stands at the top of that file).
 
 ## Moving to a new VM
 

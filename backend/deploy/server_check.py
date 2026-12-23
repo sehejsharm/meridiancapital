@@ -109,6 +109,24 @@ def settings() -> dict[str, str]:
     return found
 
 
+def packages() -> tuple[int, list[str]]:
+    """(how many Python packages the desk needs, those that are not at the version that was tested)."""
+    def plain(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    tested: dict[str, list[str]] = {}
+    for name, version in re.findall(r"^([\w.-]+)==([^\s;\\]+)", (APP / "backend/requirements.lock").read_text(), re.M):
+        tested.setdefault(plain(name), []).append(version)       # more than one: it depends on the Python
+    venv = APP / "backend/.venv"
+    python = re.search(r"^version\s*=\s*(\d+\.\d+)", (venv / "pyvenv.cfg").read_text(), re.M)
+    there = {}
+    for d in (venv / f"lib/python{python[1]}/site-packages").glob("*.dist-info"):
+        name, _, version = d.name.removesuffix(".dist-info").rpartition("-")
+        there[plain(name)] = version
+    return len(tested), [f"{name} {there.get(name, 'missing')} (tested: {versions[-1]})"
+                         for name, versions in sorted(tested.items()) if there.get(name) not in versions]
+
+
 def open_database() -> sqlite3.Connection:
     """To read only. While nothing has it open its two side files are not there, and a plain reader would make them."""
     how = "mode=ro" if (DATA / "meridian.db-shm").exists() else "immutable=1"
@@ -286,6 +304,11 @@ def desk() -> None:
     say("ok", f"running {build[0][:7]}, committed {build[1][:16].replace('T', ' ')}" if len(build) > 1 else "which version runs is not recorded")
     python = out(str(APP / "backend/.venv/bin/python3"), "-V") if ROOT == Path("/") else ""
     say("ok", f"{python or 'Python ?'}; web server {(out('caddy', 'version').split() or ['?'])[0]}")
+    if (APP / "backend/requirements.lock").exists():
+        needed, other = packages()
+        when(not other, f"all {needed} Python packages are at the versions that were tested" if not other else
+             f"{len(other)} of {needed} Python packages are not at the tested versions: {', '.join(other)}. On an evening: "
+             f"sudo bash backend/deploy/install.sh --packages, then let the program run on paper for a session")
     for unit in ("meridian-api", "meridian-feed", "caddy"):
         s = show(unit, "ActiveState", "NRestarts", "ActiveEnterTimestamp", "MemoryCurrent", "UnitFileState")
         t = stamp(s.get("ActiveEnterTimestamp", ""))

@@ -291,7 +291,7 @@ def test_the_service_reads_its_code_and_cannot_change_it(vm, tmp_path):
         (app / name).parent.mkdir(parents=True, exist_ok=True)
         (app / name).write_text("x")
         (app / name).chmod(mode)
-    vm(f'APP_DIR="{app}"\nAPP_USER="svc"\n' + step("# The code is root's and the service only reads it", 'log "Python environment"'))
+    vm(f'APP_DIR="{app}"\nAPP_USER="svc"\n' + step("# The code is root's and the service only reads it", "# Compiled here, once"))
     mode = {str(p.relative_to(app)): p.stat().st_mode & 0o777 for p in app.rglob("*")} | {".": app.stat().st_mode & 0o777}
     assert mode["."] == mode["backend"] == mode["backend/app"] == 0o750
     assert mode["backend/deploy/backup.sh"] == 0o750 and mode["backend/app/main.py"] == mode["own-notes.txt"] == 0o640
@@ -325,6 +325,13 @@ def test_the_look_at_the_server_gives_nothing_away_and_changes_nothing(tmp_path)
     (etc / "meridian.env").write_text("".join(f"{k}={v}\n" for k, v in kept.items()) + "MERIDIAN_TRADING_MODE=live\n")
     (app / "config.py").write_text(" ".join(k for k in (*kept, "MERIDIAN_TRADING_MODE") if k != "MERIDIAN_MISSPELT"))
     (tmp_path / "etc/caddy/Caddyfile").write_text(OLDEST.replace("api.meridiancapital.example", "private-name.example.org"))
+    site = app.parent / ".venv/lib/python3.12/site-packages"
+    for package in ("uvicorn-0.34.0", "pyasn1_modules-0.4.1", "numpy-2.5.5", "colorama-0.4.6"):
+        (site / f"{package}.dist-info").mkdir(parents=True)
+    (app.parent / ".venv/pyvenv.cfg").write_text("home = /usr/bin\nversion = 3.12.3\n")
+    (app.parent / "requirements.lock").write_text(
+        "uvicorn==0.34.0 \\\n    --hash=sha256:aa\npyasn1-modules==0.4.2 \\\n    --hash=sha256:bb\nabsent==1.0\n"
+        "numpy==2.4.6 ; python_full_version < '3.12' \\\n    --hash=sha256:cc\nnumpy==2.5.5 ; python_full_version >= '3.12'\n")
     db = Database(tmp_path.with_name(tmp_path.name + "-made") / "meridian.db")
     db.upsert_algo("secret-strategy", "Secret Strategy")
     db.add_event("info", "an event nobody else should read")
@@ -340,6 +347,8 @@ def test_the_look_at_the_server_gives_nothing_away_and_changes_nothing(tmp_path)
     assert "ok   MERIDIAN_JWT_SECRET: there" in r.stdout and "LOOK MERIDIAN_RELAY_SECRET: there, and short" in r.stdout
     assert "BAD  MERIDIAN_DATA_KEY: missing" in r.stdout and "TRADING_MODE=live" in r.stdout
     assert "perhaps misspelt: MERIDIAN_MISSPELT\n" in r.stdout
+    assert ("LOOK 2 of 4 Python packages are not at the tested versions: absent missing (tested: 1.0), "
+            "pyasn1-modules 0.4.1 (tested: 0.4.2). On an evening:") in r.stdout
     assert "approved devices: 0" in r.stdout and "holds the secrets of signed-in devices" in r.stdout
     assert {p: (p.stat().st_mtime_ns, p.stat().st_mode) for p in tmp_path.rglob("*")} == was
 
@@ -401,3 +410,50 @@ def test_a_move_leaves_nothing_running_on_the_old_server(tmp_path):
     assert "migrate.sh resume" in said and len(list(home.glob("meridian-move-*.tar.gz"))) == 1
     move("resume")
     assert {c.removeprefix("enable --now ") for c in calls.read_text().splitlines()} == ours
+
+
+def pinned(text: str) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for name, version in re.findall(r"^([\w.-]+)(?:\[\w+\])?==([^\s;\\#]+)", text, re.M):
+        out.setdefault(re.sub(r"[-_.]+", "-", name).lower(), set()).add(version)
+    return out
+
+
+def test_a_new_server_gets_the_packages_that_were_tested():
+    """Most packages on a server were whatever was newest on the day it was set up: nobody had tested them together."""
+    lock = (DEPLOY.parent / "requirements.lock").read_text()
+    asked, locked = pinned((DEPLOY.parent / "requirements.txt").read_text()), pinned(lock)
+    assert len(asked) >= 11 and {n: v for n, v in locked.items() if n in asked} == asked, "make requirements.lock again (requirements.txt says how)"
+    entries = [e for e in re.split(r"\n(?=\S)", lock) if "==" in e.splitlines()[0]]
+    assert len(entries) > 40 and all("--hash=sha256:" in e for e in entries)
+    ci = (DEPLOY.parent.parent / ".github/workflows/ci.yml").read_text()
+    assert "-r requirements.txt" not in ci and "-r backend/requirements.txt" not in ci and "../backend/requirements.txt" not in ci
+
+
+PACKAGE_STEPS = step('log "Python packages"', 'log "Application code"')
+
+
+@pytest.mark.parametrize("server", ["new", "running", "running, asked to", "running, PyPI out of reach"])
+def test_packages_come_before_the_code_and_a_running_servers_change_only_when_asked(vm, tmp_path, server):
+    """With PyPI out of reach an update left the new code with the old packages, for the next restart to find."""
+    assert INSTALL.index('log "Python packages"') < INSTALL.index('log "Application code"') < INSTALL.index("systemctl restart meridian-api")
+    app, repo = tmp_path / "app", tmp_path / "repo"
+    (app / "backend/.venv/bin").mkdir(parents=True)
+    shutil.copytree(DEPLOY.parent, repo / "backend", ignore=lambda d, names: [n for n in names if not n.startswith("requirements")])
+    me = subprocess.run("id -un; id -gn", shell=True, capture_output=True, text=True).stdout.split()
+    vm.tool("chown")
+    vm.tool("install", 'for f in "$@"; do last=$f; done; cp "$7" "$8" "$last"')
+    vm.tool("sudo", f'shift 2; case "$*" in *"-m venv"*) exit 0;; *"import uvicorn"*) exit {1 if server == "new" else 0};; '
+                    f'*"pip install"*) exit {1 if "reach" in server else 0};; esac')
+    part = (f"APP_DIR={app} APP_USER={me[0]} REPO_DIR={repo} PACKAGES={int('asked' in server)}\n"
+            + PACKAGE_STEPS.replace("exit 5", "echo ended with 5; echo 'reached the end'; exit 0"))
+    r = vm(part)
+    asked = [c for c in vm.calls() if "pip install" in c]
+    assert len(asked) == 1
+    if server in ("new", "running, asked to"):
+        assert asked[0].endswith(f"--only-binary :all: --require-hashes -r {app}/.cache/requirements.lock")
+    else:
+        assert asked[0].endswith(f" -r {app}/.cache/requirements.txt") and "--require-hashes" not in asked[0]
+    assert ("ended with 5" in r.stdout) is ("reach" in server)
+    if "reach" in server:
+        assert "The code was not touched" in r.stderr

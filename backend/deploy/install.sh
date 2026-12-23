@@ -13,6 +13,10 @@
 #               and a failed one leaves you without the dashboard mid-session.
 #   --staging   set this machine up as a staging copy: the same desk, paper only.
 #               For a second VM, never the one that trades (see docs/DEPLOYMENT.md).
+#   --packages  bring every Python package to the version that was tested (requirements.lock).
+#               A new server gets those anyway. An update leaves the ones it does not need to
+#               change as they are, because the trading programs run with them: let a program
+#               run on paper for a session after this.
 #
 # Before running, in the OCI console: VCN > Security List > add ingress rules for
 # TCP 80 and 443 from 0.0.0.0/0. The console rule and the local firewall rule
@@ -22,12 +26,14 @@ set -euo pipefail
 
 FORCE=0
 STAGING=0
+PACKAGES=0
 POSITIONAL=()
 for arg in "$@"; do
     case "$arg" in
         --force) FORCE=1 ;;
         --staging) STAGING=1 ;;
-        --*) echo "unknown option: $arg (known: --force, --staging)" >&2; exit 2 ;;
+        --packages) PACKAGES=1 ;;
+        --*) echo "unknown option: $arg (known: --force, --staging, --packages)" >&2; exit 2 ;;
         *) POSITIONAL+=("$arg") ;;
     esac
 done
@@ -100,6 +106,30 @@ mkdir -p "$APP_DIR" "$DATA_DIR" "$ENV_DIR"
 chown -R "$APP_USER:$APP_USER" "$DATA_DIR"
 chmod 750 "$DATA_DIR"
 
+log "Python packages"
+# Before the code: when a package cannot be had, the update ends here and the desk is as it was. It used to end with
+# the new code in place and the old packages, for the next restart to find.
+VENV="$APP_DIR/backend/.venv"
+mkdir -p "$VENV" "$APP_DIR/.cache"
+chown "$APP_USER:$APP_USER" "$VENV" "$APP_DIR/.cache"
+# The service account installs them, and it may not read the checkout in the owner's home folder.
+install -o "$APP_USER" -g "$APP_USER" -m 644 "$REPO_DIR"/backend/requirements.{txt,lock} "$APP_DIR/.cache/"
+sudo -u "$APP_USER" python3 -m venv "$VENV"
+# Nothing in it yet: a new server, one whose first install did not get this far, or one with a new Python.
+sudo -u "$APP_USER" "$VENV/bin/python" -c 'import uvicorn' 2>/dev/null || PACKAGES=1
+if [[ $PACKAGES -eq 1 ]]; then
+    # Every one at the version that was tested, its checksum compared, and ready-made: nothing is built here.
+    wanted=(--only-binary :all: --require-hashes -r "$APP_DIR/.cache/requirements.lock")
+else
+    wanted=(-r "$APP_DIR/.cache/requirements.txt")
+fi
+if ! sudo -u "$APP_USER" "$VENV/bin/pip" install -q --disable-pip-version-check "${wanted[@]}"; then
+    echo >&2
+    echo "The Python packages could not be installed (the reason is above). The code was not touched and the desk" >&2
+    echo "goes on as it was. Run this again when pypi.org can be reached." >&2
+    exit 5
+fi
+
 log "Application code"
 if [[ "$REPO_DIR" != "$APP_DIR" ]]; then
     rsync -a --delete \
@@ -122,10 +152,6 @@ find "$APP_DIR" -path "$APP_DIR/backend/.venv" -prune -o -path "$APP_DIR/.cache"
 find "$APP_DIR" -path "$APP_DIR/backend/.venv" -prune -o -path "$APP_DIR/.cache" -prune -o ! -type l -exec chmod u=rwX,g=rX,o= {} +
 chown -R "$APP_USER:$APP_USER" "$APP_DIR/backend/.venv" "$APP_DIR/.cache"
 
-log "Python environment"
-sudo -u "$APP_USER" python3 -m venv "$APP_DIR/backend/.venv"
-sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q --upgrade pip wheel
-sudo -u "$APP_USER" "$APP_DIR/backend/.venv/bin/pip" install -q -r "$APP_DIR/backend/requirements.txt"
 # Compiled here, once: the service may not write in this folder, so every start compiled the desk's own code again
 # (a quarter of the time a start takes). Checked by content: an old copy is never run in place of a changed file.
 # With the system's Python, which the service's is made from: this only reads the code and runs none of it.

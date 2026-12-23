@@ -53,11 +53,13 @@ FORBIDDEN_NAMES = re.compile(r"(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx)|id
 ALLOWED_NAMES = {"frontend/.env.example", "backend/deploy/meridian.env.example"}
 MAX_BYTES = 2_000_000
 # Old commits whose matches were reviewed and are test-only values, never real credentials
-# (a CI run's throwaway relay value; the RFC 4648 example "Hello!" seed in a test). They stay
+# (a CI run's throwaway relay value; the RFC 4648 example "Hello!" seed in a test; the relay
+# value of the local test copy that SECURITY.md describes). They stay
 # in the history; listing them keeps the full-history scan meaningful for everything else.
 REVIEWED = {
     "515121fac3b6 .github/workflows/ci.yml (dashboard secret with a value)",
     "a6a874379f2c backend/tests/test_fortress.py (broker credential with a value)",
+    "d1f9b5ed3e7d SECURITY.md (dashboard secret with a value)",
 }
 
 

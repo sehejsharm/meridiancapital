@@ -1,3 +1,7 @@
+# What the desk itself needs. requirements.lock has these and everything they bring along, each at the version that was
+# tested and with its checksum; make it again after a change here (from this folder):
+#   uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header -o requirements.lock
+
 # API control plane
 fastapi==0.160.0
 # Pinned on its own: FastAPI allows any Starlette from 0.46, and the releases before
