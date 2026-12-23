@@ -10,7 +10,7 @@ so the same questions are asked the same way every quarter:
 
 It changes nothing and reaches no program. Run it on the server:
 
-    sudo -u meridian /opt/meridian/backend/.venv/bin/python backend/scripts/quarterly_study.py
+    sudo -u meridian /opt/meridian/backend/.venv/bin/python /opt/meridian/backend/scripts/quarterly_study.py
 """
 
 from __future__ import annotations

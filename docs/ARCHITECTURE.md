@@ -316,6 +316,7 @@ Failure modes:
 |---|---|
 | `install.sh` | Idempotent provisioning and update (`git pull && sudo bash backend/deploy/install.sh`); never rewrites values in `/etc/meridian/meridian.env`; refuses inside market hours or while an algorithm runs unless `--force` (`market-hours.sh`). |
 | `market-hours.sh` | `update_blocked_reason`: a running algorithm, or a weekday 09:00–15:30 IST that is not an NSE holiday. |
+| `env.sh` | `load_settings`: reads `/etc/meridian/meridian.env` as data, as systemd does, for the scripts here. |
 | `configure.sh` | Owner-only settings: outside heartbeat, Telegram alerts, off-VM backup target and passphrase. |
 | `backup.sh` + `meridian-backup.{service,timer}`, `meridian-backup-hourly.{service,timer}` | Nightly (22:30 IST) and hourly (09:00–16:00 IST, weekdays) consistent SQLite copy, kept on disk and sent off the machine when configured. |
 | `gently.py` | How `backup.sh` writes: 256 KB at a time, each confirmed by the disk, which then rests for twice as long. In one go, a year of data held up every other write on the VM, the trading program's included, for up to 7.7 s each hour (2.4 ms now). Anything new that writes a lot during the session should go through it. |

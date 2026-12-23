@@ -342,3 +342,23 @@ def test_the_look_at_the_server_gives_nothing_away_and_changes_nothing(tmp_path)
     assert "perhaps misspelt: MERIDIAN_MISSPELT\n" in r.stdout
     assert "approved devices: 0" in r.stdout and "holds the secrets of signed-in devices" in r.stdout
     assert {p: (p.stat().st_mtime_ns, p.stat().st_mode) for p in tmp_path.rglob("*")} == was
+
+
+def test_the_settings_file_is_read_as_data(tmp_path):
+    """Sourced, a passphrase with a space, a "$" or an "&" in it was run as a command, and what bash could not run it
+    printed on the screen."""
+    ran, env = tmp_path / "ran", tmp_path / "meridian.env"
+    env.write_text("# A=comment\n\nMERIDIAN_PASSWORD_HASH=pbkdf2$310000$salt$hash=\nPHRASE=correct horse $HOME battery  \n"
+                   f"HOOK=https://hook.example/x?a=1&b=2;touch {ran}\nTICKS=`touch {ran}`$(touch {ran})\n"
+                   "ONE='it is quoted'\nTWO=\"a $b\"\n  SPACED = x \nEMPTY=\nQUOTE='\nLAST=no line end")
+    out = subprocess.run(["bash", "-euc", 'source "$1"; load_settings "$2"; env -0', "x", str(DEPLOY / "env.sh"), str(env)],
+                         env={"PATH": os.environ["PATH"], "HOME": "/root"}, capture_output=True, text=True, check=True)
+    got = dict(x.split("=", 1) for x in out.stdout.split("\0") if x)
+    assert got["MERIDIAN_PASSWORD_HASH"] == "pbkdf2$310000$salt$hash="
+    assert (got["PHRASE"], got["ONE"], got["TWO"], got["SPACED"]) == ("correct horse $HOME battery", "it is quoted", "a $b", "x")
+    assert got["HOOK"] == f"https://hook.example/x?a=1&b=2;touch {ran}" and got["TICKS"].startswith("`touch")
+    assert (got["EMPTY"], got["QUOTE"], got["LAST"]) == ("", "'", "no line end")
+    assert "A" not in got and not ran.exists() and not out.stderr
+    for name in ("diagnose.sh", "devices.sh"):
+        text = (DEPLOY / name).read_text()
+        assert "load_settings" in text and "set -a" not in text, name

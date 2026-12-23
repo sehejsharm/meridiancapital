@@ -19,6 +19,8 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "run it with sudo: sudo bash $0" >&2
     exit 1
 fi
+# shellcheck source=env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 echo "== machine"
 echo "cpus: $(nproc)   $(uptime | sed 's/.*load average/load average/')"
@@ -63,10 +65,7 @@ PY
 
 echo
 echo "== API response times, measured on this VM (best / worst of 3, ms)"
-set -a
-# shellcheck disable=SC1090
-. "${ENV_FILE}"
-set +a
+load_settings "${ENV_FILE}"
 cd "${APP_DIR}/backend" || exit 1
 "${APP_DIR}/backend/.venv/bin/python" - "${API}" <<'PY'
 import json, sqlite3, sys, time, urllib.request

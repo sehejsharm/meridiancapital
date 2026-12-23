@@ -23,5 +23,5 @@ cd "$APP_DIR/backend"
 
 # The settings are read by the service account itself (the file is group-readable
 # by it), never passed on a command line where ps would show them.
-exec sudo -u "$APP_USER" -H bash -c 'set -a; . "$1"; set +a; shift; exec "$@"' devices \
+exec sudo -u "$APP_USER" -H bash -c 'source deploy/env.sh; load_settings "$1"; shift; exec "$@"' devices \
     "$ENV_FILE" "$APP_DIR/backend/.venv/bin/python" scripts/devices.py "$@"

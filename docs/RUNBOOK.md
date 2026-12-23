@@ -185,7 +185,7 @@ Whether the server itself was updated is on the desk: **Backend health → Serve
 After each calendar quarter, on the server:
 
 ```bash
-cd ~/meridiancapital && sudo -u meridian /opt/meridian/backend/.venv/bin/python backend/scripts/quarterly_study.py
+sudo -u meridian /opt/meridian/backend/.venv/bin/python /opt/meridian/backend/scripts/quarterly_study.py
 ```
 
 It prints the quarter's real-money results, each exit rule set on the trades with a recorded price path, what the
