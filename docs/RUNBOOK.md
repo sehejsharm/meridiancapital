@@ -80,7 +80,8 @@ The database needs nothing. Rehearsed on a year of data (23 Dec 2026), with a pr
 nobody signed out, no row lost or changed, every page answering. The rehearsal was of the code and the database,
 not of the installer on a VM. Forward again: `git checkout main && git pull`, then the installer.
 
-The dashboard is undone on its own: Vercel → the project → Instant Rollback.
+The dashboard is undone on its own: Vercel → the project → Instant Rollback. It works with the newer server, but
+one from before 23 Dec 2026 cannot undo a halt while the program runs: undo it first, or a halt lasts for the day.
 
 ## 5. Restoring the database
 
