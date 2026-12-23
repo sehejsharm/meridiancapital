@@ -11,7 +11,9 @@
 
 export interface Expectation { mean: number; sd: number; since: string; label?: string; set_by?: string; set_at?: string }
 export interface ExpectationTrade { day: string; net: number; lots: number }
-export interface ExpectationView { expectation: Expectation | null; trades: ExpectationTrade[] }
+/** `trades`: the ones the program closed itself. `by_hand`: those a person closed, left out (absent on an older server,
+ * which counted them in `trades`): a backtest says nothing about them. */
+export interface ExpectationView { expectation: Expectation | null; trades: ExpectationTrade[]; by_hand?: { trades: number; net: number } }
 
 export interface BandPoint { n: number; day: string; actual: number; expected: number; low: number; high: number }
 
@@ -50,6 +52,13 @@ export function verdictText(v: Verdict, n: number): string {
     case "below": return "Below the band: worse than bad luck alone explains. The backtest is not describing live trading; stop and look before adding size.";
     case "above": return "Above the band: better than the backtest expects. Pleasant, and no more a proof than a bad run is.";
   }
+}
+
+/** What was left out, or null when nothing was. `money` formats an amount (masked while presenting). */
+export function byHandText(byHand: ExpectationView["by_hand"], money: (v: number) => string): string | null {
+  if (!byHand?.trades) return null;
+  const one = byHand.trades === 1;
+  return `${byHand.trades} trade${one ? "" : "s"} closed by hand ${one ? "is" : "are"} left out (${money(byHand.net)}): what the program would have made of ${one ? "it" : "them"} is not known.`;
 }
 
 function round2(v: number): number {

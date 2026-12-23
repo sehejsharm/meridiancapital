@@ -18,18 +18,22 @@ export interface ExitPlanView {
   nextDistance: string | null;
   late: string | null;
   close: string;
+  /** Whether a stop order is waiting at Angel, which works with the program or this server down. Null: not known. */
+  exchange: { text: string; ok: boolean } | null;
 }
 
 /**
- * The exit plan in sentences. `live` is the premium right now and `restingStop` the
- * stop order the program actually has at the exchange; when that differs from the
- * rule's level, the resting order is what is shown, because it is what will fill.
+ * The exit plan in sentences. `live` is the premium right now and `currentStop` the stop the program reports;
+ * when that differs from the rule's level, the program's is what is shown, because it is what will act.
+ * `onExchange`: whether that stop is an order at Angel (undefined from a server older than the field).
  */
-export function describePlan(plan: ExitPlan, live: number | null, restingStop: number | null): ExitPlanView {
-  const useResting = restingStop != null && restingStop > 0 && Math.abs(restingStop - plan.stop_price) > 0.05;
-  const stopPrice = useResting ? (restingStop as number) : plan.stop_price;
-  const stopNote = useResting
-    ? `resting at Angel; the rules put it at ${rupees(plan.stop_price)}`
+export function describePlan(plan: ExitPlan, live: number | null, currentStop: number | null,
+  onExchange?: boolean | null): ExitPlanView {
+  const useCurrent = currentStop != null && currentStop > 0 && Math.abs(currentStop - plan.stop_price) > 0.05;
+  const stopPrice = useCurrent ? (currentStop as number) : plan.stop_price;
+  const where = onExchange === true || onExchange === undefined ? "resting at Angel" : "held by the program";
+  const stopNote = useCurrent
+    ? `${where}; the rules put it at ${rupees(plan.stop_price)}`
     : plan.stop_gain > 0
       ? `locks in ${pct(plan.locked_in)}`
       : plan.stop_gain === 0
@@ -51,7 +55,13 @@ export function describePlan(plan: ExitPlan, live: number | null, restingStop: n
       ? `Late take-profit is on: sells at ${rupees(t.at_price)} (${pct(t.at_gain)}) or better`
       : `Late take-profit switches on in ${Math.round(t.minutes_left)} min: then sells at ${rupees(t.at_price)} (${pct(t.at_gain)}) or better`;
   }
-  return { stage: plan.stage, stop: rupees(stopPrice), stopNote, next, nextDistance, late, close: `Closed at ${plan.force_close} whatever happens` };
+  const exchange = onExchange === true
+    ? { text: "A stop order is resting at Angel.", ok: true }
+    : onExchange === false
+      ? { text: "No stop order is resting at Angel: only the running program can sell this.", ok: false }
+      : null;
+  return { stage: plan.stage, stop: rupees(stopPrice), stopNote, next, nextDistance, late, exchange,
+    close: `Sells by ${plan.force_close} at the latest` };
 }
 
 export interface NiftyLineView {

@@ -14,6 +14,8 @@ rest of that day rather than being undone on the next tick.
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 
 from app import special_sessions
 from app.config import settings
@@ -109,6 +111,8 @@ class Scheduler:
             # Outside the session window the operator's manual stop is forgotten,
             # so tomorrow starts clean.
             self.sup.hold_for_today(False)
+            if not self.sup.state.running:
+                self.sup.new_session()
 
         if self.db.builtin_retired():
             # Removed from the desk: never started, and stopped if it is somehow up.
@@ -139,21 +143,10 @@ class Scheduler:
             if builtin is not None and not builtin.get("enabled"):
                 self.last_decision = "built-in not armed — start it from the deck to arm it"
                 return
-            crashed = self.sup.state.last_exit_code not in (0, None)
-            if crashed:
-                if self.sup.state.restarts_this_session >= settings.max_restarts_per_session:
-                    self.last_decision = (
-                        f"engine crashed {self.sup.state.restarts_this_session}x — "
-                        f"not restarting again today, operator action required"
-                    )
-                    return
-                self.sup.note_crash()
-                self.db.add_event(
-                    "warn",
-                    f"engine is down mid-session (exit {self.sup.state.last_exit_code}) — "
-                    f"restarting (attempt {self.sup.state.restarts_this_session})",
-                    source="scheduler", algo_id=self.sup.algo_id,
-                )
+            held = self._held_after_crash(self.sup, "engine", self.sup.algo_id)
+            if held:
+                self.last_decision = held
+                return
             res = self._start_builtin()
             self.last_decision = f"start: {res.get('detail') or 'started'}"
             return
@@ -165,6 +158,31 @@ class Scheduler:
             return
 
         self.last_decision = "engine state matches schedule"
+
+    def _held_after_crash(self, sup: Supervisor, name: str, algo_id: str) -> str | None:
+        """Why a program that ended with an error is not started now, or None to go ahead.
+
+        It is started again once its wait is over, at most ``max_restarts_per_session`` times a session. Each
+        crash is counted once, when first seen. It used to be counted on every tick, which also began the wait
+        again: the start that followed was refused for that wait, five ticks later the budget was gone, and no
+        crashed program ever came back, that day or the next morning.
+        """
+        st = sup.state
+        if st.last_exit_code in (0, None):
+            return None
+        if sup.note_crash():
+            if st.gave_up:
+                level, then = "error", (f"it was restarted {st.restarts_this_session} times today and is not started "
+                                        f"again on its own. Find the cause, then press Start")
+            else:
+                level, then = "warn", (f"restarting in {settings.restart_backoff_sec} s (attempt "
+                                       f"{st.restarts_this_session} of {settings.max_restarts_per_session})")
+            self.db.add_event(level, f"{name} is down mid-session (exit {st.last_exit_code}) — {then}",
+                              source="scheduler", algo_id=algo_id)
+        if st.gave_up:
+            return f"crashed again after {st.restarts_this_session} restarts — not restarting again today, press Start"
+        wait = st.blocked_until - time.time()
+        return f"crashed — starting again in {math.ceil(wait)} s" if wait > 0 else None
 
     def _start_builtin(self) -> dict:
         """Through the fleet when it owns this supervisor, so the built-in is held
@@ -201,6 +219,8 @@ class Scheduler:
                         algo_id, reason="session ended", force=True, manual=False
                     )
                     self.fleet_decisions[algo_id] = f"stop: {res.get('detail')}"
+                if not sup.state.running:
+                    sup.new_session()
                 continue
 
             if not algo.get("enabled"):
@@ -212,20 +232,10 @@ class Scheduler:
             if sup.state.manual_override:
                 self.fleet_decisions[algo_id] = "stopped by operator"
                 continue
-            if sup.state.last_exit_code not in (0, None):
-                if sup.state.restarts_this_session >= settings.max_restarts_per_session:
-                    self.fleet_decisions[algo_id] = (
-                        f"crashed {sup.state.restarts_this_session}x — not restarting again today"
-                    )
-                    continue
-                sup.note_crash()
-                self.db.add_event(
-                    "warn",
-                    f"'{algo.get('name') or algo_id}' is down mid-session "
-                    f"(exit {sup.state.last_exit_code}) — restarting "
-                    f"(attempt {sup.state.restarts_this_session})",
-                    source="scheduler", algo_id=algo_id,
-                )
+            held = self._held_after_crash(sup, f"'{algo.get('name') or algo_id}'", algo_id)
+            if held:
+                self.fleet_decisions[algo_id] = held
+                continue
             res = self.fleet.start(algo_id, trigger="schedule")
             self.fleet_decisions[algo_id] = f"start: {res.get('detail') or 'started'}"
 

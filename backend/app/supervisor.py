@@ -110,6 +110,10 @@ class StagingOnly(ValueError):
         super().__init__("this is the staging copy of the desk: it runs on paper only and cannot trade real money")
 
 
+# The scheduler looks every 15 s, so a start whose wait is over follows within that.
+RESTART_OVERDUE_SEC = 20.0
+
+
 @dataclass
 class SupervisorState:
     running: bool = False
@@ -123,6 +127,9 @@ class SupervisorState:
     adopted: bool = False
     last_start_error: str = ""
     blocked_until: float = 0.0
+    # The last crash: already counted, and past the session's budget (``Supervisor.note_crash``).
+    crash_noted: bool = False
+    gave_up: bool = False
     manual_override: bool = False  # operator stopped it; scheduler must not restart
     stdout_tail: list[str] = field(default_factory=list)
     # Why a stop was asked for, until the process is gone: the run's record then
@@ -280,6 +287,7 @@ class Supervisor:
         self.state.running = False
         self.state.pid = None
         self.state.last_exit_code = code
+        self.state.crash_noted = self.state.gave_up = False
         self.state.last_stop_reason = reason
         self.state.run_id = None
         self.proc = None
@@ -367,6 +375,8 @@ class Supervisor:
         self.state.adopted = False
         self.state.started_ts = time.time()
         self.state.last_start_error = ""
+        if trigger != "schedule":
+            self.state.restarts_this_session = 0   # a person has looked at it: a fresh budget
         self.hold_for_today(False)
         self.state.stop_requested = ""
         self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
@@ -517,9 +527,29 @@ class Supervisor:
 
         return bool(pid) and is_program_cmdline(_cmdline(pid))
 
-    def note_crash(self) -> None:
-        self.state.restarts_this_session += 1
-        self.state.blocked_until = time.time() + settings.restart_backoff_sec
+    def note_crash(self) -> bool:
+        """Count the last crash, once: a wait before the next start, or no start with the session's budget used up.
+        True if it had not been counted yet."""
+        s = self.state
+        if s.crash_noted:
+            return False
+        s.crash_noted = True
+        s.gave_up = s.restarts_this_session >= settings.max_restarts_per_session
+        if not s.gave_up:
+            s.restarts_this_session += 1
+            s.blocked_until = time.time() + settings.restart_backoff_sec
+        return True
+
+    def restart_due(self) -> bool:
+        """Whether the scheduler is about to start it again after a crash. False once that is overdue."""
+        s = self.state
+        return (s.crash_noted and not s.gave_up and not s.running and not s.manual_override
+                and time.time() < s.blocked_until + RESTART_OVERDUE_SEC)
+
+    def new_session(self) -> None:
+        """Outside the session window: today's crashes do not count tomorrow, and nor does how today's stop ended."""
+        s = self.state
+        s.restarts_this_session, s.blocked_until, s.crash_noted, s.gave_up = 0, 0.0, True, False
 
     def snapshot(self) -> dict:
         self.refresh()

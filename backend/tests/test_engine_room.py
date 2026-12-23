@@ -390,6 +390,90 @@ def test_real_money_does_not_move_while_the_last_ones_trade_may_be_open(client, 
     assert not c.db.algo("z-live")["enabled"]
 
 
+def test_flatten_does_not_claim_a_sale_after_a_cut_off(client, auth, monkeypatch):
+    """The program is down, so it answered "stopped. It held X and sold it on its way out"."""
+    _two_programs(client, monkeypatch, lambda algo_id, **_: CUT_OFF)
+    r = client.post("/api/control/flatten", json={"confirm": "FLATTEN", "algo_id": "z-live"}, headers=auth)
+    assert r.status_code == 409 and "A trade may still be open" in r.json()["detail"]
+
+
+# ── what each program held, and whether it was sold ──────────────────────────
+HELD = {"tsym": "NIFTY29DEC2625500CE", "right": "CE", "strike": 25500, "qty": 65, "lots": 1, "entry": 150.0,
+        "opened_ts": "2026-12-22T10:41:00"}
+
+
+def _holding(client, monkeypatch, **held):
+    """The two programs, each with a fresh status of its own that says what it holds; stopping one sells nothing."""
+    from app import trade_watch
+    from app.program_status import program_snapshot
+    from engine.clock import now_ist
+    from shared.db import snapshot_key
+
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.2)
+    c = _two_programs(client, monkeypatch, lambda algo_id, **_: {"ok": True, "detail": "stopped"})
+    for algo_id, mode in (("a-paper", "paper"), ("z-live", "live")):
+        raw = {"ts": now_ist().replace(tzinfo=None).isoformat(timespec="seconds"), "pid": 4242, "equity": 45000.0,
+               "day_pnl": 0.0, "position": held.get(mode)}
+        c.db.kv_set(snapshot_key(algo_id), program_snapshot(raw, name=algo_id, mode=mode, pid=4242))
+    return c
+
+
+def test_the_nuke_says_what_a_program_held_and_whether_it_was_sold(client, auth, monkeypatch):
+    """It called every program's position unknown, though each one's status says what it holds, and it never said
+    that no sale had been booked."""
+    _holding(client, monkeypatch, live=HELD)
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["had_open_positions"] == ["z-live"] and body["position_unknown"] == []
+    assert body["still_open"] == [{"algo_id": "z-live", "tsym": HELD["tsym"]}]
+    assert f"No sale is on record for {HELD['tsym']}" in body["detail"] and "Angel One app" in body["detail"]
+
+
+def test_the_nuke_never_sends_a_paper_trade_to_angel(client, auth, monkeypatch):
+    """A shadow holds the live program's own contract. It was listed as an open position to square off at Angel, and
+    doing that sells the real trade a second time."""
+    c = _holding(client, monkeypatch, paper=HELD)
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["paper"] == ["a-paper"] and body["still_open"] == [] and body["had_open_positions"] == ["a-paper"]
+    assert "a paper trade: nothing of it is at Angel" in body["detail"] and "Angel One app" not in body["detail"]
+    said = " ".join(e["message"] for e in c.db.events(limit=20))
+    assert "NO SALE ON RECORD" not in said and "1 a paper trade" in said
+
+    _holding(client, monkeypatch, live=HELD, paper={**HELD, "tsym": "NIFTY29DEC2625600CE", "strike": 25600})
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["still_open"] == [{"algo_id": "z-live", "tsym": HELD["tsym"]}] and body["paper"] == ["a-paper"]
+    assert "if the position is there, square it off" in body["detail"] and "25600" not in body["detail"]
+    assert "1 had an open position" in body["detail"]
+
+
+def test_a_paper_program_that_would_not_stop_is_no_position_at_angel(client, auth, monkeypatch):
+    c = _holding(client, monkeypatch, paper=HELD)
+    monkeypatch.setattr(c.fleet, "stop", lambda algo_id, **_: {"ok": algo_id != "a-paper", "detail": "no answer"})
+    body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
+    assert body["ok"] is False and body["did_not_stop"] == ["a-paper"]
+    assert "It is on paper" in body["detail"] and "Angel One app" not in body["detail"]
+
+
+def test_real_money_does_not_move_while_the_last_ones_sale_is_not_on_record(client, auth, monkeypatch):
+    """It stopped by itself and said nothing of a cut-off, but no sale was booked: its trade may still be there."""
+    c = _holding(client, monkeypatch, live=HELD)
+    started = []
+    monkeypatch.setattr(c.fleet, "start", lambda algo_id, **_: started.append(algo_id) or {"ok": True})
+    vid = c.db.add_version("a-paper", "print('x')", "sha", "tester")
+    c.db.set_algo_fields("a-paper", active_version=vid)
+    r = client.post("/api/algos/a-paper/switch", json={"confirm": True}, headers=auth)
+    assert r.status_code == 409 and "real money was not moved" in r.json()["detail"], r.text
+    assert started == [] and c.db.algo("a-paper")["mode"] == "paper"
+
+
+def test_a_stop_is_answered_even_when_the_records_cannot_be_read(client, auth, monkeypatch):
+    from app import trade_watch
+
+    _holding(client, monkeypatch, live=HELD)
+    monkeypatch.setattr(trade_watch, "wait_for_sale", lambda *a: 1 / 0)
+    r = client.post("/api/algos/z-live/stop", headers=auth)
+    assert r.status_code == 200 and r.json()["open_trade"] is None
+
+
 def test_the_nuke_is_safe_with_nothing_running(client, auth):
     r = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth)
     assert r.status_code == 200

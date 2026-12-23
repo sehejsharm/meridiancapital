@@ -143,11 +143,15 @@ export function AlgoCard({
             </p>
           ) : fromRecord && recorded && (
             <p className="col-span-full text-2xs text-ink-muted">
-              {running
-                ? `As of ${recordedAt(recorded.ts)} IST`
-                : `Last recorded ${recordedAt(recorded.ts)} IST${
-                    recorded.position ? " — in a position when it stopped" : ""
+              {running ? `As of ${recordedAt(recorded.ts)} IST` : `Last recorded ${recordedAt(recorded.ts)} IST`}
+              {/* A booked sale takes the position off the record, so one still here was never booked as sold. */}
+              {!running && recorded.position && (
+                <span className={recorded.mode === "live" ? "text-critical" : "text-warning"}>
+                  {` · it held ${recorded.position.tsym ?? "a position"} when it stopped and no sale is on record${
+                    recorded.mode === "live" ? ": check the Angel One app now" : ""
                   }`}
+                </span>
+              )}
             </p>
           )}
         </div>

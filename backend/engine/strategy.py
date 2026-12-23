@@ -108,7 +108,7 @@ def round_trip_charges(entry: float, exit_: float, qty: int) -> float:
     def leg(price: float, side: str) -> float:
         turn = price * qty
         b = 20.0
-        stt = turn * 0.000500 if side == "SELL" else 0.0
+        stt = turn * 0.0015 if side == "SELL" else 0.0      # an option's sale, since 1 April 2026 (was 0.05% here)
         exch = turn * 0.00050
         sebi = turn * 0.000001
         ipft = turn * 0.0000005

@@ -213,7 +213,19 @@ def _greeks(live, spot, strike, expiry, side, ts, qty) -> dict | None:
     }
 
 
-def _position(raw: dict, ts: str) -> dict | None:
+# What a broker calls an order that will not fill any more.
+_ORDER_GONE = ("reject", "cancel", "complete", "expire", "fail")
+
+
+def _stop_resting(leg) -> bool:
+    """Whether the stop order a program reports is waiting at the exchange now."""
+    if not isinstance(leg, dict) or not (leg.get("oid") or leg.get("trig")):
+        return False
+    status = str(leg.get("status") or "").lower()
+    return not any(word in status for word in _ORDER_GONE)
+
+
+def _position(raw: dict, ts: str, mode: str = "live") -> dict | None:
     pos = raw.get("position")
     if not isinstance(pos, dict):
         return None
@@ -222,8 +234,11 @@ def _position(raw: dict, ts: str) -> dict | None:
     qty = _int(pos.get("qty"))
     entry = _num(pos.get("entry")) or _num(pos.get("entry_premium")) or 0.0
     live = _num(pos.get("live_premium"))
-    legs = pos.get("exchange_orders") or {}
+    legs = pos.get("exchange_orders")
     sl = legs.get("sl") if isinstance(legs, dict) else None
+    # True or False when the program says what it has at the exchange; None when it does not, and on paper,
+    # where nothing is ever sent there.
+    resting = _stop_resting(sl) if isinstance(legs, dict) and mode == "live" else None
     stop = _num(pos.get("stop_price")) or (_num(sl.get("trig")) if isinstance(sl, dict) else None) or 0.0
     stop_pct = round(100 * (1 - stop / entry), 2) if stop and entry else 0.0
     opened = str(pos.get("opened_ts") or pos.get("ts") or ts)
@@ -256,7 +271,9 @@ def _position(raw: dict, ts: str) -> dict | None:
         "notional": round(entry * qty, 2),
         "stop_price": stop,
         "stop_pct": stop_pct,
-        "stop_state": "resting at Angel" if stop else "held by the program",
+        # The label said "resting at Angel" for any stop with a price, a refused order's included.
+        "stop_state": "resting at Angel" if resting else "held by the program",
+        "exchange_stop": resting,
         # None: no fixed target, the stop trails (v7 and later)
         "target_pts": _num(pos.get("target_pts")) or None,
         "trail_pct": _num(pos.get("trail_pct")),
@@ -337,7 +354,7 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
             "divergence_limit": _num(raw.get("divergence_limit")) or 25.0,
             "next_strike": None,
         },
-        "position": _position(raw, ts),
+        "position": _position(raw, ts, mode),
         "guards": {
             "halted": bool(raw.get("halted")),
             "week_halted": bool(raw.get("week_halted")),

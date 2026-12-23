@@ -241,8 +241,10 @@ its own for every request (five of them were more than half of a small request's
   `MERIDIAN_DATA_KEY`), `code_redact.py` and `log_redact.py` (credential-shaped lines blanked
   for display), `audit.py`, `retention.py` (journal lines older than a year archived then
   removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
-  `backups.py`, `upkeep.py` (outside heartbeat, close check, weekly summary, retention,
-  machine warnings), `build.py`, `hub.py`, `config.py`.
+  `trade_watch.py` (is an open trade being looked after?), `early_signs.py` (the risk register's
+  early signs), `server_address.py` (the address Angel knows, checked before the open),
+  `backups.py`, `upkeep.py` (outside heartbeat, close check, early signs, server address, weekly
+  summary, retention, machine warnings), `build.py`, `hub.py`, `config.py`.
 - **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
   `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget
   `shared/ratelimit.py`), `gate.py` + `gate_runner.py` (acceptance gate, run in a
@@ -279,13 +281,19 @@ interrupt a program but cannot square off for it. Real money and paper run side 
 same code path, different flag. A change to a program is delivered as a file for the owner
 to upload and must pass its self-test, money harness and backtest equivalence.
 
+The desk asks Angel nothing while a program runs: a second login would end the program's. So
+`trade_watch.py` watches an open trade through what the program writes (status, journal lines,
+trade log) and says when it has lost its program, its price, its stop at the exchange, its login
+or its place in the program's record (`docs/RUNBOOK.md`, section 18). It only reads. What a program
+notices itself (`notify.py`, `RULES`) and what the desk sees of the same trouble are one alert.
+
 Failure modes:
 
 | What fails | What happens |
 |---|---|
 | API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. |
-| A program crashes | Reported; the scheduler restarts it within the crash budget, then waits for a human. |
-| VM reboots | systemd starts the API; the scheduler starts armed algorithms if inside the window. |
+| A program crashes | Reported; the scheduler starts it again after 30 s (it looks every 15 s), at most 5 times a session, then waits for a human. If it comes back without the trade it held, TRADE FORGOTTEN is raised. |
+| VM reboots | Programs end without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
 | Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |

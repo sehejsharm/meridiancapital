@@ -3,6 +3,7 @@
  * (backend/app/early_signs.py). Shown only: nothing here changes a program.
  */
 import { signedMoney } from "./format.ts";
+import { maskMoneyText } from "./presentation.ts";
 
 export type SignState = "ok" | "watch" | "waiting";
 
@@ -38,9 +39,9 @@ export function signsHeadline(signs: Sign[]): string {
 /** A line must not break between the sign and the amount: "−" alone at a line's end is easily missed. */
 const keepSign = (s: string) => s.replace(/([+−])(?=₹)/g, "$1\u2060");
 
-/** The server writes "Rs -45" (its messages also go to phones); the desk writes −₹45. */
+/** The server writes "Rs -45" (its messages also go to phones); the desk writes −₹45. Amounts are hidden while presenting. */
 export function signText(text: string): string {
-  return keepSign(text.replace(/Rs -(?=\d)/g, "−₹").replace(/Rs (?=\d)/g, "₹"));
+  return keepSign(maskMoneyText(text).replace(/Rs -(?=\d)/g, "−₹").replace(/Rs (?=\d)/g, "₹"));
 }
 
 export function closerLine(g: CloserGroup): string {

@@ -14,7 +14,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
-from app import exit_settings, program_config, program_control, special_sessions
+from app import exit_settings, program_config, program_control, special_sessions, trade_watch
 from app.config import settings
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
@@ -337,12 +337,19 @@ async def flatten(
                         f"so it sells {tsym or 'any open position'} on its way out", source="api", algo_id=algo["id"])
         res = await asyncio.to_thread(c.fleet.stop, algo["id"], reason=f"flatten from Controls by {principal.subject}")
         if not res.get("ok"):
-            raise HTTPException(status_code=409, detail=(
-                f"{res.get('detail')} — square off {tsym or 'any open position'} in the Angel One app now"))
-        held = f"It held {tsym} and sold it on its way out" if state == "holding" else (
-            "It was flat" if state == "flat" else "If it held a position it sold it on its way out")
-        return {"ok": True, "detail": f"{_name(algo)} stopped. {held}; check the blotter and the Angel One app. "
-                                      f"It stays off today and armed for the next session."}
+            raise HTTPException(status_code=409, detail=f"{res.get('detail')} — " + (
+                trade_watch.ON_PAPER if sup.state.mode == "paper" else
+                f"open the Angel One app now: if {tsym or 'a position'} is still there, square it off"))
+        # A sale is only claimed once it is booked.
+        res = await asyncio.to_thread(trade_watch.after_stop, c.db, algo["id"], res)
+        if res.get("cut_off"):
+            raise HTTPException(status_code=409, detail=res.get("detail"))
+        if res.get("open_trade"):
+            return {"ok": True, "open_trade": res["open_trade"], "detail": f"{_name(algo)}: {res['detail']}"}
+        held = f"It held {tsym} and its sale is in the blotter" if state == "holding" else (
+            "It was flat" if state == "flat" else "What it held is unknown: check the Angel One app")
+        return {"ok": True, "open_trade": None, "detail": f"{_name(algo)} stopped. {held}. "
+                                                          f"It stays off today and armed for the next session."}
     _audit(request, principal, "risk.flatten")
     if not c.sup.state.running:
         raise HTTPException(
@@ -525,16 +532,20 @@ async def nuke(
         for algo_id, sup in c.fleet.all().items()
         if (sup.refresh() or True) and sup.state.running
     ]
+    # Nothing of these is at Angel. A shadow holds the live program's own contract: told to square it off there,
+    # the operator would sell the real trade a second time.
+    paper = {algo_id for algo_id, sup in running if sup.state.mode == "paper"}
 
     # 1. Queue an exit everywhere something is open, while the engines still live.
     for algo_id, sup in running:
         if sup.is_program(sup.state.pid):
-            # A standalone program reads no command queue and publishes no
-            # snapshot: nothing can be queued for it, and whether it holds a
-            # position is unknown here — so it is never reported as flat. The
-            # stop below sends it SIGINT, on which it is expected to square off.
+            # A standalone program reads no command queue: the stop below sends it SIGINT, on
+            # which it sells. What it holds comes from its own status, and is unknown (never
+            # "flat") when it has none from this run.
+            state, _tsym = _program_position(c, algo_id, sup)
             flattened.append(
-                {"algo_id": algo_id, "had_position": None, "command_id": None, "program": True}
+                {"algo_id": algo_id, "had_position": {"holding": True, "flat": False}.get(state),
+                 "command_id": None, "program": True}
             )
             continue
         snap = c.db.kv_get(snapshot_key(algo_id), None) or {}
@@ -567,7 +578,7 @@ async def nuke(
             )
         except Exception as exc:                        # one that fails must not keep the others from being reported
             result = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"[:200]}
-        return {"algo_id": algo_id, **result}
+        return {"algo_id": algo_id, **await asyncio.to_thread(trade_watch.after_stop, c.db, algo_id, result)}
 
     running.sort(key=lambda r: r[1].state.mode != "live")
     results = list(await asyncio.gather(*(down(algo_id, sup) for algo_id, sup in running)))
@@ -576,11 +587,16 @@ async def nuke(
     cut_off = [r["algo_id"] for r in results if r.get("cut_off")]
 
     held = [f["algo_id"] for f in flattened if f["had_position"]]
+    real = [a for a in held if a not in paper]
     unknown = [f["algo_id"] for f in flattened if f["had_position"] is None]
+    unsold = [r for r in stopped if r.get("open_trade") and r["algo_id"] not in paper]
+    real_failed = [a for a in failed if a not in paper]
     c.db.add_event(
         "critical",
         f"emergency stop complete — {len(stopped)} engine(s) down, "
-        f"{len(held)} had an open position"
+        f"{len(real)} had an open position"
+        + (f", {len(held) - len(real)} a paper trade" if len(held) > len(real) else "")
+        + (f", {len(unsold)} with NO SALE ON RECORD ({', '.join(r['open_trade'] for r in unsold)})" if unsold else "")
         + (f", {len(unknown)} program(s) with unknown position" if unknown else "")
         + (f", DID NOT STOP: {', '.join(failed)}" if failed else "")
         + (f", CUT OFF before it finished: {', '.join(cut_off)}" if cut_off else "")
@@ -595,13 +611,24 @@ async def nuke(
         "cut_off": cut_off,
         "exits_queued": flattened,
         "had_open_positions": held,
+        "paper": sorted(paper),
+        "still_open": [{"algo_id": r["algo_id"], "tsym": r["open_trade"]} for r in unsold],
         "position_unknown": unknown,
         "automation_disarmed": True,
         "detail": " ".join(
             [f"{len(stopped)} engine(s) stopped and automation disarmed."]
             + (
-                [f"{', '.join(failed)} did NOT stop: close anything it holds in the Angel One app now."]
-                if failed else []
+                [f"{', '.join(real_failed)} did NOT stop: close anything it holds in the Angel One app now."]
+                if real_failed else []
+            )
+            + (
+                [f"{', '.join(a for a in failed if a in paper)} did NOT stop. It is on paper: nothing of it is at Angel."]
+                if len(failed) > len(real_failed) else []
+            )
+            + (
+                [f"No sale is on record for {', '.join(r['open_trade'] for r in unsold)}. {trade_watch.APP} now: if the "
+                 f"position is there, square it off, and cancel any stop order left for it."]
+                if unsold else []
             )
             + (
                 [f"{', '.join(cut_off)} did not finish in time and was cut off: a trade may still be open, "
@@ -609,12 +636,16 @@ async def nuke(
                 if cut_off else []
             )
             + (
-                [f"{len(held)} had an open position — verify in the Angel One app that "
+                [f"{len(real)} had an open position — verify in the Angel One app that "
                  f"every exit filled."]
-                if held else []
+                if real else []
             )
             + (
-                [f"{len(unknown)} standalone program(s) cannot report a position here — "
+                [f"{len(held) - len(real)} held a paper trade: nothing of it is at Angel."]
+                if len(held) > len(real) else []
+            )
+            + (
+                [f"{len(unknown)} standalone program(s) had reported no position to the desk — "
                  f"check the Angel One app that nothing is left open."]
                 if unknown else []
             )

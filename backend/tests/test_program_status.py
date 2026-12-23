@@ -101,6 +101,24 @@ def test_an_open_position_shows_on_the_card():
     assert snap["signal"]["state"] == "break_down"
 
 
+@pytest.mark.parametrize("orders,mode,resting", [
+    ({"sl": {"oid": "1", "trig": 82.5, "status": "trigger pending"}}, "live", True),
+    ({"sl": {"trig": 82.5}}, "live", True),                                          # earlier programs: no status
+    ({"sl": {"oid": "1", "trig": 82.5, "status": "rejected"}}, "live", False),
+    ({"sl": {"oid": "1", "trig": 82.5, "status": "cancelled"}}, "live", False),
+    ({"sl": None}, "live", False),
+    ({}, "live", False),
+    (None, "live", None),                                                            # it does not say
+    ({}, "paper", None),                                                             # nothing is ever sent there
+])
+def test_the_card_says_resting_at_angel_only_when_the_order_is(orders, mode, resting):
+    """The label said "resting at Angel" for any stop with a price: after a refused stop order too."""
+    raw = {**IN_TRADE, "position": {**IN_TRADE["position"], "stop_price": 82.5, "exchange_orders": orders}}
+    pos = program_snapshot(raw, name="og", mode=mode, pid=1)["position"]
+    assert pos["exchange_stop"] is resting
+    assert pos["stop_state"] == ("resting at Angel" if resting else "held by the program")
+
+
 def test_a_trailing_exit_has_no_target_on_the_card():
     v7 = {**IN_TRADE, "position": {**IN_TRADE["position"], "target_pts": None, "trail_pct": 20}}
     pos = program_snapshot(v7, name="og", mode="live", pid=1)["position"]

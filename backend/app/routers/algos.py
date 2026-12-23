@@ -18,7 +18,7 @@ from app.algo_store import MAX_SOURCE_BYTES, run_gate, sha256, slugify
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow
+from app import algo_meta, code_redact, log_redact, paper_first, program_control, shadow, trade_watch
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
@@ -578,7 +578,8 @@ async def switch_live(
                 detail=f"could not stop '{name}' ({res.get('detail')}) — nothing was switched; it is still trading",
             )
         db.set_algo_fields(other_id, enabled=0)
-        if res.get("cut_off"):
+        res = await asyncio.to_thread(trade_watch.after_stop, db, other_id, res)
+        if res.get("cut_off") or res.get("open_trade"):
             # Its trade may still be on the account the next one would trade.
             raise HTTPException(
                 status_code=409,
@@ -624,6 +625,8 @@ async def stop_algo(
     # Off the event loop: a program gets up to 150s to square off, and the whole
     # desk (every request, the live feed) used to freeze while it did.
     res = await asyncio.to_thread(ctx().fleet.stop, algo_id, reason=f"manual:{principal.subject}")
+    # Say so when no sale was booked, while it can still be sold in the app.
+    res = await asyncio.to_thread(trade_watch.after_stop, ctx().db, algo_id, res)
     if not res.get("ok") or res.get("cut_off"):
         raise HTTPException(status_code=409, detail=res.get("detail"))
     return res

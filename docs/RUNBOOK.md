@@ -25,7 +25,8 @@ the last word; the dashboard and the program are conveniences on top of it.
 1. Look at Reliability → Angel API errors. A handful is normal; a wall of them is not.
 2. If a position is open, watch it in the Angel app, not on the dashboard.
 3. If the program logs "EXIT COULD NOT BE PLACED" or "IS STILL OPEN", sell in the app
-   at once, then press Stop on the dashboard so the program does not try again.
+   at once, then press Stop on the dashboard so the program does not try again. Look at the
+   position once more afterwards: a minus quantity means it sold too, so buy it back at once.
 4. With no position open: press Stop and leave it stopped until the errors clear.
 
 ## 3. The Angel app and the dashboard disagree
@@ -286,16 +287,81 @@ the packages and an exporter: an owner decision).
 
 ## 18. An alert about an open trade
 
-Ganesh Kavach from v23 sends these itself. Open the **Angel One app** first in every case.
+The desk cannot sell for a program, and does not ask Angel while one runs (a second login would end the
+program's). It watches what the program writes, whichever version runs, and v23 also says what it notices itself.
+For every one of these the **Angel One app is the truth: open it first.** Each alert is sent once, the critical ones
+again every 15 minutes until acknowledged (section 15), and most close by themselves when the trouble ends.
 
 | Alert | What it means | What to do |
 |---|---|---|
-| CUT OFF WHILE STOPPING | It ran out of time while selling and was ended by force | Sell anything still open in the app, then cancel its stop order there |
-| OPEN TRADE WITHOUT A WATCH | No stop is resting at Angel, or the server is shutting down with a trade open | If the program is running, it is still watching the price: check that a stop appears. If it is not running, put a stop in the app or sell |
-| NO PRICE for the open trade | It has not been able to read the option's price for 30 seconds | Angel's own stop still protects the trade: check that it is in the order book, and watch the price in the app until "Price back" |
-| ANGEL LOGIN LOST | It cannot sell until it is logged in again, which it keeps trying | The same. If the exit time is near, sell in the app |
-| CHECK THE POSITION IN ANGEL | What Angel holds is not what the program expects | A minus quantity in the app is a short: buy it back at once. A leftover: sell it |
-| EXIT FAILED | A sale did not go through | Section 2 |
+| **Engine crashed** | The program ended by itself or was killed. The server starts it again by itself, 30 to 60 seconds later, at most 5 times a session, and it takes an open trade up again | Wait a minute, then look at the card. Do not sell by hand meanwhile. **TRADE LEFT OPEN** or a line that ends in "press Start" means that nothing is coming: do what it says |
+| **TRADE LEFT OPEN** | The program is not running, no restart is due, and no sale of its trade is on record | Position there: square it off, then cancel any stop order left for it. Position gone: the exchange's stop sold it. Only then start the program again |
+| **CUT OFF WHILE STOPPING** | It ran out of time while selling and was ended by force | The same |
+| **EXIT FAILED** | A sale did not go through | Section 2 |
+| **CHECK THE POSITION IN ANGEL** | What Angel holds is not what the program expects: bought or sold twice, or an order it cannot find | **A minus quantity is a short: buy it back at once;** a short option has no limit on its loss. More than the card shows: press Stop, then sell what is left. Then cancel any stop order left |
+| **TRADE FORGOTTEN** | It crashed while holding, is running again and does not show that trade, and no sale of it is on record. Nothing manages the trade and the program can buy again | Position there: press Stop first, so that it buys nothing, then square the position off and cancel its stop order. More there than the card shows: it has bought twice. Position gone: the exchange's stop sold it, and the desk's record lacks that sale |
+| **Started again with a trade open** | It was restarted while holding | Check that the position and one stop order for the same quantity are there |
+| **NO PRICE for the open trade** | The option's price has been missing for 30 seconds, or the same for 3 minutes. The program's own exits wait for a price; Angel's own stop does not | Check that the stop is in the order book, and watch the price in the app until "Price back". Near 15:10 with v21: press Stop, and if the position is still in the app after 90 seconds, sell it there |
+| **NO STOP AT THE EXCHANGE**, **OPEN TRADE WITHOUT A WATCH** | No stop order is resting at Angel, or the server is shutting down with a trade open | Program running: it still watches the price itself; stay with the trade until a stop appears, or press Stop so it sells. Not running: put a stop in the app, or sell |
+| **ANGEL LOGIN LOST** | It cannot sell until it is logged in again. v23 keeps trying; v21 does not log in again. Logging in to the API with the same key elsewhere does this | Stop cannot sell it either. Angel's own stop still protects the trade. When it is time to sell, sell in the app, cancel the stop order, then press Stop |
+| **Angel is not answering** | Three failed requests in five minutes while holding | Section 2 |
+| **A trade the program did not make** | An option at Angel that the program neither bought nor manages | Yours: nothing to do, but the program's limits and lot size count it. Not yours: close it, and find out why |
+| **Balance moved with no trade** | The balance changed while the program says it holds nothing | Your own deposit, withdrawal or trade: nothing to do, but its limits and lot size now count it. Otherwise look for a position it does not know of |
+| **STATE FILE PROBLEM** | The program cannot read or write its own record; it takes no new trade meanwhile | Look at the disk on Backend health. A trade that is open is still managed |
 
-Never sell a trade in the app in the same moment as the program is selling it (just after Stop, Sell now or
-Emergency stop): both orders can fill, and the account is then short. Wait for the answer on the screen, then look.
+**Stop first, app second.** While the program still answers, press Stop and let it sell: once it has gone it cannot
+sell a second time. Never sell a trade in the app in the same moment as the program is selling it (just after Stop, Sell
+now or Emergency stop): both orders can fill, and the account is then short. Wait for the answer on the screen, then
+look. If you sold in the app while it was running, cancel its stop order there, press Stop, and look at the position once
+more: a minus quantity must be bought back at once.
+
+## 19. "WRONG SERVER ADDRESS"
+
+Angel takes orders only from the one address registered for the API key and refuses every order from another,
+sales included (`AG7002`). The desk checks from 08:30 each trading day, and again if the server restarts, so there is
+time before 09:05.
+
+1. **A position is open:** the program cannot sell it. Sell it in the Angel One app and cancel its stop order there.
+2. On the VM, `curl -s https://api.ipify.org` shows the address it is at now.
+3. **The VM lost its reserved address** (the usual cause): in Oracle, Instance → Attached VNICs → primary VNIC →
+   IPv4 Addresses → Edit → *Reserved public IP* → the old one. Nothing else then has to change.
+4. **The old address is gone for good:** register the new one at smartapi.angelone.in → My Apps → edit the app, and
+   check on Angel's page how often it lets you change it. Then set `ANGEL_PUBLIC_IP` in `/etc/meridian/meridian.env`,
+   point the hostname at the new address, and `sudo systemctl restart meridian-api`. v23 reads that setting; v21 and v22
+   have the address in the file itself (`PUBLIC_IP`), so they need a new upload too.
+5. Start the program and read its first lines in the Journal: it says whether the address matches.
+
+## 20. "Early signs"
+
+Analytics lists eight early signs from the [risk register](RISK_REGISTER.md) (section 7), each with its figure. One that
+turns on is sent once, after the close. It is not an emergency, and nothing is stopped or changed by it.
+
+- "Not enough yet" means too few trades, or a figure that could not be read. It is not the same as clear.
+- **Position against Angel:** find the cause before the next trade. Compare the day's fills in the Angel One app with
+  the Blotter. If you traded by hand, that explains it. If not, an order may have been sent twice.
+- **Anything else** is about the size, the version or the plan, and is best decided outside market hours.
+
+## 21. One real lot before a new version trades real money
+
+A paper session sends no orders, so it cannot show how Angel answers them. The program can check that itself:
+it buys one lot of a call priced ₹0.50 to ₹8, sells it ten seconds later through its own order code, and compares
+Angel's position, trades and charges with its own. It is a real trade and costs a few rupees and the charges.
+
+After the three paper sessions, on a trading day between 09:20 and 15:15, with **every program stopped** (a second login ends
+the first one's):
+
+```bash
+sudo ls /var/lib/meridian/programs
+```
+
+Put the name shown there in place of `NAME`, twice:
+
+```bash
+sudo -u meridian bash -c 'cd /var/lib/meridian/programs/NAME && /opt/meridian/backend/.venv/bin/python NAME.py --selltest'
+```
+
+It shows the contract and waits for you to type `SELLTEST`; anything else sends nothing. The file there is the version that was
+started last, on paper or live.
+
+- **SELL PATH VERIFIED ON ANGEL**: the version may trade real money, one lot at first, with the Angel One app open.
+- **SELL TEST FAILED** or **SELL FAILED**: sell the position in the app if it is still there, and do not start the version live.

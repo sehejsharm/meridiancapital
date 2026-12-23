@@ -127,6 +127,43 @@ def test_each_trade_is_recorded_once(tmp_db, tmp_path):
     assert sum(r["net"] for r in rows) == pytest.approx(-6667.2468)
 
 
+def _run(db, mode: str, start: str, stop: str | None, algo_id: str = "og") -> None:
+    with db.conn() as c:
+        c.execute("INSERT INTO engine_runs(started_ts, stopped_ts, pid, mode, trigger, algo_id) VALUES(?,?,?,?,?,?)",
+                  (start, stop, 1, mode, "manual:op", algo_id))
+
+
+@pytest.mark.parametrize("stop", ["2026-09-29T15:20:00", None], ids=["run over", "still running"])
+def test_a_simulated_trade_is_never_booked_as_real_money(tmp_db, tmp_path, stop):
+    """Only the file's name decided. A program started on paper that wrote gk50k_trades.csv had its simulated
+    profit booked as real money for good: in the blotter, the reports and the tax sheet."""
+    _run(tmp_db, "paper", "2026-09-29T09:05:00", stop)
+    if stop:
+        _run(tmp_db, "live", "2026-09-30T09:05:00", "2026-09-30T15:20:00")
+    write_log(tmp_path, "gk50k_trades.csv", ROWS if stop else ROWS[:1])
+    assert TradeLogs(tmp_db).ingest("og", tmp_path) == (2 if stop else 1)
+    assert [r["mode"] for r in tmp_db.trades(algo_id="og")] == (["live", "paper"] if stop else ["paper"])
+    said = [e["message"] for e in tmp_db.events(limit=5) if e["level"] == "warn"]
+    assert len(said) == 1 and "1 trade in gk50k_trades.csv booked as paper" in said[0]
+    assert TradeLogs(tmp_db).ingest("og", tmp_path) == 0, "nor booked again when the file is read afresh"
+
+
+def test_the_files_name_decides_when_no_run_is_on_record(tmp_db, tmp_path):
+    _run(tmp_db, "paper", "2026-09-29T09:05:00", "2026-09-29T10:00:00")            # over before the trade
+    _run(tmp_db, "paper", "2026-09-29T09:05:00", None, algo_id="another")
+    write_log(tmp_path, "gk50k_trades.csv", ROWS)
+    TradeLogs(tmp_db).ingest("og", tmp_path)
+    assert {r["mode"] for r in tmp_db.trades(algo_id="og")} == {"live"}
+
+
+def test_a_trade_already_booked_the_old_way_is_not_booked_twice(tmp_db, tmp_path):
+    write_log(tmp_path, "gk50k_trades.csv", ROWS[:1])
+    TradeLogs(tmp_db).ingest("og", tmp_path)
+    _run(tmp_db, "paper", "2026-09-29T09:05:00", "2026-09-29T15:20:00")
+    assert TradeLogs(tmp_db).ingest("og", tmp_path) == 0
+    assert [r["mode"] for r in tmp_db.trades(algo_id="og")] == ["live"], "a trade on record is never changed"
+
+
 def test_junk_in_the_trade_log_is_skipped(tmp_path):
     p = write_log(tmp_path, "gk50k_trades.csv", ["", "garbage,row", ROWS[0]])
     assert len(read_trade_log(p)) == 1

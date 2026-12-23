@@ -19,6 +19,23 @@ export interface StopState {
   note: string | null;
 }
 
+/** What a stop, a flatten or an emergency stop answers. */
+export interface StopAnswer {
+  detail?: string;
+  /** The contract that was held and has no sale on record. */
+  open_trade?: string | null;
+}
+
+/**
+ * Stopped is not the same as sold. Every answer used to be shown as good news, "sold on its way out" included,
+ * whether or not a sale had been booked. This is the text to show as a problem when none was, else null.
+ */
+export function noSale(answer: unknown): string | null {
+  const a = answer as StopAnswer | null | undefined;
+  if (!a || typeof a !== "object" || !a.open_trade) return null;
+  return a.detail || `Stopped, but no sale of ${a.open_trade} is on record: check the Angel One app now.`;
+}
+
 export function stopState(runtime: Algo["runtime"] | null | undefined, nowSec: number): StopState {
   const stopping = runtime?.running ? runtime.stopping : null;
   if (!stopping) return { label: "Stop", waiting: false, note: null };

@@ -30,7 +30,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 
-from app import escalation, webpush
+from app import escalation, trade_watch, webpush
 from engine.clock import now_ist
 from shared.event_types import normalise
 
@@ -63,7 +63,7 @@ RULES: list[tuple[str, str, re.Pattern]] = [
     ("unprotected", "critical", re.compile(r"\bNO STOP IS RESTING AT\b|\bno stop could be left\b|^\S*\s*SERVER STOPPING with\b")),
     ("holding", "critical", re.compile(r"\bSTILL SHOWS -?\d+ of\b|\bBUY IT BACK\b|\b(?:ENTRY|P&L) UNVERIFIED\b|"
                                        r"\bcannot confirm what is held\b|\bNOT A MULTIPLE OF LOT\b|"
-                                       r"\bEXIT ORDERS MAY STILL BE RESTING\b")),
+                                       r"\bORDERS? MAY STILL BE RESTING\b|\bMISMATCH: Angel\b|\bMISMATCH: the earlier order\b")),
     ("untracked", "warn", re.compile(r"\bUNTRACKED\b.*\bthe bot does NOT manage it|\bCLOSED OUTSIDE THE BOT\b")),
     ("state_file", "critical", re.compile(r"\bSTATE FILE COULD NOT BE\b")),
     ("ip_changed", "critical", re.compile(r"\bIP MISMATCH\b")),
@@ -205,6 +205,8 @@ class Notifier:
         self._task: asyncio.Task | None = None
         self._silent: dict[str, bool] = {}
         self._said: dict[tuple, float] = {}      # (algorithm, kind, line without its numbers) -> when it was sent
+        # Whether an open trade is being looked after, from what the desk sees itself (app/trade_watch.py).
+        self.watch = trade_watch.TradeWatch(db, fleet, sender, line_said=self._line_said) if fleet is not None else None
 
     def _sent(self) -> list[str]:
         return list(self.db.kv_get(SENT_KEY, None) or [])
@@ -228,13 +230,14 @@ class Notifier:
                 escalation.tick(self.db, deliver, deliver_escalation)
             except Exception:
                 pass
+        # Before the check below: these go in the journal, and so the alert centre, with no phone set up.
+        sent = self._watch()
         if not any(channels().values()) and not webpush.subscriptions(self.db) and self.sender is send:
             # Nothing configured: keep the cursor at the head so turning a channel on
             # later does not replay a backlog of old trades.
             head = max((e["id"] for e in self.db.events(limit=1)), default=0)
             self.db.kv_set(CURSOR_KEY, head)
-            return 0
-        sent = 0
+            return sent
         cursor = self.db.kv_get(CURSOR_KEY, None)
         if cursor is None:
             cursor = max((e["id"] for e in self.db.events(limit=1)), default=0)
@@ -266,11 +269,30 @@ class Notifier:
                 del self._said[k]
             return bool(open_)
         if kind in REPEATED:
-            key, now = (algo_id, kind, normalise(e.get("message") or "")), time.monotonic()
+            said = str(e.get("message") or "")
+            if (self.watch is not None and self.watch.has_said(algo_id, kind)
+                    and (kind != "unprotected" or "NO STOP IS RESTING" in said)):
+                return False
+            key, now = (algo_id, kind, normalise(said)), time.monotonic()
             if key in self._said and now - self._said[key] < REPEAT_SEC:
                 return False
             self._said[key] = now
         return True
+
+    def _line_said(self, algo_id: str, kind: str) -> bool:
+        """Whether the program's own line of this kind was sent lately."""
+        now = time.monotonic()
+        return any(k[:2] == (algo_id, kind) and now - at < REPEAT_SEC for k, at in self._said.items())
+
+    def _watch(self) -> int:
+        if self.watch is None:
+            return 0
+        try:
+            return self.watch.tick()
+        except Exception as e:  # said once: a watch that fails quietly is worse than none
+            if self._mark(f"watch:{type(e).__name__}:{now_ist().date()}"):
+                self.db.add_event("error", f"the open-trade watch failed: {type(e).__name__}: {str(e)[:160]}", source="api")
+            return 0
 
     def _no_data(self, names: dict, now=None) -> int:
         """A running program that has written no status for NO_DATA_SEC in market hours, and when it is back.
