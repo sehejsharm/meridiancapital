@@ -37,6 +37,7 @@ from app import escalation, late, outbox, webpush
 from app.config import settings
 from engine.clock import now_ist
 from shared.event_types import normalise
+from shared.market_calendar import year_without_list
 
 POLL_SECONDS = 5.0
 LINES_PER_PASS = 5000       # journal lines read in one pass
@@ -455,8 +456,6 @@ class Notifier:
     def _holidays(self) -> int:
         """The evening before a closure the scheduler will respect (and its morning), and once a month that a
         year has no list: on its holidays everything armed would start on a closed market."""
-        from shared.market_calendar import year_without_list
-
         now = now_ist()
         if now.hour < 15:
             return 0

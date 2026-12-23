@@ -98,3 +98,12 @@ def _reset_login_throttle():
     reset()
     yield
     reset()
+
+
+@pytest.fixture(autouse=True)
+def _no_warning_about_a_missing_holiday_list(request, monkeypatch):
+    """From 15:00 IST on the desk warns once a month that a year has no holiday list, and a test's own database has
+    none: a dozen tests that count alerts passed in the morning and failed in the afternoon. tests/test_calendar.py
+    is about that warning itself."""
+    if request.module.__name__.rpartition(".")[2] != "test_calendar":
+        monkeypatch.setattr("app.notify.year_without_list", lambda _today, _known: None)

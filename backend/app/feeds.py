@@ -77,7 +77,7 @@ def _parse_rss(source: str, payload: bytes) -> list[dict]:
     for node in nodes:
         title = _clean(node.findtext("title"), 220)
         link = (node.findtext("link") or "").strip()
-        if not title or not link:
+        if not title or not link.lower().startswith(("https://", "http://")):      # it is opened from the desk
             continue
         items.append(
             {

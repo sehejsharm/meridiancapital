@@ -126,6 +126,15 @@ def test_news_parses_rss_and_drops_incomplete_items():
     assert items[0]["published"].startswith("2026-09-14T05:00")
 
 
+def test_a_headline_leads_to_a_web_address_only():
+    """It is opened from the desk, with whoever reads it signed in."""
+    from app.feeds import _parse_rss
+
+    links = ("javascript:alert(1)", "data:text/html,x", "//e.test/a", "HTTPS://e.test/b", "http://e.test/c")
+    xml = "<rss><channel>" + "".join(f"<item><title>t</title><link>{x}</link></item>" for x in links) + "</channel></rss>"
+    assert [i["link"] for i in _parse_rss("Test", xml.encode())] == list(links[3:])
+
+
 def test_news_deduplicates_across_sources(monkeypatch):
     from app import feeds
 
