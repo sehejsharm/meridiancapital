@@ -113,12 +113,14 @@ Nothing below has been done.
    only, or halt.
 3. **Which version runs.** Neither v23 nor v23.1 should be the long-term one, because of the request limit. v23.2 is the fix, once it
    has been through the same test.
-4. **Two guards to add** (each needs a go-ahead, and neither touches entries, stops or size on a normal day):
-   - *Frozen price:* a message when an open trade's price has not changed for 3 minutes. In 881 real trades that never happened once,
-     so it should not cry wolf. Message only, or also sell?
-   - *Wide spread:* read bid and offer before the buy and skip the trade if the offer is far above the last price, for example 3%. The
-     usual whole spread is ₹0.46, ₹0.64 at the 95th percentile. An earlier study led the owner to refuse a 50-paise cap; this is a
-     limit for broken quotes, not a price cap.
+4. **Two guards, approved on 23 December 2026 for v23.2.** Built and tested on v23.1; not yet in v23.2, whose file has not been
+   available here. Neither is live.
+   - *Frozen price:* a message when an open trade's price has not changed for 3 minutes. It sells nothing.
+   - *Wide spread:* no buy while the best offer is more than 3% above the last price; it looks again every 20 seconds. If the
+     quote cannot be read, the buy goes ahead as before. Of 41,448 real recorded quotes over 24 days, 3 were above 3%.
+   - In the fault runs, the 15% offer was refused on 6 of 6 days, a 2% offer was bought, and the frozen price was reported after 3
+     minutes. On the 140 days since 28 May 2026 the guarded program made the same 87 trades, same second, price and exit, with
+     no guard message.
 5. **Do not pick new settings from the unseen days.** They would stop being unseen.
 
 ## What this cannot show

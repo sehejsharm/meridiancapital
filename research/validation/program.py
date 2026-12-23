@@ -61,6 +61,7 @@ class Angel:
         self.true = lambda c: self.tick(self.S.p[c], c)     # what the exchange trades at
         self.shown = None                                   # what Angel's price call says, when it differs
         self.ask_over = 0.0                                 # how far the offer is above the last price
+        self.no_depth = False                               # the bid and offer cannot be read
         self.bars_until = None                              # no candle after this minute
         self.fault = lambda o: ""
         self._request = None
@@ -175,8 +176,12 @@ class Angel:
         px = self.index() if exch == "NSE" else self.quote(int(token))
         return {"status": True, "data": {"ltp": px}} if px else {"status": False, "message": "no price"}
 
-    def getMarketData(self, _mode, tokens):
-        return {"status": True, "data": {"fetched": [{"symbolToken": t, "ltp": self.quote(int(t))} for t in tokens.get("NFO", [])]}}
+    def getMarketData(self, mode, tokens):
+        if mode == "FULL" and self.no_depth:
+            return {"status": False, "message": "no quote"}
+        px = {t: self.quote(int(t)) for t in tokens.get("NFO", [])}
+        offer = {t: [{"price": round(p * (1 + self.ask_over), 2)}] if p else [] for t, p in px.items()}
+        return {"status": True, "data": {"fetched": [{"symbolToken": t, "ltp": p, "depth": {"buy": [], "sell": offer[t]}} for t, p in px.items()]}}
 
     def getCandleData(self, p):
         lo, hi = (datetime.strptime(p[k], "%Y-%m-%d %H:%M") for k in ("fromdate", "todate"))
@@ -280,7 +285,7 @@ def replay(P, S, first, last, worker, workers):
             mine = dict(sec=(at(buy) - datetime.fromisoformat(day)).total_seconds(), c=int(buy["symboltoken"]), e=buy["averageprice"], qty=int(buy["quantity"]),
                         x=sum(int(o["filledshares"]) * o["averageprice"] for o in sells) / n if n else None,
                         xsec=(at(sells[-1]) - datetime.fromisoformat(day)).total_seconds() if n else None, why=rows[-1].get("reason") if rows else None, held=api.held())
-        out.append(dict(day=day, backtest=bt, program=mine, orders=len(api.asked), errors=[x for x in lines if "loop error" in x or "SystemExit" in x][:2]))
+        out.append(dict(day=day, backtest=bt, program=mine, orders=len(api.asked), said=[x for x in lines if "PRICE FROZEN" in x or "best offer" in x][:3], errors=[x for x in lines if "loop error" in x or "SystemExit" in x][:2]))
     return out
 
 
@@ -320,6 +325,11 @@ def faults(P, S, _first, _last, worker, workers):
         return lambda a, c, g, m: setattr(a, "ask_over", over)
     paid = lambda api, lines: dict(paid_over_last_price=round(float(next((o["averageprice"] for o in api.book if o["transactiontype"] == "BUY" and int(o["filledshares"])), np.nan)), 2))  # noqa: E731
     case("offer 15% above the last price", setup=far_offer(0.15), end_after=6, after=paid)
+    case("offer 2% above the last price", setup=far_offer(0.02), end_after=6, after=paid)
+
+    def unread(a, c, g, m):
+        a.no_depth = True
+    case("bid and offer cannot be read", setup=unread, end_after=6)
 
     def stuck(a, c, g, m):
         a.fault = lambda o: "stuck" if o["transactiontype"] == "BUY" else ""
@@ -346,7 +356,7 @@ def faults(P, S, _first, _last, worker, workers):
                 return a.tick(S.p[q], q) if c.t < t0 else base.get(q) or true(q) and base[q]
             a.true, a.shown = true, shown
         return put
-    warned = words("NO PRICE", "frozen", "not moved")
+    warned = words("PRICE FROZEN", "NO PRICE")
     case("price frozen, option slides 60% in 10 minutes", setup=frozen(0.6, 10), end_after=30, after=warned)
     case("price frozen, option gaps 60% at once", setup=frozen(0.6, 0), end_after=30, after=warned)
     case("price frozen, option gaps 60% at once, to the close", setup=frozen(0.6, 0), end_after=900, after=warned)
