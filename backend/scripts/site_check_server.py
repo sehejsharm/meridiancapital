@@ -83,6 +83,14 @@ DEMO_INVESTOR = ("demo.investor", "site-check-investor")
 DEMO_INVITE_CODE = "MC-DEMS-STEC-HECK-NVTE"
 
 
+def _sample(db, at: str, equity: float, peak: float, day_pl: float, spot: float | None = None) -> None:
+    """One account value, stamped with its own time. Stamped with the clock's, a server started near 10:30 gave the
+    trade below its Greeks and one started later did not, and the reference pictures failed for that hour."""
+    db.add_equity_sample(at[:10], equity, 0.0, peak, day_pl, algo_id="check", spot=spot)
+    with db.conn() as c:
+        c.execute("UPDATE equity_samples SET ts = ? WHERE id = (SELECT MAX(id) FROM equity_samples)", (at,))
+
+
 def _seed_fund(db) -> None:
     import secrets
     import time
@@ -104,8 +112,8 @@ def _seed_fund(db) -> None:
     opening = round(closes[0] / (1 + rets[0]), 2)
     prev = opening
     for d, c in zip(days, closes):
-        db.add_equity_sample(d.isoformat(), prev, 0.0, prev, 0.0, algo_id="check")
-        db.add_equity_sample(d.isoformat(), c, 0.0, max(prev, c), round(c - prev, 2), algo_id="check")
+        _sample(db, f"{d}T09:15:00", prev, prev, 0.0)
+        _sample(db, f"{d}T15:29:00", c, max(prev, c), round(c - prev, 2))
         prev = c
     inception = days[0].isoformat()
     f = models.create_fund(db, "Demo Fund I", inception, {"crystallization": "quarterly"}, "site-check",
@@ -170,7 +178,7 @@ trade_id = db.add_trade({"entry_ts": f"{day}T10:30:00", "exit_ts": f"{day}T10:34
                          "entry_prem": 150.0, "exit_prem": 158.0, "gross": 520.0, "charges": 70.0, "net": 450.0,
                          "reason": "TRAIL", "peak_pct": 26.7, "hold_min": 4, "algo_id": "check"})
 for k in range(6):
-    db.add_equity_sample(day, 50000.0 + 75 * k, 0.0, 50000.0 + 75 * k, 75.0 * k, algo_id="check", spot=25500.0 + k)
+    _sample(db, f"{day}T10:3{k}:00", 50000.0 + 75 * k, 50000.0 + 75 * k, 75.0 * k, spot=25500.0 + k)
 db.add_event("ok", "[10:30:01] ENTER BUY CE 25500 (ITM) x1 lot @ 150.00", source="program", algo_id="check")
 with open(os.path.join(data, "trade_id"), "w", encoding="utf-8") as fh:
     fh.write(str(trade_id))

@@ -218,12 +218,15 @@ def _crash_loop(day: str):
                       (f"{day}T09:0{i}:00", f"{day}T09:0{i}:30", 100 + i, "live", "manual", "og", 1, "exited"))
 
 
-def _kv_and_commands() -> tuple:
-    """Settings, halts and commands. The status is published once a second whatever anyone asks for."""
-    from app.feed import K_FEED_STATUS
+# What the desk's own loops write, at their own moment, whatever anyone asks for: the status, how far the alerts have
+# read, the day's chores. Compared as well, a test failed whenever one of them came in between.
+_BY_THE_LOOPS = ("feed:", "notify:", "upkeep:", "closecheck:latest")
 
+
+def _kv_and_commands() -> tuple:
+    """Settings, halts and commands."""
     with _db().conn() as c:
-        kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv") if r["key"] != K_FEED_STATUS}
+        kv = {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM kv") if not r["key"].startswith(_BY_THE_LOOPS)}
         cmds = [tuple(r) for r in c.execute("SELECT * FROM commands")]
     return kv, cmds
 

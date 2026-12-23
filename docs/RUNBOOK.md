@@ -65,6 +65,23 @@ overrides that; use it only when the alternative is worse.
 While the API restarts (a few seconds), the pages wait for it. A button pressed in that moment
 fails and says so: press it again.
 
+The dashboard is updated by the push to `main`, the server by this command, so for a while the new dashboard
+runs on the old server. That works: every page, control and the partner portal were checked that way.
+
+### Undoing an update
+
+Same hours, same installer, with the commit that ran before (the deck shows the server's commit;
+`git log --oneline -10` lists the others):
+
+    cd ~/meridiancapital && git checkout <commit> && sudo bash backend/deploy/install.sh
+
+The database needs nothing. Rehearsed on a year of data (23 Dec 2026), with a program running, from the code of
+22 Dec to the new one, back, and forward again: about 2 s without the API each time, the program untouched,
+nobody signed out, no row lost or changed, every page answering. The rehearsal was of the code and the database,
+not of the installer on a VM. Forward again: `git checkout main && git pull`, then the installer.
+
+The dashboard is undone on its own: Vercel → the project → Instant Rollback.
+
 ## 5. Restoring the database
 
 When: the phone says **THE DATABASE IS DAMAGED**, or the server is lost and a new one is installed. One command, on
