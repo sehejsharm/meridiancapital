@@ -1,4 +1,4 @@
-# Risk register: trading program v21 and v22
+# Risk register: the trading program, v21 to v23.2
 
 Every problem found in the risk review of 22 December 2026, and what was done about each the same day.
 
@@ -177,7 +177,7 @@ From search summaries, not the full rules. Not legal advice; the questions for c
 | ID | Problem | Why it matters | Status |
 |---|---|---|---|
 | C1 | Market orders from algorithms | The broker's pages conflict: one says prohibited, another says converted to limit orders. A refused exit is the danger. Get the answer in writing | Owner: ask the broker in writing. v23 falls back to a limit order if a market order is refused |
-| C2 | API access rules | A fixed IP address is required and there is an order-rate limit. The program is far below the limit; a breach could block API access | Owner. The address can now be changed without a new file |
+| C2 | API access rules | A fixed IP address is required and there is an order-rate limit. On a normal day the program makes about 10 order requests an hour, against a limit of 1,000; only in a long trading halt did v23 go past it (F22). A breach could block API access | Owner. The address can now be changed without a new file. The rate is held down in v23.2 |
 | C3 | Trading other people's money | A self-built algorithm is for its owner and close family. Managing outside money needs registration | Owner and counsel, before more outside money |
 | C4 | Showing returns to investors | Backtests and reports may count as advertising | Owner and counsel |
 | C5 | Tax | F&O is business income. Filing late loses the right to carry losses forward | Owner and accountant |
@@ -236,7 +236,7 @@ a strategy keeps once it leaves its backtest.
 Real NIFTY option prices, December 2020 to December 2026: 878 trades by v23's own rules, 737 of them from the years its
 settings were chosen on and 141 that no setting was ever chosen on. One lot, ₹0.30 slippage a side, STT at 0.15%. The
 marks were written down before each test ran. v23.2 makes the same 878 trades, to the minute and the tick, so the results
-are its results too.
+are its results too. Sections 2 to 5 used v22's rules or an earlier list of 873 trades, so their figures differ a little.
 
 | Test | Mark | Result | |
 |---|---|---|---|
@@ -263,7 +263,7 @@ choppy. India VIX at 12 or lower the evening before: 0.83. Between 14 and 17: 1.
 ### Pre-mortem of v23.2: each cause and its guard
 
 Order faults were tested on a simulated Angel that runs the program's own trading loop: 95 planned faults, 26 halts of the whole exchange, 33 long halts, empty order
-numbers and cut-short lists, and 900 days with random faults. No case ended with a wrong position.
+numbers and cut-short lists, and 1,200 days with random faults. None ended with a wrong position (v23: 12 of 600 days did).
 
 | Cause | Guard | Tested | Still open |
 |---|---|---|---|
@@ -276,9 +276,9 @@ numbers and cut-short lists, and 900 days with random faults. No case ended with
 | Two copies, or two algorithms, on one account | The server takes one start at a time and refuses a second (F18) | Backend tests | A copy started by hand on the VM: never do that |
 | The server dies, restarts, or its disk fills | The state is written in one step with a copy; the trade is taken up again; the log cannot end the program (F4, F7, F15, F28) | Bench | |
 | A new version goes in, or an old one back, with a trade open | Both read the same state file | Bench: between days, with a trade open and just after a buy, both ways | Not on purpose: upload with no trade open |
-| Stop is pressed while Angel refuses everything | It tries for 55 seconds, then says the trade is still open; Angel's stop stays | Bench | Press Start: it sells and books the trade |
+| Stop is pressed while Angel refuses everything | It tries for 55 seconds, then says the trade is still open; Angel's stop stays | Bench: 6 of the 1,200 days | Press Start: it sells and books the trade |
 | Hand trades in the same account | Reported (F17) | Bench | Owner decides whether to stop them |
 | Size grows past the market, or past the fixed limits | At most 10 lots. The daily and weekly loss limits are fixed amounts, so they stop a larger account sooner | T5 | Owner decides before the account grows |
 | The halt locks in a loss | A message at −20% | Section 9 | Owner decides beforehand what happens at −30% |
-| The real Angel does something the simulated one does not | Paper sessions send no orders, so they cannot show it | Not tested | **Yes.** `--selltest` buys and sells one cheap lot; then one lot live with the app open |
+| The real Angel does something the simulated one does not | Paper sessions send no orders, so they cannot show it | Not tested | **Yes.** One real lot first: [RUNBOOK.md](RUNBOOK.md), section 21; then one lot a day with the app open |
 | Angel stops taking market orders from algorithms (C1) | A refused market sale goes again as a limit order | Bench | Owner asks Angel in writing |

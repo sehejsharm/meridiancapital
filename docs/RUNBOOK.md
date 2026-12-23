@@ -339,3 +339,28 @@ turns on is sent once, after the close. It is not an emergency, and nothing is s
 - **Position against Angel:** find the cause before the next trade. Compare the day's fills in the Angel One app with
   the Blotter. If you traded by hand, that explains it. If not, an order may have been sent twice.
 - **Anything else** is about the size, the version or the plan, and is best decided outside market hours.
+
+## 21. One real lot before a new version trades real money
+
+A paper session sends no orders, so it cannot show how Angel answers them. The program can check that itself:
+it buys one lot of a call priced ₹0.50 to ₹8, sells it ten seconds later through its own order code, and compares
+Angel's position, trades and charges with its own. It is a real trade and costs a few rupees and the charges.
+
+After the three paper sessions, on a trading day between 09:20 and 15:15, with **every program stopped** (a second login ends
+the first one's):
+
+```bash
+sudo ls /var/lib/meridian/programs
+```
+
+Put the name shown there in place of `NAME`, twice:
+
+```bash
+sudo -u meridian bash -c 'cd /var/lib/meridian/programs/NAME && /opt/meridian/backend/.venv/bin/python NAME.py --selltest'
+```
+
+It shows the contract and waits for you to type `SELLTEST`; anything else sends nothing. The file there is the version that was
+started last, on paper or live.
+
+- **SELL PATH VERIFIED ON ANGEL**: the version may trade real money, one lot at first, with the Angel One app open.
+- **SELL TEST FAILED** or **SELL FAILED**: sell the position in the app if it is still there, and do not start the version live.
