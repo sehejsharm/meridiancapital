@@ -1,10 +1,9 @@
-"""Every set of trading rules the program has had, on the same days, one lot each.   python -I versions.py <store> <raw> <out.json>
+"""Every set of trading rules the program has had, on the same days, one lot each.   python -I versions.py <store> <out.json>
 
 Rules rebuilt from docs/PROGRAM_CHANGELOG.md, the notes in the program and the retired built-in engine. Versions not listed changed
 sizing, order handling or the display, not the trades: v8 = v7, v13-v16 = v12, v19.1 = v19, v21/v23/v23.1/v23.2 = v20.
 Every version was written while looking at May 2021 - May 2026, so only the days outside it are a fair comparison."""
 import json
-import os
 import sys
 
 import numpy as np
@@ -86,7 +85,7 @@ def drop(n):
     return float((np.maximum.accumulate(np.r_[0, eq])[1:] - eq).max())
 
 
-def main(store, raw, dst):
+def main(store, dst):
     S = E.Store(store)
     d = S.days.astype(str)
     names = list(RULES)
@@ -94,8 +93,6 @@ def main(store, raw, dst):
     late = {v: play(S, v, DIN=1)[0] for v in names}
     bad = {v: play(S, v, WORST=0)[0] for v in names}
     dear = {v: play(S, v, slip=1.0)[0] for v in names}
-    from regimes import daily
-    vix = daily(os.path.join(raw, "vix")) if os.path.isdir(os.path.join(raw, "vix")) else None
     first = np.array([S.x[S.d0[q], 0] if S.d0[q] < S.d0[q + 1] else np.nan for q in range(len(d))]) / 100
     close = np.array([S.x[S.d0[q + 1] - 1, 3] if S.d0[q] < S.d0[q + 1] else np.nan for q in range(len(d))]) / 100
     ma = np.array([np.nanmean(close[max(0, q - 100):q]) if q > 20 else np.nan for q in range(len(d))])
@@ -150,4 +147,4 @@ def main(store, raw, dst):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:3])

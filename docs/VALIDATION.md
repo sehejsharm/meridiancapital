@@ -107,13 +107,13 @@ factor 1.38 either way, 0.85 instead of 0.93 on the unseen days. Nothing needs c
 
 `research/validation/versions.py` rebuilds every set of trading rules from the change log and runs them on the same days, one lot each.
 Profit factor, ₹0.30 slippage unless stated. v8, v13–v16, v19.1 and v21–v23.2 (except v22) changed sizing, order handling or the
-display, not the trades. v9 and v10 are within 0.02 of v7 on both halves. Nothing separate is recorded for v1–v6: "before v7" is the
+display, not the trades. v9 and v10 are within 0.03 of v7 on both halves. Nothing separate is recorded for v1–v6: "before v7" is the
 old exits, kept in the retired built-in engine.
 
 | | before v7 | v7-v8 | v11 | v12-v16 | v17 | v18 | v19 | v20-v23.2 | v22 |
 |---|---|---|---|---|---|---|---|---|---|
 | May 2021 – May 2026, the years they were built on | 1.01 | 1.02 | 1.15 | 1.22 | 1.21 | 1.31 | 1.40 | 1.48 | 1.53 |
-| **Unseen days, all 144** | 0.88 | 0.95 | 0.99 | 1.01 | 1.13 | 1.11 | 1.01 | 0.93 | 0.86 |
+| **Unseen days** (144 trades; 181 before v11) | 0.88 | 0.95 | 0.99 | 1.01 | 1.13 | 1.11 | 1.01 | 0.93 | 0.86 |
 | Unseen: January – May 2021 | 1.33 | 1.24 | 1.24 | 1.32 | 1.26 | 1.16 | 1.22 | 1.03 | 1.04 |
 | Unseen: June – December 2026 | 0.74 | 0.86 | 0.88 | 0.88 | 1.06 | 1.09 | 0.91 | 0.87 | 0.77 |
 | Quiet market | 0.88 | 0.84 | 0.74 | 0.87 | 0.93 | 0.96 | 0.99 | 1.08 | 1.06 |
@@ -126,7 +126,7 @@ old exits, kept in the retired built-in engine.
 | SENSEX | 0.84 | 0.94 | 0.84 | 0.92 | 0.90 | 0.89 | 0.94 | 0.99 | 1.01 |
 
 - **No version is best in every scenario.**
-- On the years they were built on, each version from v17 to v22 beats the one before. On the unseen days the order reverses after
+- On the years they were built on, each version from v18 to v22 beats the one before. On the unseen days the order reverses after
   v17: 1.13, 1.11, 1.01, 0.93, 0.86. That is what over-fitting looks like.
 - The reversal is not proven either. v18 and v23.2 end differently on 49 unseen trades; v18 was better on 22 of them, and its lead
   comes from a few large winners. v23.2 minus v18 lies between −3.1% and +0.3% of premium a day (95% range).
