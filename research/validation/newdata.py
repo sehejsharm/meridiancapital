@@ -221,6 +221,7 @@ def summary(s):
 def nifty(old, new, dst):
     S, Z = E.Store(old), E.Store(new)
     days = np.flatnonzero(S.has & (S.days < Z.days[Z.has][0]))     # the last three days of 2020 are in the store used before
+    np.savetxt(f"{dst}/sessions.txt", np.union1d(S.days, Z.days), fmt="%s")          # every session, for the program's own halts in detail.py
     N, M = nifty_trades(S, days), nifty_trades(S, days, DMAX=45)
     U = nifty_trades(Z, np.flatnonzero(Z.has & Z.unseen))
     out = {}

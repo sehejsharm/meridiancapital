@@ -197,3 +197,9 @@ of 2020 were also removed, because the store used before already holds them. The
 | Overlapping day removed | 124 | +4.50% | 99% |
 
 Pooled with the 775: 81%, 84%, 84%. All three conditions pass in each version.
+
+**A correction to the account run, made after its first result.** After four losses in a row the program sits out the next session,
+traded or not. `detail.py` skipped the next trade in the list instead. The archive has about three tradable days a month, so that was
+often a trade weeks later. It now counts real sessions. The correction raised the result: over 2019-2020 the account's gain went from
++20% to +28% and its deepest fall from 6% to 8%. No trade changed, and the third condition passes either way. The first two do not use
+the account.

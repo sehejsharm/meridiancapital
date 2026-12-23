@@ -1,4 +1,4 @@
-"""Every breakdown of a trade list written by newdata.py.   python -I detail.py <trades.csv> <units: 65 | premium=13000> <out.json> <name>=<first date>:<last date> ...
+"""Every breakdown of a trade list written by newdata.py.   python -I detail.py <trades.csv> <units: 65 | premium=13000> <out.json> <sessions.txt> <name>=<first date>:<last date> ...
 
 One lot (or Rs 13,000 of premium) per trade. Results as shares of the premium and in rupees; the rupee output stays out of the repository."""
 import json
@@ -79,31 +79,34 @@ def tables(s):
     return out
 
 
-def account(s, start, halts, pick=None):
+def account(s, start, halts, calendar, pick=None):
     """The program's own size and halts on one trade a day. Prices are put on a 65-unit lot whose net result is the trade's own."""
     e, u = s.premium_rs.values / 65, .0003513 * 1.18
     b = (e + .30) * 65
     x = (s.net_rs.values + 47.2 + b * (1 + u + .00003)) / (1 - u - .0015) / 65 + .30
     day = pd.to_datetime(s.date)
     week = (day - pd.Timestamp("1970-01-05")).dt.days.values // 7
-    _, ses = np.unique(s.date.values, return_inverse=True)
+    dates, nth = np.unique(s.date.values, return_inverse=True)
+    ses = np.searchsorted(calendar, dates)                       # after four losses the program sits out the next session, traded or not
+    assert (calendar[ses] == dates).all(), "a trade on a day that is not in the session list"
     if pick is None:
         eqs = np.zeros(len(s))
-        q = A.walk(e, x, week, ses, start, halts, eqs)
+        q = A.walk(e, x, week, ses[nth], start, halts, eqs)
         return dict(end_rs=float(q[0]), change_rs=float(q[0] - start), deepest_fall_pct=100 * float(q[1]), halted_on=s.date.iloc[q[2]] if q[2] >= 0 else None, trades_taken=int(q[3]), of=len(s), days_sat_out=int(q[4]), weeks_stopped=int(q[5])), eqs
-    f, n = np.unique(ses, return_index=True)[1], np.bincount(ses)
+    f, n = np.unique(nth, return_index=True)[1], np.bincount(nth)
     out = np.zeros((len(pick), 3))
     for k, u in enumerate(pick):
         i = f + (u * n).astype(int)
-        q = A.walk(e[i], x[i], week[i], np.arange(len(i)), start, halts, np.zeros(len(i)))
+        q = A.walk(e[i], x[i], week[i], ses, start, halts, np.zeros(len(i)))
         out[k] = q[0] - start, q[1], q[2] >= 0
     return dict(days=len(n), in_profit=float((out[:, 0] > 0).mean()), halted=float(out[:, 2].mean()), middle_rs=float(np.median(out[:, 0])), worst_5pct_rs=float(np.quantile(out[:, 0], .05)), best_5pct_rs=float(np.quantile(out[:, 0], .95)), middle_deepest_fall_pct=100 * float(np.median(out[:, 1]))), None
 
 
-def main(src, units, dst, *spans):
+def main(src, units, dst, sessions, *spans):
     t = pd.read_csv(src, dtype={"date": str})
     t = money(t, None, None) if units.startswith("premium") else money(t, int(units), .30)
     assert np.allclose(t.net_rs / t.premium_rs, t.net, atol=2e-4), "rupees and shares disagree"
+    calendar = np.loadtxt(sessions, dtype=str)
     out = {}
     for sp in spans:
         name, w = sp.split("=")
@@ -112,7 +115,7 @@ def main(src, units, dst, *spans):
         out[name] = tables(s)
         many = s.date.duplicated().any()
         g = np.random.default_rng(23).random((4000, s.date.nunique())) if many else None
-        out[name]["account"] = {f"{int(k)} halts {'on' if h else 'off'}": account(s, k, h, g)[0] for k in (155_000.0, 200_000.0) for h in (True, False)}
+        out[name]["account"] = {f"{int(k)} halts {'on' if h else 'off'}": account(s, k, h, calendar, g)[0] for k in (155_000.0, 200_000.0) for h in (True, False)}
         r = s.groupby("date").net_rs.sum()
         out[name]["curve"] = dict(date=r.index.tolist(), total_rs=r.cumsum().round().tolist())
         c = [q for q in ("date", "stock", "side", "strike", "expiry", "bought_at", "entry", "sold_at", "exit", "exit_reason", "net", "net_rs") if q in s]
