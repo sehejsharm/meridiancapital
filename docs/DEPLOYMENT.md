@@ -352,8 +352,8 @@ another in the same region, so after the move none of those change.
    sudo bash backend/deploy/migrate.sh export
    ```
 
-   It refuses while anything is running. Then it **stops and disables the API on the old
-   VM** before copying, so the two VMs can never both start the same algorithm at 09:05
+   It refuses while anything is running. Then it **stops and disables the API and the backups
+   on the old VM** before copying, so the two VMs can never both start the same algorithm at 09:05
    and nothing written after the copy is lost. It prints the bundle's path and the exact
    commands for the new VM.
 3. **Copy the bundle across**, through your laptop:
@@ -396,8 +396,10 @@ another in the same region, so after the move none of those change.
    boot volume* ticked**, so it stops counting against the 200 GB. Never release the
    reserved IP: Angel's whitelist depends on it.
 
-Until step 7, going back is reversing step 5 (the IP back to the old VM) and
-`sudo systemctl enable --now meridian-api` there.
+Until step 7 you can go back. `sudo bash backend/deploy/migrate.sh export` on the **new** VM stops it and bundles
+what was written there; reverse step 5 (the IP back to the old VM); and on the **old** VM either `migrate.sh import`
+that bundle or, if nothing was written on the new one, `sudo bash backend/deploy/migrate.sh resume`. Never let both run:
+each would send every order.
 
 ## Operating
 

@@ -11,7 +11,7 @@
 # the API on the old VM before it copies anything. Two VMs both armed would both
 # start the same algorithms at 09:05 — on real money, every order twice. And
 # nothing written on the old VM after the copy would reach the new one.
-# To roll back:  sudo systemctl enable --now meridian-api   (on the old VM)
+# To go back:  sudo bash backend/deploy/migrate.sh resume   (on the old VM)
 #
 # import expects install.sh to have run on the new VM already (it builds the
 # service account, the venv and the unit). It sets aside whatever data and env
@@ -32,6 +32,10 @@ warn() { printf '\033[1;33m[!] %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31m[x] %s\033[0m\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "Run with sudo."
+
+# The services, and every timer beside this script: an old VM that goes on backing up sends copies of a database nobody
+# writes to any more to where the new VM's are kept, and the newest there is what a restore takes.
+units() { echo meridian-api meridian-feed; (cd "$(dirname "${BASH_SOURCE[0]}")" && ls meridian-*.timer); }
 
 # The data directory the service actually uses: the env file's value if it sets
 # one, the install default otherwise.
@@ -81,6 +85,20 @@ PYEOF
 
 public_ip() { curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true; }
 
+start_all() {
+    for unit in $(units); do systemctl enable --now "$unit" >/dev/null 2>&1 || warn "$unit did not start: systemctl status $unit"; done
+    local healthy=""
+    for _ in $(seq 1 30); do
+        if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then healthy=1; break; fi
+        sleep 1
+    done
+    if [[ -n "$healthy" ]]; then
+        echo "    API healthy: $(curl -fsS http://127.0.0.1:8080/health)"
+    else
+        warn "API did not answer within 30s — see: journalctl -u meridian-api -n 50 --no-pager"
+    fi
+}
+
 # ── export ────────────────────────────────────────────────────────────────────
 do_export() {
     local DATA_DIR DB stamp out owner domain origin
@@ -93,14 +111,10 @@ do_export() {
     refuse_if_trading
     echo "    nothing running"
 
-    log "Stopping and disabling the API on this VM"
-    systemctl stop meridian-api 2>/dev/null || true
-    systemctl disable meridian-api >/dev/null 2>&1 || true
-    systemctl stop meridian-feed 2>/dev/null || true
-    systemctl disable meridian-feed >/dev/null 2>&1 || true
-    systemctl disable --now meridian-backup.timer >/dev/null 2>&1 || true
+    log "Stopping and disabling the API and the backups on this VM"
+    for unit in $(units); do systemctl disable --now "$unit" >/dev/null 2>&1 || true; done
     refuse_if_trading
-    echo "    stopped; it will not start again at boot"
+    echo "    stopped; nothing here will start again by itself"
 
     stamp="$(date +%Y%m%d-%H%M%S)"
     work="$(mktemp -d)"
@@ -148,8 +162,8 @@ do_export() {
 Bundle: $out  ($(du -h "$out" | cut -f1))
 It contains your Angel One credentials. Delete it once the move is done.
 
-The API on this VM is stopped and disabled. Nothing here will trade.
-Roll back at any time:  sudo systemctl enable --now meridian-api
+The API and the backups on this VM are stopped and disabled. Nothing here will trade.
+To go back at any time:  sudo bash backend/deploy/migrate.sh resume
 
 On the NEW VM:
   git clone https://github.com/sehejsharm/meridiancapital.git
@@ -265,21 +279,7 @@ PYEOF
     fi
 
     log "Starting the API"
-    systemctl enable meridian-api >/dev/null 2>&1
-    systemctl enable meridian-feed >/dev/null 2>&1 || true
-    systemctl enable --now meridian-backup.timer >/dev/null 2>&1 || true
-    systemctl restart meridian-api
-    systemctl restart meridian-feed 2>/dev/null || true
-    local healthy=""
-    for _ in $(seq 1 30); do
-        if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then healthy=1; break; fi
-        sleep 1
-    done
-    if [[ -n "$healthy" ]]; then
-        echo "    API healthy: $(curl -fsS http://127.0.0.1:8080/health)"
-    else
-        warn "API did not answer within 30s — see: journalctl -u meridian-api -n 50 --no-pager"
-    fi
+    start_all
 
     # Defaults set here, not inside the heredoc: an apostrophe in a ${x:-...}
     # default there is read as a quote and swallows the lines after it.
@@ -299,8 +299,18 @@ Restored. To finish:
 EOF
 }
 
+# ── resume: back to the old VM ────────────────────────────────────────────────
+do_resume() {
+    [[ -f "$(data_dir)/meridian.db" ]] || die "No database at $(data_dir)/meridian.db — is this the old VM?"
+    echo "Only one VM may run: with both armed, every order would be sent twice. On the NEW one, 'migrate.sh export' stops"
+    echo "everything; if anything was written there meanwhile, 'migrate.sh import' its bundle here instead of this."
+    log "Starting the API and the backups on this VM"
+    start_all
+}
+
 case "${1:-}" in
     export) do_export ;;
     import) shift; do_import "${1:-}" ;;
-    *) echo "Usage: sudo bash $0 export | import <bundle.tar.gz>" >&2; exit 2 ;;
+    resume) do_resume ;;
+    *) echo "Usage: sudo bash $0 export | import <bundle.tar.gz> | resume" >&2; exit 2 ;;
 esac

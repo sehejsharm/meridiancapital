@@ -362,3 +362,42 @@ def test_the_settings_file_is_read_as_data(tmp_path):
     for name in ("diagnose.sh", "devices.sh"):
         text = (DEPLOY / name).read_text()
         assert "load_settings" in text and "set -a" not in text, name
+
+
+def test_a_move_leaves_nothing_running_on_the_old_server(tmp_path):
+    """The old VM's hourly backup went on after a move: copies of a database nobody wrote to any more, in the place the
+    new VM's are kept, and a restore takes the newest one there."""
+    from shared.db import Database
+
+    deploy, data, tools, home = (tmp_path / d for d in ("deploy", "data", "bin", "home"))
+    shutil.copytree(DEPLOY, deploy)
+    script = deploy / "migrate.sh"
+    script.write_text(script.read_text().replace("[[ $EUID -eq 0 ]] ||", "true ||", 1))
+    db = Database(data / "meridian.db")
+    db.add_event("info", "the last line before the move")
+    env_file = tmp_path / "meridian.env"
+    env_file.write_text(f"MERIDIAN_DATA_DIR={data}\n")
+    for d in (tools, home):
+        d.mkdir()
+    calls = tmp_path / "calls"
+    for name, body in {"systemctl": f'echo "$*" >> {calls}', "getent": f'echo "x:x:0:0::{home}:/bin/sh"', "chown": "exit 0",
+                       "pgrep": "exit 1", "curl": 'echo "{}"', "id": "exit 0"}.items():
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    (tmp_path / "app/backend/.venv/bin").mkdir(parents=True)
+    (tmp_path / "app/backend/.venv/bin/python").symlink_to(sys.executable)
+    env = {**os.environ, "PATH": f"{tools}:/usr/bin:/bin", "MERIDIAN_ENV_FILE": str(env_file), "MERIDIAN_APP_DIR": str(tmp_path / "app")}
+
+    def move(*args: str) -> str:
+        calls.write_text("")
+        r = subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r.stdout
+
+    ours = {"meridian-api", "meridian-feed", *(p.name for p in DEPLOY.glob("*.timer"))}
+    assert len(ours) >= 5
+    said = move("export")
+    assert {c.removeprefix("disable --now ") for c in calls.read_text().splitlines()} == ours
+    assert "migrate.sh resume" in said and len(list(home.glob("meridian-move-*.tar.gz"))) == 1
+    move("resume")
+    assert {c.removeprefix("enable --now ") for c in calls.read_text().splitlines()} == ours
