@@ -32,12 +32,18 @@ def seed(db, shipped: dict[str, dict]) -> list[str]:
     return fresh
 
 
-def validate(day: str, open_: str, close: str) -> None:
-    """Raises ValueError with a sentence the dashboard can show."""
+def calendar_day(day: str) -> str:
+    """The day as everything else writes it (2026-11-08), which is how it is looked up. Python also reads 20261108
+    and 2026-W45-7: kept as typed, such an entry was on the list and never applied. Raises ValueError."""
     try:
-        date.fromisoformat(day)
+        return date.fromisoformat((day or "").strip()).isoformat()
     except ValueError:
         raise ValueError("day must be an ISO date, e.g. 2026-11-08")
+
+
+def validate(day: str, open_: str, close: str) -> None:
+    """Raises ValueError with a sentence the dashboard can show."""
+    calendar_day(day)
     for name, t in (("open", open_), ("close", close)):
         if not _TIME.match(t or ""):
             raise ValueError(f"{name} must be a 24-hour time, e.g. 14:20")
@@ -48,7 +54,7 @@ def validate(day: str, open_: str, close: str) -> None:
 def put(db, day: str, open_: str, close: str, label: str) -> dict[str, dict]:
     validate(day, open_, close)
     cur = load(db)
-    cur[day] = {"open": open_, "close": close, "label": (label or "Special session").strip()[:80]}
+    cur[calendar_day(day)] = {"open": open_, "close": close, "label": (label or "Special session").strip()[:80]}
     db.kv_set(K_SPECIAL, cur)
     return cur
 

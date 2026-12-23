@@ -15,7 +15,8 @@ Roles (the investor portal is separate: its tokens never pass ``require_auth``):
               ``operator``), so nobody gains or loses anything on upgrade (D6).
 * ``risk``    reads everything; may stop, halt, flatten and sell (never start);
               research notes; verifies the audit chain.
-* ``ops``     reads everything; the trading calendar and the reliability page
+* ``ops``     reads everything; the trading calendar (not today's: that starts or stops programs) and the
+  reliability page
               (acknowledging alerts, test alerts, the after-close check).
 * ``auditor`` reads everything, exports the audit log and verifies its chain.
 
@@ -51,7 +52,7 @@ ROLE_SUMMARY = {
     ADMIN: "The whole desk like a trader, plus unredacted logs and audit verification.",
     TRADER: "The whole desk except the owner-only actions (what every operator could do before roles).",
     RISK: "Reads everything; may stop, halt, flatten and sell, never start.",
-    OPS: "Reads everything; the trading calendar and the reliability page.",
+    OPS: "Reads everything; the trading calendar of the days to come and the reliability page.",
     AUDITOR: "Reads everything; exports and verifies the audit log.",
 }
 # What an operator account's stored role reads as. "operator" is every account from before roles.

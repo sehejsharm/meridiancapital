@@ -13,15 +13,15 @@ that starts something or adds risk is refused then.
 from __future__ import annotations
 
 import asyncio
-from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
-from app import exit_settings, late, program_config, program_control, special_sessions
+from app import exit_settings, late, program_config, program_control, rbac, special_sessions
 from app.config import settings
 from app.deps import ctx
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
+from engine.clock import now_ist
 from shared.nse_holidays import YEARS_COVERED
 
 router = APIRouter(prefix="/api/control", tags=["control"], dependencies=[Depends(require_auth)])
@@ -110,21 +110,17 @@ class SpecialSessionRequest(BaseModel):
     day: str
     open: str
     close: str
-    label: str = "Special session"
+    label: str = Field(default="Special session", max_length=80)
 
 
 class HolidayRequest(BaseModel):
     day: str
-    label: str = ""
+    label: str = Field(default="", max_length=80)
 
     @field_validator("day")
     @classmethod
     def _day_valid(cls, v: str) -> str:
-        try:
-            date.fromisoformat(v)
-        except ValueError:
-            raise ValueError("day must be an ISO date, e.g. 2026-10-21")
-        return v
+        return special_sessions.calendar_day(v)
 
 
 # ── engine process ───────────────────────────────────────────────────────────
@@ -452,6 +448,19 @@ def _calendar(db) -> dict:
     return {"holidays": db.holidays(), "published_years": sorted(YEARS_COVERED)}
 
 
+def _may_change(principal: Principal, day: str) -> None:
+    """An entry for today starts or stops programs within seconds, so it takes the right to do that by hand: a role
+    that keeps the calendar and may not press Stop would otherwise stop, and sell, whatever runs."""
+    if day == now_ist().date().isoformat() and not (rbac.can(principal, "trade.start") and rbac.can(principal, "trade.stop")):
+        raise HTTPException(status_code=403, detail="today's entry starts or stops programs at once: it takes a role that "
+                                                    "may start and stop them (Owner, Founder, Admin or Trader)")
+
+
+def _calendar_changed(db, day: str, what: str) -> None:
+    """Who changed the trading calendar, in the journal: for today it is why programs stop or start."""
+    late.event(db, "warn" if day == now_ist().date().isoformat() else "info", what, source="api")
+
+
 @router.get("/holidays")
 def list_holidays() -> dict:
     return _calendar(ctx().db)
@@ -462,8 +471,11 @@ async def add_holiday(
     body: HolidayRequest, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
     c = ctx()
+    _may_change(principal, body.day)
     c.db.add_holiday(body.day, body.label)
     _audit(request, principal, "holiday.add", f"{body.day} {body.label}")
+    _calendar_changed(c.db, body.day, f"NSE holiday set by {principal.subject}: {body.day} {body.label}".rstrip()
+                      + " — nothing runs that day")
     return {"ok": True, **_calendar(c.db)}
 
 
@@ -472,8 +484,13 @@ async def remove_holiday(
     day: str, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
     c = ctx()
+    _may_change(principal, day)
+    had = any(h["day"] == day for h in c.db.holidays())
     c.db.remove_holiday(day)
     _audit(request, principal, "holiday.remove", day)
+    if had:
+        _calendar_changed(c.db, day, f"NSE holiday removed by {principal.subject}: {day} is a trading day unless it is "
+                                     "a weekend")
     return {"ok": True, **_calendar(c.db)}
 
 
@@ -496,12 +513,14 @@ async def put_special_session(
 ) -> dict:
     c = ctx()
     try:
-        special_sessions.put(c.db, body.day, body.open, body.close, body.label)
+        day = special_sessions.calendar_day(body.day)
+        _may_change(principal, day)
+        special_sessions.put(c.db, day, body.open, body.close, body.label)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    _audit(request, principal, "special_session.put", f"{body.day} {body.open}-{body.close} {body.label}")
-    c.db.add_event("info", f"special session set by {principal.subject}: {body.label} {body.day} "
-                           f"{body.open}–{body.close} IST", source="api")
+    _audit(request, principal, "special_session.put", f"{day} {body.open}-{body.close} {body.label}")
+    _calendar_changed(c.db, day, f"special session set by {principal.subject}: {body.label} {day} "
+                                 f"{body.open}–{body.close} IST")
     return {"ok": True, **_specials(c.db)}
 
 
@@ -510,8 +529,12 @@ async def remove_special_session(
     day: str, request: Request, principal: Principal = Depends(require_auth)
 ) -> dict:
     c = ctx()
+    _may_change(principal, day)
+    had = day in special_sessions.load(c.db)
     special_sessions.remove(c.db, day)
     _audit(request, principal, "special_session.remove", day)
+    if had:
+        _calendar_changed(c.db, day, f"special session of {day} removed by {principal.subject}")
     return {"ok": True, **_specials(c.db)}
 
 
