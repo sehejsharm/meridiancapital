@@ -1164,13 +1164,16 @@ class Trader:
 
     def by_others(self, p: dict, rows: list[dict] | None) -> tuple[list[dict], int]:
         """What this list has of the contract that is not this program's: the orders to sell it that still wait at the exchange,
-        and how much of the trade was sold in the app, beyond what is booked already."""
+        and how much of the trade was sold in the app, beyond what is booked already. An order for lots that somebody bought in
+        the app himself is none of ours."""
         own, sign = [x for x in (p["stop"], *self.s.loose) if x], {"BUY": -1, "SELL": 1}
         rows = [o for o in rows or [] if o.get("tradingsymbol") == p["tsym"] and str(o.get("orderid")) not in self.s.order_ids
                 and not is_probe(o) and not any(same_order(o, x) for x in own)]
         waiting = [o for o in rows if str(o.get("transactiontype")).upper() == "SELL" and str(o.get("status") or "").lower() not in FINAL]
         n = sum(sign.get(str(o.get("transactiontype")).upper(), 0) * int(_num(o.get("filledshares")) or 0) for o in rows)
-        return [] if any(not x["oid"] for x in own) else waiting, n - p.get("outside", 0)       # one without a number may be ours
+        if any(not x["oid"] for x in own) or sum(int(_num(o.get("quantity")) or 0) for o in waiting) <= -n:
+            waiting = []                     # one of ours has no number yet, so it could be that one; or they are for lots of his own
+        return waiting, n - p.get("outside", 0)
 
     def clear_theirs(self, p: dict, rows: list[dict] | None) -> int | None:
         """Before a sale, take off what somebody else placed to sell this contract: hit later, it would sell once more (F45).
@@ -1742,6 +1745,11 @@ class SimAngel:
                           "tradingsymbol": self.TSYM, "quantity": str(n), "filledshares": str(n), "status": "complete",
                           "averageprice": str(self.px), "price": "0.0", "triggerprice": "0.0", "variety": "NORMAL", "text": "", "stuck": False})
         self.trade(-n)
+
+    def buy_by_hand(self, n: int) -> None:
+        self.by_hand(n)
+        self.book[-1]["transactiontype"] = "BUY"
+        self.trade(2 * n)
 
     def stop_by_hand(self, trig: float, n: int | None = None) -> dict:
         """The owner places a stop of his own in the app."""
@@ -2330,6 +2338,16 @@ def order_checks(ck) -> None:
         sim.run(20)
         return his["status"], waiting(sim)
     ck("orders: also one placed just before the sale (F45)", two_stops(sells_at_once) == (0, 0, ["EOD"], ("cancelled", 0)))
+
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # a stop for as many lots as he has bought there himself
+        sim.run(60)
+        sim.angel.buy_by_hand(65)
+        his = sim.angel.stop_by_hand(150.0, 65)
+        sim.run(40)
+        both = waiting(sim)
+        sim.t.s.position["leaving"] = "EOD"
+        sim.run(30)
+        ck("orders: a stop for lots he bought himself is left alone (F45)", both == 2 and (sim.angel.held, his["status"], [r["reason"] for r in sim.trades()]) == (65, "trigger pending", ["EOD"]))
 
     def his_goes(sim, his):
         sim.run(20)
