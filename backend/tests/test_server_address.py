@@ -31,9 +31,9 @@ def _nothing_set(monkeypatch):
     monkeypatch.setattr(engine_config, "PUBLIC_IP", "")
 
 
-def algorithm(db, named=None, mode="live", enabled=1, algo_id="og"):
+def algorithm(db, named=None, mode="live", enabled=1, algo_id="og", more=""):
     db.upsert_algo(algo_id, f"ganesh {algo_id}")
-    vid = db.add_version(algo_id, PROGRAM.format(named=repr(named)), f"sha-{algo_id}", "tester")
+    vid = db.add_version(algo_id, PROGRAM.format(named=repr(named)) + more, f"sha-{algo_id}", "tester")
     db.set_algo_fields(algo_id, active_version=vid, mode=mode, enabled=enabled)
 
 
@@ -84,6 +84,19 @@ def test_the_servers_own_setting_counts_too(tmp_db, monkeypatch):
     u, out = keeper(tmp_db)
     u.address_check(MORNING)
     assert out.sent[0]["level"] == "critical" and "ANGEL_PUBLIC_IP" in out.sent[0]["text"]
+
+
+@pytest.mark.parametrize("more,setting,alarm", [
+    ("", HERE, True),                                                       # v21: only the address written in the file
+    ('NEW_PUBLIC_IP = os.environ.get("ANGEL_PUBLIC_IP", "")', HERE, False),   # v23: the server's setting is enough
+    ('NEW_PUBLIC_IP = os.environ.get("ANGEL_PUBLIC_IP", "")', "", True),      # nothing is set: only the old one counts
+], ids=["an older program", "one that reads the settings", "nothing in the settings"])
+def test_after_a_move_the_settings_are_enough_for_a_program_that_reads_them(tmp_db, monkeypatch, more, setting, alarm):
+    monkeypatch.setattr(engine_config, "PUBLIC_IP", setting)
+    algorithm(tmp_db, named=OTHER, more=more)
+    u, out = keeper(tmp_db)
+    u.address_check(MORNING)
+    assert [m["level"] for m in out.sent] == (["critical"] if alarm else [])
 
 
 @pytest.mark.parametrize("mode,enabled,want", [("paper", 1, ["warn"]), ("live", 0, [])],
