@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { ageText, alertsHere, keyBytes, parseLastFigures, phoneId, pushSupport } from "../lib/phone.ts";
+import { LAST_FIGURES_KEY, ageText, alertsHere, forgetLastFigures, keyBytes, parseLastFigures, phoneId, pushSupport } from "../lib/phone.ts";
 
 const base = { hasServiceWorker: true, hasPushManager: true, hasNotification: true, permission: "default", isIos: false, standalone: false };
 
@@ -34,6 +34,23 @@ test("stored figures are read back, and anything damaged is ignored", () => {
   assert.equal(parseLastFigures("{oops"), null);
   assert.deepEqual(parseLastFigures(JSON.stringify({ ts: "2026-11-16T09:00:00Z", day_pl: 450, equity: "x", position: null })),
     { ts: "2026-11-16T09:00:00Z", day_pl: 450, equity: null, position: null, unrealised: null });
+});
+
+test("signing out on purpose takes the figures kept for the offline page along", () => {
+  const kept = new Map([[LAST_FIGURES_KEY, "{}"], ["other", "1"]]);
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { removeItem: (k: string) => kept.delete(k) } });
+  try {
+    forgetLastFigures();
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+  assert.deepEqual([...kept.keys()], ["other"]);
+  // The page itself needs no session, so what it may show depends on these two alone.
+  assert.match(readFileSync(new URL("../lib/client-api.ts", import.meta.url), "utf8"),
+    /await fetch\("\/api\/session", \{ method: "DELETE" \}\);\s+if \(!opts\.returnHere\) forgetLastFigures\(\);/);
+  assert.match(readFileSync(new URL("../app/offline/page.tsx", import.meta.url), "utf8"), /presenting \? \(/);
 });
 
 test("the service worker never keeps a page or an API answer", () => {

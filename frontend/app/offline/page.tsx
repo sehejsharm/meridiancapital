@@ -6,6 +6,7 @@ import { Logo } from "@/components/Logo";
 import { Badge, Button } from "@/components/ui";
 import { money, pnlClass, signedMoney } from "@/lib/format";
 import { LAST_FIGURES_KEY, ageText, parseLastFigures, type LastFigures } from "@/lib/phone";
+import { readStoredPresenting } from "@/lib/presentation";
 
 /**
  * Shown by the service worker when a page cannot be fetched at all. The figures
@@ -14,6 +15,7 @@ import { LAST_FIGURES_KEY, ageText, parseLastFigures, type LastFigures } from "@
 export default function OfflinePage() {
   const [figures, setFigures] = useState<LastFigures | null>(null);
   const [now, setNow] = useState<number | null>(null);
+  const [presenting, setPresenting] = useState(false);
 
   useEffect(() => {
     try {
@@ -21,6 +23,7 @@ export default function OfflinePage() {
     } catch {
       /* storage unavailable: the page still explains itself */
     }
+    setPresenting(readStoredPresenting());
     setNow(Date.now());
     const tick = window.setInterval(() => setNow(Date.now()), 30_000);
     const back = () => window.location.replace("/today");
@@ -46,7 +49,9 @@ export default function OfflinePage() {
           <h2 className="text-2xs font-semibold uppercase tracking-[0.14em] text-ink-secondary">Last figures seen</h2>
           <Badge tone="warning">Old</Badge>
         </div>
-        {figures && now !== null ? (
+        {presenting ? (
+          <p className="mt-3 text-xs text-ink-muted">Hidden: this browser is in presentation mode.</p>
+        ) : figures && now !== null ? (
           <>
             <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
               <div><dt className="text-ink-muted">Day P&amp;L</dt><dd className={`text-base font-semibold tabular-nums ${pnlClass(figures.day_pl)}`}>{signedMoney(figures.day_pl)}</dd></div>

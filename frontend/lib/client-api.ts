@@ -8,6 +8,7 @@ import { keptAnswers } from "./resource";
 import { signInUrl } from "./returnPath";
 import { InFlight } from "./inflight";
 import { answerWasLost, lostAnswerText } from "./lostAnswer";
+import { forgetLastFigures } from "./phone";
 import { REQUEST_ID_HEADER, withReference } from "./requestId";
 import { storePresenting } from "./presentation";
 import { isStepUp, requestStepUp } from "./stepUp";
@@ -131,7 +132,8 @@ function here(): string {
 
 /**
  * Ends the session. `returnHere` (a session that ran out, or a tab that was away) sends the sign-in
- * page back to this page afterwards; a deliberate "Sign out" does not.
+ * page back to this page afterwards; a deliberate "Sign out" does not, and takes the figures kept for the
+ * offline page with it.
  */
 export async function signOut(opts: { returnHere?: boolean } = {}): Promise<void> {
   const target = opts.returnHere ? signInUrl("desk", here()) : "/login";
@@ -140,5 +142,6 @@ export async function signOut(opts: { returnHere?: boolean } = {}): Promise<void
   // Leaving presentation mode takes the password: signing out and in again is one way to give it.
   storePresenting(false);
   await fetch("/api/session", { method: "DELETE" });
+  if (!opts.returnHere) forgetLastFigures();       // after the answer: the live feed saved them until now
   window.location.href = target;
 }

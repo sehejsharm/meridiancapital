@@ -80,6 +80,15 @@ export function ageText(fromIso: string, nowMs: number): string {
   return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
+/** Signed out on purpose: the offline page, which needs no session, has nothing left to show. */
+export function forgetLastFigures(): void {
+  try {
+    localStorage.removeItem(LAST_FIGURES_KEY);
+  } catch {
+    /* storage unavailable: nothing was kept either */
+  }
+}
+
 export function parseLastFigures(raw: string | null): LastFigures | null {
   if (!raw) return null;
   try {

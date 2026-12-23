@@ -15,9 +15,9 @@ Roles (the investor portal is separate: its tokens never pass ``require_auth``):
               ``operator``), so nobody gains or loses anything on upgrade (D6).
 * ``risk``    reads everything; may stop, halt, flatten and sell (never start);
               research notes; verifies the audit chain.
-* ``ops``     reads everything; the trading calendar (not today's: that starts or stops programs) and the
-  reliability page
-              (acknowledging alerts, test alerts, the after-close check).
+* ``ops``     reads everything; the trading calendar (not today's: that starts or
+              stops programs) and the reliability page (acknowledging alerts, test
+              alerts, the after-close check).
 * ``auditor`` reads everything, exports the audit log and verifies its chain.
 
 The map below names one permission for every route the API serves; a route that
