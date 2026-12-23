@@ -199,6 +199,37 @@ Average trade after costs, % of the premium paid:
   -30.3% became -26.9%).
 - Expect to reach the line within a year 39% of the time if the future is like the 775 trades, 50% if it is like the fresh NIFTY days.
 
+### v18's exits with v23.2's safety
+
+Asked on 23 December 2026. v18 and v23.2 buy the same option at the same minute, so the mix is v23.2 with two early exits switched
+off: v19's failed-breakout exits and v20's previous-day level exit. The marks were committed first; `research/validation/account.py`
+runs a whole account under the program's own size, limits and halts, at its real first candle (10:14).
+
+**No. It failed all four marks.** One lot, from a balance of Rs 1,55,000:
+
+| | v18's exits | v23.2's exits |
+|---|---|---|
+| Started on 28 May 2026 | -30% halt on 4 September | -30% halt on 3 September |
+| A year drawn from the 775 trades nearest to the live one: in profit | 47% | 51% |
+| The same: reaches the -30% halt | 41% | 28% |
+| Average trade on those 775, % of premium | +0.2 | +0.2 |
+| Of those, trades that lose 28% or more of the premium | 29% | 13% |
+| Average trade on the 144 fresh NIFTY days, % of premium | +0.8 | -1.4 |
+
+- From Rs 2,00,000: halted on 17 and 18 September; 36% and 38% of years in profit; 44% and 27% halted.
+- The average is the same and the ride is rougher: without the early exits, losing trades run on to the stop.
+- v18's exits did better on the fresh NIFTY days, ahead in 83% of drawn years. On the 775 trades they are ahead in 46%, on the old
+  years in 20%.
+- **It gives up a little safety.** The two early exits read NIFTY's candles, not the option's price. While that price is frozen, only
+  they, the stop resting at Angel and the 15:10 close can still sell. With the price frozen and the option down 60% at once, the trade
+  was still open after 30 minutes on 6 of 6 days without them, 5 of 6 with them.
+- **It can be built.** v23.1 with the two switches off traded on all 87 of the backtest's days since 28 May 2026 and on none of the
+  other 53: same contract on 83, the same kind of exit on all 83. The other fault runs came out as v23.1's did, its request flood
+  included. 12 self-test checks of the two exits would have to change. v23.2's own file has not been available here.
+- **The entry is not worthless** (`direction.py`, written after the results). At the same minute, with v18's exits, coin flips between
+  call and put beat the program's side in 1 to 2 runs of 100 on the fresh trades. On the 775 nearest to the live one they beat it in
+  21 to 26 of 100, and after costs nothing is left there.
+
 ### What would change the call
 
 Rules that pass this checklist on trades they were not built on. More tuning of these exits is unlikely to get there.

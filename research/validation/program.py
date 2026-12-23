@@ -1,6 +1,8 @@
 """The uploaded program's own trading loop, run on real recorded prices against a simulated Angel (sections 2.5, 5.1 and 5.2).
 
-    python -I program.py <program.py> <store dir> <out.json> replay|faults [first day] [last day] [worker] [workers]
+    python -I program.py <program.py> <store dir> <out.json> replay|faults [first day] [last day] [worker] [workers] [version]
+
+[version] names the rules in versions.py that the backtest beside the replay uses (v23.2's unless given).
 
 The program file is private and is not in this repository: give a copy outside it, in a folder of its own. No network and no
 credentials are used: Angel's library is replaced before the program can load it, and the clock only moves when the program waits.
@@ -18,6 +20,7 @@ import numpy as np
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import engine as E  # noqa: E402
+import versions as V  # noqa: E402
 
 warnings.simplefilter("ignore")
 DAY0 = datetime(1970, 1, 1)
@@ -267,8 +270,8 @@ def session(P, S, d, start, end="15:14", cash=300_000.0, setup=None, stop_flat=T
     return api, lines, rows
 
 
-def replay(P, S, first, last, worker, workers):
-    r = E.run(S)
+def replay(P, S, first, last, worker, workers, rules):
+    r = E.run(S, E.cfg(**rules))
     out = []
     for g in range(len(r["day"])):
         d, day = int(r["day"][g]), str(S.days[r["day"][g]])
@@ -289,7 +292,7 @@ def replay(P, S, first, last, worker, workers):
     return out
 
 
-def faults(P, S, _first, _last, worker, workers):
+def faults(P, S, _first, _last, worker, workers, _rules):
     """Each fault on a few real trade days."""
     r = E.trades(S)
     pick = [g for g in range(len(r["day"])) if r["entry"][g] < 300 and int(S.m[r["i"][g]]) < 780 and str(S.days[r["day"][g]]) > "2026-07"][::12][:6]
@@ -369,9 +372,9 @@ def faults(P, S, _first, _last, worker, workers):
     return out
 
 
-def main(path, store, dst, what, first="0", last="9", worker="0", workers="1"):
+def main(path, store, dst, what, first="0", last="9", worker="0", workers="1", version="v20-v23.2"):
     P, S = load(path), E.Store(store)
-    res = (replay if what == "replay" else faults)(P, S, first, last, int(worker), int(workers))
+    res = (replay if what == "replay" else faults)(P, S, first, last, int(worker), int(workers), V.RULES[version])
     with open(dst, "w") as f:
         json.dump(res, f, indent=1)
     if what == "faults":

@@ -14,6 +14,8 @@ program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committe
 | `faults.py` | Section 5.2, on a program template that has `simulation()` (the one on `claude/great-shannon-l6z5m7`) |
 | `versions.py` | Every version's trading rules on the same days and scenarios (7) |
 | `decide.py` | The call between the versions, and whether to trade (8). Needs a store with the newer SENSEX and BANKNIFTY prices: `store.py <raw> <store> SENSEX fresh`, the same for BANKNIFTY, and NIFTY as usual |
+| `account.py` | v18's exits inside v23.2: a whole account under the program's own size, limits and halts (8) |
+| `direction.py` | Whether the entry picks the right side: against the other side at the same minute (8) |
 | `program.py` | Runs a private program file's own trading loop on recorded prices and simulated faults (2.5, 5.2). Keep the file outside the repository |
 | `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
 
