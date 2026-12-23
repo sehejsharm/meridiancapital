@@ -268,21 +268,23 @@ def test_an_upload_cannot_write_files():
 
 
 def test_an_infinite_loop_at_import_is_killed_by_the_cpu_limit():
-    """A runaway upload must die on its own, not hang the control plane."""
-    import time
+    """A runaway upload must die on its own, not hang the control plane. Judged by the processor time it got,
+    not by the clock on the wall: on a busy machine twenty seconds of it take minutes."""
+    import resource
 
     source = with_prelude("while True:\n    pass\n")
     compile(source, "<candidate>", "exec")  # genuinely an infinite loop, not a syntax error
 
-    started = time.monotonic()
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
     r = subprocess.run(
         [sys.executable, "-m", "engine.gate_runner"],
-        input=source, capture_output=True, text=True, cwd=str(BACKEND), timeout=180,
+        input=source, capture_output=True, text=True, cwd=str(BACKEND), timeout=600,
     )
-    elapsed = time.monotonic() - started
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    spent = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
 
-    # RLIMIT_CPU fires at 20s; allow generous headroom for a loaded machine.
-    assert elapsed < 120, f"runner ran {elapsed:.0f}s — the CPU limit did not contain it"
+    # RLIMIT_CPU fires at 20s.
+    assert spent < 40, f"the runner used {spent:.0f}s of processor time — the CPU limit did not contain it"
     assert r.returncode != 0, "a killed process must not report success"
     assert not r.stdout.strip(), "a killed process must not emit a passing report"
 

@@ -113,6 +113,21 @@ def calendar_configured(holidays: set[str], year: int) -> bool:
     return any(h.startswith(prefix) for h in holidays)
 
 
+# NSE has published the next year's list by now (12 December in 2025, 22 December in 2026).
+LIST_DUE = (12, 26)
+# Its lists have ten closures and more; a few days typed in by hand are not the year's list.
+LIST_AT_LEAST = 8
+
+
+def year_without_list(today: date, holidays: set[str]) -> int | None:
+    """The year whose closures should be known by now and are not: this one, or the next from LIST_DUE on.
+    On such a year's holidays everything armed would start on a closed market."""
+    for year in (today.year, today.year + 1 if (today.month, today.day) >= LIST_DUE else None):
+        if year and sum(h.startswith(f"{year}-") for h in holidays) < LIST_AT_LEAST:
+            return year
+    return None
+
+
 def closures(today: date, holidays: dict[str, str]) -> dict:
     """The closures worth telling the operator about, for the deck's banner.
 

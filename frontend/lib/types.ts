@@ -166,6 +166,8 @@ export interface SystemStatus {
     next: { action: "start" | "stop" | "none"; at: string | null; day: string | null };
     holiday_count: number;
     calendar_configured: boolean;
+    /** The year whose NSE list should be here by now and is not, else null. Absent from an older server. */
+    calendar_missing_year?: number | null;
     /** Closures to announce on the deck. Absent from an older server. */
     closures?: Closures;
     last_tick: string | null;

@@ -10,6 +10,7 @@ from datetime import datetime
 import pytest
 
 from app import notify, reliability
+from shared.nse_holidays import NSE_HOLIDAYS
 
 
 @pytest.mark.parametrize("message,source,kind", [
@@ -157,6 +158,8 @@ def test_the_holiday_ahead_is_announced_the_evening_before(tmp_db, monkeypatch):
     monkeypatch.setattr(notify, "now_ist", lambda: datetime(2026, 11, 9, 15, 30))
     monkeypatch.setattr(reliability, "_now", lambda: datetime(2026, 11, 9, 15, 30))
     reliability.clear_cache()
+    for day, label in NSE_HOLIDAYS.items():
+        tmp_db.add_holiday(day, label)
     tmp_db.add_holiday("2026-11-10", "Guru Nanak Jayanti")
     out = Outbox()
     n = notify.Notifier(tmp_db, sender=out)

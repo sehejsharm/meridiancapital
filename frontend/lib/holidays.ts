@@ -101,3 +101,12 @@ export function specialNotice(
     detail: "A special session: nothing starts on its own that day. Start the algorithm you want trading from 30 minutes before the open.",
   };
 }
+
+/** The year whose NSE list is missing, or null. An older server says only whether this year has any day listed. */
+export function yearWithoutList(
+  schedule: { now_ist: string; calendar_configured: boolean; calendar_missing_year?: number | null } | undefined,
+): number | null {
+  if (!schedule) return null;
+  if (schedule.calendar_missing_year !== undefined) return schedule.calendar_missing_year;
+  return schedule.calendar_configured ? null : Number(schedule.now_ist.slice(0, 4));
+}

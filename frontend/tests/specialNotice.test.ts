@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { specialNotice } from "../lib/holidays.ts";
+import { specialNotice, yearWithoutList } from "../lib/holidays.ts";
 
 const muhurat = { day: "2026-11-08", open: "14:20", close: "15:30", label: "Muhurat trading (Diwali)" };
 const today = { ...muhurat, runs_from: "13:50", stops_at: "15:25" };
@@ -30,4 +30,15 @@ test("once it is over, nothing is said", () => {
   assert.equal(specialNotice({ now_ist: "2026-11-08T15:26:00", special_today: today, in_special_window: false }), null);
   assert.equal(specialNotice({ now_ist: "2026-11-09T10:00:00", special_today: null, special_upcoming: [] }), null);
   assert.equal(specialNotice(undefined), null);
+});
+
+// ── a year without NSE's list ───────────────────────────────────────────────
+test("the year whose holiday list is missing is named before it starts, and an older server is still understood", () => {
+  const at = (now_ist: string, more = {}) => ({ now_ist, calendar_configured: true, ...more });
+  assert.equal(yearWithoutList(undefined), null);
+  assert.equal(yearWithoutList(at("2026-12-27T10:00:00", { calendar_missing_year: 2027 })), 2027);
+  assert.equal(yearWithoutList(at("2027-01-04T10:00:00", { calendar_missing_year: null })), null);
+  // Before this field: only "has this year any day listed".
+  assert.equal(yearWithoutList(at("2027-01-04T10:00:00", { calendar_configured: false })), 2027);
+  assert.equal(yearWithoutList(at("2026-12-27T10:00:00")), null);
 });

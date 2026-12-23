@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app import desk_tables
 from engine.clock import now_ist
+from shared.market_calendar import year_without_list
 
 OPEN_AT = (9, 15)
 MAX_NOTE = 500
@@ -147,13 +148,15 @@ def hints(db, d: date, now: datetime | None = None) -> dict[str, dict]:
     def calendar() -> dict:
         holidays, specials = _calendar(db)
         key = d.isoformat()
+        if key in specials:      # first: Muhurat trading falls on a weekend or on the holiday itself
+            s = specials[key]
+            return {"tone": "warn", "text": f"special session: {s.get('label')} {s.get('open')}–{s.get('close')} IST"}
         if d.weekday() >= 5:
             return {"tone": "info", "text": "a weekend: no session"}
         if key in holidays:
             return {"tone": "warn", "text": f"NSE holiday: {holidays[key]}"}
-        if key in specials:
-            s = specials[key]
-            return {"tone": "warn", "text": f"special session: {s.get('label')} {s.get('open')}–{s.get('close')} IST"}
+        if year_without_list(d, set(holidays)) == d.year:
+            return {"tone": "warn", "text": f"no NSE holiday list for {d.year}: check that the market is open today"}
         return {"tone": "ok", "text": "a normal session, 09:15–15:30 IST"}
 
     def expiry() -> dict:

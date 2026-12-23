@@ -2,8 +2,9 @@
 
 These are the closures of the equity and equity-derivatives (F&O) segments as
 NSE announced them, including closures it declared after the year's list came
-out (15 Jan 2026, for the Maharashtra municipal elections). Only weekday
-closures are listed: a weekend is never a session anyway. Sessions NSE holds
+out (15 Jan 2026, for the Maharashtra municipal elections). 2027 is NSE circular
+NSE/FAOP/78112 of 22 December 2026 (BSE's notice 20261222-8 has the same ten).
+Only weekday closures are listed: a weekend is never a session anyway. Sessions NSE holds
 outside its calendar, such as Muhurat trading on a Sunday, are in
 SPECIAL_SESSIONS below: on those days the operator decides what trades.
 
@@ -12,7 +13,9 @@ without anyone typing them in. Each date is loaded once (see
 ``Database.seed_holidays``): a date the operator removes stays removed, and a
 year added here later is picked up on the next restart.
 
-NSE publishes the next year's list in December. Add it here when it does.
+NSE publishes the next year's list in December. Add it here when it does: from
+26 December the desk says on the phone and on Controls that it is missing
+(``shared.market_calendar.year_without_list``).
 """
 
 from __future__ import annotations
@@ -44,6 +47,16 @@ NSE_HOLIDAYS: dict[str, str] = {
     "2026-11-10": "Diwali Balipratipada",
     "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
     "2026-12-25": "Christmas",
+    "2027-01-26": "Republic Day",
+    "2027-03-10": "Id-Ul-Fitr",
+    "2027-03-22": "Holi",
+    "2027-03-26": "Good Friday",
+    "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+    "2027-04-15": "Shri Ram Navami",
+    "2027-04-19": "Shri Mahavir Jayanti",
+    "2027-05-17": "Bakri Id",
+    "2027-06-16": "Muharram",
+    "2027-10-29": "Diwali Laxmi Pujan",
 }
 
 # The years the list above is complete for.

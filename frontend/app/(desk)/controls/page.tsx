@@ -12,7 +12,7 @@ import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
 import { BUILTIN_ID, appliesTo, controlTargets, defaultTarget } from "@/lib/controlTargets";
 import { istDateTime } from "@/lib/format";
 import { errorText } from "@/lib/resource";
-import { calendarDay } from "@/lib/holidays";
+import { calendarDay, yearWithoutList } from "@/lib/holidays";
 import { useLiveFeed } from "@/lib/LiveContext";
 import type { Holiday, SpecialSession } from "@/lib/types";
 
@@ -43,6 +43,7 @@ export default function ControlsPage() {
   const running = status?.engine.running ?? false;
   const live = running && status?.engine.mode === "live";
   const schedule = status?.schedule;
+  const missingYear = yearWithoutList(schedule);
   // The desk's snapshot can be a program's, or the last one recorded after
   // everything stopped. This page acts on the built-in engine, so it reads
   // only the built-in's live snapshot.
@@ -265,12 +266,11 @@ export default function ControlsPage() {
             </Button>
           </div>
 
-          {schedule && !schedule.calendar_configured && (
+          {missingYear !== null && (
             <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-2xs text-warning">
-              NSE&apos;s holidays for {schedule.now_ist.slice(0, 4)} are not loaded yet — NSE
-              publishes each year&apos;s list in December and it arrives with the next server
-              update. Until then an algorithm would boot on a holiday and idle: its guards will not
-              trade a dead feed.
+              NSE&apos;s holidays for {missingYear} are not loaded. On one of them every armed algorithm would start
+              on a closed market. NSE publishes each year&apos;s list in December and it arrives with a server update;
+              until then, add the days in the NSE holiday calendar below.
             </p>
           )}
         </Card>

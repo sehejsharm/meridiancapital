@@ -36,6 +36,7 @@ from shared.market_calendar import (
     should_be_running,
     special_window,
     upcoming_specials,
+    year_without_list,
 )
 
 TICK_SECONDS = 15
@@ -308,6 +309,7 @@ class Scheduler:
             "next": next_transition(now, holidays),
             "holiday_count": len(holidays),
             "calendar_configured": calendar_configured(holidays, now.year),
+            "calendar_missing_year": year_without_list(now.date(), holidays),
             "closures": closures(now.date(), names),
             "special_today": {"day": now.date().isoformat(), **today_special,
                               "runs_from": window[0].strftime("%H:%M"), "stops_at": window[1].strftime("%H:%M")}

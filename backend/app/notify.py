@@ -453,14 +453,25 @@ class Notifier:
         return n
 
     def _holidays(self) -> int:
-        """The evening before a closure the scheduler will respect (and its morning)."""
+        """The evening before a closure the scheduler will respect (and its morning), and once a month that a
+        year has no list: on its holidays everything armed would start on a closed market."""
+        from shared.market_calendar import year_without_list
+
         now = now_ist()
         if now.hour < 15:
             return 0
         tomorrow = (now.date() + timedelta(days=1)).isoformat()
         horizon = (now.date() + timedelta(days=4)).isoformat()
         n = 0
-        for h in self.db.holidays():
+        listed = self.db.holidays()
+        year = year_without_list(now.date(), {str(h.get("day")) for h in listed})
+        if year and self._mark(f"no-holiday-list:{year}:{now:%Y-%m}"):
+            self.sender("NSE'S HOLIDAYS ARE MISSING",
+                        f"The desk has no NSE holiday list for {year}. On those days everything armed would start on "
+                        f"a closed market. Update the server, or add the days on Controls, NSE holiday calendar.",
+                        "holiday", "warn")
+            n += 1
+        for h in listed:
             day = str(h.get("day"))
             if tomorrow <= day <= horizon and self._mark(f"holiday:{day}"):
                 self.sender(TITLES["holiday"],

@@ -12,7 +12,8 @@ from engine.market_feed import K_BARS, K_CHAIN
 
 
 @pytest.fixture(autouse=True)
-def _fresh_yahoo_cache():
+def _fresh_yahoo_cache(monkeypatch):
+    monkeypatch.delenv("MERIDIAN_MARKETDATA_PUBLIC_FALLBACK", raising=False)      # off for the suite (conftest.py)
     market._yahoo.update(at=0.0, bars=None, error=None)
     yield
     market._yahoo.update(at=0.0, bars=None, error=None)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -27,6 +28,12 @@ os.environ.setdefault("MERIDIAN_RELAY_SECRET", "test-relay-" + "r" * 40)
 # but a test run starts the app hundreds of times, and each full collection of a big test process
 # cost the suite about 40 s. tests/test_gc_tuning.py switches it back on.
 os.environ["MERIDIAN_GC_FREEZE"] = "0"
+# No test needs the internet: starting the app would ask Yahoo for the index (tests/test_marketdata.py switches it on).
+os.environ.setdefault("MERIDIAN_MARKETDATA_PUBLIC_FALLBACK", "0")
+# A run started in the background of a script inherits "ignore Ctrl-C", and so would every program it starts:
+# none of them ever heard its stop. A handler here is not inherited, so they start as they do under systemd.
+if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
 import pytest  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
