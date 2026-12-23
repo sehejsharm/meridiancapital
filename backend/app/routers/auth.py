@@ -30,8 +30,10 @@ from app.security import (
     client_agent,
     client_geo,
     client_ip,
+    guess_key,
     issue_token,
     login_throttle,
+    own_guess_key,
     record_verification,
     step_up,
     require_auth,
@@ -155,6 +157,31 @@ def _ask_for_approval(request: Request, secret: str, how: str, who: str | None =
     return _pending_response(device, code)
 
 
+def _password_known(request: Request, account: str, how: str) -> None:
+    """The right password on a device nobody approved, stopped by the authenticator: the owner is told, as it may
+    have become known to somebody else."""
+    ip, geo, label = client_ip(request), client_geo(request), _device_label(request)
+    late.audit(ctx().db, account, "login.code_asked", f"right {how} from a device not approved ({label}); "
+                                                      "no authenticator code given yet", ip)
+    if devices.alert_gate.allow(f"password:{account.lower()}"):
+        _alert(f"Right {how} on a new device",
+               f"The right {how} for {account} was entered on {label} from {f'{ip}, {geo}' if geo else ip}, a device "
+               f"that is not approved. It still needs the authenticator's code and your approval. If this was not "
+               f"{account}, change that {how} now.")
+
+
+def locked_out(account: str, label: str, ip: str) -> None:
+    """Too many wrong passwords in a row on a device that is approved: somebody is guessing on it, or its user has
+    forgotten the password. The owner is told either way."""
+    tries, minutes = login_throttle.max_attempts, login_throttle.lockout_sec // 60
+    late.event(ctx().db, "warn", f"{tries} wrong passwords in a row for {account} on {label}, an approved device: it is "
+                                 f"locked for that account for {minutes} minutes or more", source="api")
+    if devices.alert_gate.allow(f"locked:{label}:{account.lower()}"):
+        _alert("Wrong passwords on an approved device",
+               f"{tries} wrong passwords in a row for {account} on {label}, from {ip}. That account is locked on that "
+               f"device for {minutes} minutes or more. If nobody you know did this, remove the device on Controls, Devices.")
+
+
 def _totp_needed() -> JSONResponse:
     """The password was right and the account has an authenticator: ask for its code.
     Not counted as a failure; the code itself is limited per account (app/totp.py)."""
@@ -176,10 +203,13 @@ async def login(body: LoginRequest, request: Request):
     # An approved device has a lockout of its own, so a flood of guesses from
     # elsewhere never locks the operator out. Anything else is limited per
     # address, and all of it together by the budget for unknown devices.
-    key = f"device:{device['id']}" if trusted else f"ip:{ip}"
     if trusted:
+        # Per account on it, too: one's own sign-in does not clear the guesses made at somebody else's.
+        named = settings.operator if operators.is_owner_name(body.operator) else (body.operator or "")
+        key = guess_key(device["id"], named)
         with login_throttle.attempt(key):
             return await _sign_in(body, request, device, True, key)
+    key = f"ip:{ip}"
     login_throttle.check(key)
     paused = devices.unknown_budget.paused_for()
     if paused:
@@ -214,7 +244,9 @@ async def _sign_in(body: LoginRequest, request: Request, device: dict | None, tr
     else:
         ok = await asyncio.to_thread(verify_password, body.password, operators.owner_hash(db))
     if not ok:
-        login_throttle.fail(key)
+        if login_throttle.fail(key) and trusted:
+            locked_out(settings.operator if not as_operator else row["name"] if row else "a name that does not exist",
+                        device["label"], ip)
         where = "" if trusted else " from a device not approved"
         if not as_operator:
             late.audit(db, settings.operator, "login.failed", "bad PIN" + where, ip)
@@ -233,8 +265,10 @@ async def _sign_in(body: LoginRequest, request: Request, device: dict | None, tr
     if totp.state(db, account)["enabled"]:
         code = (body.totp or "").strip()
         if not code:
+            if not trusted:
+                _password_known(request, account, "password" if as_operator else "PIN")
             return _totp_needed()
-        used = totp.check(db, account, code)
+        used = await asyncio.to_thread(totp.check, db, account, code, device["id"] if trusted else None)
         if used is None:
             login_throttle.fail(key)
             late.audit(db, account, "login.failed",
@@ -245,10 +279,11 @@ async def _sign_in(body: LoginRequest, request: Request, device: dict | None, tr
             late.audit(db, account, "totp.recovery_used", f"{left} recovery code(s) left", ip)
             _alert("Recovery code used", f"{account} signed in with a recovery code instead of the authenticator "
                                          f"({left} left). If this was not them, disable the account now.")
-    login_throttle.succeed(key)
     if not trusted:
+        # The address keeps its wrong guesses: this account was proven, not the others they may have been at.
         return _ask_for_approval(request, _device_secret(request), "password" if as_operator else "PIN",
                                  who=row["name"] if as_operator else None)
+    login_throttle.succeed(key)
     devices.touch(db, device["id"], ip)
     if as_operator:
         operators.touch_login(db, row["name"])
@@ -342,7 +377,7 @@ async def verify(body: VerifyRequest, request: Request, principal: Principal = D
     """Re-check the signed-in account's own password (leaving presentation mode).
     Wrong answers count against the same lockout as sign-in, per device."""
     db = ctx().db
-    key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
+    key = own_guess_key(principal, request)
     if principal.is_owner:
         stored = operators.owner_hash(db)
     else:
@@ -350,7 +385,8 @@ async def verify(body: VerifyRequest, request: Request, principal: Principal = D
         stored = row["password_hash"] if row else operators.dummy_hash()
     with login_throttle.attempt(key):
         if not await asyncio.to_thread(verify_password, body.password, stored):
-            login_throttle.fail(key)
+            if login_throttle.fail(key):
+                locked_out(principal.subject, _actor_label(principal), client_ip(request))
             db.audit(principal.subject, "verify.failed", "", client_ip(request))
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid password")
         login_throttle.succeed(key)
@@ -633,7 +669,7 @@ async def totp_new_recovery_codes(body: TotpCode, request: Request,
     """A fresh set of ten (the old set stops working), with a current code from the app."""
     db = ctx().db
     step_up(principal)
-    if totp.check(db, principal.subject, body.code) != "totp":
+    if await asyncio.to_thread(totp.check, db, principal.subject, body.code, principal.device) != "totp":
         db.audit(principal.subject, "totp.check_failed", "new recovery codes refused", client_ip(request))
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="that authenticator code is not right")
     codes = await asyncio.to_thread(totp.new_recovery_codes, db, principal.subject)
@@ -651,11 +687,12 @@ async def totp_remove_own(body: TotpRemove, request: Request, principal: Princip
     if st["required"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="the owner requires an authenticator for this account — ask the owner to reset it")
-    key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
+    key = own_guess_key(principal, request)
     with login_throttle.attempt(key):
         ok = await asyncio.to_thread(verify_password, body.password, _own_hash(principal))
-        if not ok or totp.check(db, principal.subject, body.code) is None:
-            login_throttle.fail(key)
+        if not ok or await asyncio.to_thread(totp.check, db, principal.subject, body.code, principal.device) is None:
+            if login_throttle.fail(key):
+                locked_out(principal.subject, _actor_label(principal), client_ip(request))
             db.audit(principal.subject, "totp.check_failed", "removing the authenticator refused", client_ip(request))
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="the password or the code is not right")
         login_throttle.succeed(key)

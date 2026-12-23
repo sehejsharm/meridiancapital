@@ -11,7 +11,9 @@
 * **Sign-in** then takes the code after the password (or a recovery code). Each
   code is accepted once (the last time step is kept), and wrong codes are limited
   per account as well as by the sign-in lockout, so they cannot be guessed from
-  many addresses at once.
+  many addresses at once. Each approved device has an allowance of its own, and all
+  the others share one: wrong codes from elsewhere never keep the account's own
+  people out.
 * **Secrets** are sealed with MERIDIAN_DATA_KEY (app/crypto_store.py), bound to the
   account they belong to. Neither the secret nor a code is ever logged or audited.
 """
@@ -37,7 +39,7 @@ RECOVERY_ROUNDS = 60_000
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _RECOVERY_RE = re.compile(r"^[A-Z2-9]{4}-?[A-Z2-9]{4}$")
 
-# Wrong codes per account, whichever address they come from.
+# Wrong codes per account: one allowance for each approved device, one for all the others together (_key()).
 throttle = LoginThrottle(max_attempts=5, window_sec=900, lockout_sec=900, max_lockout_sec=3600)
 
 _SCHEMA = """
@@ -221,17 +223,20 @@ def forget(c, account: str) -> None:
 
 
 # ── checking a code at sign-in ───────────────────────────────────────────────
-def locked_for(account: str) -> int:
-    """Seconds until this account may try a code again (0: now)."""
-    until = throttle._locked.get(f"totp:{account.lower()}", 0.0)
-    return max(0, int(until - time.time()))
+def _key(account: str, device: str | None) -> str:
+    return f"totp:{account.strip().lower()}:{device or 'elsewhere'}"
 
 
-def check(db, account: str, code: str) -> str | None:
-    """"totp" or "recovery" when the code is good (and spends it), None when it is not.
-    Raises the throttle's 429 while the account is locked after wrong codes."""
-    key = f"totp:{account.lower()}"
-    throttle.check(key)
+def check(db, account: str, code: str, device: str | None = None) -> str | None:
+    """"totp" or "recovery" when the code is good (and spends it), None when it is not. ``device`` is the approved
+    device it is typed on, None for any other. Raises the throttle's 429 while that is locked after wrong codes.
+    Slow with a recovery code (up to ten hashes): not on the event loop."""
+    key = _key(account, device)
+    with throttle.attempt(key):
+        return _check(db, account, code, key)
+
+
+def _check(db, account: str, code: str, key: str) -> str | None:
     row = _row(db, account)
     if not row or not row["enabled"] or not row["secret"]:
         return None

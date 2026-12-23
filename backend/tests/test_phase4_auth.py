@@ -87,16 +87,17 @@ def test_recovery_codes_are_stored_hashed_and_the_secret_sealed(client, owner, m
     assert len(hashes) == 10 and not any(c.replace("-", "") in h or c in h for c in codes for h in hashes)
 
 
-def test_wrong_codes_lock_the_account_whatever_the_address(client, owner):  # noqa: F811
+def test_wrong_codes_lock_the_device_they_are_typed_on(client, owner):  # noqa: F811
+    """Not the account: five wrong codes on one device used to keep its owner out on every other."""
     secret, _ = _enrol(client, owner)
-    for i in range(5):
-        d = f"guess-device-{i}-" + "g" * 40
-        approve(d)
+    d = "guess-device-" + "g" * 40
+    approve(d)
+    for i in range(6):
         r = client.post("/api/auth/login", json={"operator": "sehej", "password": OWNER_PIN, "totp": f"{i:06d}"},
                         headers=device_headers(d))
-        assert r.status_code in (401, 429)
+        assert r.status_code == (401 if i < 5 else 429)
     r = _login(client, {"password": OWNER_PIN, "totp": totp.code_at(secret, time.time() + 30)})
-    assert r.status_code == 429
+    assert r.status_code == 200
 
 
 def test_required_authenticator_restricts_the_session_to_enrolling(client, owner):  # noqa: F811

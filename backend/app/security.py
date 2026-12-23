@@ -508,6 +508,9 @@ class LoginThrottle:
     A guess is made inside ``attempt(key)``: checking a password takes a fifth of a second on another
     thread and other requests are served meanwhile, so a guess counts as one of the five from the moment
     its check starts, not from when it has failed.
+
+    A right answer clears the record of its own key and no other, so a key names everything the answer
+    proves: on an approved device that is the device and the account (``guess_key``).
     """
 
     # Past this many addresses and devices on record, those with nothing left to remember are dropped.
@@ -571,7 +574,8 @@ class LoginThrottle:
         self._strikes = {k: n for k, n in self._strikes.items() if k in self._locked}
         self._prune_at = max(self.MAX_KEYS, 2 * (len(self._hits) + len(self._locked)))
 
-    def fail(self, key: str) -> None:
+    def fail(self, key: str) -> bool:
+        """A wrong guess. True when it is the one that locks the key."""
         now = time.time()
         with self._lock:
             if len(self._hits) + len(self._locked) > self._prune_at:
@@ -585,6 +589,8 @@ class LoginThrottle:
                 penalty = min(self.lockout_sec * 2 ** (strikes - 1), self.max_lockout_sec)
                 self._locked[key] = now + penalty
                 self._hits[key] = []
+                return True
+        return False
 
     def succeed(self, key: str) -> None:
         with self._lock:
@@ -594,3 +600,14 @@ class LoginThrottle:
 
 
 login_throttle = LoginThrottle()
+
+
+def guess_key(device_id: str, account: str) -> str:
+    """What the guesses at one account's password on one approved device are counted under. The account is part
+    of it: a colleague's own sign-in says nothing about the guesses made at somebody else's."""
+    return f"device:{device_id}:{account.strip().lower()[:64]}"
+
+
+def own_guess_key(principal: Principal, request: Request) -> str:
+    """The same, for the password of the account that is signed in (asked for again)."""
+    return guess_key(principal.device, principal.subject) if principal.device else f"ip:{client_ip(request)}"

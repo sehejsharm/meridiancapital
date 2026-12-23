@@ -14,10 +14,12 @@ from pydantic import BaseModel, Field
 
 from app import operators, rbac, totp
 from app.deps import ctx
+from app.routers.auth import locked_out
 from app.security import (
     Principal,
     client_ip,
     login_throttle,
+    own_guess_key,
     require_auth,
     require_owner,
     require_owner_step_up,
@@ -125,7 +127,7 @@ async def change_my_password(body: ChangeOwnRequest, request: Request,
     new PIN replaces the environment's from then on. An operator's change ends their
     sessions (sign in again with the new one); the owner stays signed in."""
     db = ctx().db
-    key = f"device:{principal.device}" if principal.device else f"ip:{client_ip(request)}"
+    key = own_guess_key(principal, request)
     if principal.is_owner:
         stored = operators.owner_hash(db)
     else:
@@ -133,7 +135,8 @@ async def change_my_password(body: ChangeOwnRequest, request: Request,
         stored = row["password_hash"] if row else operators.dummy_hash()
     with login_throttle.attempt(key):
         if not await asyncio.to_thread(verify_password, body.current, stored):
-            login_throttle.fail(key)
+            if login_throttle.fail(key):
+                locked_out(principal.subject, "the device they are signed in on", client_ip(request))
             _audit(request, principal, "password.change_failed", "current password wrong")
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="current password is not right")
         login_throttle.succeed(key)
