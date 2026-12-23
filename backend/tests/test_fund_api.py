@@ -449,3 +449,117 @@ def test_the_relay_lock_covers_the_investor_routes(client, books):
                     headers={"X-Meridian-Relay": "v1.0.bad"})
     assert r.status_code == 403
     assert client.get("/api/investor/me", headers={"X-Meridian-Relay": "nope"}).status_code == 403
+
+
+# ── money goes out once ──────────────────────────────────────────────────────
+@pytest.fixture
+def pool(client, owner):
+    """A fund with two investors, 100,000 each, put in ten days ago."""
+    fund = client.post("/api/fund/funds", json={"name": "Pool", "inception": _day(20), "is_test": True}, headers=owner).json()["fund"]["id"]
+    who = {n: client.post("/api/fund/investors", json={"name": n, "is_test": True}, headers=owner).json()["investor"]["id"]
+           for n in ("A", "B")}
+
+    def book(name: str | None, kind: str, amount: float, day: str):
+        return client.post("/api/fund/transactions", headers=owner, json={
+            "fund_id": fund, "investor_id": who.get(name), "type": kind, "amount": amount, "date": day})
+    deposits = {n: book(n, "contribution", 100_000, _day(10)).json()["transaction"]["id"] for n in who}
+
+    def problems() -> list[str]:
+        return client.get(f"/api/fund/funds/{fund}/nav", headers=owner).json()["problems"]
+    return {"id": fund, "who": who, "book": book, "deposits": deposits, "problems": problems}
+
+
+def test_the_same_money_is_not_paid_out_twice_on_one_day(pool):
+    assert pool["book"]("A", "redemption", 90_000, _day(0)).status_code == 200
+    r = pool["book"]("A", "redemption", 90_000, _day(0))
+    assert r.status_code == 400 and "pays out more than there is" in r.json()["detail"]
+    assert pool["book"]("A", "distribution", 90_000, _day(0)).status_code == 400
+    assert pool["book"]("A", "redemption", 5_000, _day(0)).status_code == 200        # what is left may go
+    assert pool["book"]("B", "redemption", 90_000, _day(0)).status_code == 200       # and nobody else is held up
+    assert pool["problems"]() == []
+
+
+def test_a_payout_dated_before_another_counts_the_later_one(pool):
+    assert pool["book"]("A", "redemption", 90_000, _day(1)).status_code == 200
+    r = pool["book"]("A", "redemption", 90_000, _day(5))
+    assert r.status_code == 400 and _day(1) in r.json()["detail"]
+    assert pool["problems"]() == []
+
+
+def test_the_managers_fees_are_paid_out_once(client, pool, owner):
+    balance = client.get(f"/api/fund/funds/{pool['id']}/nav", headers=owner).json()["rows"][-2]["manager_balance"]
+    assert balance > 1
+    assert pool["book"](None, "fee_payment", balance, _day(0)).status_code == 200
+    r = pool["book"](None, "fee_payment", balance, _day(0))
+    assert r.status_code == 400 and "fee payment" in r.json()["detail"]
+    assert pool["problems"]() == []
+
+
+def test_a_contribution_stays_while_money_paid_out_of_it_is_booked(client, pool, owner):
+    out = pool["book"]("A", "redemption", 90_000, _day(2)).json()["transaction"]["id"]
+    url = f"/api/fund/transactions/{pool['deposits']['A']}"
+    r = client.request("DELETE", url, json={"reason": "typed twice"}, headers=owner)
+    assert r.status_code == 400 and "Void that payout first" in r.json()["detail"]
+    assert client.request("DELETE", f"/api/fund/transactions/{out}", json={"reason": "typed twice"}, headers=owner).status_code == 200
+    assert client.request("DELETE", url, json={"reason": "typed twice"}, headers=owner).status_code == 200
+
+
+def test_an_old_problem_in_the_books_holds_nothing_else_up(client, pool, owner):
+    """Entered before this was checked: it is shown, and the entry that puts it right goes in."""
+    from decimal import Decimal
+
+    from app.fund import models
+
+    for _ in range(2):
+        models.insert_transaction(_db(), pool["id"], pool["who"]["A"], "redemption", Decimal(90_000), _day(3), "", None, "test")
+    assert len(pool["problems"]()) == 1
+    assert pool["book"]("B", "redemption", 1_000, _day(0)).status_code == 200
+    assert pool["book"]("A", "contribution", 100_000, _day(4)).status_code == 200
+    assert pool["problems"]() == []
+
+
+def test_test_data_does_not_become_an_active_investor_without_kyc(client, owner):
+    made = client.post("/api/fund/investors", json={"name": "Shortcut", "is_test": True, "status": "active"}, headers=owner).json()
+    url = f"/api/fund/investors/{made['investor']['id']}"
+    for change in ({"is_test": False}, {"is_test": False, "status": "active"}):
+        r = client.patch(url, json=change, headers=owner)
+        assert r.status_code == 400 and "KYC" in r.json()["detail"]
+    r = client.patch(url, json={"is_test": False, "status": "onboarding"}, headers=owner)
+    assert r.status_code == 200 and r.json()["investor"]["is_test"] is False
+    assert client.patch(url, json={"status": "active"}, headers=owner).status_code == 400
+
+
+def test_voided_commitments_do_not_hold_an_investor_to_test_data(client, pool, owner):
+    iid = client.post("/api/fund/investors", json={"name": "C", "is_test": True}, headers=owner).json()["investor"]["id"]
+    com = client.post(f"/api/fund/investors/{iid}/commitments", json={"fund_id": pool["id"], "amount": 10}, headers=owner).json()
+    url = f"/api/fund/investors/{iid}"
+    assert client.patch(url, json={"is_test": False}, headers=owner).status_code == 400
+    client.request("DELETE", f"/api/fund/commitments/{com['commitment']['id']}", json={"reason": "typed twice"}, headers=owner)
+    assert client.patch(url, json={"is_test": False}, headers=owner).status_code == 200
+
+
+# ── alerts about partners ────────────────────────────────────────────────────
+def test_a_slow_alert_channel_holds_up_neither_the_partner_nor_the_desk(client, books, owner, monkeypatch):
+    """Sent on the request's own thread, it stopped the whole API for as long as the channel took to answer."""
+    import threading
+
+    from app import notify
+
+    go, sent = threading.Event(), []
+
+    def slow(title, *_a, **_k):
+        go.wait(20)
+        sent.append(title)
+    _name, secret = _activate(client, owner, books["Investor A"], "inv.a")
+    monkeypatch.setattr(notify, "send", slow)
+    before = time.monotonic()
+    body = {"username": "inv.a", "password": INV_PW}
+    for _ in range(3):
+        assert client.post("/api/investor/reset-request", json=body).json() == {"ok": True}
+    assert client.get("/health").status_code == 200
+    assert time.monotonic() - before < 10 and sent == []
+    go.set()
+    for t in threading.enumerate():
+        if t.name == "investor-alert":
+            t.join(5)
+    assert sent == ["Partner asks for an authenticator reset"]            # one request, one alert, however often it is asked

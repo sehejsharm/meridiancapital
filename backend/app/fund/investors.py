@@ -18,8 +18,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import re
 import secrets
+import threading
 import time
 from dataclasses import dataclass
 
@@ -50,6 +52,7 @@ SCOPE = "investor"
 # never lock the operators out, nor the reverse.
 throttle = LoginThrottle()
 _bearer = HTTPBearer(auto_error=False)
+log = logging.getLogger("meridian.investors")
 
 
 class InvestorAuthError(ValueError):
@@ -335,26 +338,33 @@ def login_history(db, investor_id: int, limit: int = 30) -> list[dict]:
 
 
 def alert_owner(title: str, text: str) -> None:
-    """The owner's Telegram / push channel (app/notify.py). Never names the partner or their contact."""
-    try:
-        from app import notify
+    """The owner's Telegram / push channel (app/notify.py). Never names the partner or their contact.
 
-        notify.send(title, text, kind="investor_security", level="warn")
-    except Exception:  # noqa: BLE001 - an alert that cannot go out never blocks a sign-in
-        pass
+    On a thread of its own: a channel that is slow to answer held up every request of the desk for as long, and the
+    answer to a partner's request came later when an alert went with it, which told what it must not."""
+    from app import notify
+
+    def run() -> None:
+        try:
+            notify.send(title, text, kind="investor_security", level="warn")
+        except Exception:  # an alert that cannot go out never breaks a sign-in
+            log.exception("investor alert failed")
+
+    threading.Thread(target=run, name="investor-alert", daemon=True).start()
 
 
 # ── authenticator reset: asked for by the partner, approved by the owner ─────
-def request_reset(db, investor_id: int) -> dict:
+def request_reset(db, investor_id: int) -> tuple[dict, bool]:
+    """The request that is open for this partner, and whether it is new: the owner hears of each one once."""
     with db.conn() as c:
         open_ = c.execute("SELECT * FROM fund_security_requests WHERE investor_id = ? AND kind = 'totp_reset' "
                           "AND status = 'pending'", (investor_id,)).fetchone()
         if open_:
-            return dict(open_)
+            return dict(open_), False
         cur = c.execute("INSERT INTO fund_security_requests(investor_id, kind, created_ms) VALUES(?,?,?)",
                         (investor_id, "totp_reset", _now_ms()))
         rid = int(cur.lastrowid)
-        return dict(c.execute("SELECT * FROM fund_security_requests WHERE id = ?", (rid,)).fetchone())
+        return dict(c.execute("SELECT * FROM fund_security_requests WHERE id = ?", (rid,)).fetchone()), True
 
 
 def security_requests(db, investor_id: int | None = None, pending_only: bool = False) -> list[dict]:

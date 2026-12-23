@@ -189,12 +189,13 @@ async def reset_request(body: ResetBody, request: Request) -> dict:
             investors.throttle.fail(k)
     if not ok:
         return {"ok": True}
-    r = investors.request_reset(db, row["investor_id"])
+    r, new = investors.request_reset(db, row["investor_id"])
     db.audit(f"investor:{row['username']}", "investor.totp_reset_requested", f"investor {row['investor_id']} "
                                                                              f"request #{r['id']}", ip)
-    investors.alert_owner("Partner asks for an authenticator reset",
-                          f"Investor #{row['investor_id']} asked to reset their authenticator. Approve or decline it "
-                          "in the control center.")
+    if new:
+        investors.alert_owner("Partner asks for an authenticator reset",
+                              f"Investor #{row['investor_id']} asked to reset their authenticator. Approve or decline "
+                              "it in the control center.")
     return {"ok": True}
 
 
@@ -252,12 +253,13 @@ async def recovery_codes(body: ProveBody, request: Request, who: InvestorPrincip
 @router.post("/security/reset-request")
 async def reset_request_signed_in(request: Request, who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
-    r = investors.request_reset(db, who.investor_id)
-    db.audit(f"investor:{who.username}", "investor.totp_reset_requested", f"investor {who.investor_id} request "
-                                                                          f"#{r['id']}", client_ip(request))
-    investors.alert_owner("Partner asks for an authenticator reset",
-                          f"Investor #{who.investor_id} asked to reset their authenticator. Approve or decline it in "
-                          "the control center.")
+    r, new = investors.request_reset(db, who.investor_id)
+    if new:
+        db.audit(f"investor:{who.username}", "investor.totp_reset_requested", f"investor {who.investor_id} request "
+                                                                              f"#{r['id']}", client_ip(request))
+        investors.alert_owner("Partner asks for an authenticator reset",
+                              f"Investor #{who.investor_id} asked to reset their authenticator. Approve or decline it "
+                              "in the control center.")
     return {"request": r}
 
 

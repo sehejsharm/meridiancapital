@@ -25,6 +25,7 @@ they are rebuilt on read; a cache keyed on everything they depend on keeps that 
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -66,6 +67,8 @@ class Books:
     algo_flows: dict[str, dict[str, Decimal]]      # algorithm -> day -> net cash booked to its account
     session_days: set[str]
     problems: list[str] = field(default_factory=list)
+    # The ones among them that say money was paid out that was not there: (whose: an investor, None the manager; what).
+    uncovered: list[tuple[int | None, str]] = field(default_factory=list)
 
     def index(self, day: str) -> int | None:
         if not self.days or day < self.days[0]:
@@ -124,13 +127,15 @@ def _signature(db, fund_id: int) -> tuple:
     return tuple(row)
 
 
-def _build(db, fund_id: int, end: str) -> Books:
+def _build(db, fund_id: int, end: str, txs: list[dict] | None = None) -> Books:
+    """``txs``: other transactions than the ones that are stored (uncovered_by())."""
     fund = models.require_fund(db, fund_id)
     start = fund["inception"]
     span = nav.days(start, end) if end >= start else []
     members = fund["algos"]
     algo_ids = [m["algo_id"] for m in members]
-    txs = models.transactions(db, fund_id=fund_id)
+    if txs is None:
+        txs = models.transactions(db, fund_id=fund_id)
     commitments = models.commitments(db, fund_id=fund_id)
     history = models.terms_history(db, fund_id)
     manual = models.crystallization_dates(db, fund_id)
@@ -193,6 +198,7 @@ def _build(db, fund_id: int, end: str) -> Books:
     manager_series: list[Decimal] = []
     events: list[dict] = []
     problems: list[str] = []
+    uncovered: list[tuple[int | None, str]] = []
     manager = ZERO
     prev_nav = ZERO
     for d in span:
@@ -216,7 +222,9 @@ def _build(db, fund_id: int, end: str) -> Books:
             a = accts[t["investor_id"]]
             f, fee = fees.redemption_split(a.capital, a.accrued, t["amount"])
             if t["amount"] > a.capital - a.accrued:
-                problems.append(f"{d}: a {t['type']} of {t['amount']} exceeds investor {a.investor_id}'s value")
+                uncovered.append((a.investor_id, f"{d}: a {t['type']} of {t['amount']} exceeds investor "
+                                                 f"{a.investor_id}'s value"))
+                problems.append(uncovered[-1][1])
             a.capital -= t["amount"] + fee
             manager += fee
             a.hwm = money(a.hwm * max(ONE - f, ZERO))
@@ -241,6 +249,9 @@ def _build(db, fund_id: int, end: str) -> Books:
                 a.started = True
                 day[a.investor_id]["contributions"] += t["amount"]
             elif t["type"] == "fee_payment":
+                if t["amount"] > manager:
+                    uncovered.append((None, f"{d}: a fee payment of {t['amount']} exceeds the manager's balance"))
+                    problems.append(uncovered[-1][1])
                 manager -= t["amount"]
 
         # 2. gross P&L, pro rata to every balance after the flows; residual to the manager.
@@ -328,7 +339,7 @@ def _build(db, fund_id: int, end: str) -> Books:
         prev_nav = nav_by_day[d]
     return Books(fund=fund, days=span, rows=rows, accounts=per_inv, totals=accts, manager=manager_series,
                  events=events, algo_equity=algo_equity, algo_pnl=algo_pnl, algo_flows=algo_flows, session_days=session_days,
-                 problems=problems)
+                 problems=problems, uncovered=uncovered)
 
 
 def state_before(db, fund_id: int, day: str) -> Books:
@@ -337,3 +348,19 @@ def state_before(db, fund_id: int, day: str) -> Books:
 
     prev = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
     return build(db, fund_id, end=prev)
+
+
+def uncovered_by(db, fund_id: int, whose: int | None, add: dict | None = None, void: int | None = None) -> list[str]:
+    """What an investor (None: the manager) would have been paid that was not there, with one more entry in the books
+    or without one of them. Nothing is saved.
+
+    A payout is checked against the close of the day before its own (state_before()). That says nothing about a second
+    one on the same day, nor about one dated before others that are booked already: each passed, and together they paid
+    the same money out twice. What was uncovered before is left out: it does not stand in the way of anything else."""
+    txs = [t for t in models.transactions(db, fund_id=fund_id) if t["id"] != void]
+    if add is not None:
+        last = max((t["id"] for t in txs), default=0) + 1
+        txs = sorted([*txs, {"note": "", "algo_id": None, **add, "id": last}], key=lambda t: (t["date"], t["id"]))
+    then = _build(db, fund_id, models.today(), txs)      # never from the cache, nor into it: these are not the books
+    new = Counter(then.uncovered) - Counter(build(db, fund_id).uncovered)
+    return [what for (who, what) in new.elements() if who == whose]

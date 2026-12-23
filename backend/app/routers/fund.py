@@ -417,13 +417,17 @@ async def patch_investor(investor_id: int, body: InvestorPatch, request: Request
         if row.get("deleted_at"):
             raise LookupError("no such investor")
         is_test = fields.pop("is_test", None)
-        if fields.get("status") == "active" and row["status"] != "active":
-            new_row = models.investor_row(db, investor_id)
+        # Judged as it will be: active test data that becomes a real investor is a new active investor.
+        test_after = bool(row["is_test"]) if is_test is None else bool(is_test)
+        real_now = bool(row["is_test"]) and not test_after
+        if (fields.get("status") or row["status"]) == "active" and (row["status"] != "active" or real_now):
+            new_row = {**models.investor_row(db, investor_id), "is_test": test_after}
             if fields.get("onboarding"):
                 new_row = {**new_row, "onboarding": json.dumps(
                     models.clean_onboarding(fields["onboarding"], json.loads(new_row["onboarding"]),
                                             principal.subject))}
-            governance.require_kyc(db, new_row, "making this investor active")
+            governance.require_kyc(db, new_row, "a real investor who is active" if real_now
+                                   else "making this investor active")
         inv, changed = models.update_investor(db, investor_id, principal.subject, fields, is_test=is_test)
         _audit(principal, request, "investor.update", f"investor {investor_id}: {', '.join(changed) or 'no change'}")
         if fields.get("onboarding"):
@@ -648,6 +652,11 @@ def _check_transaction(db, body: TransactionBody) -> tuple[Decimal, str]:
             bal = before.manager[-1] if before.manager else ZERO
             if amount > bal:
                 raise FundError(f"more than the manager's balance ({views.f2(bal):,.2f}) at the close before {day}")
+        if body.type in ("redemption", "distribution", "fee_payment"):
+            twice = accounting.uncovered_by(db, body.fund_id, body.investor_id, add={
+                "type": body.type, "investor_id": body.investor_id, "amount": amount, "date": day, "algo_id": body.algo_id})
+            if twice:
+                raise FundError(f"not saved: with the payouts booked already this pays out more than there is ({twice[0]})")
     elif body.algo_id:
         raise FundError("only a cash flow names an algorithm account")
     return amount, day
@@ -671,11 +680,22 @@ async def add_transaction(body: TransactionBody, request: Request, principal: Pr
     return {"transaction": models.tx_view(next(t for t in rows if t["id"] == tid))}
 
 
+def _money_still_needed(db, tx_id: int) -> None:
+    """A contribution is not taken out of the books from under what was paid out of it."""
+    t = next((t for t in models.transactions(db) if t["id"] == tx_id), None)
+    if t is None or t["type"] != "contribution":
+        return
+    left = accounting.uncovered_by(db, t["fund_id"], t["investor_id"], void=tx_id)
+    if left:
+        raise _bad(FundError(f"not voided: money was paid out of this contribution ({left[0]}). Void that payout first"))
+
+
 @router.delete("/transactions/{tx_id}")
 async def void_transaction(tx_id: int, request: Request, body: ReasonBody | None = None,
                            principal: Principal = Depends(BOOKS)) -> dict:
     db = _db()
     reason = (body.reason if body else "").strip()
+    _money_still_needed(db, tx_id)
     with _books(db):
         r = models.void_transaction(db, tx_id, principal.subject, reason)
         _audit(principal, request, "tx.void", f"#{tx_id} fund {r['fund_id']} {r['type']} {r['amount']} on {r['date']}"

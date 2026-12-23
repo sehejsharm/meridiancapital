@@ -432,10 +432,11 @@ def list_funds(db, include_deleted: bool = False, include_test: bool = True) -> 
 
 
 def _live_flows(c, column: str, value: int) -> int:
-    """Commitments and live (not voided) transactions that name this fund or investor."""
+    """Live (not voided) commitments and transactions that name this fund or investor."""
     n = c.execute(f"SELECT COUNT(*) n FROM fund_transactions WHERE {column} = ? AND voided_ts IS NULL",
                   (value,)).fetchone()["n"]
-    return n + c.execute(f"SELECT COUNT(*) n FROM fund_commitments WHERE {column} = ?", (value,)).fetchone()["n"]
+    return n + c.execute(f"SELECT COUNT(*) n FROM fund_commitments WHERE {column} = ? AND voided_at IS NULL",
+                         (value,)).fetchone()["n"]
 
 
 def _set_test(c, kind: str, ident: int, is_test: bool) -> None:
