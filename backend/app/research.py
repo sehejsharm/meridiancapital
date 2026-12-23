@@ -320,7 +320,12 @@ def execution_report(db, trades: list[dict]) -> dict:
 
 # ── the exit rule sets on live trades ────────────────────────────────────────
 
-def rules_on_trade(db, trade: dict, rulesets=exit_rules.STANDARD, day_candles: dict | None = _LOOKUP,
+# Trades needed before v18's exits can be told from today's: 80% power at one-sided 5%, if the gap on the 142
+# trades no setting was chosen on (0.15 of the spread between trades) is the true one. About two years of trades.
+LOSS_EXITS_TRADES = 280
+
+
+def rules_on_trade(db, trade: dict, rulesets=(*exit_rules.STANDARD, exit_rules.V18), day_candles: dict | None = _LOOKUP,
                    index: dict | LazyOpened | None = None) -> dict:
     p = path(db, trade, day_candles=day_candles, index=index)
     entry = float(trade.get("entry_prem") or 0.0)
@@ -348,9 +353,50 @@ def rules_on_trade(db, trade: dict, rulesets=exit_rules.STANDARD, day_candles: d
     return out
 
 
+def loss_exits_check(rows: list[dict]) -> dict:
+    """v18's exits against today's, on the only trades where the two differ.
+
+    Today's exits are v18's plus the loss-cutting ones (``exit_rules.LOSS_EXITS``), so they part only on a trade one
+    of those sold. There the real sale is set against holding on with v18's exits over the same day's prices. Every
+    other trade the program closed itself counts as no difference, from the first such sale on (before it the program
+    may not have had them). A trade closed by hand says nothing about either and is left out.
+    """
+    from app.early_signs import closed_by_hand
+
+    def cut(r: dict) -> bool:
+        return str(r["actual"]["reason"] or "").strip().upper() in exit_rules.LOSS_EXITS
+
+    own = sorted((r for r in rows if not closed_by_hand(r["actual"])),
+                 key=lambda r: (str(r["session_date"]), str(r["entry_time"])))
+    first = next((i for i, r in enumerate(own) if cut(r)), len(own))
+    own = own[first:]
+    sold = [r for r in own if cut(r)]
+    pairs = []
+    for r in sold:
+        held = r["rules"].get(exit_rules.V18.name)
+        if held and held["decided"] and r["actual"]["net"] is not None:
+            pairs.append((float(r["actual"]["net"]), float(held["net"])))
+    as_sold, held_on = sum(a for a, _ in pairs), sum(h for _, h in pairs)
+    counted = len(own) - (len(sold) - len(pairs))
+    return {
+        "since": own[0]["session_date"] if own else None,
+        "trades": counted,
+        "sold": len(pairs),
+        "no_path": len(sold) - len(pairs),      # sold by one of them, but the day's prices were not kept
+        "as_sold": round(as_sold, 2),
+        "held_on": round(held_on, 2),
+        "difference": round(held_on - as_sold, 2),   # above zero: v18's exits would have made more
+        "v18_better": sum(1 for a, h in pairs if h > a),
+        "needed": LOSS_EXITS_TRADES,
+        "enough": counted >= LOSS_EXITS_TRADES,
+    }
+
+
 def rules_report(db, trades: list[dict], rulesets=exit_rules.STANDARD) -> dict:
     """Each rule set on every recorded trade. Totals count only trades every rule set
-    could be decided on, so the rule sets are compared on the same trades."""
+    could be decided on, so the rule sets are compared on the same trades. v18 is not one of
+    them: it is held against today's exits on its own (``loss_exits``), so it cannot change
+    which trades the others are counted on."""
     cache: dict[str, dict | None] = {}
     rows = []
     index = LazyOpened(db)
@@ -360,7 +406,7 @@ def rules_report(db, trades: list[dict], rulesets=exit_rules.STANDARD) -> dict:
         day = str(t.get("session_date") or "")
         if day not in cache:
             cache[day] = candles(db, day)
-        rows.append(rules_on_trade(db, t, rulesets, cache[day], index))
+        rows.append(rules_on_trade(db, t, (*rulesets, exit_rules.V18), cache[day], index))
     names = [rs.name for rs in rulesets]
     comparable = [r for r in rows if all(n in r["rules"] and r["rules"][n]["decided"] for n in names)]
     totals = {n: {"net": round(sum(r["rules"][n]["net"] for r in comparable), 2),
@@ -377,6 +423,7 @@ def rules_report(db, trades: list[dict], rulesets=exit_rules.STANDARD) -> dict:
         "enough": len(comparable) >= 100,
         "note": ("Rule sets are compared on trades whose whole path is on record. The first 100 such trades "
                  "decide whether v10 stays: if it trails v9 on them, drop it."),
+        "loss_exits": loss_exits_check(rows),
     }
 
 

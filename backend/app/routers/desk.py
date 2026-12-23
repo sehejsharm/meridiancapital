@@ -396,7 +396,8 @@ async def research_rules(
     algo: str | None = Query(None, max_length=80),
     mode: str = Query("live", pattern="^(live|paper|all)$"),
 ) -> dict:
-    """The v8, v9 and v10 exit rule sets replayed over each recorded trade's own price path."""
+    """The v8, v9 and v10 exit rule sets replayed over each recorded trade's own price path, and v18's
+    exits against today's on the trades the loss-cutting exits sold."""
     db = ctx().db
     return await asyncio.to_thread(lambda: research.rules_report(db, _research_trades(db, algo, mode)))
 

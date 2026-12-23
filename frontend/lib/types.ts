@@ -1,5 +1,6 @@
 /** Mirrors the snapshot contract published by the engine (engine/runner.py). */
 
+import type { LossExits } from "./lossExits.ts";
 import type { SlippageReport } from "./slippage.ts";
 
 export type EnginePhase =
@@ -1192,6 +1193,8 @@ export interface ResearchRules {
   actual_net: number | null;
   enough: boolean;
   note: string;
+  /** v18's exits against today's. Absent from control planes older than this field. */
+  loss_exits?: LossExits;
 }
 export interface ResearchExecution {
   exit_vs_last_seen: { trades: number; total_rs: number; average_rs: number | null };
