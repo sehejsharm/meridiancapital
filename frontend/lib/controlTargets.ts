@@ -34,7 +34,7 @@ export interface ControlTarget {
   /** Reads the desk's control file. null: the API does not say (an older one). */
   controlFile: boolean | null;
   /** Taking no new entries, on the desk's order. */
-  entriesHalted: boolean;
+  entriesHalted: boolean | null; // null: the server does not say (one that ran on the VM before 22 Dec 2026)
   /** What Resume does now: allow entries in the running program, start a stopped one, or nothing. */
   resumes: "entries" | "start" | null;
   halt: string;
@@ -65,7 +65,7 @@ export function controlTargets(algos: FleetAlgo[] | undefined): ControlTarget[] 
           clearWeek: "Clears the weekly kill so it can trade again this week.",
         }
       : {
-          ...same, kind: "uploaded", controlFile: file, entriesHalted: a.entries_halted ?? false,
+          ...same, kind: "uploaded", controlFile: file, entriesHalted: a.entries_halted ?? null,
           resumes: !a.running ? "start" : file === false ? null : "entries",
           halt: file ? HALT_BY_FILE : file === false ? HALT_BY_STOP
             : "No new entries. A program that reads the desk's control file (v13 and later) keeps running; an older one is stopped, only while it is flat.",

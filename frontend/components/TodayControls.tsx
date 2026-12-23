@@ -54,13 +54,15 @@ export function TodayControls({ holding }: { holding: boolean }) {
   return (
     <Card title="Controls" subtitle={`${target.name}, ${target.mode === "live" ? "real money" : "paper"}${target.entriesHalted ? ", entries halted" : ""}`}>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {target.entriesHalted ? (
-          <Button full disabled={busy !== null} onClick={() => void act("resume", "/control/resume", algo)}>
-            {busy === "resume" ? "Sending…" : "Allow entries again"}
-          </Button>
-        ) : (
+        {/* Both when the server does not say whether entries are halted: a halt can always be undone here. */}
+        {target.entriesHalted !== true && (
           <Button full disabled={busy !== null} onClick={() => void act("halt", "/control/halt", algo)}>
             {busy === "halt" ? "Sending…" : "Halt new entries"}
+          </Button>
+        )}
+        {target.entriesHalted !== false && (
+          <Button full disabled={busy !== null} onClick={() => void act("resume", "/control/resume", algo)}>
+            {busy === "resume" ? "Sending…" : "Allow entries again"}
           </Button>
         )}
         <Button full variant="danger" disabled={busy !== null || !holding || !phraseOk}

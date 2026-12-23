@@ -62,6 +62,8 @@ test("Halt says what it does to this program, and Resume can always undo it", ()
   assert.equal(as({ control_file: false, running: false }).resumes, "start");
   // An API that does not say (the VM is updated after the dashboard): Resume is offered, and the API decides.
   assert.equal(as({}).controlFile, null);
+  assert.equal(as({}).entriesHalted, null, "not said is not the same as not halted");
+  assert.equal(as({ control_file: true, entries_halted: false }).entriesHalted, false);
   assert.equal(as({}).resumes, "entries");
   assert.match(as({}).halt, /v13 and later/);
 });
