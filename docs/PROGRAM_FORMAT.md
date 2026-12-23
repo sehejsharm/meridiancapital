@@ -389,8 +389,13 @@ and write only the strategy.
    another final state without one is "not known". (F24)
 5. **One seller at a time.** The resting stop is off the exchange before the program sells, and back on it if the sale
    does not fill. (F2, F9) If nobody answers the cancel for 10 seconds, the stop does the selling: move it up to just under
-   the price, and again when the price rises. (F33) A stop order nobody answered for may rest there all the same: look for it,
-   also after the sale, until a list that is up to date has answered. (F34)
+   the price, and again when the price rises. (F33) Once the price is under the stop's limit, that stop sells nothing any
+   more: move it down to where it can sell, as soon as a list that is up to date shows that nothing of it has sold. (F40)
+   A stop order nobody answered for may rest there all the same: look for it, also after the sale, until a list that is up
+   to date has answered. (F34)
+   **"Cancelled" in Angel's answer is not enough either:** such a stop can rest on. Until a list that is up to date shows its
+   end, put no other stop beside it, sell nothing once the price has been at it, and after the sale look for it at once and
+   go on looking. (F41)
 6. **A stop rests at the exchange from the pass in which the buy fills**, and is asked for again as long as the position
    is open. It is a stop-limit order, so the price can jump past it: the program watches the same level itself. (F12, F13,
    F30)
@@ -407,21 +412,33 @@ and write only the strategy.
     and cancelled count together, refused ones too, and past the limit every one is refused, the sale included. Space out
     whatever repeats: a sale that keeps being refused, a stop that follows the price, a cancel that is never confirmed. (F22)
 14. **An order number is not yet an order.** If a list that is up to date does not show it, Angel refuses to change or
-    cancel it, and the position list still shows every unit, there is nothing behind it: send another. (F26)
+    cancel it, and the position list still shows every unit, there is nothing behind it: send another, and expect that number
+    in no list from then on. (F26)
 15. **Writing to the log can fail** (a full disk, a closed pipe) and must never end the program. (F28)
 16. **All of Angel's lists can stand still**, and nothing in them says so: they go on showing a trade that has been sold.
     So before anything that sells goes out a second time (a sale, or a stop in place of one that seems to be missing),
     send an order that can do no harm, a `BUY` of one lot at ₹0.05, and cancel it at once. An order list that shows it has
     every order Angel took before it. Until then nothing more is sold, also while that list gives only errors, and the
     program says every minute that it cannot confirm what is held. Angel's "success" on a cancel proves nothing. The bid
-    must be younger than what you ask: to learn what a stop did before it was cancelled, send it after the cancel. (F35)
+    must be younger than what you ask: to learn what a stop did before it was cancelled, send it after the cancel. Three
+    refusals of it in a row mean that Angel takes no such order, and its other lists decide; a refusal of a while ago means
+    nothing, for Angel may have refused everything then. (F35)
     Not in the template: Angel also answers for one order by itself (`GET .../order/v1/details/{uniqueorderid}`, at most 10 a
     second). What it says of an order that is finished cannot change, however old the answer. Of one still waiting, or of
     what is held, it proves nothing. (F37)
+17. **A program can be killed between any two steps**, before and after every order and every write. Each next start must find
+    enough in the state file to go on: an order written down before it is sent, a finished trade saved before its row goes to
+    the trades file, and that row written later only if it is not there yet, at the price the sale really got. Test it by
+    killing the program at every step of a trade. (F42)
+18. **A sale that is not done is always told**, whatever holds it up: `IS STILL OPEN — square it off` after 90 seconds
+    without another message about it, and every minute from then on. (F40)
+19. **Told to look, a person may have sold by hand.** From 15 seconds after such a message, each further try to sell needs a new
+    bid (rule 16) and a list no more than 10 seconds behind that shows the trade still held. (F43)
 
 What code cannot remove: with a sale never answered, or lists that stand still, nobody can tell whether the trade has been
 sold. The program then waits and says so, up to Angel's own square-off if need be, and a person looks in the app. That can
-cost part of the premium. Selling again could leave the account short, and a short option has no limit on its loss.
+cost part of the premium. Selling again could leave the account short, and a short option has no limit on its loss. Nor can
+it see a sale made by hand in the same seconds as its own.
 
 **Choices for the owner, not for whoever writes the program:**
 
