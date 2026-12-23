@@ -1,7 +1,8 @@
 """Section 3 of PLAN.md: market regimes, reverse stress, factors, other markets.   python -I regimes.py <store> <raw> <out.json>
 
-Option prices before December 2020 do not exist minute by minute, so 2015-2020 (March 2020 included) uses real NIFTY
-minutes with option prices from a formula ("modelled"). Nothing may be tuned on that part.
+No free source has option prices for every day before December 2020, so 2015-2020 (March 2020 included) uses real NIFTY
+minutes with option prices from a formula ("modelled"). Nothing may be tuned on that part. nifty_old.py has real ones near
+month-end expiries, 2017-2020; every_day.py compares the two.
 """
 from __future__ import annotations
 
@@ -73,9 +74,10 @@ def regimes(S, t, vix, nday):
     return out, bad, ev, prev
 
 
-def modelled(S, raw, vix):
+def modelled(S, raw, vix, keep=None, **cfg):
     """NIFTY's real minutes since 2015, the option from Black-Scholes at that morning's India VIX times the ratio the
-    traded option had to VIX in 2021-2026. First on 2021-2026, where the real answer is known; then on 2015-2020."""
+    traded option had to VIX in 2021-2026. First on 2021-2026, where the real answer is known; then on 2015-2020.
+    keep: a list that receives each trade's (day, entry, exit)."""
     iv = X.day_iv(S)
     vd = sorted(vix)
     before = lambda d: vix[vd[max(0, np.searchsorted(vd, d) - 1)]][3] / 100  # noqa: E731
@@ -104,7 +106,7 @@ def modelled(S, raw, vix):
     bl = np.array(bl, dtype=np.int64)
     m = z["m"].astype(np.int32)
     b0 = np.arange(nd + 1)
-    P, net, ret, when, alt = E.cfg(), [], [], [], []
+    P, net, ret, when, alt = E.cfg(**cfg), [], [], [], []
     for d in range(1, nd):
         a = (x, m, d0, b0, bl, lo, hi, ph, pl)
         f, e, s = X._noise_day(P, d, *a, 50, 500, before(days[d]) * ratio, False)
@@ -112,6 +114,8 @@ def modelled(S, raw, vix):
             net.append(float(E.net(e, s, E.SLIP, 65)))
             ret.append(net[-1] / e / 65)
             when.append(days[d])
+            if keep is not None:
+                keep.append((str(days[d]), float(e), float(s)))
             # NIFTY was at 8,000-12,000 then: the same trade with today's strike distance (0.4%) and costs in proportion
             k = x[d0[d], 0] / 100 / 24000
             f, e, s = X._noise_day(P, d, *a, 50 * k if k < .8 else 50, 500, before(days[d]) * ratio, False)

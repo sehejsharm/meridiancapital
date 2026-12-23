@@ -4,7 +4,9 @@ The full institutional checklist, run on the live strategy's rules with real NIF
 to December 2026. Pass marks were committed before any test ran ([PLAN.md](../research/validation/PLAN.md)). Nothing in the
 program, its stops, its size or its halts was changed. Updated the same day with runs of a real program file, v23.1.
 
-**The call, 23 December 2026 (section 8): no real money on these rules. Of the versions, keep v23.2.**
+**The call, 23 December 2026: of the versions, keep v23.2. One lot at most, and only once v23.2's own file has passed these
+tests; until then no real money (section 9). Section 8's call, no real money at all, came before real option prices from 2017-2020
+were tested.**
 
 **Result: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** The code, the data
 and the fills hold up. The statistics do not: the good result sits on the years the settings were chosen on.
@@ -144,7 +146,7 @@ old exits, kept in the retired built-in engine.
 The owner ruled out paper trading and asked for a decision. The rule for it was committed before any result
 ([PLAN.md](../research/validation/PLAN.md), "the rule for the decision"); `research/validation/decide.py` runs it.
 
-**Version: v23.2. Real money: none.**
+**Version: v23.2. Real money: none.** Section 9 later changed the second part to one lot, on conditions.
 
 ### Which version
 
@@ -232,13 +234,72 @@ runs a whole account under the program's own size, limits and halts, at its real
 
 ### What would change the call
 
-Rules that pass this checklist on trades they were not built on. More tuning of these exits is unlikely to get there.
+Rules that pass this checklist on trades they were not built on. More tuning of these exits is unlikely to get there. Section 9
+ran v23.2 unchanged on option prices no test had used, and the call changed to one lot.
+
+## 9. Two years and five years on option prices no test had used
+
+The owner asked for v23.2 on completely new data. The costs, the marks and the three conditions that would change the call were
+committed before any result ([PLAN.md](../research/validation/PLAN.md)). Only v23.2 was run, so these prices stay unused for any
+other version.
+
+**All three conditions were met. The call moves from no real money to one lot, no more, once v23.2's own file has been tested.**
+
+| Condition, committed before the run | Needed | Result | With the days the archive lacks |
+|---|---|---|---|
+| Chance that the average trade makes money, NIFTY 2017-2020 | 80% | 99% | 97% |
+| The same, pooled with the 775 trades nearest to the live one | 80% | 83.5% | 87% |
+| An account from Rs 1,55,000 in 2019-2020, the program's own size and halts | no -30% halt | no halt, fell 8% | no halt, fell 22.5% |
+
+### Results
+
+NIFTY's own options (Zenodo record 10899828), one lot, Rs 0.30 slippage a side, today's charges:
+
+| | Trades | Won | Average trade, % of premium | 95% range | Profit factor | Chance it makes money |
+|---|---|---|---|---|---|---|
+| 2 years, 2019-2020 | 65 | 48% | +7.0 | +0.9 to +14.1 | 2.51 | 99% |
+| 4 years, 2017-2020 | 124 | 47% | +4.5 | +0.6 to +8.8 | 2.06 | 99% |
+| 5 years: those and the 144 trades of sections 7 and 8 | 268 | 40% | +1.4 | -1.5 to +4.3 | 1.17 | 82% |
+
+- **Only four new years exist.** The fifth is the 144 trades already tested.
+- By year: 2017 +0.1% (31 trades), 2018 +3.6% (28), 2019 +13.3% (34), 2020 +0.1% (31). Without 2019 the average is +1.2%.
+- The ten best trades made 98% of the four-year profit.
+- Losing half of each year's measured buy/sell gap a side: +6.3, +3.9 and +0.8. Buying one minute late: +8.2, +5.1 and +1.5. The other
+  side at the same minute: -1.3, -1.4 and -1.2.
+- On options more than 6 days from expiry, which v23.2 does not buy: -0.2% over 672 trades.
+- **Options on 55 NSE stocks**, also never used, 0.5% slippage a side: +0.1% over the last 24 expiries (2,097 trades, chance 57%) and
+  -0.2% over all 40 (2,892 trades, 40%). Bought at the option's next trade instead: -1.2% and -1.5%.
+
+### The two-year figure flatters the rules
+
+Checked after the results, with `every_day.py`. The archive holds options near a month-end expiry only, about three days a month.
+In 2019-2020 that is 65 of the 275 trades v23.2 could have made. The other 210 were priced by test 3.1's formula on NIFTY's real minutes.
+
+- On the 122 days with both prices the formula is close: +3.5% a trade against the real +4.2%, correlation 0.87.
+- **The 210 missing trades average +0.85%**, profit factor 1.04, with a 71% chance that they make money.
+- **Counting every day, two years are 275 trades at +2.3%**, profit factor 1.30, not 65 at +7.0%. The account falls 22.5% from its best
+  point on the way, not 8%. The three conditions still hold (last column of the first table).
+- Where real prices exist for both kinds of week, month-end weeks also did a little better: +4.8% against +3.2% on the old years, and
+  -0.8% against -1.5% on the 144.
+- The path of the index was not new: test 3.1 had used it once, with formula prices. The real option prices were new.
+
+### Why one lot and no more
+
+Ten trades made nearly all of the four-year profit and 2019 alone made three-fifths of it. Stock options made nothing worth having. The
+87 trades since 28 May 2026 average -2.3%. If the -30% halt ever comes, the call is to stop for good.
+
+### Repairs and mistakes
+
+- Two faults in the archive were repaired: 37 opens stored divided by 100, and one month's files with another contract mixed in. Without
+  the repairs the conditions read 96%, 81% and no halt.
+- The first account run sat out the wrong day after four losses. The corrected run gains 28% instead of 20% and falls 8% instead of 6%.
+- The first stock run started an hour late each day: -0.6% over the 40 expiries became -0.2%.
 
 ## For the owner to decide
 
 Nothing below has been done.
 
-1. **Whether to follow the call in section 8.** Nothing was halted from here.
+1. **Whether to follow the call in sections 8 and 9.** Nothing was halted or started from here.
 2. **If it stays on:** v23 and v23.1 should not be the long-term version, because of the request limit. v23.2 is the fix, once its file
    has been through the same test.
 3. **Two guards, approved on 23 December 2026 for v23.2.** Built and tested on v23.1; not yet in v23.2, whose file has not been
@@ -254,5 +315,5 @@ Nothing below has been done.
 ## What this cannot show
 
 No public order-by-order feed exists for these options, so queue position is estimated from quotes. There are no NIFTY
-minute or option prices for the 1970s or 2008. Barra and Axioma factors are licensed; simple Indian ones stand in. The program was
+minute or option prices for the 1970s or 2008, and those for 2017-2020 cover month-end expiries only. Barra and Axioma factors are licensed; simple Indian ones stand in. The program was
 run against a simulated Angel, never the real one, and minute prices do not show what happened inside the minute. The unseen sample is small: it neither proves nor rules out an edge.

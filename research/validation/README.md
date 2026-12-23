@@ -16,6 +16,10 @@ program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committe
 | `decide.py` | The call between the versions, and whether to trade (8). Needs a store with the newer SENSEX and BANKNIFTY prices: `store.py <raw> <store> SENSEX fresh`, the same for BANKNIFTY, and NIFTY as usual |
 | `account.py` | v18's exits inside v23.2: a whole account under the program's own size, limits and halts (8) |
 | `direction.py` | Whether the entry picks the right side: against the other side at the same minute (8) |
+| `nifty_old.py`, `stocks.py` | Build the stores of section 9: NIFTY options 2017-2020 from the Zenodo archive, with its two faults repaired, and options on 55 NSE stocks |
+| `newdata.py` | v23.2 on those stores: the 2, 4 and 5 year results and the three conditions (9) |
+| `detail.py` | Every breakdown of a trade list, and the account. Its rupee output stays out of the repository (9) |
+| `every_day.py` | The days that archive lacks, priced by the formula of test 3.1, and whether the three conditions still hold (9) |
 | `program.py` | Runs a private program file's own trading loop on recorded prices and simulated faults (2.5, 5.2). Keep the file outside the repository |
 | `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
 
@@ -30,4 +34,4 @@ It prints percentages only. With the store folder it also compares each day's co
 
 Price sources (Hugging Face): thetrademarkk/india-index-options-1m, artist-23/nifty-options-data, rissin/nse-options-intraday,
 manishbaliii/nifty-options-data, deep776/FYERS_NSE_NIFTY50_INDEX, FYERS_BSE_SENSEX_INDEX and FYERS_NSE_NIFTYBANK_INDEX, nagarhimanshu37/nifty-session-logs,
-BharathPESU/nifty50-1min-data, average-developer (VIX and NIFTY daily).
+BharathPESU/nifty50-1min-data, average-developer (VIX and NIFTY daily). Zenodo: record 10899828 (NIFTY options 2017-2020).

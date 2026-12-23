@@ -203,3 +203,8 @@ traded or not. `detail.py` skipped the next trade in the list instead. The archi
 often a trade weeks later. It now counts real sessions. The correction raised the result: over 2019-2020 the account's gain went from
 +20% to +28% and its deepest fall from 6% to 8%. No trade changed, and the third condition passes either way. The first two do not use
 the account.
+
+**A check added after the results: the days the archive lacks.** Set N covers 65 of the 275 trades v23.2 could have made in 2019-2020.
+`every_day.py` prices the other 210 (from 11 February 2019, NIFTY's first weekly options) with the formula of test 3.1. It was not
+planned, and its prices are not real, so it cannot change the call; it shows how to read the result. The 210 average +0.85%, so the
++7.0% of the 65 flatters the rules. With them the conditions read 97%, 87% and no halt, the account falling 22.5%.

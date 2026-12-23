@@ -218,6 +218,22 @@ def summary(s):
     return out
 
 
+def nearest(new):
+    """The 775 trades nearest to the live one, from the program's real first candle: (net as a share of the premium, week)."""
+    import decide as D
+    T = D.Trades(new)
+    w, block = [], []
+    for g, (m, window, days, _) in enumerate(T.legs):
+        r = E.run(T.S[m], E.cfg(**{**D.V.RULES["v20-v23.2"], "PMAX": D.CAP[m], "DMIN": 2, "DMAX": 6, **window, **REAL}), days=days)
+        v, ok = np.full(len(days), np.nan), r["fail"] == 0
+        v[ok] = E.net(r["entry"][ok], r["exit"][ok], D.SLIP[m], T.S[m].lot) / (r["entry"][ok] * T.S[m].lot)
+        w.append(v)
+        block.append(g * 1_000_000 + (T.S[m].dord[days] - 1) // 7)
+    w, block = np.concatenate(w), np.concatenate(block)
+    j = T.live & ~np.isnan(w)
+    return w[j], block[j]
+
+
 def nifty(old, new, dst):
     S, Z = E.Store(old), E.Store(new)
     days = np.flatnonzero(S.has & (S.days < Z.days[Z.has][0]))     # the last three days of 2020 are in the store used before
@@ -230,20 +246,10 @@ def nifty(old, new, dst):
     for name, t in (("v23.2's own window", N), ("every day, monthly options", M)):
         out[name] = {"2 years, 2019-2020": summary(t[t.date >= "2019"]), "4 years, 2017-2020": summary(t), "5 years, with the 144 already tested": summary(pd.concat([t, U], ignore_index=True))}
     out["the 144 already tested"] = summary(U)
-    import decide as D
-    T = D.Trades(new)
-    w, block = [], []
-    for g, (m, window, days, _) in enumerate(T.legs):
-        r = E.run(T.S[m], E.cfg(**{**D.V.RULES["v20-v23.2"], "PMAX": D.CAP[m], "DMIN": 2, "DMAX": 6, **window, **REAL}), days=days)
-        v, ok = np.full(len(days), np.nan), r["fail"] == 0
-        v[ok] = E.net(r["entry"][ok], r["exit"][ok], D.SLIP[m], T.S[m].lot) / (r["entry"][ok] * T.S[m].lot)
-        w.append(v)
-        block.append(g * 1_000_000 + (T.S[m].dord[days] - 1) // 7)
-    w, block = np.concatenate(w), np.concatenate(block)
-    j = T.live & ~np.isnan(w)
-    p, z = chance(np.concatenate([w[j], N.net]), np.concatenate([block[j], 9_000_000 + (pd.to_datetime(N.date) - pd.Timestamp("1970-01-05")).dt.days.values // 7]))
-    q, y = chance(w[j], block[j])
-    out["with the 775 nearest to the live trade"] = dict(trades=int(j.sum() + len(N)), average_pct=round(100 * float(np.concatenate([w[j], N.net]).mean()), 2), chance_it_makes_money=round(p, 3), range_pct=[round(100 * a, 2) for a in z], the_775_alone=dict(trades=int(j.sum()), average_pct=round(100 * float(w[j].mean()), 2), chance_it_makes_money=round(q, 3)))
+    w, block = nearest(new)
+    p, z = chance(np.concatenate([w, N.net]), np.concatenate([block, 9_000_000 + (pd.to_datetime(N.date) - pd.Timestamp("1970-01-05")).dt.days.values // 7]))
+    q, y = chance(w, block)
+    out["with the 775 nearest to the live trade"] = dict(trades=len(w) + len(N), average_pct=round(100 * float(np.concatenate([w, N.net]).mean()), 2), chance_it_makes_money=round(p, 3), range_pct=[round(100 * a, 2) for a in z], the_775_alone=dict(trades=len(w), average_pct=round(100 * float(w.mean()), 2), chance_it_makes_money=round(q, 3)))
     # the archive has month-end expiries only: does v23.2 do better in those weeks where both kinds exist?
     A = nifty_trades(Z, np.flatnonzero(Z.has))
     e = A.expiry.str[:7]
