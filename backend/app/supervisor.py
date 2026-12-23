@@ -21,7 +21,7 @@ from datetime import datetime
 from datetime import time as clock_time
 from pathlib import Path
 
-from app import child_env, late
+from app import child_env, known_secrets, late
 from app.config import settings
 from app.program_output import read_mark, redact
 from engine.clock import IST, now_ist
@@ -87,7 +87,8 @@ def _mode_told(pid: int) -> str | None:
 def _tail(path: Path, max_bytes: int = OUTPUT_TAIL_BYTES, max_lines: int = OUTPUT_TAIL_LINES) -> list[str]:
     """The last few lines the engine wrote, for a crash that never reached the
     event log. Reads from the end so a long-running engine's output costs the
-    same as a short one's."""
+    same as a short one's. Shown to every account, so blanked like the journal:
+    a crash in a login prints what it logged in with."""
     try:
         with path.open("rb") as fh:
             fh.seek(0, os.SEEK_END)
@@ -100,7 +101,7 @@ def _tail(path: Path, max_bytes: int = OUTPUT_TAIL_BYTES, max_lines: int = OUTPU
     if size > max_bytes:
         # The read started mid-line; that fragment is not a line.
         _, _, text = text.partition("\n")
-    return [line for line in text.splitlines() if line.strip()][-max_lines:]
+    return [redact(line) for line in text.splitlines() if line.strip()][-max_lines:]
 
 
 def _cmdline(pid: int) -> str:
@@ -383,10 +384,14 @@ class Supervisor:
         """The journal's line. How a program ended is known only to the API that started it: without that, and
         without a stop it had been told of, it is treated as an error. It used to pass without an alert."""
         bad = code != 0 and not (code is None and reason.startswith("stopped on request"))
+        if bad:
+            from app.programs import program_path
+
+            known_secrets.of_program(self.program_path or program_path(self.algo_id))
         self.state.stdout_tail = _tail(self.outfile) if bad else []
         # The last line of a traceback is the exception itself, which is the one
         # line an operator needs to see without opening a shell on the box.
-        cause = f" — last output: {redact(self.state.stdout_tail[-1])[:300]}" if self.state.stdout_tail else ""
+        cause = f" — last output: {self.state.stdout_tail[-1][:300]}" if self.state.stdout_tail else ""
         late.event(
             self.db, "error" if bad else "info",
             f"engine stopped (pid {pid}, exit {'unknown' if code is None else code}): {reason}{cause}",
@@ -415,6 +420,7 @@ class Supervisor:
         if self.program_path is not None:
             # A complete program, run as it would be by hand, told its mode.
             cmd = [python, "-u", str(self.program_path), *self.program_args.get(mode, [])]
+            known_secrets.of_program(self.program_path)    # before its first line can reach the journal or a phone
             cwd = str(self.program_path.parent)
         else:
             cmd = [python, "-m", "engine.runner", "--mode", mode, "--algo", self.algo_id]

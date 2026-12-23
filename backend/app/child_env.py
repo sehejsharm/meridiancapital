@@ -34,6 +34,10 @@ _SECRET_NAME = re.compile(r"SECRET|TOKEN|PASSW|PASSPHRASE|PRIVATE|CREDENTIAL|API
                           re.IGNORECASE)
 
 
+def secret_name(name: str) -> bool:
+    return bool(_SECRET_NAME.search(name))
+
+
 def for_program(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """A trading program's environment: everything but the API's own secrets.
     It keeps the broker credentials it trades with."""
@@ -47,6 +51,6 @@ def for_gate(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """The acceptance gate's environment: nothing secret."""
     env = for_program(base)
     for name in list(env):
-        if name.startswith(("ANGEL_", "MERIDIAN_TELEGRAM_")) or _SECRET_NAME.search(name):
+        if name.startswith(("ANGEL_", "MERIDIAN_TELEGRAM_")) or secret_name(name):
             env.pop(name)
     return env

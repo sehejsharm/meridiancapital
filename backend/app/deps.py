@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app import known_secrets
 from app.config import settings
 from app.fleet import Fleet
 from app.hub import Hub
 from app.program_status import live_snapshot_key
 from app.scheduler import Scheduler
 from app.supervisor import Supervisor
+from shared import redact
 from shared.db import K_MODE, Database
 from shared.nse_holidays import NSE_HOLIDAYS
 from shared.nse_holidays import SOURCE as NSE
@@ -75,6 +77,7 @@ def _load_nse_holidays(db: Database) -> None:
 
 def build_context() -> Context:
     global _ctx
+    redact.know(known_secrets.in_settings())       # before anything is written down
     db = Database(settings.db_path)
     # Device approval for sign-in is required from the first start of this code;
     # sessions issued before then keep working until they expire or renew.

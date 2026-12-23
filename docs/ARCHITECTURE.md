@@ -241,7 +241,7 @@ its own for every request (five of them were more than half of a small request's
   `analytics.py`, `statements.py`, `views.py`, `investors.py` (contract:
   `docs/FUND_ACCOUNTING.md`).
 - **Safety and hygiene**: `algo_store.py` + `crypto_store.py` (sources encrypted at rest with
-  `MERIDIAN_DATA_KEY`), `code_redact.py` and `log_redact.py` (credential-shaped lines blanked
+  `MERIDIAN_DATA_KEY`), `code_redact.py`, `log_redact.py` and `known_secrets.py` (credential-shaped lines blanked
   for display), `audit.py`, `retention.py` (journal lines older than a year archived then
   removed), `reliability.py`, `health.py`, `notify.py` (Telegram), `webpush.py`,
   `backups.py`, `upkeep.py` (outside heartbeat, close check, weekly summary, retention,
@@ -302,6 +302,7 @@ Failure modes:
 | The API dies, or a save fails, in the middle of a change | Writes that belong together are one save (`Database.tx()` in `shared/db.py`): all of them or none. A change to the partner books includes its line in the audit log, so an entry that was refused is not on the books and can be entered again. An action whose answer never reaches the browser may have been done, and the page says so (`lib/lostAnswer.ts`): look first, except for a stop, which can always be pressed again. |
 | A row in a program's trade log is cut off, or holds something that is not a time or a number | That row only is left out, or shown without the figure, and the journal says once which line it is (`program_trades.py`). |
 | A program's status file holds something that is not what the format says | That box stays empty and the rest is shown. An account value that is not a number is not recorded, and a position that cannot be read is never shown as flat (`program_status.py`). |
+| A program prints what it logs in with, or crashes in a login | The raw file on the server keeps it. What leaves that file (the journal, a phone, the last lines on Controls, the live screen) is blanked first: by name, by shape, and by the exact values in the program's source and the server's settings (`known_secrets.py`) |
 | Part of the database file is damaged | The same: stops, halt and flatten go out, whichever table it is, and the phone is told at once (`shared/db.py` `Damaged`). With the settings table itself damaged nobody can be let in; the runbook's section 1 says how to stop a program on the server. An API that cannot start on it says that on the phone too. `deploy/restore.sh` puts a backup back. |
 | The disk fills up | 512 MB held back for it are released and an alert is sent (`room.py`). |
 | An alert channel, or the server's own connection, is down | What it did not take waits and is sent again until it does: after 5 s, then ever later, at least every minute (`outbox.py`). The other channels do not wait for it. Given up after 6 hours, or when it is refused three times, and then in the journal. |

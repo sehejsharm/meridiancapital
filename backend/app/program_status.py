@@ -25,6 +25,7 @@ from pathlib import Path
 from app.program_trades import LARGEST
 from engine.clock import IST, now_ist
 from engine.config import RATE_LIMITS as ENGINE_CAPS
+from shared.redact import redact
 
 PHASES = {
     "MARKET CLOSED", "IN POSITION", "HALTED", "SCANNING",
@@ -147,6 +148,11 @@ def _text(v, most: int = 80) -> str:
     if isinstance(v, str):
         return " ".join(v.split())[:most]
     return str(v) if v and not isinstance(v, bool) and _num(v) is not None else ""
+
+
+def _words(v) -> str:
+    """The same for what a program says in its own words: blanked like the journal, because every account sees it."""
+    return redact(_text(v))
 
 
 def _api(raw: dict) -> dict | None:
@@ -301,7 +307,7 @@ def _position(raw: dict, ts: str) -> dict | None:
         "side": side,
         "strike": strike,
         "expiry": _text(pos.get("expiry")) or "—",
-        "view": _text(raw.get("signal")),
+        "view": _words(raw.get("signal")),
         "lots": _int(pos.get("lots")),
         "qty": qty,
         "entry_premium": entry,
@@ -346,7 +352,7 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
         "ts": ts,
         "source": "program",
         "engine": {
-            "version": _text(raw.get("version")) or "program",
+            "version": _words(raw.get("version")) or "program",
             "mode": "live" if mode == "live" else "paper",
             "phase": phase if phase in PHASES else "SCANNING",
             "pid": pid or _int(raw.get("pid")),
@@ -382,7 +388,7 @@ def program_snapshot(raw: dict, *, name: str, mode: str, pid: int | None,
             "channel_high": hi,
             "channel_low": lo,
             "lookback": _int(raw.get("lookback"), 90),
-            "view": _text(raw.get("signal")),
+            "view": _words(raw.get("signal")),
             "state": state,
             "room_up": round(hi - spot, 2) if hi is not None and spot is not None else None,
             "room_down": round(spot - lo, 2) if lo is not None and spot is not None else None,

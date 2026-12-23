@@ -26,7 +26,7 @@ import re
 import time
 from typing import Any
 
-from app import exit_rules, late, program_config, programs, research
+from app import exit_rules, known_secrets, late, program_config, programs, research
 from app.ledger import money_log
 from app import session_close
 from app.file_watch import FileWatch
@@ -285,6 +285,8 @@ class ProgramOutput:
         except OSError:
             self._offsets.pop(algo_id, None)
             return None
+        if sup.program_path is not None:
+            known_secrets.of_program(sup.program_path)
         if algo_id not in self._offsets:
             self._offsets[algo_id] = self._starts_at(algo_id, sup, size)
         start = self._offsets[algo_id]

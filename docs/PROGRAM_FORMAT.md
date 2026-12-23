@@ -51,7 +51,8 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
   - Every version of the same algorithm runs from the same folder.
   - Keep all state files there, with relative paths, so a new upload doesn't forget an open position.
 - Environment: `MERIDIAN_TRADING_MODE`, `MERIDIAN_ALGO_ID`, `PYTHONUNBUFFERED=1`, the `ANGEL_*`
-  values (section 3), and nothing secret from the dashboard itself.
+  values (section 3) and the desk's alert settings (`MERIDIAN_TELEGRAM_*`, the alert webhooks, the
+  heartbeat address). None of the dashboard's own keys.
 - stdout and stderr are captured and shown in the **Journal** (section 6).
 
 ### 2.2 Stop
@@ -106,8 +107,9 @@ Ganesh Kavach (`ganesh_kavach_og_real.py`) is the reference implementation of th
 
 - Read with `os.environ.get(...)`. If a credential is missing in live mode, print
   `Refusing to start: <which> missing` and exit with code 2. Never fall back to a hard-coded value.
-- Never print, log or write any of them to a file. The dashboard redacts tokens it recognises,
-  but don't rely on it.
+- Never print, log or write any of them to a file. The dashboard blanks what it recognises (by name, by
+  shape, and the exact values in the program's source and the server's settings) before a line reaches the
+  Journal, a phone or the Controls page, but the raw output file on the server keeps it: don't rely on it.
 
 ---
 

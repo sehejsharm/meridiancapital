@@ -27,6 +27,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from app import late
+from shared.redact import redact
 
 SOURCE = "program trade log"
 TRADE_LOGS = "*trades*.csv"
@@ -151,7 +152,7 @@ def read_rows(path: Path, still: bool = True) -> tuple[list[dict], list[str], bo
             "exit_ts": (r.get("exit_ts") or "").strip() or None,
             "session_date": entry[:10],
             "mode": mode,
-            "view": (r.get("view") or "").strip() or None,
+            "view": redact((r.get("view") or "").strip()) or None,
             "side": right or None,
             "strike": strike,
             "expiry": expiry or None,
@@ -166,7 +167,7 @@ def read_rows(path: Path, still: bool = True) -> tuple[list[dict], list[str], bo
             "gross": _f(r.get("gross")),
             "charges": _f(r.get("charges")),
             "net": _f(r.get("net")),
-            "reason": (r.get("reason") or "").strip() or None,
+            "reason": redact((r.get("reason") or "").strip()) or None,
             "hold_min": _f(r.get("hold_min")),
             "equity": _f(r.get("equity")),
             "pnl_source": SOURCE,

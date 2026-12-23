@@ -41,7 +41,7 @@ CREDENTIAL_NAMES = frozenset({"smartconnect", "generatesession", "pyotp", "getpr
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
-_STRING = re.compile(r"""(?P<q>['"])(?P<body>(?:\\.|(?!(?P=q)).)*)(?P=q)""")
+STRING = re.compile(r"""(?P<q>['"])(?P<body>(?:\\.|(?!(?P=q)).)*)(?P=q)""")
 
 _SECRET_VALUES = (
     re.compile(r"^eyJ[A-Za-z0-9_-]{8,}"),                       # a JWT
@@ -78,7 +78,7 @@ def sensitive_line(line: str) -> bool:
             return True
         if any(p in CREDENTIAL_PARTS for p in _parts(word)):
             return True
-    return any(secret_value(m.group("body")) for m in _STRING.finditer(line))
+    return any(secret_value(m.group("body")) for m in STRING.finditer(line))
 
 
 def _statements(source: str) -> list[tuple[int, int]] | None:
