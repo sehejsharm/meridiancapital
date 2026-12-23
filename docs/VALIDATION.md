@@ -2,7 +2,7 @@
 
 The full institutional checklist, run on the live strategy's rules with real NIFTY option prices: 881 trades, December 2020
 to December 2026. Pass marks were committed before any test ran ([PLAN.md](../research/validation/PLAN.md)). Nothing in the
-program, its stops, its size or its halts was changed.
+program, its stops, its size or its halts was changed. Updated the same day with runs of a real program file, v23.1.
 
 **Result: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** The code, the data
 and the fills hold up. The statistics do not: the good result sits on the years the settings were chosen on.
@@ -39,7 +39,7 @@ unseen days (correlation 0.06). The best 1% did worse there than the average.
 | 2.2 Market impact | Square-root law. At 10 lots profit factor 1.37, or 1.31 with the impact doubled | **Passed** |
 | 2.3 Delay | Buying one minute late keeps 65% of the profit; the mark is 70%. Buying at the very next price keeps 96%, 5 minutes late 41%. Selling 1–3 minutes late costs almost nothing, but a stop filled at the worst price of its minute takes 30% of the profit | **Failed** |
 | 2.4 Capacity | Still profitable at 2, 5 and 10 lots. Total profit stops growing near 200 lots (100 to 1,000 depending on the impact assumed). The best offer alone covers 10 lots only 22% of the time, so larger orders need splitting. The unseen days lose at any size | **Passed** |
-| 2.5 Replay on 5-second bars | 41 trades, September to December 2026: same exit reason on all, average difference −₹0.25 a unit | **Passed**, for the rules |
+| 2.5 Replay | On 5-second bars, 41 trades: same exit reason on all, average difference −₹0.25 a unit. Then v23.1's own trading loop on the 140 days since 28 May 2026: it traded on all 87 of the backtest's days and none of the other 53. Same contract on 83, and the same kind of exit on 82 of those | **Passed** |
 
 Break-even slippage is ₹3.13 a side: ten times what is assumed.
 
@@ -64,24 +64,33 @@ Break-even slippage is ₹3.13 a side: ten times what is assumed.
 
 | Test | Result | |
 |---|---|---|
-| 5.1 Live against backtest | The live trades are on the VM. The tool is ready: `track.py` | **Not run** |
+| 5.1 Live against backtest | The live trades are on the VM. The tool is ready: `track.py`. The program's code against the backtest is done (2.5) | **Not run** |
 | 5.2 Kill switches | See below | **Failed** |
 | 5.3 Repeat runs | Two separate runs identical to the last bit | **Passed** |
 
-The backend's own suite passes (1,689 tests). Faults were then put into the newest program template, on its simulated
-broker. **The live program is not in this repository, so these results are for the template, not for v23.2.**
+The backend's own suite passes (1,689 tests). The faults were then put into **v23.1's own trading loop**, on a simulated Angel
+with recorded prices, 6 trade days for each fault. The change log on the `claude/great-shannon-l6z5m7` branch calls v23.1 a
+draft that v23.2 replaces. v23.2 has not been tested here.
 
-- **Halted correctly:** daily and weekly loss limits, losing streak, drawdown, desk halt, no option price, no candles. After
-  3 refused buys it stops for the day. A 60% gap is sold within a minute.
-- **Index candles that stopped 30 minutes ago: it still bought.** Nothing checks the age of the last candle. (The retired
-  engine did refuse candles older than 180 seconds.)
-- **A frozen option price:** the resting stop still sells. If the price jumps past the stop's limit as well, the program
-  sees nothing wrong and holds until 15:10.
-- **A wide or crossed spread:** it reads only the last price, never bid and offer, so it cannot tell. With the offer 15% above
-  a stale last price the limit order missed, then **the second try went as a market order and bought there**.
-- The daily limit stops new entries; it does not close an open trade. With one trade a day only the stop does that.
-- The control plane's order gate (`backend/oms/risk.py`) refuses loss, rate, stale-price and price-band breaches correctly,
-  but an uploaded program's orders do not pass through it. It has no check for a crossed or wide spread.
+| Fault | What v23.1 does | |
+|---|---|---|
+| Candles stop | Refuses to buy once the last candle is over 180 seconds old, or NIFTY is over 25 points from it | Good |
+| One wrong price | Reads it again before acting | Good |
+| No price at all for an open trade | Says so after 30 seconds | Good, by its self-test |
+| Price frozen, option slides 60% in 10 minutes | Angel's resting stop sells | Good |
+| **Price frozen, option jumps past the stop's limit** | Sees nothing wrong and gives no warning. Still held 25 minutes later on 5 of 6 days; sold at 15:10 | **Gap** |
+| **Offer 15% above the last price** | Buys at market and pays it. It never looks at bid and offer before buying | **Gap** |
+| **Angel refuses every sale** | Sends about **3,600 requests an hour**. The change log records Angel's limit as 1,000, after which every order is refused. It says v23.2 fixes this, and that v23 has the same fault | **Gap** |
+| Angel refuses every buy | Keeps trying all day, up to 225 requests an hour. Never bought twice | Acceptable |
+
+Loss limits, the losing-streak pause, the drawdown halt and the desk halt were tested on the newest program template and all block
+new entries; v23.1 has the same limits in its code. The daily limit does not close an open trade: only the stop does. The control
+plane's order gate (`backend/oms/risk.py`) works, but an uploaded program's orders do not pass through it. The newest template
+has no candle-age check, so a new algorithm made from it would lack a guard v23.1 has.
+
+**The program starts one candle earlier than the backtest.** At 10:15 it acts on the candle that closed at 10:15 (the 10:14 one). The
+backtest and the lab begin with the next. It moves 71 of 881 entries to a minute earlier. Overall it makes no difference: profit
+factor 1.38 either way, 0.85 instead of 0.93 on the unseen days. Nothing needs changing; the live record will differ on those days.
 
 ## 6. Paper, pilot, full size
 
@@ -102,13 +111,18 @@ Nothing below has been done.
    stay at one lot until the live record supports more.
 2. **A rule for the bands.** For example: 2 sigma below, no size increase; 3 sigma below, stop and review. It could message
    only, or halt.
-3. **Data guards in the live program:** refuse an entry on candles older than about 2 minutes or a spread over a set limit, never
-   follow an unfilled buy with a market order, and warn when an open trade's price has not moved for some minutes. First
-   check which of these v23.2 already has.
-4. **Do not pick new settings from the unseen days.** They would stop being unseen.
+3. **Which version runs.** Neither v23 nor v23.1 should be the long-term one, because of the request limit. v23.2 is the fix, once it
+   has been through the same test.
+4. **Two guards to add** (each needs a go-ahead, and neither touches entries, stops or size on a normal day):
+   - *Frozen price:* a message when an open trade's price has not changed for 3 minutes. In 881 real trades that never happened once,
+     so it should not cry wolf. Message only, or also sell?
+   - *Wide spread:* read bid and offer before the buy and skip the trade if the offer is far above the last price, for example 3%. The
+     usual whole spread is ₹0.46, ₹0.64 at the 95th percentile. An earlier study led the owner to refuse a 50-paise cap; this is a
+     limit for broken quotes, not a price cap.
+5. **Do not pick new settings from the unseen days.** They would stop being unseen.
 
 ## What this cannot show
 
 No public order-by-order feed exists for these options, so queue position is estimated from quotes. There are no NIFTY
-minute or option prices for the 1970s or 2008. Barra and Axioma factors are licensed; simple Indian ones stand in. The live
-program's own code was not run. The unseen sample is small: it neither proves nor rules out an edge.
+minute or option prices for the 1970s or 2008. Barra and Axioma factors are licensed; simple Indian ones stand in. The program was
+run against a simulated Angel, never the real one, and minute prices do not show what happened inside the minute. The unseen sample is small: it neither proves nor rules out an edge.
