@@ -183,3 +183,17 @@ Coverage, the only thing looked at so far:
 
 Costs for both: Rs 0.30 a side and today's charges; harsh case: half the measured buy/sell gap of the contract's own year on each side.
 Chances: whole calendar weeks resampled.
+
+**Changes after the first run of set N, same day.** The first run showed a trade that lost 100% of its premium, which a 30% stop does
+not allow. It was a fault in the archive: on 25 February 2020 at 12:44 the opens of 37 options are stored divided by 100. They were
+multiplied back. A search of all 16 million candles for prices the index cannot explain, in both directions, found one more: until 30
+March 2017 the April 2017 files mix in the March contract; those rows were dropped (two days of set M, none of N). The last three days
+of 2020 were also removed, because the store used before already holds them. The marks and rules did not change.
+
+| Set N | Trades | Average trade | Chance |
+|---|---|---|---|
+| First run, 2017-2020 | 125 | +3.86% | 96% |
+| Faults repaired | 125 | +4.52% | 99% |
+| Overlapping day removed | 124 | +4.50% | 99% |
+
+Pooled with the 775: 81%, 84%, 84%. All three conditions pass in each version.

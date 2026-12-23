@@ -3,7 +3,10 @@
     python -I nifty_old.py <folder with the two zip files of Zenodo record 10899828> <store dir>
 
 Monthly expiries only: the archive has no weekly contracts and no January 2018. Its index candles carry the minute they end in, its
-option candles the minute they start in; put-call parity confirms both in all 47 months. Same layout as store.py."""
+option candles the minute they start in; put-call parity confirms both in all 47 months. Same layout as store.py.
+
+Two faults in the archive are repaired: on 2020-02-25 at 12:44 the open of 37 February 2020 options is stored divided by 100 (off the Rs 0.05 grid), and
+the April 2017 files mix in the March contract up to its expiry on 30 March 2017, so those rows are left out."""
 import io
 import os
 import re
@@ -53,6 +56,14 @@ def month(job):
     e = x.d.max()
     left = (pd.Timestamp(e) - pd.to_datetime(x.d)).dt.days
     x = x[(x.m >= OPEN) & (x.m < OPEN + NM) & (left <= FAR) & (x.v > 0)]
+    if e == "2017-04-27":
+        x = x[x.d > "2017-03-30"]
+    bad = (x.d == "2020-02-25") & (x.m == 764) & (e == "2020-02-27") & (x.c > 50 * x.o)
+    x.loc[bad, "o"] = (x.o[bad] * 100).round(2)
+    x.loc[bad, "l"] = x.loc[bad, ["o", "c"]].min(axis=1)
+    p = x[["o", "h", "l", "c"]].values * 20
+    assert np.abs(p - np.rint(p)).max() < 1e-6, "a price off the Rs 0.05 grid"
+    assert not bad.any() or (x.o[bad] <= x.h[bad] + 1e-9).all()
     return e, x.drop(columns="t")
 
 

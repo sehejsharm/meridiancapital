@@ -1,8 +1,10 @@
 """v23.2 on data nobody here had used (PLAN.md, "v23.2 on data nobody here has used").
 
     python -I newdata.py stocks <store of stocks.py> <out folder>
+    python -I newdata.py nifty <store of nifty_old.py> <store with the fresh data> <out folder>
 
-Writes every trade to <out folder>/K.csv (shares of the premium) and the summary to K.json. Marks and settings: PLAN.md."""
+Writes every trade to <out folder>/K.csv, N.csv (v23.2's own window), M.csv (every day, monthly options) and U.csv (the 144 NIFTY
+trades outside the tuned years) as shares of the premium, and the summaries to K.json and N.json. Marks and settings: PLAN.md."""
 import json
 import math
 import sys
@@ -161,5 +163,104 @@ def stocks(folder, dst):
             print(k, "|", n, "|", json.dumps(r))
 
 
+def gap(C, U):
+    """The buy/sell gap in rupees: Roll's measure on the option's minute moves less its share of the index's."""
+    a, u = np.diff(C), np.diff(U)
+    if len(a) < 30 or u.std() == 0:
+        return np.nan
+    e = a - (a @ u) / (u @ u) * u
+    c = np.mean(e[1:] * e[:-1])
+    return 2 * math.sqrt(-c) if c < 0 else 0.0
+
+
+def nifty_trades(S, days, **kw):
+    """Every trade of v23.2's rules on a NIFTY store, with the columns of K.csv."""
+    P = E.cfg(**{**REAL, **kw})
+    r = E.run(S, P, days=days)
+    ok = np.flatnonzero(r["fail"] == 0)
+    b = S.blocks[np.argsort(S.blocks[:, 5])]
+    q = b[np.searchsorted(b[:, 5], r["c"][ok], side="right") - 1]
+    i, x, c, sg = r["i"][ok], r["xi"][ok].copy(), r["c"][ok], r["side"][ok]
+    k, px, moved = q[:, 3] + (c - q[:, 5]) // 2 * S.step, r["exit"][ok].copy(), 0
+    for n in range(len(ok)):                             # a sale in a minute without a trade
+        v, w = next_fill(px[n], x[n], c[n], float(k[n]), sg[n], S.d0[r["day"][ok[n]] + 1], S.x, S.m, S.p)
+        moved += v != px[n]
+        px[n], x[n] = v, w
+    spot, t = S.x[i, 3] / 100, (r["dte"][ok] * 1440 + 930 - S.m[i]) / 525600
+    clock = lambda v: [f"{int(u) // 60:02d}:{int(u) % 60:02d}" for u in v]  # noqa: E731
+    d = r["day"][ok]
+    g = []
+    for n in range(len(ok)):
+        a, e = S.d0[d[n]], S.d0[d[n] + 1]
+        C = S.p[c[n], S.m[a:e] - 555, 3]
+        g.append(gap(C[C > 0] / 100, S.x[a:e, 3][C > 0] / 100))
+    y = pd.DataFrame(dict(date=S.days[d], dte=r["dte"][ok], expiry=[pd.Timestamp.fromordinal(int(u)).strftime("%Y-%m-%d") for u in q[:, 1]], side=np.where(sg > 0, "call", "put"), strike=k, price=spot, bought_at=clock(S.m[i] + 1),
+                          entry=r["entry"][ok], sold_at=clock(S.m[x] + 1), exit=px.round(2), exit_reason=[EXITS[int(u)] for u in r["why"][ok]], minutes_held=S.m[x] - S.m[i], best_gain=r["peak"][ok].round(4), iv=r["iv"][ok].round(4),
+                          delta=[round(delta(a, float(h), u, v, z > 0), 3) if v == v else np.nan for a, h, u, v, z in zip(spot, k, t, r["iv"][ok], sg)], gap=g))
+    prem = y.entry * S.lot
+    half = y.groupby(y.date.str[:4]).gap.transform("median") / 2
+    for name, slip in (("net", .30), ("net_no_slippage", 0.0), ("net_harsh", half.values)):
+        y[name] = E.net(y.entry, y.exit, slip, S.lot) / prem
+    late = E.run(S, E.cfg(**{**REAL, **kw, "DIN": 1}), days=days)
+    y["net_late"] = np.where(late["fail"][ok] == 0, E.net(late["entry"][ok], late["exit"][ok], .30, S.lot) / np.where(late["entry"][ok] > 0, late["entry"][ok] * S.lot, 1), np.nan)
+    o = E.run(S, P, days=days, fi=np.where(r["fail"] == 0, r["i"], 0), fs=-r["side"])
+    y["net_other_side"] = np.where(o["fail"][ok] == 0, E.net(o["entry"][ok], o["exit"][ok], .30, S.lot) / np.where(o["entry"][ok] > 0, o["entry"][ok] * S.lot, 1), np.nan)
+    print(len(y), "trades", y.date.iloc[0], y.date.iloc[-1], "sales moved to the next trade:", moved, "| gap by year, Rs:", y.groupby(y.date.str[:4]).gap.median().round(2).to_dict(), "| failures", dict(zip(*[q.tolist() for q in np.unique(r["fail"], return_counts=True)])))
+    return y
+
+
+def summary(s):
+    week = (pd.to_datetime(s.date) - pd.Timestamp("1970-01-05")).dt.days.values // 7
+    out = dict(base=row(s.net, week), harsh=row(s.net_harsh, week), no_slippage=row(s.net_no_slippage, week), one_minute_late=row(s.net_late.dropna(), week[s.net_late.notna()]))
+    h = s[s.net_other_side.notna()]
+    flips = np.where(np.random.default_rng(5).random((10_000, len(h))) < .5, h.net.values, h.net_other_side.values).mean(1)
+    out["direction"] = dict(trades=len(h), side_it_picks_pct=round(100 * h.net.mean(), 2), other_side_pct=round(100 * h.net_other_side.mean(), 2), chance_it_helps=round(chance((h.net - h.net_other_side).values, week[s.net_other_side.notna()])[0], 3), coin_flips_that_beat_it=round(float((flips > h.net.mean()).mean()), 3))
+    return out
+
+
+def nifty(old, new, dst):
+    S, Z = E.Store(old), E.Store(new)
+    days = np.flatnonzero(S.has & (S.days < Z.days[Z.has][0]))     # the last three days of 2020 are in the store used before
+    N, M = nifty_trades(S, days), nifty_trades(S, days, DMAX=45)
+    U = nifty_trades(Z, np.flatnonzero(Z.has & Z.unseen))
+    out = {}
+    for name, t in (("N", N), ("M", M), ("U", U)):
+        t.to_csv(f"{dst}/{name}.csv", index=False)
+    for name, t in (("v23.2's own window", N), ("every day, monthly options", M)):
+        out[name] = {"2 years, 2019-2020": summary(t[t.date >= "2019"]), "4 years, 2017-2020": summary(t), "5 years, with the 144 already tested": summary(pd.concat([t, U], ignore_index=True))}
+    out["the 144 already tested"] = summary(U)
+    import decide as D
+    T = D.Trades(new)
+    w, block = [], []
+    for g, (m, window, days, _) in enumerate(T.legs):
+        r = E.run(T.S[m], E.cfg(**{**D.V.RULES["v20-v23.2"], "PMAX": D.CAP[m], "DMIN": 2, "DMAX": 6, **window, **REAL}), days=days)
+        v, ok = np.full(len(days), np.nan), r["fail"] == 0
+        v[ok] = E.net(r["entry"][ok], r["exit"][ok], D.SLIP[m], T.S[m].lot) / (r["entry"][ok] * T.S[m].lot)
+        w.append(v)
+        block.append(g * 1_000_000 + (T.S[m].dord[days] - 1) // 7)
+    w, block = np.concatenate(w), np.concatenate(block)
+    j = T.live & ~np.isnan(w)
+    p, z = chance(np.concatenate([w[j], N.net]), np.concatenate([block[j], 9_000_000 + (pd.to_datetime(N.date) - pd.Timestamp("1970-01-05")).dt.days.values // 7]))
+    q, y = chance(w[j], block[j])
+    out["with the 775 nearest to the live trade"] = dict(trades=int(j.sum() + len(N)), average_pct=round(100 * float(np.concatenate([w[j], N.net]).mean()), 2), chance_it_makes_money=round(p, 3), range_pct=[round(100 * a, 2) for a in z], the_775_alone=dict(trades=int(j.sum()), average_pct=round(100 * float(w[j].mean()), 2), chance_it_makes_money=round(q, 3)))
+    # the archive has month-end expiries only: does v23.2 do better in those weeks where both kinds exist?
+    A = nifty_trades(Z, np.flatnonzero(Z.has))
+    e = A.expiry.str[:7]
+    A["month_end"] = A.expiry == A.expiry.groupby(e).transform("max")
+    A["unseen"] = A.date.map(dict(zip(Z.days.tolist(), Z.unseen.tolist())))
+    week = lambda t: (pd.to_datetime(t.date) - pd.Timestamp("1970-01-05")).dt.days.values // 7  # noqa: E731
+    out["month-end expiries against the others, 2021-2026"] = {f"{a} | {b}": row(t.net, week(t)) for a, u in (("tuned years", False), ("the 144", True)) for b, m in (("month-end", True), ("other weeks", False)) for t in [A[(A.unseen == u) & (A.month_end == m)]]}
+    out["v23.2's own window"]["chance, whole expiries resampled"] = {k: round(chance(t.net, t.expiry)[0], 3) for k, t in (("4 years", N), ("2 years", N[N.date >= "2019"]))}
+    with open(f"{dst}/N.json", "w") as fh:
+        json.dump(out, fh, indent=1)
+    for a, b in out.items():
+        for c, d in b.items():
+            if isinstance(d, dict) and "base" in d:
+                for n, v in d.items():
+                    print(a, "|", c, "|", n, "|", json.dumps(v))
+            else:
+                print(a, "|", c, "|", json.dumps(d))
+
+
 if __name__ == "__main__":
-    {"stocks": stocks}[sys.argv[1]](*sys.argv[2:4])
+    {"stocks": stocks, "nifty": nifty}[sys.argv[1]](*sys.argv[2:])
