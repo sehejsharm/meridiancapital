@@ -6,7 +6,7 @@ the program never imports it.** The program's own ``effective_stop`` and
 
 * show what the exit will do next on the open trade (the stop now, the next
   step up, how long until the late take-profit switches on), and
-* replay each recorded live trade's price path under the v8, v9 and v10 rule
+* replay each recorded live trade's price path under the v8, v9, v10 and v18 rule
   sets, to judge them on live trades rather than on the backtest alone.
 
 The replay follows the research harness's fill conventions (studies 2 to 7), so
@@ -90,6 +90,12 @@ V10 = RuleSet("v10", late_after_min=180, late_frac=0.40, runner_at=0.90, runner_
 ARM25 = RuleSet("v10, trail armed at +25% (watch only)", arm=0.25, trail_from=0.25,
                 late_after_min=180, late_frac=0.40, runner_at=0.90, runner_gap=0.10)
 STANDARD = (V8, V9, V10, ARM25)
+# Today's exits (v20 to v23.2) are v18's plus three that cut a losing trade short: REVERSE_BRK and FAILED_BRK
+# (v19) and PDAY_LOST (v20). Those three gained in the five-year backtest and lost on the trades no setting was
+# chosen on, so each of their live sales is set against holding on with v18's exits (research.loss_exits_check).
+V18 = RuleSet("v18 (no loss-cutting exits)", stop=0.30, trail_start=0.275, narrow_min=180,
+              late_after_min=180, late_frac=0.40, runner_at=0.90, runner_gap=0.10)
+LOSS_EXITS = frozenset({"REVERSE_BRK", "FAILED_BRK", "PDAY_LOST"})
 
 
 def from_config(values: dict, name: str = "running program") -> RuleSet | None:

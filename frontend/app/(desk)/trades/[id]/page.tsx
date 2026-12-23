@@ -129,7 +129,7 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
                 {d.rules.path.complete
                   ? "Replayed on the whole day's one-minute prices."
                   : "Replayed on the program's readings, which stop at the real exit."}{" "}
-                One lot, after the research charge model; for comparison, not a second set of books.
+                For this trade&apos;s own quantity, after the research charge model; for comparison, not a second set of books.
               </p>
             </>
           )}
