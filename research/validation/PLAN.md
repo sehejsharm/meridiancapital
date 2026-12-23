@@ -169,3 +169,17 @@ harsh costs, no slippage, buying one minute late; the side picked against the ot
 start before 10:45. v23.2's channel runs across sessions and it can buy from 10:15, which is the rule set above. The store now carries
 the 90 candles before each open. The first run's average trade was -0.57% over all 40 expiries and -0.28% over the last 24; the
 corrected one is -0.17% and +0.14%. Nothing else was changed. Three stock-days whose candles stop before 15:10 were dropped.
+
+**Set N, now downloaded; written before any result (23 December 2026).** The archive has monthly expiries only: 47 of them, January
+2017 to December 2020, none for January 2018. Its clock and prices agree with the index through put-call parity in all 47 months.
+Coverage, the only thing looked at so far:
+- **N, v23.2's own window** (2-6 days to expiry): about three days a month. 130 signals, 125 with the contract trading in that minute:
+  31, 28, 34 and 32 a year. 2 years = 2019-2020; 4 years = all; "5 years" adds the 144 NIFTY trades of sections 7 and 8, shown apart.
+  In 2017 and 2018 this is everything v23.2 could have traded, because weekly options started in February 2019; in 2019-2020 it is
+  about a quarter. The three conditions above are judged on this set.
+- **M, every trading day:** the same rules on the nearest monthly option at least 2 days from expiry, 2 to 45 days left. 968 signals,
+  799 with the contract trading in that minute. This is not v23.2's window, so it cannot change the call. It is reported because it is
+  the only record of these rules on NIFTY itself that covers whole years nobody has used.
+
+Costs for both: Rs 0.30 a side and today's charges; harsh case: half the measured buy/sell gap of the contract's own year on each side.
+Chances: whole calendar weeks resampled.
