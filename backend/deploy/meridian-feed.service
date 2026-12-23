@@ -15,10 +15,11 @@ EnvironmentFile=/etc/meridian/meridian.env
 # Serves /ws/live only (app/feed_main.py): reads the database, writes nothing, controls no
 # algorithm. Its own process, so a busy API never slows the feed. Caddy falls back to the API's
 # own copy of the feed while this is down.
+# --ws-max-size: of what a client sends; it has nothing to say (app/routers/ws.py MAX_HEARD).
 ExecStart=/opt/meridian/backend/.venv/bin/uvicorn app.feed_main:app \
     --host 127.0.0.1 --port 8081 \
     --proxy-headers --forwarded-allow-ips="127.0.0.1" \
-    --log-level warning
+    --ws-max-size 4096 --log-level warning
 Restart=always
 RestartSec=2
 TimeoutStopSec=10

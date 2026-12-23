@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 import pyotp
+from pathlib import Path
+
 import pytest
 
 from app import devices, params
@@ -338,6 +340,25 @@ def test_a_feed_ticket_opens_one_feed(client, owner):  # noqa: F811
         assert ws.receive_json()["type"] == "hello"
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(f"/ws/live?ticket={ticket}") as ws:
         ws.receive_json()
+
+
+def test_a_client_that_keeps_talking_to_the_feed_is_closed(client, owner):  # noqa: F811
+    """A dashboard only listens. Reading what one signed-in client sent without end took two thirds of a core."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.routers.ws import MAX_HEARD
+
+    ticket = client.post("/api/auth/ws-ticket", headers=owner).json()["ticket"]
+    with client.websocket_connect(f"/ws/live?ticket={ticket}") as ws:
+        assert ws.receive_json()["type"] == "hello"
+        for _ in range(MAX_HEARD):
+            ws.send_text("x")
+        with pytest.raises(WebSocketDisconnect) as closed:
+            while True:
+                ws.receive_json()                       # what was on its way already, then the close
+    assert closed.value.code == 1008
+    for unit in ("meridian-api.service", "meridian-feed.service"):
+        assert " --ws-max-size 4096 " in (Path(__file__).parent.parent / "deploy" / unit).read_text(), unit
 
 
 def test_a_ticket_without_an_id_is_refused():

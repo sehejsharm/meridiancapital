@@ -22,7 +22,7 @@ EnvironmentFile=/etc/meridian/meridian.env
 ExecStart=/opt/meridian/backend/.venv/bin/uvicorn app.main:app \
     --host 127.0.0.1 --port 8080 --timeout-keep-alive 130 \
     --proxy-headers --forwarded-allow-ips="127.0.0.1" \
-    --log-level info --no-access-log
+    --ws-max-size 4096 --log-level info --no-access-log
 Restart=always
 # With the start itself, well inside the 8 s that Caddy holds the desk's reads for (deploy/Caddyfile).
 RestartSec=2

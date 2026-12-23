@@ -15,6 +15,9 @@ router = APIRouter(tags=["stream"])
 # How often an open socket re-checks the session it was opened under: a revoked
 # or signed-out device stops receiving the live feed within this long.
 RECHECK_SEC = 15.0
+# A dashboard only listens. What a client sends all the same is read, which is how a close is noticed, and thrown
+# away; one that goes on sending is closed: reading it took more than half a core, on a machine that has two.
+MAX_HEARD = 20
 
 
 async def _watch_session(ws: WebSocket, payload: dict, expires: int, db) -> None:
@@ -62,9 +65,9 @@ async def serve_live(ws: WebSocket, ticket: str, db, hub, refuse=None) -> None:
               "role": principal.role, "osid": principal.op_session}
     watcher = asyncio.create_task(_watch_session(ws, claims, principal.expires or 0, db))
     try:
-        while True:
-            # The client sends nothing meaningful; this read is how we notice a close.
+        for _ in range(MAX_HEARD):
             await ws.receive_text()
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION, reason="this socket only listens")
     except WebSocketDisconnect:
         pass
     except Exception:
