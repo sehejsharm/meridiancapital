@@ -206,7 +206,7 @@ its own for every request (five of them were more than half of a small request's
 | `tuning` | `/api/tuning` | get, programs, set, reset |
 | `reliability` | `/api/reliability` | summary, ack, alerts (+ test), host, close-check (+ run) |
 | `desk_tools` | `/api` | views (list, save, delete), trade-reviews, trades/<id>/review (GET/POST), alerts (+ count, ack), premarket (+ tick), planner/week, planner/notes. Annotations only; every write audited |
-| `push` | `/api/push` | status, subscribe, unsubscribe, test |
+| `push` | `/api/push` | status, subscribe, unsubscribe, remove, test |
 | `fund` | `/api/fund` | overview, funds (CRUD, algos link/unlink, nav, crystallize), fees, investors (CRUD, commitments, invite, login removal, statement PDF), transactions (list/add/void), updates, analytics |
 | `investor` | `/api/investor` | activate (+ confirm), login, logout, me, accounts, nav, transactions, statements (+ PDF), updates |
 | `history` | `/api` | trades/<id>/path, trades/paths/coverage, marketdata/providers, backtests (list, get, compare, import, delete) |

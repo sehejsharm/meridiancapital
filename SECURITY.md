@@ -66,9 +66,11 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   ~60-second, single-purpose ticket over authenticated HTTP. It opens one feed (the feed
   process and the API's stand-in each remember the tickets they let in), can never be
   replayed against the REST API, and the socket closes when the session behind it ends.
+  A dashboard only listens: a client that goes on sending is closed.
 - **Login throttling** — five wrong PINs from an address lock it out, doubling to an
-  hour. An approved device has a lockout of its own, so guesses from elsewhere never
-  lock the operator out. Wrong PINs from unapproved devices are also capped across all
+  hour. An approved device has a lockout of its own for each account, so guesses from
+  elsewhere never lock the operator out, and a colleague's own sign-in on that device
+  does not clear what was guessed at another account there; that lockout is alerted. Wrong PINs from unapproved devices are also capped across all
   addresses together: past the cap, PIN sign-in from new devices pauses for an hour. A
   guess counts from the moment its check starts, so guesses sent at once get no more tries.
 - **Requests from other sites** — every state-changing route refuses a request whose
@@ -115,15 +117,21 @@ Getting in takes two things: the operator's PIN, and a device an operator approv
   and the fund's management roles still run after it. Operators from before roles read as
   Trader, which is exactly what they could do before. Only the owner changes a role (the
   password again within five minutes), it applies on the next request, and it is audited.
-  `tests/test_rbac.py` walks every route for every role.
+  `tests/test_rbac.py` walks every route for every role. What makes today a trading day or a
+  closed one starts or stops programs, so it needs the permission to do that as well.
+- **Phone alerts** go to phones that an active account added on a device that is still approved;
+  a disabled account's phones get nothing, and one account cannot push another's phone off the list.
 - **Sign-in name required.** A blank name used to sign in as the owner; it is now refused.
   The owner signs in with their name (`MERIDIAN_OPERATOR`, shown on Admin → Operators).
 - **Authenticator codes** (`backend/app/totp.py`): any account can add one (QR enrolment,
   ten recovery codes shown once and stored as salted PBKDF2 hashes); the owner can require
   one per operator. Nobody is required on upgrade; an account required to have one and
   without it signs in with its password and can then only enrol. Each code is accepted
-  once; wrong codes lock the account for 15 minutes whatever the address. Secrets are
-  sealed with `MERIDIAN_DATA_KEY` when it is set.
+  once. Wrong codes are counted for each approved device by itself, and for all other devices
+  together: five pause sign-in with a code for 15 minutes where they were typed, so a stranger's
+  wrong codes never keep the account out on its own devices.
+  The right password without its code from a device not approved is audited and alerted.
+  Secrets are sealed with `MERIDIAN_DATA_KEY` when it is set.
 - **Pending sign-in requests** record who typed the password, the address, the browser and
   a location taken only from the hosting platform's own request headers (nothing is looked
   up from a third party; without them no location is shown), with their expiry, and alert

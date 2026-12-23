@@ -19,8 +19,13 @@ permissions:
 
 jobs:
   backend:
-    name: Backend — lint and tests
+    # On the Python of each Ubuntu the server may run (24.04: 3.12, 26.04: 3.14), and on 3.11, the oldest supported.
+    name: Backend — lint and tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.14"]
     defaults:
       run:
         working-directory: backend
@@ -31,7 +36,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt

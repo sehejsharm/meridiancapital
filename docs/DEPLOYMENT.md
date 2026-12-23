@@ -406,7 +406,7 @@ journalctl -u meridian-api -f          # API logs
 systemctl status meridian-api          # service state
 journalctl -u meridian-feed -f         # the live feed's own process (/ws/live)
 systemctl status meridian-feed
-ls -la /var/lib/meridian/              # database, state file, scrip cache
+sudo ls -la /var/lib/meridian/         # database, state file, scrip cache
 sudo -u meridian sqlite3 /var/lib/meridian/meridian.db "select * from trades order by id desc limit 5;"
 ```
 
@@ -418,7 +418,7 @@ page, which is more useful than the journal — it carries the structured payloa
 Always Free gives 200 GB of block storage for the whole tenancy, boot volumes included
 (see *Storage* in section 1). Journal lines older than `MERIDIAN_JOURNAL_KEEP_DAYS` (a year by default) are moved to
 `/var/lib/meridian/archive/` as compressed monthly files; the scrip cache is refreshed every
-12 hours. Nothing here grows unbounded, but `du -sh /var/lib/meridian`
+12 hours. Nothing here grows unbounded, but `sudo du -sh /var/lib/meridian`
 occasionally costs nothing.
 
 ### If the VM's public IP changes
