@@ -35,7 +35,7 @@ export function AlertChannels() {
   return (
     <Card
       title="Alerts"
-      subtitle="Trade entered or exited, any kill switch, a crash or crash loop, automation armed or disarmed, an NSE holiday ahead"
+      subtitle="Trade entered or exited, any kill switch, a crash or crash loop, an armed algorithm that is not running, automation armed or disarmed, an NSE holiday ahead"
       action={channels ? <Badge tone={any ? "good" : "warning"}>{any ? "On" : "Not set up"}</Badge> : undefined}
     >
       <dl className="grid grid-cols-2 gap-2 text-xs">
