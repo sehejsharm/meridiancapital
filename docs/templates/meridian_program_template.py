@@ -87,6 +87,8 @@ NO_ANSWER_SEC = 10.0           # a cancel nobody answers for this long: Angel's 
 UNSOLD_SEC = 90.0              # a sale that is not done after this long is told
 HAND_SEC = 15.0                # told to look, the owner may have sold by hand after this long ...
 FRESH_SEC = 10.0               # ... and only a list no older than this shows it
+OFF_HOLD_SEC = 60.0            # somebody else cancelled the stop: he may be selling the trade in the app. No new stop for this long,
+OFF_SELL_SEC = 30.0            # ... and no sale of our own for this long
 LOST_ORDER_SEC = 20.0          # an unanswered order that Angel's list does not show is given up after this
 LIST_LATE_SEC = 30.0           # Angel's position list can be this late
 UNSEEN_SEC = 60.0              # a stop that Angel's list has not shown for this long is asked after
@@ -451,8 +453,8 @@ def is_probe(o: dict) -> bool:
 
 
 def told_to_sell(p: dict) -> bool:
-    """Was the owner told to sell this trade in the app, long enough ago to have done it?"""
-    return time.time() - p.get("told_at", time.time()) >= HAND_SEC
+    """May the owner have sold this trade in the app? He was told to, long enough ago, or somebody has cancelled its stop."""
+    return bool(p.get("off_by")) or time.time() - p.get("told_at", time.time()) >= HAND_SEC
 
 
 def bar_start(t) -> datetime | None:
@@ -1141,6 +1143,8 @@ class Trader:
         """The owner was told to sell in the app. How much of it has been? None: no list of this moment says so yet. An old one
         would not show it, and to sell the trade again leaves the account short (F43)."""
         now, n = time.time(), p.get("asks", 0)
+        if now - p.get("off_by", 0) < OFF_SELL_SEC:
+            return None                      # somebody cancelled its stop just now, and may be selling it this moment
         if now - p.get("ask_at", 0) >= HAND_SEC + (5 if n < 15 else 45):         # each one counts as an order request
             p["ask_at"], p["asks"] = now, n + 1
         elif now - p["ask_at"] > FRESH_SEC:
@@ -1150,8 +1154,9 @@ class Trader:
             return None
         del p["ask_at"]                      # good for one try at selling: the next one asks again
         sign = {"BUY": -1, "SELL": 1}
-        return sum(sign.get(str(o.get("transactiontype")).upper(), 0) * int(_num(o.get("filledshares")) or 0) for o in rows or []
-                   if o.get("tradingsymbol") == p["tsym"] and str(o.get("orderid")) not in self.s.order_ids and not is_probe(o))
+        n = sum(sign.get(str(o.get("transactiontype")).upper(), 0) * int(_num(o.get("filledshares")) or 0) for o in rows or []
+                if o.get("tradingsymbol") == p["tsym"] and str(o.get("orderid")) not in self.s.order_ids and not is_probe(o))
+        return n - p.get("outside", 0)       # a part of it may be booked already
 
     def fewer(self, held: int) -> bool:
         """Angel shows less than this program holds: sold in the app, or squared off by Angel. Taken as so on a second
@@ -1166,6 +1171,7 @@ class Trader:
             n = 0 if held is None else p["qty"] - max(0, held)
             if n > 0:
                 log(f"WARNING: Angel shows {held} of the {p['qty']} {p['tsym']} held here: {n} were sold outside this program")
+                p["outside"] = p.get("outside", 0) + n
                 self.sold(n, self.average(p, n, "sell") or self.last or p["entry"], "OUTSIDE")
         return True
 
@@ -1232,7 +1238,9 @@ class Trader:
                             st["trig"], st["px"] = want, tick(want * (1 - STOP_LIMIT_BAND))
                             self.save()
                     return
-                if not o["filled"]:
+                if not o["filled"] and o["status"] == "cancelled" and not st.get("ours"):
+                    self.taken_off(p)
+                elif not o["filled"]:
                     self.say("no stop", f"ERROR: the stop order is {o['status']} ({o['text']}): placing another", 120)
                 self.stop_ended(st, o)
                 if not s.position:
@@ -1255,6 +1263,16 @@ class Trader:
                 return
         if p["leaving"] and told_to_sell(p):
             return                           # from now on the owner may sell it, and a new stop would sell it once more (F43)
+        if p.get("off_by"):                  # nor beside a sale by hand after its stop was cancelled in the app (F44)
+            sold = self.sold_by_hand(p) if time.time() - p["off_by"] >= OFF_HOLD_SEC else None
+            if sold is None:
+                return self.say("no stop", f"ERROR: no stop rests at the exchange: it was cancelled in the app, or by Angel. A new one is "
+                                           f"placed after {OFF_HOLD_SEC:.0f} s, once Angel's order list shows what is held; this program is "
+                                           f"watching {want:.2f} itself", 120)
+            if sold > 0:
+                self.fewer(max(0, p["qty"] - sold))
+                return
+            del p["off_by"]
         if any(x.get("open") for x in s.loose):      # two of them would sell twice
             return self.say("no stop", "ERROR: no stop is placed at the exchange while the one before it may still wait there; this "
                                        f"program is watching {want:.2f} itself", 120)
@@ -1276,6 +1294,12 @@ class Trader:
             self.say("no stop", f"ERROR: Angel refused the stop order ({text}); trying again, and this program is watching "
                                 f"{want:.2f} itself", 120)
         self.save()
+
+    def taken_off(self, p: dict) -> None:
+        """Somebody else has cancelled the stop: the owner, who cancels first and then sells, or Angel (F44)."""
+        if not p.get("off_by"):
+            p["off_by"] = time.time()
+            log(f"WARNING: the stop of {p['tsym']} was cancelled, and not by this program: it may be being sold in the app")
 
     def stop_ended(self, st: dict, o: dict) -> None:
         """Our stop order is no longer waiting: it sold, or it was cancelled or refused."""
@@ -1300,7 +1324,13 @@ class Trader:
         until, asked = time.time() + CONFIRM_SEC, st.setdefault("asked", time.time())
         while True:
             if not st.get("ended") and time.time() >= st.get("ask_at", 0.0):
+                first = not st.get("ours")
+                if first:
+                    st["ours"] = True                # on file first: found cancelled after a restart, it was our own doing
+                    self.save()
                 took = self.b.cancel(st["oid"], stop=True)
+                if first and took is False:
+                    st["ours"] = False               # refused: somebody else was there first, or it has sold
                 if took is not None:                 # taken, or refused because it is no longer waiting
                     st["ended"], st["took"] = time.time(), took
                 elif time.time() - asked >= NO_ANSWER_SEC:
@@ -1309,11 +1339,13 @@ class Trader:
             if where == "found":
                 st["status"] = o["status"]
                 if o["status"] in FINAL:
+                    if o["status"] == "cancelled" and not o["filled"] and not st.get("ours"):
+                        self.taken_off(p)
                     self.stop_ended(st, o)
                     return s.position is not None
                 if st.get("ended") and time.time() - st["ended"] >= CONFIRM_SEC:
                     if self.proved(st, st["ended"]):
-                        st["ended"] = 0              # it is still waiting after all: ask again
+                        st["ended"], st["ours"] = 0, True              # it is still waiting after all: ask again
                     else:
                         where = "unreadable"         # an old list
             elif where == "absent" and st["reply"] != "sent" and time.time() - st["sent"] >= LOST_ORDER_SEC:
@@ -1644,12 +1676,13 @@ class SimAngel:
         """Someone trades the same contract in the app."""
         self.deals.append((self.clock.time(), qty, self.px))
 
-    def by_hand(self) -> None:
-        """The owner sells all of it in the app."""
+    def by_hand(self, n: int | None = None) -> None:
+        """The owner sells in the app: n, or all of it."""
+        n = min(self.held, n or self.held)
         self.book.append({"orderid": f"77{len(self.book)}", "ordertag": "", "transactiontype": "SELL", "ordertype": "MARKET",
-                          "tradingsymbol": self.TSYM, "quantity": str(self.held), "filledshares": str(self.held), "status": "complete",
+                          "tradingsymbol": self.TSYM, "quantity": str(n), "filledshares": str(n), "status": "complete",
                           "averageprice": str(self.px), "price": "0.0", "triggerprice": "0.0", "variety": "NORMAL", "text": "", "stuck": False})
-        self.trade(-self.held)
+        self.trade(-n)
 
     def stand_still(self) -> None:
         self.still, self.still_until = {"orderBook": self._orders(), "position": self._positions()}, self.clock.time() + self.still_for
@@ -2094,7 +2127,7 @@ def order_checks(ck) -> None:
             g["append_trade"] = write
         ck("orders: killed just after a trade was written to its file, it is not written again (F42)", len(sim.trades()) == 1 and not sim.t.s.unrecorded)
     got = []
-    for hand, still in (("sold", "both"), ("sold", "positions"), ("sold", ""), ("", "both"), ("", "")):
+    for hand, still in (("sold", "both"), ("sold", "positions"), ("sold", ""), ("", "both"), ("", ""), ("half", "")):
         with tempfile.TemporaryDirectory() as d, simulation(d) as sim:       # Angel refuses every order, and the owner is told to sell by hand
             sim.run(60)
             sim.angel.faults, sim.t.s.position["leaving"] = ["refused"] * 999, "EOD"
@@ -2105,7 +2138,7 @@ def order_checks(ck) -> None:
                 if still == "positions":
                     del sim.angel.still["orderBook"]
             if hand:
-                sim.angel.by_hand()
+                sim.angel.by_hand(65 if hand == "half" else None)
             sim.run(20)
             sim.angel.faults, t0 = [], sim.clock.time()                      # it takes orders again, and its lists may still stand still
             while sim.angel.held > 0 and sim.clock.time() < t0 + 400:
@@ -2115,7 +2148,8 @@ def order_checks(ck) -> None:
             got.append((sim.angel.held, sim.angel.lowest, [r["reason"] for r in sim.trades()], waited))
     ck("orders: told to sell by hand, the owner did: it is not sold again by an old list (F43)", [x[:3] for x in got[:3]] == [(0, 0, ["OUTSIDE"])] * 3)
     ck("orders: not sold by hand, it is sold as soon as a list shows that it is still held (F43)",
-       [x[:3] for x in got[3:]] == [(0, 0, ["EOD"])] * 2 and 150 < got[3][3] < 215 and got[4][3] <= 30)
+       [x[:3] for x in got[3:5]] == [(0, 0, ["EOD"])] * 2 and 150 < got[3][3] < 215 and got[4][3] <= 30)
+    ck("orders: half of it sold by hand: the program sells the other half, and no more (F43)", got[5][:3] == (0, 0, ["EOD"]) and got[5][3] <= 60)
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
         sim.run(60)
         sim.angel.still_for, sim.angel.faults, sim.t.s.position["leaving"] = 500.0, ["vanished"], "EOD"
@@ -2158,6 +2192,60 @@ def order_checks(ck) -> None:
         sim.t.goodbye()
         ck("orders: once the owner is told to sell, no new stop is placed at all, and the last words say so (F43)",
            got[0] > 0 and got[2] == 0 and waiting(sim) == 0 and any("It has no stop at the exchange" in x for x in sim.lines))
+
+    def cancelled(secs: float, sale: float | None = None, n: int = 130, still: str = "", leaving: str = "", crash: bool = False, to: str = "cancelled"):
+        """Somebody cancels the stop in the app, and sells n there after `sale` seconds. -> stops placed after how many seconds, what Angel
+        holds at the end and held at the least, the reasons booked, what was said"""
+        with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+            sim.run(60)
+            for o in sim.angel.book:
+                if o["status"] == "trigger pending":
+                    o["status"] = to
+            began, first = sim.clock.time(), len(sim.angel.book)
+            sim.t.s.position["leaving"] = leaving
+            if still:
+                sim.angel.still_for = 9999.0
+                sim.angel.stand_still()
+                if still == "positions":
+                    del sim.angel.still["orderBook"]
+            if sale is not None:
+                sim.run(sale)
+                sim.angel.by_hand(n)
+            if crash:
+                sim.angel.move(100.0)
+            stops, seen = [], first
+            while sim.clock.time() - began < secs:
+                sim.run(2)
+                stops += [round(sim.clock.time() - began) for o in sim.angel.book[seen:] if float(o["triggerprice"] or 0) > 0]
+                seen = len(sim.angel.book)
+            return stops, sim.angel.held, sim.angel.lowest, [r["reason"] for r in sim.trades()], sim.lines, sim.t.s.position
+    a, b = cancelled(100), cancelled(100, to="rejected")
+    ck("orders: a stop that somebody else cancelled is put back after a minute, one that Angel refused at once (F44)",
+       len(a[0]) == 1 and 58 <= a[0][0] <= 75 and any("no stop rests at the exchange" in x for x in a[4]) and b[0][0] <= 15)
+    got = [cancelled(100, 4.0), cancelled(100, 50.0), cancelled(100, 4.0, crash=True), cancelled(100, 20.0, leaving="STOP")]
+    ck("orders: he sold the trade as well: no new stop, no second sale, and it is booked as his (F44)", [x[:4] for x in got] == [([], 0, 0, ["OUTSIDE"])] * 4)
+    a = cancelled(200, 4.0, n=65)
+    ck("orders: he sold half of it: the new stop is for the other half (F44)", len(a[0]) == 1 and a[1] == 65 and a[2] == 0 and a[5]["qty"] == 65 and a[5]["stop"]["qty"] == 65)
+    a = cancelled(50, leaving="EOD")
+    ck("orders: when the program has to sell just then it waits half a minute, looks, and sells what is still held (F44)", a[1] == 0 and a[2] == 0 and a[3] == ["EOD"])
+    got = [cancelled(400, still="both"), cancelled(400, 4.0, still="both"), cancelled(400, 4.0, still="positions")]
+    ck("orders: while Angel's lists stand still no stop is placed for it, nor when only the order list shows his sale (F44)",
+       [x[0] for x in got] == [[]] * 3 and all(x[2] == 0 for x in got))
+    for how, words in ((TimeoutError, "has no answer"), (Killed, "is the last thing before the program is killed")):
+        with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+            sim.run(60)
+            cancel, first = sim.angel.cancelOrder, []
+
+            def once(oid, variety):
+                got = cancel(oid, variety)
+                if not first:
+                    first.append(oid)
+                    raise how
+                return got
+            sim.angel.cancelOrder, sim.t.s.position["leaving"] = once, "EOD"
+            sim.run(14)
+            ck(f"orders: its own cancel, which {words}, is not taken for somebody else's (F44)", first and sim.angel.held == 0
+               and not any("not by this program" in x for x in sim.lines))
     with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
         sim.run(60)
         got = []
