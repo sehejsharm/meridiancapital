@@ -353,6 +353,29 @@ def test_an_error_in_the_strategy_does_not_stop_the_1510_sale(T, tmp_path):
         assert sim.angel.held == 0 and never_short(sim)
 
 
+def test_the_signal_is_worked_out_on_closed_candles_only(T, tmp_path):
+    """The candle still forming is not in a backtest, and what it shows can be gone by the end of its minute."""
+    seen = []
+    with T.simulation(tmp_path) as sim:
+        T.signal_view = lambda closes, now: seen.append((now, list(closes))) or ""
+        sim.run(130)
+    assert len(seen) > 50 and all(set(c) == {24_500.0} for _, c in seen)       # the one still forming is given as 1.0
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "paper"])
+def test_no_trade_while_angels_candles_stand_still(T, tmp_path, live):
+    """Angel's prices can move on while its candles do not: a breakout on them is old news."""
+    with T.simulation(tmp_path, live=live) as sim:
+        T.ENTRY_START, sim.angel.bars_end = "14:57", datetime(2026, 12, 18, 14, 53)
+        sim.run(240)                                     # the candles stop before the first trade may be made
+        said = [m for m in sim.lines if "NO TRADE on Angel's index candles" in m]
+        assert sim.t.s.position is None and sim.status()["signal"] == "" and len(said) == 2         # said once a minute
+        assert classify_line(said[0]) == "system.warn" and notify.classify({"message": said[0], "source": "program"}) is None
+        sim.angel.bars_end = None
+        sim.run(20)
+        assert sim.t.s.position["qty"] == 130
+
+
 def test_paper_sends_nothing_and_goes_through_the_same_steps(T, tmp_path):
     with T.simulation(tmp_path, live=False) as sim:
         sim.run(60)
@@ -376,7 +399,7 @@ def test_the_server_going_down_in_the_middle_of_trouble(T, tmp_path, seed):
         if code == 0:
             assert sim.angel.held == 0 and without_probes(working(sim, T), T) == [], story
         elif any("SERVER STOPPING with" in m for m in sim.lines):
-            assert [int(o["quantity"]) for o in working(sim, T)] == [sim.angel.held], story
+            assert [int(o["quantity"]) for o in without_probes(working(sim, T), T)] == [sim.angel.held], story
         else:
             assert any(m.startswith("ERROR: stopped") or "MAY STILL BE RESTING" in m for m in sim.lines), story
 

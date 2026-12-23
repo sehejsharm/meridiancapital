@@ -358,10 +358,15 @@ Each guard is checked by the program itself, before every entry (and the daily o
 | Per-trade rupee risk cap (premium × qty × stop) | ₹6,000 per lot, floor ₹9,000 |
 | Lot sizing from equity | 1 lot per ₹1,00,000 |
 | Entry window / forced flat time | 10:15–14:00 / 15:10 |
+| No entry on old candles: the newest closed one began too long ago, or its close is far from the index now | 180 s / 25 points of NIFTY |
 | A hard stop on every position, resting at the exchange when possible | −30% |
 
 Guard values go in **named constants at the top of the file** (UPPER_CASE), so they can be read and
 reviewed.
+
+Work the signal out on **closed candles only**. Angel also gives the candle of the running minute: its close is only the
+latest price, a breakout on it can be gone by the end of the minute, and a backtest never sees it. The candle of the minute
+just past can come a few seconds late: ask again within that minute.
 
 ### 8.1 Orders
 
@@ -405,6 +410,9 @@ and write only the strategy.
     send an order that can do no harm, a `BUY` of one lot at ₹0.05, and cancel it at once. An order list that shows it has
     every order Angel took before it. Until then nothing more is sold, also while that list gives only errors, and the
     program says every minute that it cannot confirm what is held. Angel's "success" on a cancel proves nothing. (F32)
+    Not in the template: Angel also answers for one order by itself (`GET .../order/v1/details/{uniqueorderid}`, at most 10 a
+    second). What it says of an order that is finished cannot change, however old the answer. Of one still waiting, or of
+    what is held, it proves nothing. (F34)
 
 What code cannot remove: with a sale never answered, or lists that stand still, nobody can tell whether the trade has been
 sold. The program then waits and says so, up to Angel's own square-off if need be, and a person looks in the app. That can

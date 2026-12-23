@@ -70,6 +70,8 @@ MAX_LOTS = 10
 LOT_SIZE = 65                  # NIFTY lot size: check the current exchange value
 STOP_FRAC = 0.30               # hard stop, fraction of the premium paid
 MAX_PREMIUM = 600.0
+MAX_BAR_AGE_SEC = 180.0        # no new trade once the newest closed candle began longer ago than this ...
+MAX_BAR_GAP_PTS = 25.0         # ... or its close is further than this from NIFTY now: the candles stand still
 PAPER_START_EQUITY = 200_000.0   # paper account size when no paper state exists yet
 
 # ── orders ──────────────────────────────────────────────────────────────────
@@ -90,6 +92,7 @@ STOP_STEP = 0.01                # the stop at the exchange follows a rising one 
 #                                 requests an hour, placed, changed and cancelled together, and then refuses every one
 MAX_BUY_REFUSALS = 3           # a day
 READ_TIMEOUT, ORDER_TIMEOUT = 4.0, 10.0
+BAR_RETRY_SEC = 5.0            # the candle of the minute just past can come late: asked for again after this
 LOGIN_GAP_SEC = 30.0           # between tries to log in again
 BALANCE_SEC, BALANCE_OLD_SEC = 15.0, 300.0   # read this often; older than this, no new trade is sized on it
 STOP_SELL_SEC = 55.0           # after the desk's Stop, which allows 150 seconds
@@ -440,6 +443,14 @@ def is_probe(o: dict) -> bool:
     return str(o.get("transactiontype")).upper() == "BUY" and _num(o.get("price")) == PROBE_PRICE
 
 
+def bar_start(t) -> datetime | None:
+    """When one of Angel's candles began ("2026-12-18T14:54:00+05:30", Indian time). None: it cannot be read."""
+    try:
+        return datetime.fromisoformat(str(t)[:19])
+    except ValueError:
+        return None
+
+
 def same_order(o: dict, it: dict) -> bool:
     return bool(it["oid"]) and str(o.get("orderid")) == it["oid"] or str(o.get("ordertag") or "") == it["tag"]
 
@@ -470,7 +481,9 @@ class Broker:
 
     def __init__(self):
         self.api, self.alive, self.tried_at, self.failed = None, False, 0.0, {}
-        self.bars: tuple[str, list[float]] = ("", [])
+        self.bars: list[float] = []                 # the index's closes today
+        self.bar_at: datetime | None = None         # when the newest of those candles began
+        self.next_bars = 0.0
         self.listed: list[dict] | None = None       # Angel's order list as last read, old or not; None: it could not be
 
     def login(self) -> bool:
@@ -533,15 +546,33 @@ class Broker:
         return _num(((r or {}).get("data") or {}).get("ltp")) or None
 
     def closes(self) -> list[float]:
-        """Today's 1-minute closes of the index, read once a minute."""
+        """Today's 1-minute closes of the index. Closed candles only: the one still forming can turn back before its
+        minute ends, and a backtest never sees it. Read once a minute, and again until the minute just past is there.
+        After a failed read the old ones stay; old_bars() says when they are too old to trade on."""
         now = now_ist()
-        if self.bars[0] != hhmm(now):
+        newest = now.replace(second=0, microsecond=0) - timedelta(minutes=1)
+        if self.bar_at != newest and time.time() >= self.next_bars:
+            self.next_bars = time.time() + BAR_RETRY_SEC
             r, _ = self.ask("getCandleData", {
                 "exchange": "NSE", "symboltoken": "99926000", "interval": "ONE_MINUTE",
                 "fromdate": now.strftime("%Y-%m-%d 09:15"), "todate": now.strftime("%Y-%m-%d %H:%M")})
-            got = [float(b[4]) for b in (r or {}).get("data") or [] if len(b) > 4 and _num(b[4])]
-            self.bars = (hhmm(now) if got else "", got)
-        return self.bars[1]
+            got = [(bar_start(b[0]), _num(b[4])) for b in (r or {}).get("data") or [] if len(b) > 4]
+            got = [(at, c) for at, c in got if at and c and at <= newest]
+            if got:
+                self.bars, self.bar_at = [c for _, c in got], got[-1][0]
+        return self.bars
+
+    def old_bars(self, spot: float, now: datetime) -> str:
+        """Why the candles must not be traded on, or ''. Angel's candles can stand still while its prices move."""
+        if not self.bars or self.bar_at is None:
+            return "there are none"
+        age = (now - self.bar_at).total_seconds()
+        if age > MAX_BAR_AGE_SEC:
+            return f"the newest began {age:.0f} s ago, the limit is {MAX_BAR_AGE_SEC:.0f} s"
+        gap = abs(self.bars[-1] - spot)
+        if gap > MAX_BAR_GAP_PTS:
+            return f"the last close {self.bars[-1]:.1f} is {gap:.1f} points from NIFTY now, the limit is {MAX_BAR_GAP_PTS:.0f}"
+        return ""
 
     def balance(self, api) -> float | None:
         """Angel's balance, used only while nothing is held (Trader.equity). It feeds the fund's NAV: compare it with
@@ -777,7 +808,11 @@ class Trader:
         s = self.s
         if entry_blocked(s, self.halted, now) or not self.reader.spot:
             return
-        self.view = signal_view(self.b.closes(), now)
+        closes = self.b.closes()
+        old = self.b.old_bars(self.reader.spot, now)
+        if old:
+            return self.say("bars", f"WARNING: NO TRADE on Angel's index candles: {old}")
+        self.view = signal_view(closes, now)
         if not self.view:
             return
         if self.live:
@@ -1443,6 +1478,7 @@ class SimAngel:
         self.hollow = False                         # its order list answers, with nothing in it
         self.still: dict[str, dict] = {}            # its lists stand still: what they said last, and until when
         self.still_for, self.still_until = 40.0, 0.0
+        self.index, self.bars_end = 24_500.0, None  # NIFTY, and the last minute its candles know (None: they are up to date)
 
     held = property(lambda self: sum(q for _, q, _ in self.deals))
 
@@ -1562,14 +1598,17 @@ class SimAngel:
         return {"status": True, "data": [row] if seen else None}
 
     def ltpData(self, exchange, tsym, token):
-        got = 24_500.0 if exchange == "NSE" else self.misread.pop(0) if self.misread else self.px
+        got = self.index if exchange == "NSE" else self.misread.pop(0) if self.misread else self.px
         return self._down("ltpData") or {"status": True, "data": {"ltp": got}}
 
     def getMarketData(self, mode, tokens):
         return self._down("getMarketData") or {"status": True, "data": {"fetched": []}}
 
     def getCandleData(self, _):
-        return self._down("getCandleData") or {"status": True, "data": [["t", 1, 1, 1, 24_500.0, 1]]}
+        this = now_ist().replace(second=0, microsecond=0)              # still forming: its close is not one yet
+        bars = [(this - timedelta(minutes=k), 24_500.0 if k else 1.0) for k in range(9, -1, -1)]
+        return self._down("getCandleData") or {"status": True, "data": [
+            [f"{at:%Y-%m-%dT%H:%M}:00+05:30", c, c, c, c, 1] for at, c in bars if not self.bars_end or at <= self.bars_end]}
 
     def rmsLimit(self):
         return self._down("rmsLimit") or {"status": True, "data": {"net": str(self.cash)}}
@@ -1632,6 +1671,41 @@ def simulation(folder, at: str = "2026-12-18T14:55:00", live: bool = True):
         yield sim
     finally:
         g.update(old)
+
+
+def bar_checks(ck) -> None:
+    """The candles the signal is worked out on: closed ones, and none that stand still."""
+    import tempfile
+
+    def quiet(sim, word: str) -> bool:
+        return not sim.angel.book and any("NO TRADE" in m and word in m for m in sim.lines)
+
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.angel.bars_end = datetime(2026, 12, 18, 14, 51)
+        sim.run(90)
+        ck("candles: none bought on while they stand still", quiet(sim, "began"))
+        sim.angel.bars_end = None
+        sim.run(30)
+        ck("candles: and bought on once they move again", len(sim.angel.fills("BUY")) == 1)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.angel.index = 24_530.0
+        sim.run(90)
+        ck("candles: none bought on while NIFTY is far from them", quiet(sim, "points from NIFTY"))
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.angel.down = {"getCandleData"}
+        sim.run(90)
+        ck("candles: none bought on when they cannot be read", quiet(sim, "there are none"))
+    with tempfile.TemporaryDirectory() as d, simulation(d, at="2026-12-18T14:55:02") as sim:
+        sim.t.b.login()
+        sim.angel.bars_end = datetime(2026, 12, 18, 14, 53)
+        ck("candles: the one still forming is not a close", sim.t.b.closes() == [24_500.0] * 8 and sim.t.b.bar_at.minute == 53)
+        sim.angel.bars_end = None
+        early = len(sim.t.b.closes())
+        sim.clock.sleep(BAR_RETRY_SEC)
+        ck("candles: one that comes late is asked for again within its minute", early == 8 and len(sim.t.b.closes()) == 9
+           and sim.t.b.bar_at.minute == 54)
+    ck("candles: a time that cannot be read is no candle", bar_start("t") is None and bar_start("2026-12-18T14:54:00+05:30")
+       == datetime(2026, 12, 18, 14, 54))
 
 
 def order_checks(ck) -> None:
@@ -1839,6 +1913,7 @@ def selftest() -> int:
         rows = list(csv.DictReader((Path(d) / f"{ALGO_ID}_trades_paper.csv").open()))
         ck("paper trades csv", rows and rows[0]["entry_ts"] == "2026-12-18 10:41:00" and "net" in rows[0])
     STATUS_FILE, CONTROL_FILE, HERE = old
+    bar_checks(ck)
     order_checks(ck)
     print(f"SELFTEST: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
