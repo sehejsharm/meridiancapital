@@ -1,4 +1,4 @@
-"""The template's order handling against a simulated Angel with faults put in (docs/RISK_REGISTER.md, F1 to F32).
+"""The template's order handling against a simulated Angel with faults put in (docs/RISK_REGISTER.md, F1 to F37).
 
 The template's own self-test puts the register's faults in one at a time. Here they come at random and together, and
 in the situations a person makes: a trade sold in the app, a Stop at a bad moment, the next morning. What must hold
@@ -51,7 +51,7 @@ def working(sim, T) -> list[dict]:
 
 
 def without_probes(orders: list[dict], T) -> list[dict]:
-    """All but the bids at 0.05, which only show whether Angel's list is up to date (F32)."""
+    """All but the bids at 0.05, which only show whether Angel's list is up to date (F35)."""
     return [o for o in orders if not T.is_probe(o)]
 
 
@@ -68,6 +68,7 @@ def trouble(T, sim, rnd, until_hhmm: str) -> None:
     a.late = rnd.choice([0.0, 0.0, 8.0, 25.0])
     while sim.clock.now().strftime("%H:%M") < until_hhmm:
         a.down = set(rnd.sample(CALLS, rnd.choice([0, 0, 1, 2, 4])))
+        a.gate = set(rnd.sample(CALLS, rnd.choice([0, 0, 1, 2])))       # the gateway answers in Angel's place (F32)
         a.dead = a.dead or rnd.random() < 0.05
         if rnd.random() < 0.10:
             a.kill_in = rnd.randint(1, 12)
@@ -89,7 +90,7 @@ def test_random_faults_never_leave_the_account_short_or_doubled(T, tmp_path, see
     with T.simulation(tmp_path) as sim:
         a = sim.angel
         trouble(T, sim, random.Random(seed), "15:09")
-        a.down, a.faults, a.misread, a.dead, a.kill_in, a.still = set(), [], [], False, -1, {}
+        a.down, a.gate, a.faults, a.misread, a.dead, a.kill_in, a.still = set(), set(), [], [], False, -1, {}
         until(sim, "15:13:00")
         story = "\n".join(sim.lines[-40:])
         assert never_short(sim), story

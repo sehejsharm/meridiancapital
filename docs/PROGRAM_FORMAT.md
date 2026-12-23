@@ -378,6 +378,8 @@ and write only the strategy.
    goes to Angel as `ordertag` (at most 20 characters). (F1, F2, F7)
 2. **No answer is not a refusal.** After a timeout or an unreadable reply, look the order up by its tag. Send nothing else
    until it is found, or has been missing for 20 seconds from a list that has proved to be up to date (rule 16). (F1, F2)
+   **An answer without a `status` is no answer either**, to a cancel too: words such as "Too Many Requests" come from the
+   gateway in front of Angel. (F32)
    **A day's order list only grows.** One that lacks an order Angel gave you a number for is old, empty or cut short: it
    counts as "could not be read", and says nothing about any other order. (F23, F27)
 3. **A buy is never sent twice.** If it cannot be found, there is no other buy that day; if it turns up, in the order list
@@ -386,7 +388,9 @@ and write only the strategy.
    "nothing held". (F2, F8) **A blank is not zero**, in any field: `complete` without a count is the whole order, and
    another final state without one is "not known". (F24)
 5. **One seller at a time.** The resting stop is off the exchange before the program sells, and back on it if the sale
-   does not fill. (F2, F9)
+   does not fill. (F2, F9) If nobody answers the cancel for 10 seconds, the stop does the selling: move it up to just under
+   the price, and again when the price rises. (F33) A stop order nobody answered for may rest there all the same: look for it,
+   also after the sale, until a list that is up to date has answered. (F34)
 6. **A stop rests at the exchange from the pass in which the buy fills**, and is asked for again as long as the position
    is open. It is a stop-limit order, so the price can jump past it: the program watches the same level itself. (F12, F13,
    F30)
@@ -409,10 +413,11 @@ and write only the strategy.
     So before anything that sells goes out a second time (a sale, or a stop in place of one that seems to be missing),
     send an order that can do no harm, a `BUY` of one lot at ₹0.05, and cancel it at once. An order list that shows it has
     every order Angel took before it. Until then nothing more is sold, also while that list gives only errors, and the
-    program says every minute that it cannot confirm what is held. Angel's "success" on a cancel proves nothing. (F32)
+    program says every minute that it cannot confirm what is held. Angel's "success" on a cancel proves nothing. The bid
+    must be younger than what you ask: to learn what a stop did before it was cancelled, send it after the cancel. (F35)
     Not in the template: Angel also answers for one order by itself (`GET .../order/v1/details/{uniqueorderid}`, at most 10 a
     second). What it says of an order that is finished cannot change, however old the answer. Of one still waiting, or of
-    what is held, it proves nothing. (F34)
+    what is held, it proves nothing. (F37)
 
 What code cannot remove: with a sale never answered, or lists that stand still, nobody can tell whether the trade has been
 sold. The program then waits and says so, up to Angel's own square-off if need be, and a person looks in the app. That can
