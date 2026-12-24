@@ -170,7 +170,7 @@ Real crash days were not the problem: v22 won on 6 of the 8 trades it took on th
 
 | ID | Problem | Evidence | Status |
 |---|---|---|---|
-| M1 | Quiet markets lose money | 164 trades with India VIX at 12 or lower the evening before lost money overall | Watched, and measured: see section 9. Owner decides |
+| M1 | Quiet markets lose money | 164 trades with India VIX at 12 or lower the evening before lost money overall | Watched, and measured: see sections 9 and 11. Owner decides |
 | M2 | Profit needs wild days | The wildest 5% of days made about 60% of all profit. The calmest quarter lost heavily. Both are known only afterwards | No fix |
 | M3 | A long flat market | 2015–2018 (modelled option prices): 575 trades, profit factor 1.03, so close to nothing for four years | No fix |
 | M4 | Volatility falls while NIFTY stands still | A 30% fall typically costs 2% of the account, and 4% in a 1-in-20 case (modelled) | No fix |
@@ -293,3 +293,34 @@ numbers and cut-short lists, and 1,200 days with random faults. None ended with 
 v24 has all of these guards, with two differences: after Stop it tries for 90 seconds, not 55, and it says so when the open
 trade's price has not moved for 3 minutes. It also buys nothing while the best offer is more than 3% above the last price. How it
 was tested is in [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md).
+
+## 11. The tests v24 failed: what a better entry can and cannot fix, 24 December 2026
+
+The validation study failed v24 on eight tests. Its results were reproduced here to the trade (268 trades, +1.20%, profit factor 1.14, 79%), then
+better entries were looked for on the years the rules were built on, on SENSEX and BANKNIFTY, and on 2015 to 2020. Plan, code and every
+round: [research/entry](../research/entry/README.md).
+
+**One change helped: no new trade on a day when India VIX closed at 12 or lower the evening before.** Entries, exits and size stay v24's.
+
+| Test | v24 | With the rule | Mark | |
+|---|---|---|---|---|
+| Chance that the average trade makes money, 268 days it was not built on, the program's own fills | 79% | 83% | 95% | **Not passed** |
+| The same with 631 SENSEX and BANKNIFTY trades (the one-lot test) | 77% (79% in the study, which measured what real fills lose on more trades) | 88% | 80% | **Passed** |
+| Cross-validation: paths in profit | 8 of 9 | 9 of 9 | 90% | **Passed** |
+| Bought a minute late, from the program's real first minute | 68% kept | 72% kept | 70% | **Passed**, barely |
+| White, Hansen, with every new try counted | 0.110, 0.035 | 0.133, 0.025 | 0.05 | White **not passed** |
+| Deflated Sharpe | 0.03 | 0.09 | 0.95 | **Not passed** |
+| All settings moved up to 20%: share that keeps half the profit | 53% | 41% (the VIX level moves too) | 90% | **Not passed** |
+| Price sources agree | 94% to 98% | the same | 99% | Harmless: the trades come out the same |
+
+- **Over all 881 trades** the rule leaves out 164, lifts the profit factor from 1.38 to 1.50, keeps 107% of the profit and makes the worst fall a fifth smaller.
+  Any level from 11.5 to 12.5 does much the same.
+- **It is a small plus, not a cure.** The days since December 2020 had been measured with it before (section 9). Its only first look was 2017 to 2020,
+  and there it changed nothing: +3.8% a trade before, +3.7% after. SENSEX and BANKNIFTY helped to choose it, so 88% flatters it.
+- **Deflated Sharpe and White cannot be fixed in the program.** They count how many settings were tried, so every new search makes them harder to
+  pass. Only frozen rules and new days help. At about 10 trades a month the 95% takes some 8 months if new trades go like the backtest, and over 3 years if they go like the 268.
+- **What did not help:** the breadth of the 50 stocks, the day's range, smoothed prices, buffers, 1,364 other kinds of entry over 11 years (the best one
+  fell apart on real option prices), and strikes deeper in the money.
+- **One lead to watch, not a rule:** v24's trades on days when the 50 stocks had traded more shares than usual by the breakout averaged +3.3%, the others +0.9% (1,967 trades
+  outside the 268). It was not tried on the 268 days. Only days still to come can judge it.
+- **2015 to 2020 with modelled option prices:** 718 trades outside the judged days made +0.1% on average, the same picture as M3.
