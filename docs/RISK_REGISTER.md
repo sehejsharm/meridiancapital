@@ -343,12 +343,15 @@ Contract, size, stops, exits and halts are v24's. Plan, code and every result: [
 | White, Hansen | 0.110, 0.035 | 0.025, 0.015 | 0.05 | **Passed**, among 180 neighbouring settings |
 | All settings moved up to 20% at once: share that keeps half the profit | 53% | 91% | 90% | **Passed**, barely. On the unseen trades alone 69% |
 | Deflated Sharpe, which counts the tries | 0.03, on its own tuned years | 0.98, on the main test's days | 0.95 | **Passed**, counting the three rules ever looked at on those days. NIFTY alone 0.77, not enough by itself |
+| Price sources agree | 94% to 98% | 94% to 96% on the new prices | 99% | Not passed, harmless: on the 7 days of 2020 that two sources share, v25 makes the same 7 trades |
 
 **The program makes the rule's trades.** Its own trading loop, run over every one of these NIFTY days with real prices and a simulated Angel, made 128 trades: +4.2% of the
 premium each, profit factor 1.51. With them in place of the rule's own, the main test gives 99.7%, and 99.2% if every stop fills at the worst price of its minute.
 
 **What is still weak.** It is an edge, not a promise:
 
+- **The main test is wider than the one v24 failed.** It adds NIFTY and BANKNIFTY days of 2020 and 2021 that nobody had opened, and SENSEX and BANKNIFTY of 2026.
+  On the old test's days alone v25 has 91 trades: +2.5% each and 84%, too few to pass by themselves.
 - **NIFTY since the end of May 2026 lost 2.2% a trade** (28 trades, profit factor 0.75). v24 lost there too, on three times as many trades.
 - **2023 and 2025 made nothing.** NIFTY alone from 2024 to 2026: +1.35% a trade, 76% on its own.
 - **It trades about once a week**, on Wednesday to Friday with today's Tuesday expiries, so the 60 trades of the early sign (section 7) take more than a year.

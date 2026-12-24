@@ -42,12 +42,13 @@ Deflated Sharpe on the main test's trades, counting the three rules ever looked 
 
 - **NIFTY since 28 May 2026 lost**: 28 trades, -2.2% a trade, profit factor 0.75. SENSEX and BANKNIFTY made money on the same days; v25 trades only NIFTY.
 - **2023 and 2025 made nothing** (-0.2% and -0.5% over all markets). NIFTY from 2024 to 2026: +1.35% on 150 trades, 75.6% on its own.
+- **The old main test's days alone are not enough**: 91 trades, 83.6%. The 95% is passed with the new days and markets.
 - **Few trades**: about 48 a year on NIFTY, against 147 with v24. A losing half-year is normal and says little.
 - **Third look**: two other rules had been measured on part of these days before (the old main test's days and the summer of 2026), none on the rest.
 - **One correction after the look**: the first run mixed rupees and paise where two price files join, which hid the signal on 42 sessions. The rule was not touched. Six trades were added, none
   removed or changed: 99.4% before and after ([first run](main_test_first_run.txt), [corrected run](main_test.txt)).
 - The option prices of 2020 to 2024 come from one set on Kaggle. Checked against others, minute by minute: 2021 is identical to the NIFTY prices used before (443,000 prices, so probably the
-  same origin); 2020 is within 1% of a separate archive on 94% of 457,000 prices; BANKNIFTY 2024 is within 1% of a broker's own history on 96% of 454,000.
+  same origin); 2020 is within 1% of a separate archive on 94% of 457,000 prices; BANKNIFTY 2024 is within 1% of a broker's own history on 96% of 454,000. On the 7 days of 2020 that two sources share, the rule makes the same 7 trades.
 
 ## Files
 
@@ -61,7 +62,7 @@ Deflated Sharpe on the main test's trades, counting the three rules ever looked 
 | `t1.py` | The signal before 2015 |
 | `t2.py`, `t2_run.py`, `t2_check.py` | The main test |
 | `t3.py`, `t3_late.py`, `eight.py` | Stress, and the other tests v24 failed |
-| `sources.py`, `sources_bn.py` | The new option prices against other sources |
+| `sources.py`, `sources_bn.py`, `sources_trades.py` | The new option prices against other sources |
 | `cal.py`, `close.py`, `gap.py` | Checks of the calendar, the closing auction and gaps in the prices |
 | `engine3.py` | `research/validation/engine.py` (branch `risk-work`) with a forced entry and later exits added |
 | `program/` | Runs the program itself, day after day, and compares it with the rule. The program is private and not here |
