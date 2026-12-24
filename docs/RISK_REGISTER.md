@@ -359,6 +359,10 @@ premium each, profit factor 1.51. With them in place of the rule's own, the main
 - On v24's own tuned years v24 still looks better. On the days neither was chosen on, v25 made about twice as much with a third of the trades and a third of the worst fall.
 - One correction was made after the look. It added six trades and left the 99.4% as it was; both runs are kept.
 
+**The owner kept one lot per ₹1,00,000 of balance for v25 (24 December 2026)**, so one lot below ₹2,00,000. The other choice was never to go under two lots. In 20,000 years drawn from real weeks,
+most of them from days the entry was chosen on, the rule gives a middle year of +5% against +14% and a losing year in 41% against 22%, but a smaller worst fall (one year in ten: 16% against 21%)
+and hardly ever the −30% halt (0.04% against 2%). v25 needed no change.
+
 **New order handling in v25**, because a trend day can last for hours and a breakout lasts a minute or two:
 
 | ID | Problem | What happens | Seen in | Known by | Status |
