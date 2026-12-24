@@ -1,8 +1,8 @@
-"""MERIDIAN PROGRAM TEMPLATE (format spec v1, see docs/PROGRAM_FORMAT.md)
+"""MERIDIAN PROGRAM TEMPLATE (format spec v1.1, see docs/PROGRAM_FORMAT.md)
 
-Copy this file, rename it, and fill in the parts marked  >>> STRATEGY  and  >>> BROKER.
+Copy this file, rename it, and fill in the parts marked  >>> STRATEGY.
 Everything else (modes, credentials, SIGINT, status file, trades CSV, control file,
-guards, self-test) is the plumbing the Meridian dashboard expects: keep it.
+guards, orders, self-test) is the plumbing the Meridian dashboard expects: keep it.
 
 Run:
     python my_algo.py --selftest      offline checks, no network, no credentials
@@ -10,21 +10,42 @@ Run:
     python my_algo.py --live          REAL MONEY (only one live algorithm at a time)
 
 No credentials in this file. They come from the environment (ANGEL_*).
+
+ORDERS. With real money most goes wrong when a reply is lost, a list is late or the login ends
+(docs/RISK_REGISTER.md, F1 to F15 and F22 to F30). What the order code below holds to:
+  * an order is written to the state file, with its own tag, before it is sent;
+  * until it is known what became of an order, no other is sent. It is looked up by its tag. One
+    exception: a sale without an answer for 50 seconds, while the order list is down and the position
+    list still shows the units, is sent again; the first is cancelled as soon as it can be seen;
+  * our stop is off the exchange before the program sells, so the two can never both sell;
+  * a read that failed means "not known", never "nothing there". So does a blank, and an order list that lacks an
+    order it should have;
+  * what repeats is spaced out: past 1,000 order requests an hour Angel refuses every one, the sale included;
+  * a slow answer to anything else (balance, index) never holds up a stop.
+It was tested against a simulated Angel with those faults put in (this file's --selftest and
+backend/tests/test_program_template_orders.py), NOT against Angel itself. Before real money:
+3 paper sessions, then one lot, with the Angel One app open.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
 import csv
 import io
 import json
+import logging
 import os
+import secrets
 import signal
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 # ── identity ────────────────────────────────────────────────────────────────
 NAME = "My Algo"
@@ -35,7 +56,6 @@ ENTRY_START = "10:15"
 ENTRY_CUTOFF = "14:00"
 FORCE_CLOSE = "15:10"          # must be flat by this; the server stops the program at 15:25
 LOOP_SEC = 2.0                 # main loop and status cadence
-STOP_SEC = 60.0                # asked to stop: this long to get the open trade sold (the server allows 150)
 
 # ── risk guards (named constants: the owner reviews these) ──────────────────
 MAX_TRADES_DAY = 1
@@ -51,6 +71,27 @@ LOT_SIZE = 65                  # NIFTY lot size: check the current exchange valu
 STOP_FRAC = 0.30               # hard stop, fraction of the premium paid
 MAX_PREMIUM = 600.0
 PAPER_START_EQUITY = 200_000.0   # paper account size when no paper state exists yet
+
+# ── orders ──────────────────────────────────────────────────────────────────
+PRODUCT = "INTRADAY"           # Angel squares this off itself if the program cannot; CARRYFORWARD stays open overnight
+ORDER_KINDS = ("LIMIT", "MARKET")   # the other one is tried after a refusal. Angel's April 2026 notice bars algorithms
+#                                     from market orders (docs/COMPLIANCE.md), so a priced order goes first
+PRICE_THROUGH = 0.03           # a LIMIT is sent this far through the last price, so that it fills at once
+STOP_LIMIT_BAND = 0.05         # the resting stop sells down to this far below its trigger; below that the program does
+JUMP = 0.15                    # a price this far from the one before it counts only once it is read a second time
+CONFIRM_SEC = 4.0              # an order is followed this long in one pass, then again on every pass
+UNFILLED_SEC = 8.0             # an order still working after this is cancelled, and a sale is sent again
+LOST_ORDER_SEC = 20.0          # an unanswered order that Angel's list does not show is given up after this
+LIST_LATE_SEC = 30.0           # Angel's position list can be this late
+UNSEEN_SEC = 60.0              # a stop that Angel's list has not shown for this long is asked after
+RETRY_SEC, RETRY_SLOW_SEC = 3.0, 15.0   # between tries to sell; the slow one only after 20 refusals in a row
+STOP_STEP = 0.01                # the stop at the exchange follows a rising one in steps of 1%. Angel takes 1,000 order
+#                                 requests an hour, placed, changed and cancelled together, and then refuses every one
+MAX_BUY_REFUSALS = 3           # a day
+READ_TIMEOUT, ORDER_TIMEOUT = 4.0, 10.0
+LOGIN_GAP_SEC = 30.0           # between tries to log in again
+BALANCE_SEC, BALANCE_OLD_SEC = 15.0, 300.0   # read this often; older than this, no new trade is sized on it
+STOP_SELL_SEC = 55.0           # after the desk's Stop, which allows 150 seconds
 
 # ── files, all beside this program (its folder is the working directory) ───
 HERE = Path(__file__).resolve().parent
@@ -74,6 +115,10 @@ def hhmm(t: datetime) -> str:
     return t.strftime("%H:%M")
 
 
+def market_open(t: datetime) -> bool:
+    return "09:15" <= hhmm(t) < "15:30"
+
+
 _UNPRINTED: list[str] = []     # said while nothing could be printed; printed later, with the time it was said
 
 
@@ -86,7 +131,7 @@ def say(line: str) -> None:
         while _UNPRINTED:
             print(_UNPRINTED[0], flush=True)
             del _UNPRINTED[0]
-    except OSError:
+    except (OSError, ValueError):      # ValueError: the output is closed
         if not _UNPRINTED[0].startswith("\n"):
             _UNPRINTED[0] = "\n" + _UNPRINTED[0]      # half of it may be there already
 
@@ -111,6 +156,13 @@ def signal_view(closes: list[float], now: datetime) -> str:
 def choose_strike(spot: float, right: str) -> int:
     """Which strike to buy. Example: the nearest 50-point strike."""
     return int(round(spot / 50.0) * 50)
+
+
+def choose_contract(spot: float, right: str, now: datetime) -> dict | None:
+    """The contract to buy: {'tsym', 'token', 'right', 'strike', 'expiry'}, or None for no trade. Replace.
+    tsym and token (Angel's symboltoken) come from Angel's instrument list, OpenAPIScripMaster.json, as do the
+    expiries and the lot size: check LOT_SIZE against it."""
+    return None
 
 
 def ladder_lots(equity: float) -> int:
@@ -147,64 +199,10 @@ def exit_reason(entry: float, peak: float, price: float, minutes_held: float, no
 
 
 def charges_estimate(entry: float, exit_: float, qty: int) -> float:
-    """Brokerage + STT + exchange + GST + stamp. Replace with Angel's figures when available."""
-    turnover = (entry + exit_) * qty
-    return round(40.0 + 0.0015 * exit_ * qty + 0.0005 * turnover, 2)      # STT on the sale: 0.15% since 1 Apr 2026
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# >>> BROKER: paper simulates fills at real prices; live talks to Angel
-# ═══════════════════════════════════════════════════════════════════════════
-class Broker:
-    def __init__(self, mode: str):
-        self.mode = mode
-        self.api = None
-
-    def login(self) -> None:
-        if self.mode != "live":
-            log("paper mode: no orders will be sent to Angel")
-        need = ["ANGEL_API_KEY", "ANGEL_CLIENT_ID", "ANGEL_PASSWORD", "ANGEL_TOTP_SECRET"]
-        missing = [k for k in need if not os.environ.get(k)]
-        if missing:
-            if self.mode == "live":
-                log(f"Refusing to start: {', '.join(missing)} missing from the server's settings")
-                sys.exit(2)
-            log("WARNING: no Angel credentials, so paper mode has no market data")
-            return
-        # >>> BROKER: SmartConnect login (market data is needed on paper too). Never print the values.
-        # from SmartApi import SmartConnect; import pyotp
-        # self.api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"])
-        # self.api.generateSession(os.environ["ANGEL_CLIENT_ID"], os.environ["ANGEL_PASSWORD"],
-        #                          pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now())
-        log("logged in to Angel")
-
-    def spot(self) -> float | None:
-        return None  # >>> BROKER: underlying index LTP
-
-    def closes(self) -> list[float]:
-        return []    # >>> BROKER: today's 1-minute closes of the underlying
-
-    def option_price(self, tsym: str) -> float | None:
-        return None  # >>> BROKER: option LTP
-
-    def equity(self, fallback: float) -> float:
-        """Live: Angel's account value (cash + open MTM). This feeds the fund's NAV."""
-        return fallback  # >>> BROKER: read Angel RMS/funds in live mode
-
-    def buy(self, tsym: str, qty: int, price: float) -> float | None:
-        """Average fill, or None. Paper: simulated at the quoted price."""
-        if self.mode != "live":
-            return price
-        return None  # >>> BROKER: place, confirm, return the average fill
-
-    def sell(self, tsym: str, qty: int, price: float) -> float | None:
-        if self.mode != "live":
-            return price
-        return None  # >>> BROKER: cancel resting stop, sell, confirm, return the average fill
-
-    def open_qty(self, tsym: str) -> int:
-        """Live: what Angel says we hold (checked before every sell and on restart)."""
-        return 0     # >>> BROKER
+    """Brokerage + STT (0.15% of the sale since 1 April 2026) + exchange + SEBI + stamp + GST."""
+    buy, sell = entry * qty, exit_ * qty
+    fees = 40.0 + (buy + sell) * (0.0003503 + 0.000001)
+    return round(fees * 1.18 + buy * 0.00003 + sell * 0.0015, 2)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -214,57 +212,73 @@ class Broker:
 class State:
     day: str = ""
     week: str = ""
-    equity: float = 0.0
+    equity: float = 0.0            # with nothing held; the open trade's own result is added when it is shown
     peak_equity: float = 0.0
     day_start_equity: float = 0.0
     realised_today: float = 0.0
     realised_week: float = 0.0
     trades_today: int = 0
+    buy_refusals: int = 0
     consec_losses: int = 0
     sit_out_day: str = ""
+    sit_out_next: bool = False
     handled_exit_ids: list[str] = field(default_factory=list)
     unrecorded: list[dict] = field(default_factory=list)    # closed trades not in the trades file yet
     position: dict | None = None
+    intent: dict | None = None     # the order sent, or about to be, until it is known what became of it
+    loose: list[dict] = field(default_factory=list)       # orders left behind before Angel's list said that they ended
+    order_ids: list[str] = field(default_factory=list)    # every order id of ours today
+    changed_at: float = 0.0        # when the position last changed (epoch)
 
 
-def load_state() -> State:
-    try:
-        raw = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        return State(**{k: v for k, v in raw.items() if k in State.__dataclass_fields__})
-    except (OSError, ValueError, TypeError):
-        return State()
+def backup_of(path: Path) -> Path:
+    return path.with_suffix(path.suffix + ".bak")
 
 
-def write_json_atomic(path: Path, data: dict) -> bool:
-    """False when it could not be written (the disk is full): the file then stays as it was."""
+def write_json_atomic(path: Path, data: dict, keep: bool = False) -> None:
+    """A crash or a full disk at any point leaves the old file whole. ``keep`` also makes it survive a power cut and
+    keeps the version before, for the state file."""
     tmp = path.with_suffix(path.suffix + ".tmp")
-    try:
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        return False
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+        if keep:
+            fh.flush()
+            os.fsync(fh.fileno())
+    if keep and path.exists():
+        os.replace(path, backup_of(path))
+    os.replace(tmp, path)
 
 
-STATE_SAVED = True
+def save_state(s: State) -> None:
+    write_json_atomic(STATE_FILE, asdict(s), keep=True)
 
 
-def save_state(s: State) -> bool:
-    """False when it could not be saved: the main loop tries again, and takes no new trade until it can be. A
-    trade that is written down nowhere is one that a restart knows nothing about."""
-    global STATE_SAVED
-    was, STATE_SAVED = STATE_SAVED, write_json_atomic(STATE_FILE, asdict(s))
-    if was and not STATE_SAVED:
-        log("STATE FILE COULD NOT BE SAVED (is the server's disk full?): no new trade until it can be")
-    elif STATE_SAVED and not was:
-        log("state file saved again")
-    return STATE_SAVED
+def load_state() -> State | None:
+    """The state, from the copy before it if the file is damaged. None when neither can be read: starting from
+    nothing would forget an open trade, the losing streak and the drawdown halt, so the caller must not trade."""
+    copies = [p for p in (STATE_FILE, backup_of(STATE_FILE)) if p.exists()]
+    if not copies:
+        return State()
+    for path in copies:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            s = State(**{k: v for k, v in raw.items() if k in State.__dataclass_fields__})
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        if path != STATE_FILE:
+            log("WARNING: the state file is missing or damaged; using the copy before it")
+        return s
+    return None
 
 
 def new_day(s: State, today: datetime) -> None:
     d, w = today.date().isoformat(), f"{today.isocalendar()[0]}-W{today.isocalendar()[1]:02d}"
     if s.day != d:
-        s.day, s.trades_today, s.realised_today, s.day_start_equity = d, 0, 0.0, s.equity
+        s.day, s.trades_today, s.buy_refusals, s.realised_today, s.day_start_equity = d, 0, 0, 0.0, 0.0
+        s.sit_out_day, s.sit_out_next = (d if s.sit_out_next else ""), False
+        s.intent, s.loose, s.order_ids = None, [], []      # yesterday's orders ended with yesterday
+        if s.position:
+            s.position["stop"] = None
     if s.week != w:
         s.week, s.realised_week = w, 0.0
 
@@ -299,8 +313,14 @@ def entry_blocked(s: State, halted_by_desk: bool, now: datetime) -> str:
         return "outside the entry window"
     if s.position:
         return "already in a position"
+    if s.intent:
+        return "it is not known yet what became of an order"
+    if s.equity <= 0:
+        return "the balance has not been read yet"
     if s.trades_today >= MAX_TRADES_DAY:
         return "max trades for the day"
+    if s.buy_refusals >= MAX_BUY_REFUSALS:
+        return f"{MAX_BUY_REFUSALS} buys refused today"
     if s.realised_today <= -DAILY_LOSS_LIMIT:
         return "DAILY KILL: daily loss limit reached"
     if s.realised_week <= -WEEKLY_LOSS_LIMIT:
@@ -314,7 +334,7 @@ def entry_blocked(s: State, halted_by_desk: bool, now: datetime) -> str:
 
 def phase(s: State, now: datetime, halted: bool) -> str:
     t = hhmm(now)
-    if t < "09:15" or t >= "15:30":
+    if not market_open(now):
         return "MARKET CLOSED"
     if s.position:
         return "IN POSITION"
@@ -327,23 +347,31 @@ def phase(s: State, now: datetime, halted: bool) -> str:
     return "SCANNING"
 
 
+SHOWN = ("right", "strike", "expiry", "tsym", "lots", "qty", "entry", "stop_price", "peak_pct", "spot", "opened_ts")
+
+
 def write_status(s: State, *, spot=None, view="", halted=False, live_premium=None, state="RUNNING",
-                 reason="") -> None:
+                 reason="", equity=None, live=False) -> None:
+    """What the desk shows. A last status with the position still in it means "not sold": the desk then says so."""
     now = now_ist()
-    if state == "STOPPED":
+    if state == "STOPPED" and not s.position:
         write_json_atomic(STATUS_FILE, {"ts": now.isoformat(timespec="seconds"), "pid": os.getpid(),
                                         "state": "STOPPED", "reason": reason, "version": VERSION})
         return
-    pos = None
+    pos, equity = None, equity or s.equity
     if s.position:
-        pos = {**s.position, "live_premium": live_premium}
+        pos = {k: s.position.get(k) for k in SHOWN} | {"live_premium": live_premium}
+        if live:
+            st = s.position.get("stop")
+            pos["exchange_orders"] = {"sl": {k: st[k] for k in ("oid", "qty", "trig", "px", "status")}} if st else {}
     write_json_atomic(STATUS_FILE, {
         "ts": now.isoformat(timespec="seconds"), "pid": os.getpid(), "version": VERSION,
-        "state": "RUNNING", "phase": phase(s, now, halted), "market_open": "09:15" <= hhmm(now) < "15:30",
+        "state": state, "reason": reason, "phase": phase(s, now, halted), "market_open": market_open(now),
         "entry_window": {"start": ENTRY_START, "cutoff": ENTRY_CUTOFF, "force_close": FORCE_CLOSE},
-        "equity": round(s.equity, 2), "day_pnl": round(s.equity - s.day_start_equity, 2),
+        "equity": round(equity, 2) if equity else None,       # never 0 for "not read yet": it feeds the fund's NAV
+        "day_pnl": round(equity - s.day_start_equity, 2) if equity and s.day_start_equity else 0.0,
         "peak_equity": round(s.peak_equity, 2),
-        "drawdown_pct": round(100 * (s.equity / s.peak_equity - 1), 2) if s.peak_equity else 0.0,
+        "drawdown_pct": round(100 * (equity / s.peak_equity - 1), 2) if equity and s.peak_equity else 0.0,
         "realised_today": round(s.realised_today, 2), "realised_week": round(s.realised_week, 2),
         "spot": spot, "signal": view, "halted": halted, "trades_today": s.trades_today,
         "max_trades": MAX_TRADES_DAY, "consec_losses": s.consec_losses,
@@ -373,57 +401,869 @@ def append_trade(mode: str, row: dict) -> bool:
     return False
 
 
-def record_trades(s: State, mode: str) -> bool:
-    """Write the closed trades still missing from the trades file. True when none is."""
-    while s.unrecorded and append_trade(mode, s.unrecorded[0]):
-        del s.unrecorded[0]
-    return not s.unrecorded
+# ═══════════════════════════════════════════════════════════════════════════
+# Angel One. Paper uses the same prices and never sends an order.
+# ═══════════════════════════════════════════════════════════════════════════
+DEAD_LOGIN = {"AG8001", "AG8002", "AG8003", "AB8050", "AB8051", "AB1010", "AB1011"}
+VAGUE = {"", "AB1004", "AB2000", "AB2001"}      # "something went wrong": the order may have been placed all the same
+FINAL = {"complete", "rejected", "cancelled"}   # an order in any other state can still fill
 
 
-def close_position(s: State, broker: Broker, mode: str, price: float, reason: str, spot: float | None) -> bool:
-    """Sell, and write it down. False while the sale is not confirmed: the trade is then still open."""
-    p = s.position
-    if not p:
+def _num(v) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and abs(f) != float("inf") else None
+
+
+def _why(r) -> str:
+    return f"{r.get('errorcode') or ''} {r.get('message') or 'no reason given'}".strip()[:160] if isinstance(r, dict) else "?"
+
+
+def tick(price: float) -> float:
+    """To the exchange's price step of 5 paise."""
+    return max(0.05, round(round(price / 0.05) * 0.05, 2))
+
+
+def order_terms(side: str, price: float, refusals: int) -> tuple[str, float]:
+    """('LIMIT', price) or ('MARKET', 0.0) for the next try: after a refusal, the other kind."""
+    kind = ORDER_KINDS[refusals % len(ORDER_KINDS)]
+    through = 1 + PRICE_THROUGH if side == "BUY" else 1 - PRICE_THROUGH
+    return (kind, tick(price * through)) if kind == "LIMIT" else (kind, 0.0)
+
+
+def new_tag(side: str) -> str:
+    """An order's own name, at most 20 letters and digits (Angel's limit)."""
+    return f"M{side[0]}{now_ist():%d%H%M%S}{secrets.token_hex(3)}"
+
+
+def angel_login():
+    """A new session: (connection, Angel's answer). Angel's library prints and files every failed request with the login
+    token in it, so its log is switched off."""
+    import logzero
+    import pyotp
+    from SmartApi import SmartConnect
+
+    api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"])
+    logzero.logfile(None)
+    logzero.loglevel(logging.CRITICAL)
+    if os.environ.get("ANGEL_PUBLIC_IP"):
+        api.clientPublicIp = os.environ["ANGEL_PUBLIC_IP"]
+    return api, api.generateSession(os.environ["ANGEL_CLIENT_ID"], os.environ["ANGEL_PASSWORD"],
+                                    pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now())
+
+
+class Broker:
+    """Every read gives None when it could not be read. None never means "nothing there"."""
+
+    def __init__(self):
+        self.api, self.alive, self.tried_at, self.failed = None, False, 0.0, {}
+        self.bars: tuple[str, list[float]] = ("", [])
+
+    def login(self) -> bool:
+        """Logged in, or trying again every LOGIN_GAP_SEC. Never prints a credential or Angel's whole answer."""
+        if self.alive or time.time() - self.tried_at < LOGIN_GAP_SEC:
+            return self.alive
+        self.tried_at = time.time()
+        try:
+            api, r = angel_login()
+        except Exception as e:
+            api, r = None, {"message": type(e).__name__}
+        if isinstance(r, dict) and r.get("status"):
+            self.api, self.alive = api, True
+            log("logged in to Angel")
+        else:
+            log(f"login failed: {_why(r)}; trying again in {LOGIN_GAP_SEC:.0f} s")
+        return self.alive
+
+    def ask(self, what: str, *args, timeout: float = READ_TIMEOUT, api=None):
+        """One call: (answer, ''), or (None, why) when nothing readable came back. Never raises."""
+        api = api or self.api
+        if not self.alive or api is None:
+            return None, "not logged in"
+        api.timeout = timeout
+        try:
+            r = getattr(api, what)(*args)
+            why = "" if isinstance(r, dict) else "an answer that cannot be read"
+        except Exception as e:
+            r, why = None, type(e).__name__
+        if why:
+            if time.time() - self.failed.get(what, -99.0) > 60:      # said once a minute
+                self.failed[what] = time.time()
+                log(f"WARNING: Angel did not answer {what}: {why}")
+            return None, why
+        if str(r.get("errorcode") or r.get("errorCode") or "") in DEAD_LOGIN and self.alive:
+            if getattr(api, "access_token", None) == getattr(self.api, "access_token", None):
+                self.alive = False
+                log(f"ERROR: login lost: {_why(r)}")
+        return r, ""
+
+    def rows(self, what: str) -> list[dict] | None:
+        r, _ = self.ask(what)
+        if r is None or not r.get("status"):
+            return None
+        return [x for x in r.get("data") or [] if isinstance(x, dict)]
+
+    # ── prices and money ──
+    def price(self, c: dict) -> float | None:
+        """The option's last price, from a second source if the first has none."""
+        r, _ = self.ask("ltpData", "NFO", c["tsym"], c["token"])
+        got = _num(((r or {}).get("data") or {}).get("ltp"))
+        if not got:
+            r, _ = self.ask("getMarketData", "LTP", {"NFO": [str(c["token"])]})
+            fetched = ((r or {}).get("data") or {}).get("fetched") or [{}]
+            got = _num(fetched[0].get("ltp"))
+        return got if got and got > 0 else None
+
+    def index_price(self, api) -> float | None:
+        r, _ = self.ask("ltpData", "NSE", "Nifty 50", "99926000", api=api)
+        return _num(((r or {}).get("data") or {}).get("ltp")) or None
+
+    def closes(self) -> list[float]:
+        """Today's 1-minute closes of the index, read once a minute."""
+        now = now_ist()
+        if self.bars[0] != hhmm(now):
+            r, _ = self.ask("getCandleData", {
+                "exchange": "NSE", "symboltoken": "99926000", "interval": "ONE_MINUTE",
+                "fromdate": now.strftime("%Y-%m-%d 09:15"), "todate": now.strftime("%Y-%m-%d %H:%M")})
+            got = [float(b[4]) for b in (r or {}).get("data") or [] if len(b) > 4 and _num(b[4])]
+            self.bars = (hhmm(now) if got else "", got)
+        return self.bars[1]
+
+    def balance(self, api) -> float | None:
+        """Angel's balance, used only while nothing is held (Trader.equity). It feeds the fund's NAV: compare it with
+        the Angel One app on the first live day."""
+        r, _ = self.ask("rmsLimit", api=api)
+        return _num(((r or {}).get("data") or {}).get("net")) or None
+
+    # ── what Angel says we hold ──
+    def positions(self) -> dict[str, dict] | None:
+        """{tsym: {'qty', 'buy', 'buy_qty', 'sell', 'sell_qty'}} for every contract traded, those now at zero too."""
+        rows = self.rows("position")
+        if rows is None or any(_num(p.get("netqty")) is None for p in rows):
+            return None                     # a quantity left blank is not "none held"
+        return {str(p.get("tradingsymbol")): {
+            "qty": int(_num(p.get("netqty")) or 0), "buy": _num(p.get("buyavgprice")), "sell": _num(p.get("sellavgprice")),
+            "buy_qty": int(_num(p.get("buyqty")) or 0), "sell_qty": int(_num(p.get("sellqty")) or 0)} for p in rows}
+
+    # ── orders ──
+    def place(self, it: dict, kind: str, limit: float = 0.0, trigger: float = 0.0) -> tuple[str, str]:
+        """('sent', order id), ('refused', why) or ('unknown', why): then it may have been placed. Look for its tag."""
+        r, why = self.ask("placeOrderFullResponse", {
+            "variety": "STOPLOSS" if trigger else "NORMAL", "tradingsymbol": it["tsym"], "symboltoken": str(it["token"]),
+            "transactiontype": it["side"], "exchange": "NFO", "ordertype": kind, "producttype": PRODUCT, "duration": "DAY",
+            "quantity": str(it["qty"]), "price": str(limit), "triggerprice": str(trigger), "squareoff": "0",
+            "stoploss": "0", "ordertag": it["tag"]}, timeout=ORDER_TIMEOUT)
+        if r is None:
+            return ("refused" if why == "not logged in" else "unknown"), why
+        data = r.get("data") if isinstance(r.get("data"), dict) else {}
+        if r.get("status") and data.get("orderid"):
+            return "sent", str(data["orderid"])
+        return ("unknown" if r.get("status") or str(r.get("errorcode") or "") in VAGUE else "refused"), _why(r)
+
+    def find(self, it: dict, ours: list[str]) -> tuple[str, dict | None]:
+        """('found', order), ('absent', None) or ('unreadable', None), by order id or tag. A day's list only grows: one that
+        lacks an order Angel has given us a number for is an old or an empty copy, and says nothing about any other."""
+        rows = self.rows("orderBook")
+        if rows is None or {it["oid"], *ours} - {""} - {str(o.get("orderid")) for o in rows}:
+            return "unreadable", None
+        hit = next((o for o in rows if (it["oid"] and str(o.get("orderid")) == it["oid"])
+                    or str(o.get("ordertag") or "") == it["tag"]), None)
+        if hit is None and not it["oid"] and not any(o.get("ordertag") for o in rows):
+            # A list that leaves the tags out: ours is the new one for the same contract, side and quantity.
+            hit = next((o for o in rows if str(o.get("orderid")) not in ours and o.get("tradingsymbol") == it["tsym"]
+                        and str(o.get("transactiontype")).upper() == it["side"] and _num(o.get("quantity")) == it["qty"]
+                        and (str(o.get("variety")).upper() == "STOPLOSS") == bool(it.get("trig"))), None)
+        if hit is None:
+            return "absent", None
+        status, filled = str(hit.get("status") or "").lower(), _num(hit.get("filledshares"))
+        if status == "complete":
+            filled = filled or _num(hit.get("quantity"))     # "complete" is all of it, whatever the count says
+        elif status in FINAL and filled is None:
+            return "unreadable", None                        # ended, and not a word on how much was done
+        return "found", {"oid": str(hit.get("orderid")), "status": status,
+                         "filled": int(filled or 0), "avg": _num(hit.get("averageprice")) or None,
+                         "trig": _num(hit.get("triggerprice")) or 0.0, "text": str(hit.get("text") or "")[:160]}
+
+    def cancel(self, oid: str, stop: bool = False) -> bool | None:
+        """True: Angel took the request, so the order was still waiting. False: refused, so it was not. None: not known."""
+        if not oid:
+            return None
+        r, _ = self.ask("cancelOrder", oid, "STOPLOSS" if stop else "NORMAL", timeout=ORDER_TIMEOUT)
+        if r is None or not r.get("status") and str(r.get("errorcode") or "") in DEAD_LOGIN | VAGUE:
+            return None
+        return bool(r.get("status"))
+
+    def move_stop(self, st: dict, trig: float, px: float) -> bool:
+        r, _ = self.ask("modifyOrder", {
+            "variety": "STOPLOSS", "orderid": st["oid"], "ordertype": "STOPLOSS_LIMIT", "producttype": PRODUCT,
+            "duration": "DAY", "price": str(px), "triggerprice": str(trig), "quantity": str(st["qty"]),
+            "tradingsymbol": st["tsym"], "symboltoken": str(st["token"]), "exchange": "NFO"}, timeout=ORDER_TIMEOUT)
+        return bool(r and r.get("status"))
+
+
+class PaperBroker(Broker):
+    """Real prices, simulated fills: an order "fills" at the price it was decided on, and nothing leaves this machine."""
+
+    def positions(self):
+        return None
+
+    def place(self, it, kind, limit=0.0, trigger=0.0):
+        return "sent", f"paper-{it['tag']}"
+
+    def find(self, it, ours):
+        return "found", {"oid": it["oid"], "status": "complete", "filled": it["qty"], "avg": it["ref"], "trig": 0.0, "text": ""}
+
+    def cancel(self, oid, stop=False):
         return True
-    fill = broker.sell(p["tsym"], p["qty"], price)
-    if fill is None:
-        log(f"ERROR: sell of {p['tsym']} NOT CONFIRMED; will retry")
+
+
+class Reader(threading.Thread):
+    """Reads the index and the balance beside the main loop, over its own copy of the connection, so that a slow answer
+    to either never holds up a stop."""
+
+    def __init__(self, broker: Broker, live: bool):
+        super().__init__(daemon=True, name="reader")
+        self.b, self.live = broker, live
+        self.cash = self.spot = None
+        self.cash_at = self.next_cash = 0.0
+
+    def run(self) -> None:
+        while True:
+            try:
+                self.read_once()
+            except Exception as e:
+                log(f"WARNING: reading the index or the balance failed: {type(e).__name__}")
+            time.sleep(LOOP_SEC)
+
+    def read_once(self) -> None:
+        if not self.b.alive:
+            self.spot = None
+            return
+        api, began = copy.copy(self.b.api), time.time()
+        self.spot = self.b.index_price(api)
+        if self.live and began >= self.next_cash:
+            self.next_cash = began + BALANCE_SEC
+            began, got = time.time(), self.b.balance(api)
+            if got is not None:
+                self.cash, self.cash_at = got, began
+
+
+STOP_REQUESTED = False         # sell, then end
+SERVER_STOPPING = False        # end; an open trade stays under its stop at the exchange
+
+
+def _on_stop(signum, frame) -> None:
+    """SIGINT is the desk's Stop, sent once per stop. SIGTERM on its own is the server shutting down. Only a flag: an
+    exception raised here could land inside an order and leave it unknown whether it was placed."""
+    global STOP_REQUESTED, SERVER_STOPPING
+    if signum == signal.SIGINT:
+        STOP_REQUESTED = True
+    else:
+        SERVER_STOPPING = True
+
+
+def slippage_line(kind: str, why: str, tsym: str, ref_name: str, ref: float, fill: float, qty: int,
+                  age: float | None = None) -> str:
+    """A real fill against the price it was decided on, in the form the desk's Reports read."""
+    worse = round((fill - ref) if kind == "entry" else (ref - fill), 2)
+    said = "same" if not worse else (f"{'worse' if worse > 0 else 'better'} by Rs {abs(worse):.2f} a unit "
+                                     f"(Rs {abs(worse) * qty:.2f} on {qty} qty)")
+    return (f"SLIPPAGE {kind} {why + ' ' if why else ''}{tsym}: {ref_name} {ref:.2f}, fill {fill:.2f}, {said}"
+            + (f", {max(0.0, age):.1f}s after that price was read" if age is not None else ""))
+
+
+class Trader:
+    """The program, one pass at a time. order() writes an order down and sends it, settle() finds out what became of
+    it, and nothing else is sent until that is known."""
+
+    def __init__(self, broker: Broker, s: State, mode: str):
+        self.b, self.s, self.mode, self.live = broker, s, mode, mode == "live"
+        self.reader = Reader(broker, self.live)
+        self.halted, self.view = False, ""
+        self.price = None            # the option's price, read in this pass; None when it could not be
+        self.last = self.odd = None  # the last good price, and one so far from it that it must be read twice
+        self.price_at = 0.0
+        self.next_sale = self.next_stop = self.next_look = self.next_compare = self.next_loose = 0.0
+        self.refusals, self.fewer_since = 0, None
+        self.said: dict[str, float] = {}
+
+    # ── one pass ──
+    def step(self, now: datetime) -> None:
+        self.part(self.b.login)
+        self.part(self.day_and_money, now)
+        self.part(self.desk)
+        self.part(self.settle)
+        self.price = None
+        if self.s.position:
+            self.part(self.manage, now)
+        self.part(self.loose_ends)
+        self.part(self.compare)
+        if self.s.unrecorded:
+            self.part(self.record)
+        self.view = ""
+        if not (self.s.position or self.s.intent or self.s.loose or STOP_REQUESTED or SERVER_STOPPING):
+            self.part(self.enter, now)
+        self.part(self.status)
+
+    def part(self, fn, *args) -> None:
+        """One failure never stops the rest of the pass: the 15:10 sale does not depend on the signal's code."""
+        try:
+            fn(*args)
+        except Exception as e:
+            self.trouble(fn.__name__, e)
+
+    def trouble(self, where: str, e: Exception) -> None:
+        tb = e.__traceback__
+        while tb and tb.tb_next:
+            tb = tb.tb_next
+        self.say(where, f"ERROR: {where}: {type(e).__name__}: {str(e)[:120]} (line {tb.tb_lineno if tb else '?'})")
+
+    def say(self, key: str, msg: str, every: float = 60.0) -> None:
+        if time.time() - self.said.get(key, -1e12) >= every:
+            self.said[key] = time.time()
+            log(msg)
+
+    def save(self) -> bool:
+        try:
+            save_state(self.s)
+            return True
+        except OSError as e:
+            self.say("disk", f"STATE FILE COULD NOT BE SAVED ({e.strerror}): no new trade until it can be")
+            return False
+
+    def equity(self) -> float:
+        """The account now: with nothing held it is Angel's balance; the open trade's result so far is added to it."""
+        p = self.s.position
+        return self.s.equity + (((self.last or p["entry"]) - p["entry"]) * p["qty"] if p else 0.0)
+
+    def day_and_money(self, now: datetime) -> None:
+        s, r = self.s, self.reader
+        if self.live and not s.position and not s.intent and r.cash and r.cash_at - s.changed_at >= LIST_LATE_SEC:
+            s.equity = r.cash
+        before = s.day
+        new_day(s, now)
+        if not s.day_start_equity and (r.cash or not self.live):
+            s.day_start_equity = s.equity          # today's first balance: money added overnight is not today's profit
+        if s.day != before:
+            self.save()
+        s.peak_equity = max(s.peak_equity, self.equity())
+
+    def desk(self) -> None:
+        ctl = control_state(self.s.handled_exit_ids)
+        self.halted = ctl["halt"]
+        if ctl["exit_now_id"]:
+            self.s.handled_exit_ids = (self.s.handled_exit_ids + [ctl["exit_now_id"]])[-20:]
+            if self.s.position:       # remembered until it is sold, however many tries that takes
+                self.s.position["leaving"] = self.s.position.get("leaving") or "MANUAL"
+            self.save()
+
+    # ── entry ──
+    def enter(self, now: datetime) -> None:
+        s = self.s
+        if entry_blocked(s, self.halted, now) or not self.reader.spot:
+            return
+        self.view = signal_view(self.b.closes(), now)
+        if not self.view:
+            return
+        if self.live:
+            if time.time() - self.reader.cash_at > BALANCE_OLD_SEC:
+                return self.say("cash", "WARNING: today's balance cannot be read, so no new trade yet")
+            held = self.b.positions()
+            if held is None:
+                return self.say("list", "WARNING: Angel's positions cannot be read, so no new trade yet")
+            there = {k: v["qty"] for k, v in held.items() if v["qty"]}
+            if there:
+                return self.say("there", f"WARNING: Angel shows {there}, which this program did not buy: no new trade", 900)
+        c = choose_contract(self.reader.spot, self.view, now)
+        price = self.b.price(c) if c else None
+        lots = size_position(s.equity, price or 0.0)
+        if price and lots:
+            self.price_at = time.time()
+            self.order("BUY", c, lots * LOT_SIZE, price, why="", contract=dict(c), view=self.view, spot=self.reader.spot)
+
+    # ── one order at a time ──
+    def order(self, side: str, c: dict, qty: int, price: float, **more) -> None:
+        s = self.s
+        s.intent = it = {"side": side, "tag": new_tag(side), "oid": "", "had": 0, "tsym": c["tsym"], "token": c["token"], "qty": qty,
+                         "ref": price, "sent": time.time(), "at": now_ist().isoformat(timespec="seconds"),
+                         "reply": "unknown", "looks": 0, "text": "", **more}
+        if not self.save() and side == "BUY":
+            s.intent = None
+            return
+        kind, limit = order_terms(side, price, self.refusals if side == "SELL" else s.buy_refusals)
+        it["reply"], it["text"] = self.b.place(it, kind, limit)
+        if it["reply"] == "sent":
+            it["oid"] = it["text"]
+            s.order_ids.append(it["oid"])
+            log(f"{side} {qty} {it['tsym']} {kind}: order placed, order id {it['oid']}")
+        elif it["reply"] == "unknown":
+            log(f"WARNING: {side} {qty} {it['tsym']} NOT CONFIRMED ({it['text']}): looking for it before anything else is sent")
+        self.save()
+        self.settle()
+
+    def settle(self) -> None:
+        """What became of the order last sent? Looks for a few seconds, then again on every pass."""
+        s, until = self.s, time.time() + CONFIRM_SEC
+        while s.intent:
+            it = s.intent
+            age = time.time() - it["sent"]
+            if it.get("given_up") and time.time() < self.next_look:
+                return
+            if it["reply"] == "refused":
+                return self.done(it, 0, None, it["text"])
+            where, o = self.look(it)
+            if where == "found":
+                if o["status"] in FINAL:
+                    return self.done(it, o["filled"], o["avg"], o["text"] or o["status"])
+                if age >= UNFILLED_SEC:
+                    self.b.cancel(o["oid"])          # the next look says how much of it had filled
+            elif where == "absent" and it["reply"] != "sent":
+                it["looks"] += 1
+                if it["looks"] >= 3 and age >= LOST_ORDER_SEC:
+                    if it["side"] == "SELL":
+                        return self.done(it, 0, None, "it never reached Angel")
+                    # A buy is not sent again. Looking goes on all day: if it turns up after all, it is ours to manage.
+                    it["given_up"], self.next_look = True, time.time() + 30
+                    return self.say("lost buy", "WARNING: the buy did not reach Angel. No other buy today", 1e9)
+            elif self.settled_by_positions(it, age):
+                return
+            if time.time() >= until:
+                return
+            pause(1.0)
+
+    def look(self, it: dict) -> tuple[str, dict | None]:
+        """This order in Angel's list, and its id kept as one of ours."""
+        where, o = self.b.find(it, self.s.order_ids)
+        if o:
+            it["oid"] = o["oid"]
+            if o["oid"] not in self.s.order_ids:
+                self.s.order_ids.append(o["oid"])
+        return where, o
+
+    def held(self, c: dict) -> int | None:
+        """What Angel shows of this contract. None when that is not known: the list cannot be read, or it was bought
+        today and the list does not have it yet. On a later day, not in the list means not held."""
+        rows = self.b.positions()
+        if rows is None:
+            return None
+        today = str(c.get("opened_ts") or c.get("at") or "")[:10] == now_ist().date().isoformat()
+        return rows[c["tsym"]]["qty"] if c["tsym"] in rows else None if today else 0
+
+    def average(self, c: dict, n: int, side: str) -> float | None:
+        """The price of these n units: the list has the day's average, so what is already booked comes off it."""
+        row, p = (self.b.positions() or {}).get(c["tsym"]) or {}, self.s.position
+        avg, total = row.get(side), row.get(f"{side}_qty") or 0
+        done, value = (p["sold"], p["sold_value"]) if p and side == "sell" else (0, 0.0)
+        return round((avg * total - value) / n, 2) if avg and n and total - done == n else avg or None
+
+    def settled_by_positions(self, it: dict, age: float) -> bool:
+        """The order list says nothing, so go by the position list. What it shows as bought or sold has happened: a late
+        list does not show the future. What it does not show is believed only for a sale, once the list has had time to
+        catch up: the rest is sold again, and this order stays in `loose` until its end is known. A buy is never taken as
+        failed on this evidence, so it is never sent twice."""
+        if it["oid"] and age >= UNFILLED_SEC and not it.get("ended") and self.b.cancel(it["oid"]) is not None:
+            it["ended"] = time.time()
+        held, buy = self.held(it), it["side"] == "BUY"
+        did = None if held is None else held if buy else it["had"] - held
+        if did is None or buy and did <= 0:
+            return False
+        ended = it.get("ended") or (0 if it["oid"] else it["sent"] + LOST_ORDER_SEC)
+        if did < it["qty"] and not (ended and time.time() - ended >= LIST_LATE_SEC):
+            return False
+        did = max(0, min(did, it["qty"]))
+        price = self.average(it, did, "buy" if buy else "sell")
+        if did < it["qty"]:
+            self.let_go(it, did)
+        self.done(it, did, price, "Angel shows no trace of it")
+        return True
+
+    def done(self, it: dict, filled: int, avg: float | None, why: str) -> None:
+        """An order has ended: book what it did."""
+        s = self.s
+        s.intent = None
+        price = avg or it["ref"]
+        if filled:
+            log(f"{it['side']} {it['tsym']} FILLED {filled} @ {price:.2f}" + ("" if avg else " (Angel gave no price: an estimate)"))
+            if self.live and avg:
+                buy = it["side"] == "BUY"
+                log(slippage_line("entry" if buy else "exit", it["why"], it["tsym"], "LTP before the order" if buy else
+                                  "decision LTP", it["ref"], avg, filled, it["sent"] - self.price_at if self.price_at else None))
+        else:
+            log(f"{it['side']} {it['qty']} {it['tsym']} REJECTED by Angel or not filled: {why}")
+        if it["side"] == "BUY":
+            if filled:
+                self.bought(it, filled, price)
+            else:
+                s.buy_refusals += 1
+            self.save()
+            return
+        self.refusals = 0 if filled else self.refusals + 1
+        if filled and s.position:
+            self.sold(filled, price, it["why"])
+        self.next_sale = time.time() + (RETRY_SEC if self.refusals < 20 else RETRY_SLOW_SEC)
+        self.save()
+        self.rest_stop()              # whatever is left has its stop back while the next try waits
+
+    def bought(self, it: dict, qty: int, price: float) -> None:
+        s, p = self.s, self.s.position
+        if p and p["tsym"] == it["tsym"]:       # the rest of an order booked in part: `price` is the whole order's average
+            p["qty"], p["entry"], s.changed_at = p["qty"] + qty, price, time.time()
+            p["lots"] = p["qty"] // LOT_SIZE
+            self.save()
+            return log(f"WARNING: {qty} more {p['tsym']} bought by the same order: {p['qty']} held @ {price:.2f}")
+        s.position = {**it["contract"], "lots": qty // LOT_SIZE, "qty": qty, "entry": price, "peak": price, "peak_pct": 0.0,
+                      "stop_price": stop_level(price, price, 0), "spot": it["spot"], "opened_ts": it["at"],
+                      "view": it["view"], "leaving": "", "stop": None, "sold": 0, "sold_value": 0.0}
+        self.last, self.odd, s.changed_at = price, None, time.time()
+        s.trades_today += 1
+        self.save()
+        log(f"ENTER {it['contract']['right']} {it['contract']['strike']} x{qty // LOT_SIZE} lots @ {price:.2f}")
+        self.rest_stop()              # in the same pass as the fill
+
+    # ── the open trade ──
+    def manage(self, now: datetime) -> None:
+        p = self.s.position
+        self.read_price(p)
+        if not p["leaving"]:          # once decided, it is sold, whatever the price does meanwhile
+            p["leaving"] = "STOPPED" if STOP_REQUESTED else "EOD" if hhmm(now) >= FORCE_CLOSE else ""
+        if self.price and not p["leaving"]:
+            mins = (now - datetime.fromisoformat(p["opened_ts"])).total_seconds() / 60
+            p["peak"] = max(p["peak"], self.price)
+            p["peak_pct"] = round(100 * (p["peak"] / p["entry"] - 1), 2)
+            try:
+                p["stop_price"] = max(p["stop_price"], stop_level(p["entry"], p["peak"], mins))
+                p["leaving"] = exit_reason(p["entry"], p["peak"], self.price, mins, now)
+            except Exception as e:
+                self.trouble("the exit rules", e)
+                p["leaving"] = "STOP" if self.price <= p["stop_price"] else ""       # the last stop worked out still holds
+        if p["leaving"]:
+            self.sell()
+        else:
+            self.rest_stop()
+
+    def read_price(self, p: dict) -> None:
+        got, self.price = self.b.price(p), None
+        if got is None:
+            return self.say("blind", f"WARNING: no price for {p['tsym']}. The stop at the exchange and the {FORCE_CLOSE} "
+                                     "sale do not need one", 300)
+        if self.last and abs(got / self.last - 1) > JUMP and not (self.odd and abs(got / self.odd - 1) <= JUMP):
+            self.odd = got
+            return log(f"WARNING: {p['tsym']} read at {got:.2f} after {self.last:.2f}: waiting for a second reading")
+        self.price = self.last = got
+        self.odd, self.price_at = None, time.time()
+
+    def sell(self) -> None:
+        """Sell all of it. Called on every pass until it is done."""
+        s, p = self.s, self.s.position
+        if s.intent or time.time() < self.next_sale or not market_open(now_ist()):
+            return
+        qty = p["qty"]
+        if self.live:
+            if not self.lift_stop() or not s.position:
+                return
+            held, qty = self.held(p), p["qty"]
+            if held is None and self.in_doubt():
+                return self.say("in doubt", "WARNING: an earlier sale was never answered, and Angel's positions cannot be "
+                                            "read: not selling again until one of its lists says what is left")
+            if held is not None and held < qty:
+                if s.loose:
+                    qty = max(0, held)       # our own stop may have sold the rest: its order will say
+                elif self.fewer(held):
+                    return
+        if qty > 0:
+            self.order("SELL", p, qty, self.price or self.last or p["entry"], why=p["leaving"], had=qty)
+
+    def fewer(self, held: int) -> bool:
+        """Angel shows less than this program holds: sold in the app, or squared off by Angel. Taken as so on a second
+        look, and not just after a trade of ours, when the list may be late. False: not taken as so, carry on."""
+        s, p, now = self.s, self.s.position, time.time()
+        if now - s.changed_at < LIST_LATE_SEC:
+            return False
+        if self.fewer_since is None or now - self.fewer_since > 60:
+            self.fewer_since = now
+        elif now - self.fewer_since >= 4 and self.lift_stop() and not s.loose:
+            self.fewer_since, held = None, self.held(p)       # again: our stop may have been what sold it
+            n = 0 if held is None else p["qty"] - max(0, held)
+            if n > 0:
+                log(f"WARNING: Angel shows {held} of the {p['qty']} {p['tsym']} held here: {n} were sold outside this program")
+                self.sold(n, self.average(p, n, "sell") or self.last or p["entry"], "OUTSIDE")
+        return True
+
+    def sold(self, qty: int, price: float, why: str) -> None:
+        """Book a sale. A trade sold in parts is one row, at its average price."""
+        s, p = self.s, self.s.position
+        p["sold"], p["sold_value"], p["qty"] = p["sold"] + qty, p["sold_value"] + qty * price, p["qty"] - qty
+        s.changed_at = time.time()
+        if p["qty"] > 0:
+            p["lots"] = p["qty"] // LOT_SIZE
+            log(f"WARNING: {qty} sold, {p['qty']} {p['tsym']} still held")
+            self.save()
+            return
+        now, qty, price = now_ist(), p["sold"], round(p["sold_value"] / p["sold"], 2)
+        gross = round((price - p["entry"]) * qty, 2)
+        charges = charges_estimate(p["entry"], price, qty)
+        net = round(gross - charges, 2)
+        s.equity = round(s.equity + net, 2)
+        s.realised_today, s.realised_week = s.realised_today + net, s.realised_week + net
+        s.consec_losses = s.consec_losses + 1 if net < 0 else 0
+        s.sit_out_next = s.sit_out_next or s.consec_losses >= CONSEC_LOSS_HALT
+        opened = datetime.fromisoformat(p["opened_ts"])
+        s.unrecorded.append({
+            "entry_ts": opened.strftime("%Y-%m-%d %H:%M:%S"), "exit_ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "view": p.get("view", ""), "right": p["right"], "strike": p["strike"], "expiry": p["expiry"],
+            "tsym": p["tsym"], "lots": qty // LOT_SIZE, "qty": qty, "entry_prem": p["entry"], "exit_prem": price,
+            "spot_entry": p.get("spot"), "spot_exit": self.reader.spot, "peak_pct": p["peak_pct"], "gross": gross,
+            "charges": charges, "net": net, "reason": why,
+            "hold_min": round((now - opened).total_seconds() / 60, 1), "equity": s.equity,
+        })
+        s.position, self.refusals = None, 0
+        self.record()                 # before its EXIT line: the desk reads the trade list when that line arrives
+        log(f"EXIT {why} {p['right']} {p['strike']} @ {price:.2f} net {net:+,.2f}")
+
+    def record(self) -> None:
+        """Write the closed trades that the trades file does not have yet; kept in the state until they are there."""
+        while self.s.unrecorded and append_trade(self.mode, self.s.unrecorded[0]):
+            del self.s.unrecorded[0]
+        if self.s.unrecorded:
+            self.say("no row", "ERROR: the closed trade could not be written to the trades file: trying again", 300)
+        self.save()
+
+    # ── our stop at the exchange ──
+    def rest_stop(self) -> None:
+        """Keep one stop order at the exchange, at the stop's present level."""
+        s, p = self.s, self.s.position
+        if not self.live or not p or s.intent or self.in_doubt() or not market_open(now_ist()):
+            return
+        st, want = p["stop"], tick(p["stop_price"])
+        if st and (st["qty"] != p["qty"] or st.get("ended")):
+            if not self.lift_stop():
+                return
+            st = None
+        if st:
+            where, o = self.look(st)
+            if where == "found":
+                st["status"], st["seen"] = o["status"], time.time()
+                if o["status"] not in FINAL:
+                    if (want >= st["trig"] * (1 + STOP_STEP) and o["status"] == "trigger pending"
+                            and time.time() >= self.next_stop):
+                        self.next_stop = time.time() + RETRY_SEC
+                        if self.b.move_stop(st, want, tick(want * (1 - STOP_LIMIT_BAND))):
+                            st["trig"], st["px"] = want, tick(want * (1 - STOP_LIMIT_BAND))
+                            self.save()
+                    return
+                if not o["filled"]:
+                    self.say("no stop", f"ERROR: the stop order is {o['status']} ({o['text']}): placing another", 120)
+                self.stop_ended(st, o)
+                if not s.position:
+                    return
+            elif where == "absent" and st["reply"] != "sent" and time.time() - st["sent"] >= LOST_ORDER_SEC:
+                p["stop"] = None
+            elif st["reply"] == "sent" and time.time() - st.get("seen", st["sent"]) >= UNSEEN_SEC:
+                # Angel gave it a number, and its list does not have it. An order that is there takes a change of nothing.
+                st["seen"] = time.time()
+                if self.b.move_stop(st, st["trig"], st["px"]):
+                    return
+                self.say("no stop", f"ERROR: Angel does not show the stop order {st['oid']} and will not change it: placing "
+                                    f"another; this program is watching {want:.2f} itself", 120)
+                if not self.lift_stop() or not s.position:
+                    return
+            else:
+                return
+        if time.time() < self.next_stop or (self.price or self.last or want + 1) <= want:
+            return
+        self.next_stop = time.time() + RETRY_SEC
+        px = tick(want * (1 - STOP_LIMIT_BAND))
+        p["stop"] = st = {"side": "SELL", "tag": new_tag("SELL"), "oid": "", "tsym": p["tsym"], "token": p["token"],
+                          "qty": p["qty"], "trig": want, "px": px, "sent": time.time(), "reply": "unknown", "status": "sent"}
+        self.save()
+        st["reply"], text = self.b.place(st, "STOPLOSS_LIMIT", px, trigger=want)
+        if st["reply"] == "sent":
+            st["oid"] = text
+            s.order_ids.append(text)
+            self.said.pop("no stop", None)
+            log(f"stop at the exchange: {p['qty']} {p['tsym']} at {want:.2f}, order id {text}")
+        elif st["reply"] == "refused":
+            p["stop"] = None
+            self.say("no stop", f"ERROR: Angel refused the stop order ({text}); trying again, and this program is watching "
+                                f"{want:.2f} itself", 120)
+        self.save()
+
+    def stop_ended(self, st: dict, o: dict) -> None:
+        """Our stop order is no longer waiting: it sold, or it was cancelled or refused."""
+        p = self.s.position
+        p["stop"] = None
+        if o["filled"]:
+            price = o["avg"] or st["px"]
+            log(f"SELL {st['tsym']} FILLED {o['filled']} @ {price:.2f}")
+            log(slippage_line("exit", "SL@EXCH", st["tsym"], "stop trigger", st["trig"], price, o["filled"]))
+            self.sold(o["filled"], price, "SL@EXCH")
+        self.save()
+
+    def lift_stop(self) -> bool:
+        """Take our stop off the exchange and book what it sold. True once it can sell no more: only then may the
+        program, or the two together would leave the account short."""
+        s, p, st = self.s, self.s.position, self.s.position["stop"]
+        if not st:
+            return True
+        # With the price well above it, a stop that Angel agrees to cancel has sold nothing. Near it, a part may be gone.
+        untouched = bool(self.price and self.price > st["trig"] * 1.1) and st["status"] in ("sent", "trigger pending")
+        until = time.time() + CONFIRM_SEC
+        while True:
+            if not st.get("ended"):
+                took = self.b.cancel(st["oid"], stop=True)
+                if took is not None:                 # taken, or refused because it is no longer waiting
+                    st["ended"], st["took"] = time.time(), took
+            where, o = self.look(st)
+            if where == "found":
+                st["status"] = o["status"]
+                if o["status"] in FINAL:
+                    self.stop_ended(st, o)
+                    return s.position is not None
+                if time.time() - st.get("ended", time.time()) >= CONFIRM_SEC:
+                    st["ended"] = 0                  # it is still waiting after all: ask again
+            elif where == "absent" and st["reply"] != "sent" and time.time() - st["sent"] >= LOST_ORDER_SEC:
+                p["stop"] = None                     # it never got there
+                return True
+            elif where == "unreadable" and st.get("took") and untouched:
+                self.let_go(st, 0)
+                self.save()
+                return True
+            if time.time() >= until:
+                break
+            pause(1.0)
+        held = self.held(p) if where == "unreadable" and st.get("ended") else None
+        if held is not None and (held <= 0 or time.time() - st["ended"] >= LIST_LATE_SEC):
+            n = p["qty"] - max(0, held)              # the order list stays silent; the position list shows what it sold
+            price = self.average(p, n, "sell") if n > 0 else None
+            self.let_go(st, n)
+            if n > 0:
+                self.sold(n, price or st["trig"], "SL@EXCH")
+            self.save()
+            return s.position is not None
         return False
-    now = now_ist()
-    gross = round((fill - p["entry"]) * p["qty"], 2)
-    charges = charges_estimate(p["entry"], fill, p["qty"])
-    net = round(gross - charges, 2)
-    s.equity = round(s.equity + net, 2)
-    s.peak_equity = max(s.peak_equity, s.equity)
-    s.realised_today += net
-    s.realised_week += net
-    s.consec_losses = s.consec_losses + 1 if net < 0 else 0
-    if s.consec_losses >= CONSEC_LOSS_HALT:
-        s.sit_out_day = (now + timedelta(days=1)).date().isoformat()  # >>> next trading day, from the calendar
-    opened = datetime.fromisoformat(p["opened_ts"])
-    s.unrecorded.append({
-        "entry_ts": opened.strftime("%Y-%m-%d %H:%M:%S"), "exit_ts": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "view": p.get("view", ""), "right": p["right"], "strike": p["strike"], "expiry": p["expiry"],
-        "tsym": p["tsym"], "lots": p["lots"], "qty": p["qty"], "entry_prem": p["entry"], "exit_prem": fill,
-        "spot_entry": p.get("spot"), "spot_exit": spot, "peak_pct": p.get("peak_pct", 0.0), "gross": gross,
-        "charges": charges, "net": net, "reason": reason,
-        "hold_min": round((now - opened).total_seconds() / 60, 1), "equity": s.equity,
-    })
-    s.position = None
-    record_trades(s, mode)      # before its EXIT line: the desk reads the trade list when that line arrives
-    save_state(s)
-    log(f"EXIT {reason} {p['right']} {p['strike']} @ {fill:.2f} net {net:+,.2f}")
-    return True
 
+    def let_go(self, it: dict, booked: int) -> None:
+        """Carry on without Angel's order list saying that this order has ended, and keep looking until it does."""
+        p = self.s.position
+        if p and p["stop"] is it:
+            p["stop"] = None
+        it["booked"] = booked
+        self.s.loose.append(it)
 
-STOP_REQUESTED = False
+    def in_doubt(self) -> bool:
+        """A sale of ours may still be waiting at the exchange, where the program can neither see nor cancel it."""
+        return any(x["side"] == "SELL" and not x.get("ended") for x in self.s.loose)
 
+    def loose_ends(self) -> None:
+        s, p = self.s, self.s.position
+        if not s.loose or time.time() < self.next_loose:
+            return
+        it = s.loose.pop(0)
+        it["asked"] = it.get("asked", 0) + 1
+        self.next_loose = time.time() + (5 if it["asked"] < 12 else 60)     # each cancel counts as an order request
+        where, o = self.look(it)
+        if where == "found" and o["status"] in FINAL:
+            more, price = o["filled"] - it["booked"], o["avg"] or it.get("px") or it["ref"]
+            if more > 0 and it["side"] == "BUY":
+                self.bought(it, more, price)
+            elif more > 0 and p and p["tsym"] == it["tsym"]:
+                self.sold(min(more, p["qty"]), price, "SL@EXCH" if it.get("trig") else it["why"])
+            elif more > 0:
+                log(f"MISMATCH: the earlier order {it['oid']} sold {more} {it['tsym']} as well: the account may be SHORT. "
+                    "Check the Angel One app now")
+        elif where != "absent" or it["reply"] == "sent":
+            self.b.cancel(it["oid"], stop=bool(it.get("trig")))
+            s.loose.append(it)
+        self.save()
 
-def _on_sigint(signum, frame) -> None:
-    """The desk's Stop, sent once per stop. Only a flag: an exception raised here could land inside an order
-    and leave it unknown whether it was placed."""
-    global STOP_REQUESTED
-    STOP_REQUESTED = True
+    def compare(self) -> None:
+        """This program's record against Angel's list, when nothing is on its way."""
+        s, p = self.s, self.s.position
+        if not self.live or s.intent or time.time() < self.next_compare or time.time() - s.changed_at < LIST_LATE_SEC:
+            return
+        self.next_compare = time.time() + 15
+        rows = self.b.positions()
+        if rows is None:
+            return
+        wrong = {k: v["qty"] for k, v in rows.items() if v["qty"] < 0 or (p and k == p["tsym"] and v["qty"] > p["qty"])}
+        if wrong:
+            self.say("mismatch", f"MISMATCH: Angel shows {wrong}, this program holds {p['qty'] if p else 0}: check the Angel "
+                                 "One app now", 900)
+        held = self.held(p) if p and not s.loose else None
+        if held is not None and 0 <= held < p["qty"]:
+            self.next_compare = time.time() + 5
+            self.fewer(held)
+        else:
+            self.fewer_since = None
+
+    # ── the desk's view, and the end ──
+    def status(self, state: str = "RUNNING", reason: str = "") -> None:
+        write_status(self.s, spot=self.reader.spot, view=self.view, halted=self.halted, live_premium=self.price,
+                     state=state, reason=reason, equity=self.equity(), live=self.live)
+
+    def finished(self) -> bool:
+        s = self.s
+        return not s.position and not s.loose and (not s.intent or bool(s.intent.get("given_up")))
+
+    def protected(self) -> bool:
+        """Whether an open trade can be left alone: our stop for all of it waits at the exchange. A paper one always can."""
+        p, st = self.s.position, (self.s.position or {}).get("stop") or {}
+        if not p or p["leaving"] or self.s.intent or self.in_doubt():
+            return False
+        return not self.live or st.get("reply") == "sent" and st["qty"] == p["qty"] and not st.get("ended") \
+            and st["status"] not in FINAL
+
+    def ending(self, since: float) -> int | None:
+        """After each pass since the program was told to end: its exit code, or None to go on.
+
+        On Stop it sells. When the server goes down the network may go before a sale is answered, and selling first takes
+        the stop off the exchange: a trade with its stop there is left to it, and the next run takes it up (F15)."""
+        global STOP_REQUESTED
+        if not STOP_REQUESTED and self.protected():
+            return self.leave()
+        if self.finished() or time.time() - since >= STOP_SELL_SEC:
+            return self.goodbye()
+        if not self.s.intent:
+            STOP_REQUESTED = True         # the server is going down and nothing at the exchange protects the trade: sell
+        return None
+
+    def leave(self) -> int:
+        p = self.s.position
+        self.save()
+        self.part(self.status, "STOPPED", "the server is shutting down")
+        if self.live:
+            log(f"SERVER STOPPING with {p['qty']} {p['tsym']} open: left under its stop order {p['stop']['oid']} at the exchange. "
+                "The next run takes it up. If the server does not come back, sell it in the Angel One app")
+        else:
+            log("the server is shutting down: the paper trade is kept for the next run")
+        return 3
+
+    def goodbye(self) -> int:
+        """The last words. Exit code 3 and the position still in the status: the desk says the trade is open."""
+        s, open_ = self.s, self.s.position
+        for _ in range(5):            # with the disk full, a moment longer for the record of a sale
+            self.record()
+            if not s.unrecorded:
+                break
+            pause(1.0)
+        for row in s.unrecorded:      # its figures at least reach the log
+            log(f"ERROR: TRADE NOT IN THE TRADES FILE (it could not be written): {json.dumps(row)}")
+        if open_:
+            self.part(self.status, "STOPPED", "stopped with the trade still open")
+            log(f"ERROR: stopped, and {open_['qty']} {open_['tsym']} could NOT be sold: it IS STILL OPEN — square it off in the "
+                "Angel One app now")
+        else:
+            self.part(lambda: write_status(s, state="STOPPED", reason="stopped on request"))
+        if s.intent:
+            log(f"ERROR: stopped without knowing what became of the order {s.intent['side']} {s.intent['qty']} "
+                f"{s.intent['tsym']}: cannot confirm what is held. Check the Angel One app now")
+        for x in s.loose:
+            log(f"ERROR: AN ORDER MAY STILL BE RESTING at the exchange: {x['side']} {x['qty']} {x['tsym']}, order id {x['oid']}. "
+                "Cancel it in the Angel One app")
+        log("stopped")
+        return 0 if not (open_ or s.intent or s.loose) else 3
 
 
 def startup_block(mode: str) -> None:
@@ -434,101 +1274,402 @@ def startup_block(mode: str) -> None:
                  f"rupee cap  : Rs {PER_LOT_RISK_RS:,.0f} per ladder lot, never below Rs {PER_TRADE_RISK_RS:,.0f}",
                  f"daily kill : Rs {DAILY_LOSS_LIMIT:,.0f} · weekly kill : Rs {WEEKLY_LOSS_LIMIT:,.0f}",
                  f"drawdown halt -{MAX_DRAWDOWN_STOP:.0%}",
-                 f"max trades : {MAX_TRADES_DAY} a day"):
+                 f"max trades : {MAX_TRADES_DAY} a day",
+                 f"orders     : {' then '.join(ORDER_KINDS)}, {PRODUCT}, stop limit {STOP_LIMIT_BAND:.0%} below its trigger"):
         log(f"  {line}")        # indented: that is what files "daily kill : ..." as a setting, not as a kill switch
 
 
-def stop(s: State, broker: Broker, mode: str) -> int:
-    """The desk's Stop: sell what is open, write it down, end. The exit code."""
-    until = time.monotonic() + STOP_SEC
-    while s.position:
-        price = broker.option_price(s.position["tsym"]) or s.position["entry"]
-        if close_position(s, broker, mode, price, "STOPPED", broker.spot()):
-            break
-        if time.monotonic() >= until:
-            log(f"{s.position['tsym']} IS STILL OPEN — square it off in the Angel app")
-            break
-        time.sleep(LOOP_SEC)
-    for _ in range(5):                      # with the disk full, a moment longer for the record of it
-        if record_trades(s, mode) and save_state(s):
-            break
-        time.sleep(LOOP_SEC)
-    for row in s.unrecorded:                # its figures at least reach the log
-        log(f"TRADE NOT IN THE TRADES FILE (it could not be written): {json.dumps(row)}")
-    write_status(s, state="STOPPED", reason="SIGINT")
-    log("stopped")
-    return 1 if s.position else 0
+def pause(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def begin(mode: str) -> Trader | None:
+    """The program as its last run left it, or None when that cannot be known."""
+    s = load_state()
+    if s is None:
+        log("Refusing to start: the state file and the copy before it are both damaged, so an open trade could be "
+            "forgotten. Check the Angel One app, then move them away")
+        return None
+    if mode == "paper" and s.equity <= 0:
+        s.equity = s.peak_equity = PAPER_START_EQUITY
+    t = Trader(Broker() if mode == "live" else PaperBroker(), s, mode)
+    if s.position:
+        t.last = s.position["entry"]
+        log(f"carrying on with an open trade: {s.position['qty']} {s.position['tsym']} from {s.position['entry']:.2f}")
+    if s.intent:
+        log(f"a {s.intent['side']} order was on its way when the last run ended: looking for it")
+    return t
 
 
 def run(mode: str) -> int:
     global STATE_FILE
     STATE_FILE = HERE / f"{ALGO_ID}_state_{mode}.json"
-    signal.signal(signal.SIGINT, _on_sigint)
+    signal.signal(signal.SIGINT, _on_stop)
+    signal.signal(signal.SIGTERM, _on_stop)
     startup_block(mode)
-    broker = Broker(mode)
-    broker.login()
-    s = load_state()
-    if mode == "paper" and s.equity <= 0:
-        s.equity = s.peak_equity = s.day_start_equity = PAPER_START_EQUITY
-    if s.position and mode == "live" and broker.open_qty(s.position["tsym"]) == 0:
-        log("WARNING: state shows a position Angel does not hold; clearing it")
-        s.position = None
-    halted = False
+    missing = [k for k in ("ANGEL_API_KEY", "ANGEL_CLIENT_ID", "ANGEL_PASSWORD", "ANGEL_TOTP_SECRET") if not os.environ.get(k)]
+    if missing and mode == "live":
+        log(f"Refusing to start: {', '.join(missing)} missing from the server's settings")
+        return 2
+    if missing:
+        log("WARNING: no Angel credentials, so paper mode has no market data")
+    if mode != "live":
+        log("paper mode: no orders will be sent to Angel")
+    t = begin(mode)
+    if t is None:
+        return 2
+    if missing:
+        t.b.login = lambda: False
+    t.reader.start()
+    asked = 0.0
     while True:
-        now = now_ist()
-        s.equity = broker.equity(s.equity)
-        s.peak_equity = max(s.peak_equity, s.equity)
-        new_day(s, now)
-        spot = broker.spot()
-        ctl = control_state(s.handled_exit_ids)
-        halted = ctl["halt"]
-        price = broker.option_price(s.position["tsym"]) if s.position else None
-
-        if STOP_REQUESTED:
-            return stop(s, broker, mode)
-        if s.unrecorded or not STATE_SAVED:     # what could not be written when it happened
-            record_trades(s, mode)
-            save_state(s)
-
-        if s.position and price is not None:
-            p = s.position
-            mins = (now - datetime.fromisoformat(p["opened_ts"])).total_seconds() / 60
-            p["peak"] = max(p.get("peak", p["entry"]), price)
-            p["peak_pct"] = round(100 * (p["peak"] / p["entry"] - 1), 2)
-            p["stop_price"] = stop_level(p["entry"], p["peak"], mins)
-            reason = "MANUAL" if ctl["exit_now_id"] else exit_reason(p["entry"], p["peak"], price, mins, now)
-            if ctl["exit_now_id"]:
-                s.handled_exit_ids = (s.handled_exit_ids + [ctl["exit_now_id"]])[-20:]
-            if reason:
-                close_position(s, broker, mode, price, reason, spot)
-
-        view = signal_view(broker.closes(), now) if spot else ""
-        why_not = entry_blocked(s, halted, now)
-        if view and not why_not and spot:
-            strike = choose_strike(spot, view)
-            expiry = ""   # >>> choose the contract's expiry
-            tsym = ""     # >>> Angel trading symbol for (strike, view, expiry)
-            prem = broker.option_price(tsym) if tsym else None
-            lots = size_position(s.equity, prem or 0.0)
-            if prem and lots and save_state(s):         # a trade that could not be written down is not taken
-                qty = lots * LOT_SIZE
-                fill = broker.buy(tsym, qty, prem)
-                if fill:
-                    s.position = {"right": view, "strike": strike, "expiry": expiry, "tsym": tsym, "lots": lots,
-                                  "qty": qty, "entry": fill, "peak": fill, "peak_pct": 0.0,
-                                  "stop_price": stop_level(fill, fill, 0), "spot": spot,
-                                  "opened_ts": now.isoformat(timespec="seconds"), "view": view}
-                    s.trades_today += 1
-                    save_state(s)
-                    log(f"ENTER {view} {strike} x{lots} lots @ {fill:.2f}")
-
-        write_status(s, spot=spot, view=view, halted=halted, live_premium=price)
-        time.sleep(LOOP_SEC)
+        t.step(now_ist())
+        if STOP_REQUESTED or SERVER_STOPPING:
+            asked = asked or time.time()
+            code = t.ending(asked)
+            if code is not None:
+                for signum in (signal.SIGINT, signal.SIGTERM):       # a late one must not turn this exit into a crash
+                    signal.signal(signum, signal.SIG_IGN)
+                return code
+        pause(0.5 if asked else LOOP_SEC)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # self-test: offline, no network, no credentials
 # ═══════════════════════════════════════════════════════════════════════════
+class Killed(BaseException):
+    """The program is killed at this point."""
+
+
+class SimClock:
+    """A clock that moves only when the program waits."""
+
+    def __init__(self, at: str):
+        self.t = datetime.fromisoformat(at)
+
+    def now(self) -> datetime:
+        return self.t
+
+    def time(self) -> float:
+        return (self.t - datetime(1970, 1, 1)).total_seconds()
+
+    def sleep(self, seconds: float) -> None:
+        self.t += timedelta(seconds=seconds)
+
+
+class SimAngel:
+    """Angel for testing the order handling: an exchange that keeps the truth, and lists that are late, missing or wrong.
+    It says nothing about a strategy: backtests use real prices only."""
+
+    TSYM = "SIMCE"
+
+    def __init__(self, clock: SimClock):
+        self.clock, self.px, self.cash, self.access_token = clock, 200.0, 200_000.0, "sim"
+        self.book: list[dict] = []
+        self.deals: list[tuple[float, int, float]] = []     # (when, quantity bought or sold (-), price)
+        self.late = 0.0                             # the position list shows what was true this long ago
+        self.down: set[str] = set()                 # calls that time out
+        self.faults: list[str] = []                 # one for each order to come: lost, vanished, refused, stuck, partial, killed
+        self.kill_in = -1                           # the program is killed at this many calls from now
+        self.misread: list[float | None] = []       # the next readings of the option's price
+        self.tags, self.dead, self.logins = True, False, 0
+        self.asked: list[float] = []                # when each order request came: placed, changed or cancelled
+        self.blank: set[str] = set()                # fields its lists leave empty
+        self.hollow = False                         # its order list answers, with nothing in it
+
+    held = property(lambda self: sum(q for _, q, _ in self.deals))
+
+    @property
+    def lowest(self) -> int:
+        """The least ever held: below 0 the account was short."""
+        return min(sum(q for _, q, _ in self.deals[:i]) for i in range(len(self.deals) + 1))
+
+    def fills(self, side: str) -> list[float]:
+        return [float(o["averageprice"]) for o in self.book if o["transactiontype"] == side and o["filledshares"] != "0"]
+
+    def move(self, price: float) -> None:
+        self.px = price
+        for o in self.book:
+            self._match(o)
+
+    def trade(self, qty: int) -> None:
+        """Someone trades the same contract in the app."""
+        self.deals.append((self.clock.time(), qty, self.px))
+
+    def _fill(self, o: dict, qty: int) -> None:
+        o.update(filledshares=str(qty), averageprice=str(self.px))
+        signed = qty if o["transactiontype"] == "BUY" else -qty
+        self.trade(signed)
+        self.cash -= self.px * signed
+
+    def _match(self, o: dict) -> None:
+        if o["status"] in FINAL or o["stuck"]:
+            return
+        buy, trig, limit = o["transactiontype"] == "BUY", float(o["triggerprice"]), float(o["price"])
+        if trig and o["status"] != "open":
+            o["status"] = "trigger pending" if self.px > trig else "open"
+        if o["status"] == "trigger pending" or o["ordertype"] != "MARKET" and (self.px > limit if buy else self.px < limit):
+            return
+        o["status"] = "complete"
+        self._fill(o, int(o["quantity"]))
+
+    def _down(self, name: str) -> dict | None:
+        if name in ("placeOrderFullResponse", "modifyOrder", "cancelOrder"):
+            self.asked.append(self.clock.time())
+        self.kill_in -= 1
+        if self.kill_in == 0:
+            raise Killed
+        if name in self.down:
+            raise TimeoutError(name)
+        return {"status": False, "errorcode": "AG8001", "message": "Invalid Token"} if self.dead else None
+
+    # what the program calls, by the names of Angel's own library
+    def generateSession(self, *_):
+        self.logins += 1
+        if "generateSession" in self.down:
+            return {"status": False, "errorcode": "AB1050", "message": "login refused"}
+        self.dead = False
+        return {"status": True}
+
+    def placeOrderFullResponse(self, o):
+        bad, fault = self._down("placeOrderFullResponse"), self.faults.pop(0) if self.faults else ""
+        if bad or fault == "refused":
+            return bad or {"status": False, "errorcode": "AB4001", "message": "refused"}
+        if fault == "vanished":
+            raise TimeoutError
+        if fault == "phantom":
+            return {"status": True, "data": {"orderid": f"99{len(self.asked)}"}}     # a number, with no order behind it
+        row = {**o, "orderid": str(1001 + len(self.book)), "status": "", "filledshares": "0", "averageprice": "0",
+               "text": "", "stuck": fault in ("stuck", "partial")}
+        self.book.append(row)
+        if fault in ("stuck", "partial"):
+            row["status"] = "open"
+        if fault == "partial":
+            self._fill(row, int(o["quantity"]) // 2)
+        self._match(row)
+        if fault in ("lost", "killed"):
+            raise Killed if fault == "killed" else TimeoutError
+        return {"status": True, "data": {"orderid": row["orderid"]}}
+
+    def cancelOrder(self, oid, variety):
+        bad = self._down("cancelOrder")
+        o = next((o for o in self.book if o["orderid"] == oid), None)
+        if bad or o is None or o["status"] in FINAL:
+            return bad or {"status": False, "errorcode": "AB2019", "message": "not a waiting order"}
+        o["status"] = "cancelled"
+        return {"status": True}
+
+    def modifyOrder(self, o):
+        bad = self._down("modifyOrder")
+        row = next((r for r in self.book if r["orderid"] == o["orderid"]), None)
+        if bad or row is None or row["status"] != "trigger pending":
+            return bad or {"status": False, "errorcode": "AB2020", "message": "not a waiting order"}
+        row.update(triggerprice=o["triggerprice"], price=o["price"])
+        return {"status": True}
+
+    def orderBook(self):
+        rows = [{k: "" if k in self.blank else v for k, v in o.items() if k != "stuck" and (self.tags or k != "ordertag")}
+                for o in self.book if not self.hollow]
+        return self._down("orderBook") or {"status": True, "data": rows or None}
+
+    def position(self):
+        seen, row = [(q, px) for t, q, px in self.deals if t <= self.clock.time() - self.late], {"tradingsymbol": self.TSYM}
+        for side, sign in (("buy", 1), ("sell", -1)):
+            qty = sum(q * sign for q, _ in seen if q * sign > 0)
+            row[f"{side}qty"], row[f"{side}avgprice"] = str(qty), str(sum(q * sign * px for q, px in seen if q * sign > 0) / (qty or 1))
+        row["netqty"] = "" if "netqty" in self.blank else str(sum(q for q, _ in seen))
+        return self._down("position") or {"status": True, "data": [row] if seen else None}
+
+    def ltpData(self, exchange, tsym, token):
+        got = 24_500.0 if exchange == "NSE" else self.misread.pop(0) if self.misread else self.px
+        return self._down("ltpData") or {"status": True, "data": {"ltp": got}}
+
+    def getMarketData(self, mode, tokens):
+        return self._down("getMarketData") or {"status": True, "data": {"fetched": []}}
+
+    def getCandleData(self, _):
+        return self._down("getCandleData") or {"status": True, "data": [["t", 1, 1, 1, 24_500.0, 1]]}
+
+    def rmsLimit(self):
+        return self._down("rmsLimit") or {"status": True, "data": {"net": str(self.cash)}}
+
+
+@contextlib.contextmanager
+def simulation(folder, at: str = "2026-12-18T14:55:00", live: bool = True):
+    """This program's own order handling against SimAngel: a buy at once, a stop 30% below, flat by 15:10."""
+    clock, here, lines = SimClock(at), Path(folder), []
+    angel = SimAngel(clock)
+    mode = "live" if live else "paper"
+    names = dict(
+        time=clock, now_ist=clock.now, log=lines.append, angel_login=lambda: (angel, angel.generateSession()), HERE=here,
+        STATE_FILE=here / f"sim_state_{mode}.json", STATUS_FILE=here / "sim_status.json", CONTROL_FILE=here / "gk50k_control.json",
+        STOP_REQUESTED=False, SERVER_STOPPING=False, ENTRY_START="09:15", ENTRY_CUTOFF="15:00", FORCE_CLOSE="15:10", MAX_TRADES_DAY=1, LOT_SIZE=65,
+        signal_view=lambda closes, now: "CE", size_position=lambda equity, premium: 2,
+        choose_contract=lambda spot, right, now: {"tsym": angel.TSYM, "token": "1", "right": right, "strike": 24400,
+                                                  "expiry": "2026-12-22"},
+        stop_level=lambda entry, peak, mins: round(entry * 0.7, 2),
+        exit_reason=lambda entry, peak, price, mins, now: "STOP" if price <= entry * 0.7 else "")
+    g = globals()
+    old = {k: g[k] for k in names}
+
+    def start() -> None:
+        sim.t = begin(mode)
+
+    def run_for(seconds: float) -> None:
+        """Passes of the program for this long. Killed mid-order, it is started again from its files."""
+        until = clock.time() + seconds
+        while clock.time() < until:
+            try:
+                sim.t.reader.read_once()
+                sim.t.step(clock.now())
+            except Killed:
+                start()
+            clock.sleep(LOOP_SEC)
+
+    def stop(told: str = "STOP_REQUESTED") -> int:
+        """The desk's Stop (or, with SERVER_STOPPING, the server going down), to the exit code."""
+        g[told], asked = True, clock.time()
+        while True:
+            sim.t.step(clock.now())
+            code = sim.t.ending(asked)
+            if code is not None:
+                return code
+            clock.sleep(0.5)
+
+    def trades() -> list[dict]:
+        path = trades_file(mode)
+        return list(csv.DictReader(path.open(encoding="utf-8"))) if path.exists() else []
+
+    def status() -> dict:
+        return json.loads(g["STATUS_FILE"].read_text(encoding="utf-8"))
+
+    sim = SimpleNamespace(clock=clock, angel=angel, lines=lines, start=start, run=run_for, stop=stop, trades=trades,
+                          status=status, t=None)
+    g.update(names)
+    try:
+        start()
+        yield sim
+    finally:
+        g.update(old)
+
+
+def order_checks(ck) -> None:
+    """The faults of docs/RISK_REGISTER.md, put in one by one. Whatever Angel does: bought once, sold once, never short."""
+    import tempfile
+
+    def case(name: str, before=None, after=None, *, reason: str = "EOD", by: str = "15:10:10", parts: int = 1,
+             check=None) -> None:
+        with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+            if before:
+                before(sim)
+            sim.run(60)
+            bought, stop = len(sim.angel.fills("BUY")), sim.angel.book[-1] if sim.angel.book else {}
+            if after:
+                after(sim)
+            sim.run((datetime(2026, 12, 18, 15, 11) - sim.clock.now()).total_seconds())
+            sim.angel.move(136.0)            # a stop order left at the exchange would sell again here
+            rows = sim.trades()
+            ok = (bought == 1 and len(sim.angel.fills("SELL")) == parts and sim.angel.held == 0 and not sim.t.s.position
+                  and len(rows) == 1 and rows[0]["reason"] == reason and rows[0]["exit_ts"][11:] <= by
+                  and stop.get("ordertype") == "STOPLOSS_LIMIT" and sim.angel.lowest >= 0
+                  and (check is None or check(sim)))
+            ck(f"orders: {name}", ok)
+
+    def fault(*names: str, late: float = 0.0):
+        def put(sim) -> None:
+            sim.angel.faults, sim.angel.late = list(names), late
+        return put
+
+    def down(*names: str):
+        return lambda sim: sim.angel.down.update(names)
+
+    def drop(sim) -> None:
+        sim.angel.move(120.0)            # past the stop (140) and below its limit (133): the resting stop cannot fill
+
+    case("an ordinary day")
+    case("the reply to a buy is lost, the position list is late (F1)", fault("lost", late=12.0))
+    case("the reply to a sale is lost, the position list is late (F2)", None, fault("lost", late=12.0))
+    case("a sale never reaches Angel", None, fault("vanished"), by="15:10:40")
+    case("the balance never answers (F3)", None, down("rmsLimit"))
+    case("killed just after the buy (F7)", fault("killed"))
+    case("killed just after the sale", None, fault("killed"))
+    case("the order list cannot be read (F8)", None, down("orderBook"))
+    case("a sale does not fill (F9)", None, fault("stuck"), by="15:10:25")
+    case("a sale fills in two parts", None, fault("partial"), by="15:10:25", parts=2)
+    case("a sale is refused three times (F11)", None, fault("refused", "", "refused", "", "refused"), by="15:10:25")
+    case("one wrong price (F10)", None, lambda sim: sim.angel.misread.extend([20.0]))
+    case("the price jumps past the stop's limit (F13)", None, drop, reason="STOP")
+    case("the stop at the exchange sells", None, lambda sim: sim.angel.move(138.0), reason="SL@EXCH")
+    case("no price at 15:10 (F14)", None, down("ltpData", "getMarketData"))
+    case("the login ends (F6)", None, lambda sim: setattr(sim.angel, "dead", True), check=lambda sim: sim.angel.logins == 2)
+    case("its orders come without the quantity done (F24)", lambda sim: sim.angel.blank.add("filledshares"))
+    case("the held quantity is left blank (F24)", None, lambda sim: sim.angel.blank.add("netqty"))
+    case("the order list comes back empty (F23)", None, lambda sim: setattr(sim.angel, "hollow", True))
+    case("a sale's number has no order behind it (F26)", None, fault("phantom"), by="15:10:50")
+    case("Angel leaves the tags out of its list", lambda sim: (setattr(sim.angel, "tags", False), fault("lost")(sim)))
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
+        g = globals()
+        whole = g["STATE_FILE"].read_text(encoding="utf-8")
+        g["STATE_FILE"].write_text(whole[:len(whole) // 2], encoding="utf-8")
+        sim.start()
+        sim.run(60)
+        ck("orders: a state file cut in half (F4)", len(sim.angel.fills("BUY")) == 1 and bool(sim.t.s.position))
+        for path in (g["STATE_FILE"], backup_of(g["STATE_FILE"])):
+            path.write_text("{", encoding="utf-8")
+        ck("orders: refuses to start on a state it cannot read", begin("live") is None)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.angel.faults = ["", "phantom"]
+        sim.run(180)
+        ck("orders: a stop whose number has no order behind it is placed again (F26)", sim.angel.held == 130 and
+           [(o["ordertype"], o["status"]) for o in sim.angel.book[1:]] == [("STOPLOSS_LIMIT", "trigger pending")])
+        sim.angel.faults, asked = ["phantom"], len(sim.angel.asked)
+        drop(sim)
+        sim.run(1200)
+        ck("orders: and a sale like that is not asked after all day (F22, F26)", sim.angel.held == 0 and sim.angel.lowest == 0
+           and len(sim.trades()) == 1 and len(sim.angel.asked) - asked < 60)
+    g, rule = globals(), stop_level
+    for name, faults, step in (("the exchange is shut for 20 minutes (F22)", ["refused"] * 2000, -80.0),
+                               ("the stop follows a new high every 3 seconds (F22)", [], 0.15)):
+        with tempfile.TemporaryDirectory() as d, simulation(d, at="2026-12-18T13:00:00") as sim:
+            sim.run(60)
+            sim.angel.faults, price = faults, sim.angel.px
+            g["stop_level"] = lambda entry, peak, minutes: max(entry * 0.7, peak * 0.9)
+            try:
+                for i in range(400):                 # 20 minutes, 3 seconds at a time
+                    price = price + step if step > 0 or not i else price
+                    sim.angel.move(price)
+                    sim.run(3)
+            finally:
+                g["stop_level"] = rule
+            sim.angel.faults = []
+            sim.run(30 if step < 0 else 0)
+            ck(f"orders: {name}, within Angel's 1,000 requests an hour", len(sim.angel.asked) < 240
+               and sim.angel.held == (0 if step < 0 else 130) and sim.angel.lowest >= 0)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
+        ck("orders: Stop sells and exits 0", sim.stop() == 0 and sim.angel.held == 0 and sim.trades()[0]["reason"] == "STOPPED")
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
+        sim.angel.down.add("placeOrderFullResponse")
+        code = sim.stop()
+        ck("orders: a Stop that could not sell says so", code == 3 and sim.status()["position"]["qty"] == 130)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.run(60)
+        code, waiting = sim.stop("SERVER_STOPPING"), [o for o in sim.angel.book if o["status"] == "trigger pending"]
+        ck("orders: the server going down leaves the trade under its stop (F15)", code == 3 and sim.angel.held == 130
+           and len(waiting) == 1 and sim.status()["position"]["qty"] == 130)
+        g["SERVER_STOPPING"] = False
+        sim.start()
+        sim.run(60)
+        ck("orders: and the next run takes it up", bool(sim.t.s.position) and len(sim.angel.fills("BUY")) == 1
+           and sim.stop() == 0 and sim.angel.held == 0 and len(sim.trades()) == 1)
+    with tempfile.TemporaryDirectory() as d, simulation(d) as sim:
+        sim.angel.faults = ["", "refused", "refused", "refused", "refused"]      # the buy fills; every stop is refused
+        sim.run(4)
+        ck("orders: with no stop at the exchange it sells (F15)", sim.stop("SERVER_STOPPING") == 0 and sim.angel.held == 0)
+
+
 def selftest() -> int:
     import tempfile
 
@@ -566,6 +1707,19 @@ def selftest() -> int:
     ck("daily kill blocks", "DAILY KILL" in entry_blocked(s, False, t))
     s.realised_today, s.equity = 0, 100_000 * (1 - MAX_DRAWDOWN_STOP) - 1
     ck("drawdown halt blocks", "DRAWDOWN" in entry_blocked(s, False, t))
+    s = State(day="2026-12-18", equity=100_000, sit_out_next=True)      # a Friday
+    new_day(s, datetime(2026, 12, 21, 9, 5))
+    ck("a losing streak sits out the next session", "in a row" in entry_blocked(s, False, t))
+    new_day(s, datetime(2026, 12, 22, 9, 5))
+    ck("and only that one", entry_blocked(s, False, t) == "")
+    ck("an unknown order blocks", entry_blocked(State(day="x", equity=1, intent={"side": "BUY"}), False, t) != "")
+    # orders: terms and costs
+    ck("a refusal tries the other kind of order", order_terms("SELL", 100, 0)[0] != order_terms("SELL", 100, 1)[0])
+    ck("a priced sale is below the market", order_terms("SELL", 100, ORDER_KINDS.index("LIMIT")) == ("LIMIT", 97.0))
+    ck("order tags fit Angel's 20 characters", len(new_tag("BUY")) <= 20 and new_tag("BUY").isalnum())
+    ck("charges", charges_estimate(150, 166, 65) == 72.19)
+    ck("slippage line", slippage_line("exit", "EOD", "X", "decision LTP", 228.9, 228.7, 65, 2.4).endswith(
+        "decision LTP 228.90, fill 228.70, worse by Rs 0.20 a unit (Rs 13.00 on 65 qty), 2.4s after that price was read"))
     # files and control
     global STATUS_FILE, CONTROL_FILE, HERE
     old = (STATUS_FILE, CONTROL_FILE, HERE)
@@ -574,6 +1728,8 @@ def selftest() -> int:
         write_status(State(equity=1000, peak_equity=1000))
         st = json.loads(STATUS_FILE.read_text())
         ck("status has ts, pid, equity", {"ts", "pid", "equity"} <= set(st) and st["pid"] == os.getpid())
+        write_status(State())
+        ck("a balance not read yet is not 0", json.loads(STATUS_FILE.read_text())["equity"] is None)
         ck("no control file = allow", control_state([]) == {"halt": False, "exit_now_id": None})
         CONTROL_FILE.write_text(json.dumps({"entries": "halt", "exit_now": {"id": "a1", "ts": time.time()}}))
         c = control_state([])
@@ -584,30 +1740,8 @@ def selftest() -> int:
         append_trade("paper", {"entry_ts": "2026-12-18 10:41:00", "right": "CE", "strike": 24400, "net": 10})
         rows = list(csv.DictReader((Path(d) / f"{ALGO_ID}_trades_paper.csv").open()))
         ck("paper trades csv", rows and rows[0]["entry_ts"] == "2026-12-18 10:41:00" and "net" in rows[0])
-    # a full disk: every write fails, and none of them may end the program
-    global STATE_FILE, STATE_SAVED
-    state_file, screen = STATE_FILE, sys.stdout
-
-    class Full(io.StringIO):
-        def write(self, _):
-            raise OSError(28, "No space left on device")
-
-    with tempfile.TemporaryDirectory() as d:
-        HERE = Path(d) / "missing"
-        STATE_FILE, STATUS_FILE = HERE / "x_state.json", HERE / "x_status.json"
-        s = State(equity=1000, position={"tsym": "X", "right": "CE", "strike": 1, "expiry": "", "lots": 1, "qty": 10,
-                                         "entry": 100.0, "opened_ts": "2026-12-18T10:41:00"})
-        sys.stdout = Full()
-        sold = close_position(s, Broker("paper"), "paper", 110.0, "STOP", None)
-        write_status(s)
-        sys.stdout = io.StringIO()
-        HERE.mkdir()
-        ck("sells with the disk full", sold and s.position is None and not STATE_SAVED and len(s.unrecorded) == 1)
-        ck("writes it down later", save_state(s) and record_trades(s, "paper") and trades_file("paper").exists())
-        printed, sys.stdout = sys.stdout.getvalue(), screen
-        ck("says it later", "STATE FILE COULD NOT BE" in printed and "EXIT STOP CE 1 @ 110.00" in printed)
-    STATE_FILE, STATE_SAVED = state_file, True
     STATUS_FILE, CONTROL_FILE, HERE = old
+    order_checks(ck)
     print(f"SELFTEST: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

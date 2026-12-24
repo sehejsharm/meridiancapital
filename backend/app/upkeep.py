@@ -10,6 +10,8 @@
 * **Weekly summary** — after the close on the week's last trading day.
 * **Journal retention** — once a day after the session (``retention``).
 * **Machine warnings** — disk, memory or load over its threshold, once a day.
+* **Server address** — each trading day from 08:30, and again if the server restarts: is it still at the
+  address Angel knows (``server_address``)? Angel refuses every order from another.
 * **Restore-test report** — each new monthly restore-test result (pass or fail, with
   how long the restore took) goes to the alert channel within a tick of the script
   writing it (``backups.restore_report``).
@@ -29,7 +31,8 @@ import time
 import urllib.request
 from datetime import date
 
-from app import backups, close_check, early_signs, health, journal, late, notify, retention, telemetry, weekly
+from app import (backups, close_check, early_signs, health, journal, late, notify, retention, server_address, telemetry,
+                 weekly)
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -38,6 +41,8 @@ HEARTBEAT_EVERY_SEC = 60.0
 HEARTBEAT_TIMEOUT_SEC = 8.0
 RETENTION_AFTER = (16, 0)
 MACHINE_EVERY_SEC = 600.0
+ADDRESS_FROM, ADDRESS_UNTIL = (8, 30), (15, 30)
+ADDRESS_EVERY_SEC = 300.0        # between tries, while the address cannot be read
 K_DONE = "upkeep:done"
 K_SIGNS = "upkeep:early_signs"           # {sign: the last day it was there}
 SIGN_AGAIN_DAYS = 10                     # one that comes and goes (VIX around 12) is not sent again sooner
@@ -61,19 +66,21 @@ def _fetch(url: str) -> None:
 
 class Upkeep:
     def __init__(self, db, fleet=None, sender=notify.send, fetch=_fetch, angel=close_check.ask_angel,
-                 dashboard: str = ""):
+                 dashboard: str = "", address=server_address.look_up):
         self.db = db
         self.fleet = fleet
         self.sender = sender
         self.fetch = fetch
         self.angel = angel
         self.dashboard = dashboard
+        self.address = address
         self._task: asyncio.Task | None = None
         self.heartbeat = {"configured": bool(heartbeat_url()), "last_ok": None, "last_try": None,
                           "last_error": None, "sent": 0, "failed": 0}
         self._beat_at = 0.0
         self._machine_at = 0.0
         self._machine_said = ""
+        self._address_at = float("-inf")
         self._paths = None
         self._journal_typed = False
 
@@ -156,7 +163,8 @@ class Upkeep:
                 or self._done().get("early_signs") == day:
             return None
         self._mark("early_signs", day)
-        here = [s for s in early_signs.build(self.db)["signs"] if s["state"] == "watch"]
+        here = [s for s in early_signs.build(self.db, now=now)["signs"]
+                if s["state"] == "watch" and s["key"] not in early_signs.ALREADY_SAID]
         seen = dict(self.db.kv_get(K_SIGNS, None) or {})
         new = [s for s in here if s["key"] not in seen
                or (now.date() - date.fromisoformat(seen[s["key"]])).days > SIGN_AGAIN_DAYS]
@@ -226,6 +234,28 @@ class Upkeep:
         late.event(self.db, level, "machine: " + "; ".join(w["text"] for w in warnings), source="api")
         self._mark("machine", self._machine_said)
         return warnings
+
+    def address_check(self, now) -> dict | None:
+        """Once each trading day from 08:30, and again after a restart of the server: is this still the address
+        Angel knows? One that cannot be read is asked again; the program makes its own check at the start."""
+        if (not ADDRESS_FROM <= (now.hour, now.minute) < ADDRESS_UNTIL
+                or not is_trading_day(now.date(), self._holidays())):
+            return None
+        once = f"{now.date().isoformat()}|{server_address.boot_id()}"
+        if self._done().get("address") == once or time.monotonic() - self._address_at < ADDRESS_EVERY_SEC:
+            return None
+        self._address_at = time.monotonic()
+        real = self.address()
+        if real is None:
+            return None
+        self._mark("address", once)
+        found = server_address.compare(self.db, real, now.date().isoformat())
+        said = server_address.text(found)
+        if said:
+            level = "critical" if found["live"] else "warn"
+            late.event(self.db, level, f"address: {said}", source="api")
+            self.sender("WRONG SERVER ADDRESS", said, "address", level)
+        return found
 
     def backup_watch(self, now) -> list[dict]:
         """A missed backup, a failed off-machine copy or a failed restore test: once a day, from 09:00."""
@@ -312,6 +342,7 @@ class Upkeep:
         for name, job in (("after-close check", self.after_close), ("early signs", self.early_signs),
                           ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
+                          ("server address", self.address_check),
                           ("backup watch", self.backup_watch), ("failed backup", self.backup_failure),
                           ("restore report", self.restore_report),
                           ("feed sample", self.feed_sample), ("option flow", self.option_flow),

@@ -170,6 +170,25 @@ def test_a_stop_reaches_its_program(trading, phone, table, path, body):
     assert wait_for(lambda: any(k == "db_damaged" for k, *_ in phone)), "said on the phone, whichever table it is"
 
 
+@pytest.mark.parametrize("path,body", [("/api/control/flatten", {"confirm": "FLATTEN", "algo_id": "og"}),
+                                       ("/api/control/nuke", {"confirm": "NUKE ALL"})])
+def test_a_stop_does_not_wait_for_what_its_program_last_said(trading, monkeypatch, path, body):
+    """Both first read the program's status, to say what it held. Where that part of the file is damaged they ended
+    there, with nothing stopped."""
+    press, _db = trading
+    real = Database.kv_get
+
+    def kv_get(self, key, default=None):
+        if key.startswith("snapshot"):
+            raise Damaged("database disk image is malformed")
+        return real(self, key, default)
+
+    monkeypatch.setattr(Database, "kv_get", kv_get)
+    r = press(path, **body)
+    assert r.status_code == 200, r.text
+    assert not running() and "Angel One app" in r.json()["detail"]
+
+
 @pytest.mark.parametrize("table", TABLES)
 def test_a_halt_reaches_its_program_and_leaves_it_running(trading, phone, table):
     from app import program_control

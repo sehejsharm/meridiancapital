@@ -7,6 +7,7 @@ import { Button, Card } from "@/components/ui";
 import { apiPost } from "@/lib/client-api";
 import { controlTargets, defaultTarget } from "@/lib/controlTargets";
 import { useLiveFeed } from "@/lib/LiveContext";
+import { noSale } from "@/lib/stopState";
 
 const PHRASE = "FLATTEN";
 const input = "mt-1 w-full rounded-md border border-hairline bg-surface-raised px-3 py-2 text-sm text-ink outline-none focus:border-brand";
@@ -30,7 +31,8 @@ export function TodayControls({ holding }: { holding: boolean }) {
     setNote(null);
     try {
       const r = await apiPost<{ detail?: string }>(path, body);
-      setNote({ ok: true, text: r.detail ?? "Done." });
+      const unsold = noSale(r);
+      setNote({ ok: !unsold, text: unsold ?? r.detail ?? "Done." });
       setConfirm("");
     } catch (e) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "That did not go through." });

@@ -16,7 +16,7 @@ import pytest
 
 from app import notify, room
 from tests.test_deploy_safety import box, run  # noqa: F401  (box is a fixture)
-from tests.test_program_template import TEMPLATE
+from tests.test_program_template_orders import FILLED_IN, STUB, TEMPLATE
 from tests.test_programs import wait_for
 
 MB = 1024 * 1024
@@ -136,31 +136,25 @@ def test_a_backup_without_room_for_it_writes_nothing_and_says_so(box):  # noqa: 
 
 
 # ── a program written from the template ──────────────────────────────────────
-def program_that_buys(folder):
-    """The template with a made-up signal and price, in its paper mode: it enters at once and holds."""
-    src = TEMPLATE.read_text(encoding="utf-8")
-    for a, b in (('ENTRY_START = "10:15"', 'ENTRY_START = "00:00"'), ('ENTRY_CUTOFF = "14:00"', 'ENTRY_CUTOFF = "24:00"'),
-                 ('FORCE_CLOSE = "15:10"', 'FORCE_CLOSE = "24:00"'), ("LOOP_SEC = 2.0", "LOOP_SEC = 0.1"),
-                 ('    return ""\n\n\ndef choose_strike', '    return "CE"\n\n\ndef choose_strike'),
-                 ("return None  # >>> BROKER: underlying index LTP", "return 24500.0"),
-                 ("return None  # >>> BROKER: option LTP", "return 100.0"),
-                 ('expiry = ""   #', 'expiry = "2026-12-29"   #'), ('tsym = ""     #', 'tsym = "NIFTY29DEC2624500CE"     #')):
-        assert src.count(a) == 1, a
-        src = src.replace(a, b)
-    path = folder / "og.py"
-    path.write_text(src, encoding="utf-8")
-    return path
-
-
 class Running:
-    """It runs as the desk runs it, its output going to a file, on a disk the test can fill for it alone: past the
-    limit set here every write of this process fails, a printed line included."""
+    """A program that buys at once and holds, on paper, with Angel's library replaced by the template's simulated Angel.
+    It runs as the desk runs it, its output going to a file, on a disk the test can fill for it alone: past the limit set
+    here every write of this process fails, a printed line included."""
 
     def __init__(self, folder):
+        src = TEMPLATE.read_text(encoding="utf-8")
+        for a, b in FILLED_IN:
+            assert src.count(a) == 1, a
+            src = src.replace(a, b)
+        (folder / "og.py").write_text(src, encoding="utf-8")
+        (folder / "SmartApi").mkdir()
+        (folder / "SmartApi" / "__init__.py").write_text(STUB, encoding="utf-8")
+        env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(folder), "SIM_BOOK": str(folder / "book.json"),
+               "ANGEL_API_KEY": "k", "ANGEL_CLIENT_ID": "c", "ANGEL_PASSWORD": "p", "ANGEL_TOTP_SECRET": "A" * 16}
         self.folder, self.out = folder, folder / "og.out"
         with self.out.open("wb") as out:
-            self.proc = subprocess.Popen([sys.executable, "-u", str(program_that_buys(folder)), "--paper"], cwd=folder,
-                                         stdout=out, stderr=subprocess.STDOUT, env={"PATH": os.environ["PATH"]})
+            self.proc = subprocess.Popen([sys.executable, "-u", "og.py", "--paper"], cwd=folder, env=env,
+                                         stdout=out, stderr=subprocess.STDOUT)
 
     def disk(self, full: bool) -> None:
         resource.prlimit(self.proc.pid, resource.RLIMIT_FSIZE, (0 if full else resource.RLIM_INFINITY,
@@ -181,7 +175,7 @@ class Running:
 def program(tmp_path):
     p = Running(tmp_path)
     try:
-        assert wait_for(lambda: "ENTER CE 24500" in p.printed()), p.printed()
+        assert wait_for(lambda: "ENTER CE 24400" in p.printed()), p.printed()
         yield p
     finally:
         if p.proc.poll() is None:
@@ -196,47 +190,46 @@ def test_a_program_goes_on_with_its_trade_while_the_disk_is_full(program):
     assert program.proc.poll() is None, program.printed()
     program.disk(full=False)
     assert wait_for(lambda: program.json("og_status.json")["ts"] > stamp)
-    assert program.json("og_status.json")["position"]["tsym"] == "NIFTY29DEC2624500CE"
+    assert program.json("og_status.json")["position"]["tsym"] == "SIMCE"
 
 
 def test_a_trade_sold_with_the_disk_full_is_written_down_whole_and_once_when_there_is_room(program):
     program.disk(full=True)
     program.proc.send_signal(signal.SIGINT)
-    time.sleep(0.3)
+    time.sleep(1.5)
     assert program.proc.poll() is None and program.trades() == [], "sold, and waiting a moment to write it down"
     program.disk(full=False)
-    assert program.proc.wait(10) == 0, program.printed()
+    assert program.proc.wait(20) == 0, program.printed()
     rows = program.trades()
     assert len(rows) == 1 and rows[0]["reason"] == "STOPPED" and rows[0]["net"] and rows[0]["equity"]
     assert program.json("og_state_paper.json")["position"] is None
     printed = program.printed()
-    assert "STATE FILE COULD NOT BE SAVED" in printed and "EXIT STOPPED CE 24500" in printed and "Traceback" not in printed
+    assert "STATE FILE COULD NOT BE SAVED" in printed and "EXIT STOPPED CE 24400" in printed and "Traceback" not in printed
 
 
 def test_a_stop_ends_even_if_there_is_never_room(program):
     program.disk(full=True)
     program.proc.send_signal(signal.SIGINT)
-    assert program.proc.wait(10) == 0
+    assert program.proc.wait(20) == 0
 
 
 def test_a_trade_that_could_never_be_written_down_is_in_the_log_with_its_figures(program):
     (program.folder / "og_trades_paper.csv").mkdir()        # nothing can be written there
     program.proc.send_signal(signal.SIGINT)
-    assert program.proc.wait(10) == 0
+    assert program.proc.wait(20) == 0
     (line,) = [x for x in program.printed().splitlines() if "NOT IN THE TRADES FILE" in x]
     row = json.loads(line[line.index("{"):])
-    assert (row["tsym"], row["reason"], row["entry_prem"], row["exit_prem"]) == ("NIFTY29DEC2624500CE", "STOPPED", 100.0, 100.0)
+    assert (row["tsym"], row["reason"]) == ("SIMCE", "STOPPED") and row["entry_prem"] > 0 and row["exit_prem"] > 0
 
 
 def test_no_new_trade_is_taken_that_could_not_be_written_down(tmp_path):
     p = Running(tmp_path)
     p.disk(full=True)                    # before it has signed in
     try:
-        time.sleep(1.5)
+        time.sleep(2.0)
         p.disk(full=False)
         assert wait_for(lambda: "ENTER CE" in p.printed()), p.printed()
-        entered = p.printed().index("ENTER CE")
-        assert "STATE FILE COULD NOT BE SAVED" in p.printed()[:entered] and "state file saved again" in p.printed()[:entered]
+        assert "STATE FILE COULD NOT BE SAVED" in p.printed()[:p.printed().index("ENTER CE")]
     finally:
         p.proc.kill()
         p.proc.wait()

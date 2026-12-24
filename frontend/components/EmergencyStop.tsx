@@ -6,12 +6,17 @@ import { apiPost } from "@/lib/client-api";
 
 const PHRASE = "NUKE ALL";
 
+/** Every list is optional: this panel must draw whatever the server answered, never fail over a missing one. */
 interface NukeResult {
-  engines_stopped: { algo_id: string }[];
-  had_open_positions: string[];
-  /** Standalone programs: they report no position, so it is unknown. Absent
+  engines_stopped?: { algo_id: string }[];
+  had_open_positions?: string[];
+  /** Programs with no fresh status, so what they held is unknown. Absent
    *  from control planes older than this field. */
   position_unknown?: string[];
+  /** Which of them ran on paper: nothing of theirs is at Angel. Absent from older ones. */
+  paper?: string[];
+  /** Stopped, with no sale on record of what they held with real money. Absent from older ones. */
+  still_open?: { algo_id: string; tsym: string }[];
   /** Still running, and stopped by force before it finished selling: both named in `detail`. */
   did_not_stop?: string[];
   cut_off?: string[];
@@ -53,7 +58,9 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
     }
   }, [phrase, onDone]);
 
-  const unfinished = (result?.did_not_stop?.length ?? 0) + (result?.cut_off?.length ?? 0) > 0;
+  const unfinished =
+    (result?.did_not_stop?.length ?? 0) + (result?.cut_off?.length ?? 0) + (result?.still_open?.length ?? 0) > 0;
+  const held = (result?.had_open_positions ?? []).filter((id) => !result?.paper?.includes(id));
 
   return (
     <section
@@ -69,9 +76,9 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
             Emergency stop
           </h2>
           <p className="mt-1 max-w-[60ch] text-2xs leading-relaxed text-ink-secondary">
-            Queues a market exit for every open position, stops every engine, and
-            disarms automation so nothing restarts. Exits are sent first — a stopped
-            engine cannot square off its own position.
+            Tells everything that is running to sell what it holds and stop, all at once, and
+            disarms automation so nothing restarts. Afterwards it says which trades have no sale
+            on record: sell those in the Angel One app.
           </p>
         </div>
         {!armed && !result && (
@@ -96,10 +103,12 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
               id="estop-phrase"
               aria-label="Confirmation phrase"
               value={phrase}
-              onChange={(e) => setPhrase(e.target.value)}
+              // The box shows capitals whatever is typed, so what is typed must count as capitals too.
+              onChange={(e) => setPhrase(e.target.value.toUpperCase())}
               placeholder={PHRASE}
               autoComplete="off"
-              className="min-h-[44px] min-w-0 flex-1 rounded-md border border-critical/60 bg-surface px-3 py-2 font-mono text-sm uppercase tracking-widest text-ink outline-none focus:border-critical"
+              autoCapitalize="characters"
+              className="min-h-[44px] w-full min-w-0 rounded-md border border-critical/60 bg-surface px-3 py-2 font-mono text-sm uppercase tracking-widest text-ink outline-none focus:border-critical sm:w-auto sm:flex-1"
             />
             <button
               type="button"
@@ -141,19 +150,27 @@ export function EmergencyStop({ onDone }: { onDone?: () => void }) {
           <p role="alert" className={`font-semibold ${unfinished ? "text-critical" : "text-ink"}`}>
             {result.detail}
           </p>
-          {result.had_open_positions.length > 0 && (
+          {(result.still_open?.length ?? 0) > 0 && (
+            <p role="alert" className="font-semibold text-critical">
+              No sale on record:{" "}
+              <span className="font-mono">{result.still_open!.map((o) => o.tsym).join(", ")}</span>. Open the
+              Angel One app now: if the position is there, square it off, and cancel any stop order left for it.
+            </p>
+          )}
+          {held.length > 0 && (
             <p className="text-critical">
               Verify in the Angel One app that the exit filled for:{" "}
-              <span className="font-mono">{result.had_open_positions.join(", ")}</span>.
-              This queues market orders — it cannot guarantee they filled.
+              <span className="font-mono">{held.join(", ")}</span>.
+              The desk asks for the sale; it cannot guarantee it filled.
             </p>
           )}
           {(result.position_unknown?.length ?? 0) > 0 && (
             <p className="text-critical">
               Standalone program{result.position_unknown!.length === 1 ? "" : "s"}{" "}
-              <span className="font-mono">{result.position_unknown!.join(", ")}</span> cannot report
-              a position to the desk. {result.position_unknown!.length === 1 ? "It was" : "They were"}{" "}
-              told to square off on stop — open the Angel One app and confirm nothing is left open.
+              <span className="font-mono">{result.position_unknown!.join(", ")}</span> had no recent status,
+              so what {result.position_unknown!.length === 1 ? "it" : "they"} held is unknown.{" "}
+              {result.position_unknown!.length === 1 ? "It was" : "They were"} told to sell on stop — open the
+              Angel One app and confirm nothing is left open.
             </p>
           )}
           <button

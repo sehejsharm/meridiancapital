@@ -5,7 +5,42 @@ import { useEffect, useState } from "react";
 import { Badge, Card, Empty, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { pnlClass, signedMoney } from "@/lib/format";
+import { type LossExits, lossExitsCount } from "@/lib/lossExits";
 import type { ResearchExecution, ResearchRules, ResearchSummary } from "@/lib/types";
+
+/** v18's exits against today's, on the only trades where the two differ. */
+function V18Check({ c }: { c: LossExits }) {
+  const cells = [
+    { label: "Sold early, as traded", value: c.as_sold, sub: `${c.sold} trade${c.sold === 1 ? "" : "s"}` },
+    { label: "Held on with v18's exits", value: c.held_on, sub: `better on ${c.v18_better} of ${c.sold}` },
+    { label: "Difference", value: c.difference, sub: "above zero favours v18" },
+  ];
+  return (
+    <>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-2xs font-semibold uppercase tracking-[0.14em] text-ink-secondary">v18&apos;s exits against today&apos;s</h3>
+        <Badge tone={c.enough ? "good" : "neutral"}>{c.trades} of {c.needed} trades</Badge>
+      </div>
+      {c.sold > 0 && (
+        <dl className="mt-2 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+          {cells.map(({ label, value, sub }) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-ink-muted">{label}</dt>
+              <dd className={`text-base font-semibold tabular-nums ${pnlClass(value)}`}>{signedMoney(value)}</dd>
+              <dd className="text-2xs text-ink-muted">{sub}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <p className="mt-2 text-xs text-ink-secondary">{lossExitsCount(c)}</p>
+      <p className="mt-2 text-2xs leading-relaxed text-ink-muted">
+        Today&apos;s exits are v18&apos;s plus three that sell a losing trade early. Only trades those three sold can come out
+        differently, so each is replayed as if v18&apos;s exits had held on. Every other trade the program closed counts as no
+        difference. Real sales include slippage and the replay does not. No verdict before about {c.needed} trades.
+      </p>
+    </>
+  );
+}
 
 /** The research recorder: what each exit rule set would have made on the recorded live trades, and how good the fills were. */
 export function ResearchCard() {
@@ -61,6 +96,7 @@ export function ResearchCard() {
         </dl>
       )}
       <p className="mt-3 text-2xs leading-relaxed text-ink-muted">{rules.note}</p>
+      {rules.loss_exits && <V18Check c={rules.loss_exits} />}
 
       <h3 className="mt-5 text-2xs font-semibold uppercase tracking-[0.14em] text-ink-secondary">Fill quality</h3>
       {exec.exit_vs_last_seen.trades === 0 ? (

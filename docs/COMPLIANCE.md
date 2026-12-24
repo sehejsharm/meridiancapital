@@ -37,7 +37,9 @@ event, an audit log of desk actions, and nightly backups.
    permissible as designed? Any caps, disclosure formats or mandated fee-calculation
    methods (e.g. PMS high-water-mark rules, AIF PPM disclosures)?
 8. Taxation of the vehicle and the investors (business income vs capital gains for F&O,
-   pass-through status of a Cat III AIF, TDS on distributions) — for the CA.
+   pass-through status of a Cat III AIF, TDS on distributions) — for the CA. For the account
+   holder's own trading: is a tax audit needed, and by which date must the return be filed so
+   that an F&O loss can still be carried forward?
 
 ## 2. Algorithmic trading approvals (broker and exchange)
 
@@ -60,6 +62,15 @@ event, an audit log of desk actions, and nightly backups.
 6. Record of algorithm changes: do the exchanges or broker require us to keep versions of
    every algorithm that traded, approval records, and for how long? (We keep every uploaded
    version and its diff.)
+7. **Market orders: ask Angel One, in writing, before anything else in this section.** Angel
+   One's notice on SmartAPI access from 1 April 2026 and NSE's FAQ on retail algorithms are
+   reported to bar market and IOC orders from algorithms; some other brokers say they turn a
+   market order into a limit order near the market price. We found no statement of which one
+   Angel does. Is a market order sent through SmartAPI refused, converted or accepted, and is
+   the answer the same for a buy, a sale and a stop-loss order? A refused sale is the danger.
+   (From search summaries in December 2026; the notices themselves have not been read.)
+8. Before a move to monthly contracts, a new broker or a second account: which of the answers
+   above change?
 
 ## 3. KYC, AML and record keeping
 

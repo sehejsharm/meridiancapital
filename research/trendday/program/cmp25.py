@@ -1,0 +1,14 @@
+import json, sys, numpy as np
+SAME = {"SL@EXCH": ("STOP", "BE", "TRAIL"), "STOP": ("STOP", "BE", "TRAIL"), "LATE_TP": ("LATE_TP",), "REVERSE_BRK": ("REVBRK",), "FAILED_BRK": ("SIGBRK",), "PDAY_LOST": ("PDH",), "EOD": ("EOD",)}
+def net(e, x, slip=30, lot=65):
+    ex = [.0003503 * v + 1e-6 * v for v in (e * lot, x * lot)]; fee = lambda t, buy: 20 + t * .0003513 + .18 * (20 + t * .0003513) + (t * .00003 if buy else t * .0015); return (x - e) * lot - fee(e * lot, True) - fee(x * lot, False) - 2 * .30 * lot
+R = [r for f in sys.argv[1:] for r in json.load(open(f))]; bt = [r for r in R if r.get("bt")]; pg = [r for r in R if r["program"]]; both = [r for r in bt if r["program"]]
+print(f"{len(R)} sessions, {sum(bool(r['side']) for r in R)} with a signal | rule's trades {len(bt)} | program's {len(pg)} | both {len(both)} | history read on {sum(bool(r['ready']) for r in R)} | errors {sum(bool(r['errors']) for r in R)}")
+miss = [r for r in bt if not r["program"]]; extra = [r for r in pg if not r.get("bt")]
+print("  only the rule:", [(r["day"], r["at"], r["said"][:1] or (r["ready"] or "no history")[:60]) for r in miss][:8]); print("  only the program:", [(r["day"], r["side"], r["fail"], r["enter"][:70]) for r in extra][:8])
+same = [r for r in both if r["bt"]["c"] == r["program"]["c"]]; done = [r for r in same if r["program"]["x"] is not None]; kind = [r for r in done if r["bt"]["why"] in SAME.get(r["program"]["why"], ())]
+late = [r["program"]["sec"] - r["bt"]["m"] * 60 for r in both]; print(f"  same contract {len(same)}, same kind of exit {len(kind)} of {len(done)}, left open or short {sum(r['program']['held'] != 0 for r in pg)}, still open at the end {sum(r['program']['x'] is None for r in pg)}, 2 or more buys {sum(r['program']['qty'] > 130 for r in pg)}")
+print(f"  bought {np.median(late):.0f} s after the minute closed (longest {max(late):.0f} s); entry price against the engine {100*np.mean([r['program']['e']/r['bt']['e']-1 for r in same]):+.2f}% on average; most order requests in a day {max(r['orders'] for r in R)}")
+a = np.array([r["bt"]["p"] for r in done]); b = np.array([net(r["program"]["e"], r["program"]["x"]) / (r["program"]["e"] * 65) for r in done]); print(f"  average trade: rule {100*a.mean():+.2f}%, program {100*b.mean():+.2f}%, gap {100*(b-a).mean():+.2f}% (largest single gap {100*np.abs(b-a).max():.0f}%)")
+print("  other exits:", [(r["day"], r["bt"]["why"], r["program"]["why"], round(100 * net(r["bt"]["e"], r["bt"]["x"]) / (r["bt"]["e"] * 65)), round(100 * net(r["program"]["e"], r["program"]["x"]) / (r["program"]["e"] * 65))) for r in done if r not in kind][:14]); print("  other contract:", [(r["day"], r["bt"]["c"], r["program"]["c"], round(r["bt"]["e"]), round(r["program"]["e"])) for r in both if r not in same][:10])
+said = {}; [said.__setitem__(x[9:70], said.get(x[9:70], 0) + 1) for r in R for x in r["said"]]; print("  said:", said); print("  errors:", [r["errors"] for r in R if r["errors"]][:3])

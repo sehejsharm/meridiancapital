@@ -14,6 +14,7 @@ import { istDateTime } from "@/lib/format";
 import { errorText } from "@/lib/resource";
 import { calendarDay, yearWithoutList } from "@/lib/holidays";
 import { useLiveFeed } from "@/lib/LiveContext";
+import { noSale } from "@/lib/stopState";
 import type { Holiday, SpecialSession } from "@/lib/types";
 
 type Notice = { tone: "good" | "critical"; text: string } | null;
@@ -29,7 +30,8 @@ export default function ControlsPage() {
       setNotice(null);
       try {
         const result = await action();
-        setNotice({ tone: "good", text: result.detail || success });
+        const unsold = noSale(result);
+        setNotice({ tone: unsold ? "critical" : "good", text: unsold ?? (result.detail || success) });
         refresh();
       } catch (e) {
         setNotice({ tone: "critical", text: e instanceof Error ? e.message : "request failed" });
@@ -423,7 +425,7 @@ function FlattenControl({
             void onRun(
               "flatten",
               () => apiPost("/control/flatten", { confirm, algo_id: algoId }),
-              program ? "stopped; it sold any open position on its way out" : "exit order queued",
+              program ? "stopped; check the blotter for the sale" : "exit order queued",
             ).then(() => setConfirm(""))
           }
         >

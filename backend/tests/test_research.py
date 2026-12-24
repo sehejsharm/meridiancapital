@@ -172,6 +172,70 @@ def test_a_trade_with_no_path_is_listed_and_not_counted(tmp_db):
     assert rep["rows"][0]["rules"] == {}
 
 
+# ── v18's exits against today's ──────────────────────────────────────────────
+
+V18 = exit_rules.V18.name
+
+
+def sold(db, day, reason, net, *, exit_prem=141.0, qty=65):
+    """A trade bought at 150.00 at 10:30 and sold at 10:41."""
+    return db.add_trade({
+        "entry_ts": f"{day}T10:30:00", "exit_ts": f"{day}T10:41:05", "session_date": day, "mode": "live", "side": "CE",
+        "strike": 25500, "expiry": "2026-11-17", "tsym": TSYM, "lots": qty // 65, "qty": qty, "entry_prem": 150.0,
+        "exit_prem": exit_prem, "net": net, "reason": reason, "algo_id": "og"})
+
+
+def recovering_day():
+    """140.50 at 10:41 (-6.3%), where a loss-cutting exit sells. Then 186 at 12:00 (+24%) and 215 at 13:30 (+43.3%)."""
+    return [["10:30", 0, 0, 0, 150.4, 0], ["10:31", 0, 0, 0, 148.0, 0], ["10:41", 0, 0, 0, 140.5, 0],
+            ["12:00", 0, 0, 0, 186.0, 0], ["13:30", 0, 0, 0, 215.0, 0], ["15:09", 0, 0, 0, 190.0, 0]]
+
+
+def test_a_loss_cutting_exit_is_held_against_holding_on_with_v18(tmp_db):
+    keep_candles(tmp_db, recovering_day())
+    sold(tmp_db, "2026-11-09", "STOP", -3000.0, exit_prem=105.0)      # before the first of them: not counted
+    sold(tmp_db, DAY, "FAILED_BRK", -655.0)
+    sold(tmp_db, "2026-11-12", "TRAIL", 900.0, exit_prem=165.0)       # both rule sets sell here: no difference
+    sold(tmp_db, "2026-11-13", "MANUAL", 500.0, exit_prem=159.0)      # closed by hand: says nothing about either
+    sold(tmp_db, "2026-11-16", "PDAY_LOST", -500.0, exit_prem=143.0)  # no prices kept that day: no answer
+    got = research.rules_report(tmp_db, tmp_db.trades(limit=10))["loss_exits"]
+    # v18 holds: 140.50 is above its stop (105.00). At 13:30, 180 minutes in, its take-profit switches on and sells at
+    # +40%: 210.00. (210 - 150) x 65 = 3,900.00 gross. Charges: 40 brokerage; exchange 23,400 x 0.0003503 = 8.1970;
+    # SEBI 0.0234; stamp 0.2925; STT 13,650 x 0.0015 = 20.4750; GST 18% of 48.2204 = 8.6797: 77.67. Net 3,822.33.
+    assert got == {"since": DAY, "trades": 2, "sold": 1, "no_path": 1, "as_sold": -655.0, "held_on": 3822.33,
+                   "difference": 4477.33, "v18_better": 1, "needed": 280, "enough": False}
+
+
+def test_holding_on_can_also_be_worse_and_two_lots_count_twice(tmp_db):
+    # After the 10:41 sale the price goes on down: v18's own stop, 30% under the 150.00 paid, sells at the 11:15 close.
+    keep_candles(tmp_db, [["10:41", 0, 0, 0, 140.5, 0], ["11:15", 0, 0, 0, 104.0, 0], ["15:09", 0, 0, 0, 200.0, 0]])
+    sold(tmp_db, DAY, "REVERSE_BRK", -1260.0, qty=130)
+    rep = research.rules_report(tmp_db, tmp_db.trades(limit=10))
+    held = rep["rows"][0]["rules"][V18]
+    assert (held["exit_time"], held["exit"], held["reason"]) == ("11:15", 104.0, "STOP")
+    # (104 - 150) x 130 = -5,980.00 gross. Charges: 40 brokerage; exchange 33,020 x 0.0003503 = 11.5669; SEBI 0.0330;
+    # stamp 0.5850; STT 13,520 x 0.0015 = 20.2800; GST 18% of 51.5999 = 9.2880: 81.75. Net -6,061.75.
+    assert (rep["loss_exits"]["held_on"], rep["loss_exits"]["difference"]) == (-6061.75, -4801.75)
+    assert rep["loss_exits"]["v18_better"] == 0
+
+
+def test_until_one_of_them_sells_there_is_nothing_to_compare(tmp_db):
+    add_trade(tmp_db)
+    keep_candles(tmp_db, full_day())
+    got = research.rules_report(tmp_db, tmp_db.trades(limit=10))["loss_exits"]
+    assert (got["since"], got["trades"], got["sold"], got["no_path"], got["difference"]) == (None, 0, 0, 0, 0.0)
+
+
+def test_v18_does_not_change_which_trades_the_other_rule_sets_are_counted_on(tmp_db):
+    # The recorded path stops at the live exit (159.00 after a 190.00 peak). v8 to v10 sell there; v18's wider early
+    # trail would still be holding, so it has no answer. The others keep theirs.
+    record_path(tmp_db)
+    add_trade(tmp_db)
+    rep = research.rules_report(tmp_db, tmp_db.trades(limit=10))
+    assert rep["rows"][0]["rules"][V18]["decided"] is False
+    assert rep["comparable_trades"] == 1 and rep["rules"] == ["v8", "v9", "v10", exit_rules.ARM25.name]
+
+
 # ── export and the trade page ────────────────────────────────────────────────
 
 def test_the_tick_export_is_one_row_a_reading(tmp_db):
@@ -215,7 +279,7 @@ def test_the_trade_page_has_the_path_the_journal_and_the_order_ids(client, auth)
     assert [f["order_id"] for f in d["fills"]] == ["251111000111"]          # this contract's only
     assert [e["message"] for e in d["events"]] == ["[10:30:01] ENTER BUY CE 25500 x1 lot @ 150.00"]
     assert d["execution"]["vs_last_seen_rs"] == -65.0
-    assert set(d["rules"]["rules"]) == {rs.name for rs in exit_rules.STANDARD}
+    assert set(d["rules"]["rules"]) == {rs.name for rs in (*exit_rules.STANDARD, exit_rules.V18)}
     assert client.get("/api/trades/999999/detail", headers=auth).status_code == 404
 
 
@@ -303,7 +367,8 @@ def test_the_expectation_is_stored_and_returns_the_real_money_trades_since_its_d
     db = ctx().db
     add_trade(db)                                              # real money, today, +450.00
     add_trade(db, mode="paper", exit_ts=f"{DAY}T10:40:00")     # paper: not counted
-    assert client.get("/api/research/expectation", headers=auth).json() == {"expectation": None, "trades": []}
+    assert client.get("/api/research/expectation", headers=auth).json() == {
+        "expectation": None, "trades": [], "by_hand": {"trades": 0, "net": 0.0}}
     bad = client.post("/api/research/expectation", headers=auth, json={"mean": 290, "sd": 10, "since": DAY})
     assert bad.status_code == 422                              # a spread that small is a typing slip
     r = client.post("/api/research/expectation", headers=auth,

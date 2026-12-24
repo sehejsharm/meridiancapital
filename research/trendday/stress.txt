@@ -1,0 +1,65 @@
+as judged                                     open n  528 +3.47% t  3.12 pf 1.52 chance 99.9%   unseen n  213 +4.88% t  2.73 pf 1.69 chance 99.4%
+slippage x 2                                  open n  528 +3.07% t  2.77 pf 1.45 chance 99.5%   unseen n  213 +4.49% t  2.51 pf 1.63 chance 98.9%
+slippage x 3                                  open n  528 +2.68% t  2.42 pf 1.39 chance 98.7%   unseen n  213 +4.10% t  2.29 pf 1.57 chance 98.3%
+every stop at the worst price of its minute   open n  528 +2.18% t  2.10 pf 1.29 chance 97.3%   unseen n  213 +3.67% t  2.12 pf 1.50 chance 97.5%
+stops at the worst of this and the next minuteopen n  528 +1.41% t  1.38 pf 1.18 chance 89.7%   unseen n  213 +3.05% t  1.80 pf 1.42 chance 95.3%
+bought at the open of minute 1 after the signalopen n  528 +3.11% t  2.90 pf 1.50 chance 99.7%   unseen n  213 +4.90% t  2.74 pf 1.74 chance 99.4%
+bought at the open of minute 2 after the signalopen n  528 +2.91% t  2.80 pf 1.48 chance 99.6%   unseen n  213 +4.65% t  2.68 pf 1.71 chance 99.3%
+bought at the open of minute 3 after the signalopen n  528 +2.29% t  2.37 pf 1.39 chance 98.4%   unseen n  213 +4.99% t  2.91 pf 1.72 chance 99.7%
+bought at the open of minute 5 after the signalopen n  528 +2.61% t  2.57 pf 1.46 chance 99.0%   unseen n  213 +3.13% t  1.91 pf 1.47 chance 96.1%
+sold 1 minutes late                           open n  528 +3.23% t  2.99 pf 1.42 chance 99.8%   unseen n  213 +5.00% t  2.79 pf 1.73 chance 99.5%
+sold 2 minutes late                           open n  528 +3.31% t  3.08 pf 1.43 chance 99.8%   unseen n  213 +5.17% t  2.83 pf 1.75 chance 99.5%
+sold 5 minutes late                           open n  528 +2.87% t  2.67 pf 1.34 chance 99.4%   unseen n  213 +5.35% t  2.87 pf 1.76 chance 99.6%
+size 1.4 x usual                              open n  724 +2.89% t  3.04 pf 1.40 chance 99.6%   unseen n  300 +2.40% t  1.68 pf 1.33 chance 93.4%
+size 1.5 x usual                              open n  672 +2.74% t  2.79 pf 1.38 chance 99.1%   unseen n  277 +2.30% t  1.57 pf 1.33 chance 93.1%
+size 1.6 x usual                              open n  609 +3.37% t  3.25 pf 1.49 chance 99.8%   unseen n  245 +2.51% t  1.57 pf 1.37 chance 92.3%
+size 1.7 x usual                              open n  554 +3.96% t  3.62 pf 1.59 chance 100.0%   unseen n  229 +4.04% t  2.38 pf 1.58 chance 98.5%
+size 1.75 x usual                             open n  528 +3.47% t  3.12 pf 1.52 chance 99.9%   unseen n  213 +4.88% t  2.73 pf 1.69 chance 99.4%
+size 1.8 x usual                              open n  502 +3.05% t  2.65 pf 1.42 chance 99.3%   unseen n  206 +4.31% t  2.43 pf 1.58 chance 98.8%
+size 1.9 x usual                              open n  462 +3.79% t  3.09 pf 1.52 chance 99.8%   unseen n  192 +4.44% t  2.42 pf 1.59 chance 98.8%
+size 2.0 x usual                              open n  417 +3.55% t  2.82 pf 1.55 chance 99.3%   unseen n  174 +5.13% t  2.69 pf 1.62 chance 99.5%
+size 2.1 x usual                              open n  384 +4.31% t  3.08 pf 1.65 chance 99.7%   unseen n  161 +5.59% t  2.84 pf 1.68 chance 99.8%
+from 11:15                                    open n  572 +3.77% t  3.42 pf 1.48 chance 99.9%   unseen n  228 +4.83% t  2.97 pf 1.68 chance 99.7%
+from 11:30                                    open n  546 +4.76% t  4.18 pf 1.65 chance 100.0%   unseen n  220 +3.76% t  2.20 pf 1.48 chance 98.0%
+from 11:35                                    open n  539 +4.39% t  3.85 pf 1.63 chance 100.0%   unseen n  220 +4.20% t  2.48 pf 1.50 chance 99.2%
+from 11:40                                    open n  531 +3.98% t  3.51 pf 1.60 chance 100.0%   unseen n  215 +5.19% t  2.89 pf 1.71 chance 99.5%
+from 11:45                                    open n  528 +3.47% t  3.12 pf 1.52 chance 99.9%   unseen n  213 +4.88% t  2.73 pf 1.69 chance 99.4%
+from 11:50                                    open n  524 +3.58% t  3.32 pf 1.56 chance 99.9%   unseen n  213 +4.24% t  2.48 pf 1.52 chance 98.9%
+from 11:55                                    open n  519 +2.73% t  2.60 pf 1.38 chance 98.8%   unseen n  211 +5.47% t  3.16 pf 1.81 chance 99.8%
+from 12:00                                    open n  513 +3.38% t  3.06 pf 1.45 chance 99.6%   unseen n  210 +5.76% t  3.23 pf 1.89 chance 99.9%
+from 12:15                                    open n  500 +3.10% t  2.74 pf 1.39 chance 99.1%   unseen n  202 +4.55% t  2.52 pf 1.64 chance 99.2%
+until 12:59                                   open n  470 +3.71% t  3.13 pf 1.58 chance 99.9%   unseen n  194 +3.17% t  1.81 pf 1.43 chance 95.5%
+until 13:29                                   open n  499 +3.48% t  3.05 pf 1.54 chance 99.7%   unseen n  204 +3.04% t  1.82 pf 1.45 chance 95.5%
+until 13:59                                   open n  528 +3.47% t  3.12 pf 1.52 chance 99.9%   unseen n  213 +4.88% t  2.73 pf 1.69 chance 99.4%
+until 14:29                                   open n  552 +3.27% t  3.04 pf 1.49 chance 99.7%   unseen n  228 +4.28% t  2.53 pf 1.61 chance 98.9%
+open: the other side at the same moment: -1.91% on 522 (pf 0.62)
+   coin flips that do at least as well: 0.01% of 20,000
+   without the best 0: +3.47%  t 3.12  pf 1.52
+   without the best 3: +2.73%  t 2.65  pf 1.38
+   without the best 5: +2.38%  t 2.37  pf 1.31
+   without the best 10: +1.61%  t 1.69  pf 1.19
+   resampled by month: 99.9%; trade by trade: 100.0%
+unseen: the other side at the same moment: -2.72% on 200 (pf 0.42)
+   coin flips that do at least as well: 0.05% of 20,000
+   without the best 0: +4.88%  t 2.73  pf 1.69
+   without the best 3: +3.62%  t 2.19  pf 1.47
+   without the best 5: +2.85%  t 1.80  pf 1.36
+   without the best 10: +1.15%  t 0.81  pf 1.13
+   resampled by month: 99.6%; trade by trade: 99.8%
+average trade % (trades) by year
+                       NIFTY             BANKNIFTY                SENSEX                           all
+2017     -1.7% ( 13) pf 0.71                     -                     -           -1.7% ( 13) pf 0.71
+2018    +10.0% (  8) pf 2.39                     -                     -          +10.0% (  8) pf 2.39
+2019     +5.7% ( 15) pf 3.01                     -                     -           +5.7% ( 15) pf 3.01
+2020     +7.3% ( 44) pf 2.61   +6.2% ( 51) pf 2.21                     -           +6.7% ( 95) pf 2.35
+2021     +4.5% ( 47) pf 1.52  +11.4% ( 47) pf 2.19                     -           +8.0% ( 94) pf 1.90
+2022     +4.7% ( 46) pf 1.65   +8.9% ( 41) pf 2.40                     -           +6.7% ( 87) pf 2.03
+2023     -0.3% ( 44) pf 1.03   -1.3% ( 47) pf 0.88   +4.5% ( 12) pf 1.71           -0.2% (103) pf 1.01
+2024     +4.8% ( 47) pf 2.29   +5.0% ( 44) pf 1.52   -1.2% ( 38) pf 1.19           +3.1% (129) pf 1.64
+2025     -1.1% ( 53) pf 0.94   +0.3% ( 13) pf 0.69   +0.0% ( 42) pf 0.96           -0.5% (108) pf 0.91
+2026     +0.7% ( 50) pf 0.95   +7.4% ( 11) pf 1.51  +11.2% ( 28) pf 3.05           +4.8% ( 89) pf 1.40
+  NIFTY, all days                                             367  +2.95%  (+0.7 to +5.3)  won 44%  pf 1.44  chance 99.5% 
+  everything                                                  741  +3.87%  (+1.8 to +6.0)  won 46%  pf 1.57  chance 100.0% 
+  NIFTY 2017-2023                                             217  +4.05%  (+1.2 to +7.0)  won 45%  pf 1.64  chance 99.8% 
+  NIFTY 2024-2026                                             150  +1.35%  (-2.3 to +5.2)  won 42%  pf 1.26  chance 75.6% 
+  all markets 2024-2026                                       326  +2.38%  (-0.7 to +5.6)  won 44%  pf 1.35  chance 93.7% 

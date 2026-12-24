@@ -8,8 +8,10 @@ does around 09:15 and 15:30.
 
 from __future__ import annotations
 
+import time
+
 from app.scheduler import Scheduler
-from app.supervisor import DEFAULT_ALGO
+from app.supervisor import DEFAULT_ALGO, Supervisor, SupervisorState
 from shared.market_calendar import should_be_running
 
 # A Thursday, outside any configured holiday.
@@ -25,20 +27,15 @@ AT_THE_BELL = f"{TRADING_DAY} 09:15"
 AFTER_CLOSE = f"{TRADING_DAY} 15:45"
 
 
-class FakeState:
-    def __init__(self):
-        self.running = False
-        self.manual_override = False
-        self.last_exit_code = None
-        self.last_exit_ts = None
-        self.restarts_this_session = 0
-
-
 class FakeSupervisor:
     """Records what the scheduler asked of it."""
 
+    algo_id = DEFAULT_ALGO
+    # What happens after a crash is the real thing: a stand-in without the wait hid that no program ever came back (F31).
+    note_crash, new_session, restart_due = Supervisor.note_crash, Supervisor.new_session, Supervisor.restart_due
+
     def __init__(self):
-        self.state = FakeState()
+        self.state = SupervisorState()
         self.starts = 0
         self.stops = 0
 
@@ -51,6 +48,8 @@ class FakeSupervisor:
         pass
 
     def start(self, trigger="manual"):
+        if time.time() < self.state.blocked_until:
+            return {"ok": False, "detail": "restart backoff active"}
         self.starts += 1
         self.state.running = True
         return {"ok": True, "detail": "started"}
@@ -184,23 +183,25 @@ def test_the_builtin_is_left_to_the_other_half_of_the_tick(tmp_db):
 
 
 # ── crash handling ───────────────────────────────────────────────────────────
-# With the real supervisor, its waits and the days that follow: tests/test_after_a_crash.py.
-def test_a_crashed_algo_waits_for_a_person(tmp_db):
+# With the real supervisor and its waits: tests/test_crash_restart.py and tests/test_after_a_crash.py.
+def test_a_crashed_algo_is_restarted_inside_the_window(tmp_db):
     sup = FakeSupervisor()
     sup.state.last_exit_code = 2
     sched = _sched(tmp_db, [{"id": "alpha", "armed": True}], {"alpha": sup})
 
-    for _ in range(8):
+    for _ in range(4):
         sched.tick_fleet(want=_window(AFTER_WARMUP))
-    assert sup.starts == 0
-    assert "not started again by itself" in sched.fleet_decisions["alpha"]
-    assert sum("NOT RUNNING" in e["message"] for e in tmp_db.events(20)) == 1
+    assert sup.starts == 0 and "starting again in" in sched.fleet_decisions["alpha"], "it has to wait first"
+    assert sup.state.restarts_this_session == 1, "one crash was counted on every tick"
+    sup.state.blocked_until = time.time() - 1.0           # the wait is over
+    sched.tick_fleet(want=_window(AFTER_WARMUP))
+    assert sup.starts == 1
+    assert len([e for e in tmp_db.events(20) if "down mid-session" in e["message"]]) == 1
 
 
-def test_a_serial_crasher_is_given_up_on(tmp_db, monkeypatch):
+def test_a_serial_crasher_is_given_up_on(tmp_db):
     from app.config import settings
 
-    monkeypatch.setattr(settings, "restart_after_crash", True)
     sup = FakeSupervisor()
     sup.state.last_exit_code = 2
     sup.state.restarts_this_session = settings.max_restarts_per_session
@@ -208,7 +209,7 @@ def test_a_serial_crasher_is_given_up_on(tmp_db, monkeypatch):
 
     sched.tick_fleet(want=_window(AFTER_WARMUP))
     assert sup.starts == 0
-    assert "not started again today" in sched.fleet_decisions["alpha"]
+    assert "not restarting again today" in sched.fleet_decisions["alpha"]
 
 
 # ── wiring ───────────────────────────────────────────────────────────────────

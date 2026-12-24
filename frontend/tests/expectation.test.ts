@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { band, verdict, verdictText } from "../lib/expectation.ts";
+import { band, byHandText, verdict, verdictText } from "../lib/expectation.ts";
 
 const exp = { mean: 300, sd: 3000 };
 const flat = (n: number, net: number, lots = 1) => Array.from({ length: n }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, net, lots }));
@@ -31,4 +31,12 @@ test("inside, below and above the band", () => {
   assert.equal(verdict(band(exp, flat(16, -400))), "inside");    // -6,400 against a floor of 4,800 - 24,000
   assert.equal(verdict(band(exp, flat(16, -1300))), "below");    // -20,800 < -19,200
   assert.equal(verdict(band(exp, flat(16, 2000))), "above");     // 32,000 > 28,800
+});
+
+test("trades closed by hand are left out, and the card says so", () => {
+  const rs = (v: number) => `Rs ${v}`;
+  assert.equal(byHandText({ trades: 0, net: 0 }, rs), null);
+  assert.equal(byHandText(undefined, rs), null, "an older server does not tell them apart");
+  assert.match(byHandText({ trades: 1, net: 500 }, rs)!, /^1 trade closed by hand is left out \(Rs 500\)/);
+  assert.match(byHandText({ trades: 3, net: -90 }, rs)!, /^3 trades closed by hand are left out \(Rs -90\)/);
 });

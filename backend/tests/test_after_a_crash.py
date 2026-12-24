@@ -1,7 +1,8 @@
 """An armed program that ended with an error, with the real scheduler, fleet and supervisor (app/scheduler.py).
 
 It was never started again, though the journal counted five attempts and the documents promised it, that day or any
-later one; the operator's own Start was refused meanwhile; and nothing said that it stayed down."""
+later one; the operator's own Start was refused meanwhile; and nothing said that it stayed down. It is started again
+now (tests/test_crash_restart.py too), or waits for a person: the server's setting decides."""
 
 from __future__ import annotations
 
@@ -85,7 +86,15 @@ def desk(fleet, tmp_db, monkeypatch):  # noqa: F811
     return d
 
 
-def test_it_waits_for_a_person_and_says_so(desk):
+# ── switched off (MERIDIAN_RESTART_AFTER_CRASH=0): it waits for a person ──────
+@pytest.fixture
+def waits(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "restart_after_crash", False)
+
+
+def test_it_waits_for_a_person_and_says_so(desk, waits):
     desk.crash()
     assert not any(desk.tick() for _ in range(12))
     assert desk.said("is armed but NOT RUNNING: it ended with an error (exit -9) and is not started again by itself") == ["warn"]
@@ -95,14 +104,25 @@ def test_it_waits_for_a_person_and_says_so(desk):
     assert "NOT started again by itself. Look in Angel for an open trade, then press Start" in desk.phone[0][1]
 
 
-def test_the_operators_own_start_is_never_refused_for_it(desk, fleet):  # noqa: F811
+def test_a_stop_that_had_to_be_forced_is_no_crash(desk, waits, fleet):  # noqa: F811
+    """A program that hangs at the session's end is killed: the next morning it was taken for one that had crashed."""
+    fleet.stop("og", reason="session ended", force=True, manual=False)
+    desk.sup.state.last_exit_code = -9
+    assert desk.next_morning() is True
+
+
+@pytest.mark.parametrize("by_itself", [True, False])
+def test_the_operators_own_start_is_never_refused_for_it(desk, fleet, monkeypatch, by_itself):  # noqa: F811
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "restart_after_crash", by_itself)
     desk.crash()
     desk.tick()
     assert fleet.start("og", trigger="manual:op")["ok"] is True
     assert desk.tick() is True
 
 
-def test_the_next_morning_the_phone_says_that_it_is_down(desk):
+def test_the_next_morning_the_phone_says_that_it_is_down(desk, waits):
     desk.crash()
     desk.tick()
     desk.notifier.tick()
@@ -126,24 +146,32 @@ def test_an_armed_program_that_may_not_start_is_reported_too(desk, fleet, tmp_db
     assert desk.said("'og' is armed but NOT RUNNING: another one is trading real money") == ["critical"]
 
 
+# ── started again by itself ──────────────────────────────────────────────────
 @pytest.fixture
 def restarts(monkeypatch):
     from app.config import settings
 
-    monkeypatch.setattr(settings, "restart_after_crash", True)
+    assert settings.restart_after_crash, "as it is unless the server's settings say otherwise"
     monkeypatch.setattr(settings, "max_restarts_per_session", 2)
 
 
-def test_switched_on_it_comes_back_after_the_wait_and_so_often_a_day(desk, restarts):
+def test_it_comes_back_after_the_wait_and_so_often_a_day(desk, restarts):
     desk.crash()
-    assert desk.tick(15) is False and "started again in" in desk.sched.fleet_decisions["og"]
-    assert desk.tick(16) is True
-    assert desk.said("had ended with an error (exit -9): started again by itself (1 of 2 today)") == ["warn"]
+    assert desk.tick(15) is False and "starting again in 30 s" in desk.sched.fleet_decisions["og"]
+    assert desk.tick(15) is False and desk.tick(16) is True
+    assert desk.said("is down mid-session (exit -9) — restarting in 30 s (attempt 1 of 2)") == ["warn"]
+    desk.notifier.tick()
+    assert [t for t, *_ in desk.phone] == ["Engine crashed"]
+    assert "It is started again by itself after 30 s, 2 times a day at most" in desk.phone[0][1]
+    desk.phone.clear()
     desk.crash()
-    assert desk.tick(31) is True
+    assert desk.tick() is False and desk.tick(31) is True
     desk.crash()
     assert not any(desk.tick() for _ in range(8))
-    assert desk.said("after 2 restarts and is not started again today") == ["critical"], "the phone was told it would be"
+    assert desk.said("it was restarted 2 times today and is not started again on its own") == ["critical"]
+    desk.notifier.tick()
+    assert ("NOT RUNNING", "critical") in [(t, level) for t, _text, _kind, level in desk.phone], \
+        "the phone was told that it would come back"
     assert desk.next_morning() is True, "a new day"
 
 
@@ -152,6 +180,7 @@ def test_a_refused_start_does_not_use_up_the_days_restarts(desk, restarts, fleet
     start = fleet.start
     monkeypatch.setattr(fleet, "start", lambda *a, **k: {"ok": False, "detail": "another one is trading real money"})
     assert not any(desk.tick() for _ in range(9))
+    assert desk.said("'og' is armed but NOT RUNNING: another one is trading real money") == ["critical"]
     monkeypatch.setattr(fleet, "start", start)
     assert desk.tick() is True and desk.sup.state.restarts_this_session == 1
 

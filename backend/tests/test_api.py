@@ -13,28 +13,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.security import hash_password
+from app.supervisor import Supervisor, SupervisorState
 
 PASSWORD = "meridian-test-password"
 os.environ["MERIDIAN_PASSWORD_HASH"] = hash_password(PASSWORD, rounds=1000)
 
 
-class FakeSupervisorState:
-    def __init__(self):
-        self.running = False
-        self.pid = None
-        self.mode = "paper"
-        self.manual_override = False
-        self.last_exit_code = None
-        self.restarts_this_session = 0
-
-
 class FakeSupervisor:
+    # What happens after a crash is the real thing: a stand-in without the wait hid that no program ever came back (F31).
+    note_crash, new_session, restart_due = Supervisor.note_crash, Supervisor.new_session, Supervisor.restart_due
+
     def __init__(self, db, algo_id="gk50k", mode_provider=None, strategy_path=None):
         self.db = db
         self.algo_id = algo_id
         self.mode_provider = mode_provider
         self.strategy_path = strategy_path
-        self.state = FakeSupervisorState()
+        self.state = SupervisorState()
         self.calls: list[tuple] = []
 
     def desired_mode(self):
@@ -466,15 +460,89 @@ HOLDING = {"tsym": "NIFTY10NOV2624500CE", "right": "CE", "strike": 24500, "qty":
            "entry": 150.0, "live_premium": 160.0}
 
 
+def _sells_on_its_way_out(c, sup):
+    """What the live program does on Ctrl-C: it sells and books the trade, then exits."""
+    from engine.clock import now_ist
+    from shared.db import snapshot_key
+
+    stop = sup.stop
+
+    def selling(*a, **kw):
+        pos = c.db.kv_get(snapshot_key("og"), {})["position"]
+        now = now_ist().replace(tzinfo=None).isoformat(timespec="seconds")
+        c.db.add_trade({"entry_ts": pos["opened_ts"], "exit_ts": now, "session_date": now[:10], "mode": "live",
+                        "side": pos["side"], "strike": pos["strike"], "tsym": pos["tsym"], "lots": 1, "qty": 65,
+                        "entry_prem": 150.0, "exit_prem": 160.0, "gross": 650.0, "charges": 70.0, "net": 580.0,
+                        "reason": "STOPPED", "algo_id": "og"})
+        return stop(*a, **kw)
+
+    sup.stop = selling
+
+
 def test_flatten_stops_a_program_so_it_sells_and_stays_armed(client, auth):
     c, sup = _program(position=HOLDING)
+    _sells_on_its_way_out(c, sup)
     r = client.post("/api/control/flatten", json={"confirm": "FLATTEN", "algo_id": "og"}, headers=auth)
     assert r.status_code == 200, r.text
-    assert "held NIFTY10NOV2624500CE and sold it" in r.json()["detail"]
+    assert "held NIFTY10NOV2624500CE and its sale is in the blotter" in r.json()["detail"]
+    assert r.json()["open_trade"] is None
     assert sup.calls and sup.calls[0][0] == "stop" and "flatten from Controls" in sup.calls[0][1]
     assert sup.state.manual_override is True, "the scheduler must not bring it back today"
     assert c.db.algo("og")["enabled"] == 1, "still armed for the next session"
     assert any("FLATTEN requested for ganesh_kavach_og_real (3)" in e["message"] for e in c.db.events(limit=20))
+
+
+@pytest.mark.parametrize("path,body", [("/api/control/flatten", {"confirm": "FLATTEN", "algo_id": "og"}),
+                                       ("/api/algos/og/stop", None)], ids=["flatten", "stop"])
+def test_a_stop_that_booked_no_sale_does_not_claim_one(client, auth, monkeypatch, path, body):
+    """Flatten answered "it held X and sold it on its way out" whatever had happened: a program that died inside
+    its sale, or was ended before it, left the trade open behind a message saying it was gone."""
+    from app import trade_watch
+
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.2)
+    _, sup = _program(position=HOLDING)
+    r = client.post(path, json=body, headers=auth)
+    assert r.status_code == 200, r.text
+    assert sup.calls and sup.calls[0][0] == "stop"
+    said = r.json()["detail"]
+    assert r.json()["open_trade"] == "NIFTY10NOV2624500CE"
+    assert "No sale of NIFTY10NOV2624500CE" in said and "Angel One app" in said and "sold it" not in said
+
+
+@pytest.mark.parametrize("path,body", [("/api/control/flatten", {"confirm": "FLATTEN", "algo_id": "og"}),
+                                       ("/api/algos/og/stop", None)], ids=["flatten", "stop"])
+def test_a_paper_trade_is_never_to_be_sold_at_angel(client, auth, monkeypatch, path, body):
+    from app import trade_watch
+    from shared.db import snapshot_key
+
+    monkeypatch.setattr(trade_watch, "SALE_WAIT_SEC", 0.2)
+    c, sup = _program(position=HOLDING)
+    sup.state.mode = "paper"
+    snap = c.db.kv_get(snapshot_key("og"))
+    c.db.kv_set(snapshot_key("og"), {**snap, "engine": {**snap["engine"], "mode": "paper"}})
+    said = client.post(path, json=body, headers=auth).json()["detail"]
+    assert "No sale of NIFTY10NOV2624500CE" in said and "nothing of it is at Angel" in said
+    assert "Angel One app" not in said and "square it off" not in said
+
+
+@pytest.mark.parametrize("mode", ["live", "paper"])
+def test_flatten_that_could_not_stop_the_program(client, auth, mode):
+    _, sup = _program(position=HOLDING)
+    sup.state.mode = mode
+    sup.stop = lambda *a, **kw: {"ok": False, "detail": "it would not stop"}
+    r = client.post("/api/control/flatten", json={"confirm": "FLATTEN", "algo_id": "og"}, headers=auth)
+    assert r.status_code == 409
+    said = r.json()["detail"]
+    if mode == "paper":
+        assert "nothing of it is at Angel" in said and "Angel One app" not in said
+    else:
+        assert "if NIFTY10NOV2624500CE is still there, square it off" in said
+
+
+def test_flatten_says_when_it_does_not_know_what_was_held(client, auth):
+    _program(status_ts="2026-01-05T10:00:00", position=None)
+    r = client.post("/api/control/flatten", json={"confirm": "FLATTEN", "algo_id": "og"}, headers=auth)
+    assert "unknown" in r.json()["detail"] and "Angel One app" in r.json()["detail"]
 
 
 def test_flatten_on_a_program_still_needs_the_phrase(client, auth):

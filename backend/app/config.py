@@ -62,10 +62,10 @@ class Settings:
         default_factory=lambda: os.environ.get("MERIDIAN_STAGING", "0").strip().lower() in ("1", "true", "yes")
     )
     # Whether an armed program that ended with an error is started again by itself: restart_backoff_sec after each
-    # such end, max_restarts_per_session times a day at most. Off: it stays down, the next mornings too, until
-    # somebody presses Start.
+    # such end, max_restarts_per_session times a day at most. 0: it stays down, the next mornings too, until somebody
+    # presses Start.
     restart_after_crash: bool = field(
-        default_factory=lambda: os.environ.get("MERIDIAN_RESTART_AFTER_CRASH", "0").strip().lower() in ("1", "true", "yes")
+        default_factory=lambda: os.environ.get("MERIDIAN_RESTART_AFTER_CRASH", "1").strip().lower() in ("1", "true", "yes")
     )
     restart_backoff_sec: int = int(os.environ.get("MERIDIAN_RESTART_BACKOFF_SEC", "30"))
     max_restarts_per_session: int = int(os.environ.get("MERIDIAN_MAX_RESTARTS", "5"))

@@ -54,6 +54,7 @@ SEVERITY: dict[str, str] = {
     "broker.retry": "warn",
     "broker.timeout": "warn",
     "broker.error": "error",
+    "broker.session": "error",      # the broker ended or refused the login: nothing can be sold until it is back
     # what the program is running with
     "config.loaded": "info",
     # the session
@@ -123,13 +124,17 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("trade.exit", re.compile(r"^EXIT\b")),
     ("trade.recorded", re.compile(r"\btrades? recorded from\b")),
     ("session.eod", re.compile(r"\bEND OF DAY\b|\bend-of-day report filed\b")),
+    # Angel's codes for a dead login (AG8001-3: token invalid, expired, missing; AB8050-1: refresh token; AB1010-1:
+    # session expired, client not logged in), and the words for it.
+    ("broker.session", re.compile(r"\bAG800[123]\b|\bAB805[01]\b|\bAB101[01]\b|\binvalid (?:refresh )?token\b|"
+                                  r"\btoken (?:has )?expired\b|\bsession (?:has )?expired\b|\bnot logged ?in\b|"
+                                  r"\blogin failed\b|\blogged out by\b", re.I)),
     ("broker.rate_limited", re.compile(r"exceed\w* access rate|too many requests|\b429\b|rate[ -]?limit|throttl",
                                        re.I)),
     ("broker.timeout", re.compile(r"timed?[ -]?out\b|ReadTimeout|ConnectTimeout", re.I)),
     ("broker.error", re.compile(r"HTTPSConnectionPool|Max retries exceeded|Connection (?:aborted|reset|refused)|"
                                 r"RemoteDisconnected|NameResolutionError|Error occurred while making a \w+ request|"
-                                r"invalid response from upstream|bad gateway|service unavailable|"
-                                r"\blogin failed\b|\bsession expired\b", re.I)),
+                                r"invalid response from upstream|bad gateway|service unavailable", re.I)),
     ("broker.retry", re.compile(r"\bretry(?:ing)?\b|\bbacking off\b", re.I)),
     ("feed.divergence", re.compile(r"price stream vs Angel'?s candles", re.I)),
     ("feed.stale", re.compile(r"\bstale\b|\bNO DATA\b|\bno ticks?\b|\bfeed (?:lost|down|dropped)\b", re.I)),

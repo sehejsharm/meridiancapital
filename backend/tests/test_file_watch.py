@@ -421,3 +421,118 @@ def test_half_a_line_waits_for_its_end_and_is_filed_once(printing, tmp_db):
     assert follower.pump() == 0
     said = [e["message"] for e in tmp_db.events(20, algo_id="og")]
     assert said == ["EXIT TRAIL CE 24400 @ 221.40 net +3,500.00"]
+
+
+# ── a trade is booked whole, and before the line about it ────────────────────
+
+HEADER = "entry_ts,exit_ts,right,strike,expiry,lots,qty,entry_prem,exit_prem,gross,net,reason\n"
+ROW = "2026-12-18 10:41:00,2026-12-18 13:02:00,CE,24400,2026-12-22,2,130,182.5,221.4,5057.0,4976.97,TRAIL\n"
+SOLD = "EXIT TRAIL CE 24400 @ 221.40 net +4,976.97\n"
+
+
+@pytest.fixture
+def trading(printing, tmp_db, tmp_path, monkeypatch):
+    """The follower of a program that can sell: its row first and then its line, as programs do. ``early`` holds
+    the EXIT lines filed while their trade was not on record yet."""
+    from types import SimpleNamespace
+
+    from app import programs
+
+    follower, say = printing
+    monkeypatch.setattr(programs, "PROGRAM_DIR", tmp_path)
+    tmp_db.upsert_algo("og", "og", kind="uploaded")
+    log = tmp_path / "og" / "x_trades_paper.csv"
+    log.write_text(HEADER)
+    follower.pump()
+    early, real = [], tmp_db.add_event
+
+    def add_event(level, message, *args, **kwargs):
+        if message.startswith("EXIT") and not tmp_db.trades(limit=5, algo_id="og"):
+            early.append(message)
+        return real(level, message, *args, **kwargs)
+
+    monkeypatch.setattr(tmp_db, "add_event", add_event)
+
+    def write(text):
+        with log.open("a") as fh:
+            fh.write(text)
+
+    def sell():
+        write(ROW)
+        say(SOLD)
+
+    def lines():
+        return [e["message"] for e in tmp_db.events(20, algo_id="og") if e["message"].startswith("EXIT")]
+
+    def booked():
+        return [(t["exit_prem"], t["net"], t["reason"]) for t in tmp_db.trades(limit=5, algo_id="og")]
+
+    def sells_after_the_logs_are_read(also=lambda: None):
+        """The program sells at the worst moment: the trade logs have just been read, its output has not."""
+        read = follower.ingest_trades
+
+        def ingest():
+            monkeypatch.setattr(follower, "ingest_trades", read)
+            n = read()
+            sell()
+            also()
+            return n
+
+        monkeypatch.setattr(follower, "ingest_trades", ingest)
+
+    return SimpleNamespace(follower=follower, log=log, sell=sell, write=write, say=say, early=early, lines=lines,
+                           booked=booked, sells_after_the_logs_are_read=sells_after_the_logs_are_read)
+
+
+WHOLE = [(221.4, 4976.97, "TRAIL")]
+
+
+@pytest.mark.parametrize("ahead_of_the_round", [False, True])
+def test_a_sale_made_while_the_desk_is_reading_is_booked_before_its_line(trading, ahead_of_the_round):
+    """The trade logs were read first and the printed lines after: a sale made in between had its line filed, and
+    the dashboard told to read the trades again, before its trade was on record."""
+    trading.sells_after_the_logs_are_read()
+    look = (lambda: trading.follower.file_new_lines(True)) if ahead_of_the_round else trading.follower.pump
+    look()
+    look()
+    assert trading.early == []
+    assert trading.lines() == [SOLD.strip()] and trading.booked() == WHOLE
+
+
+def test_a_line_read_before_the_report_of_its_trade_waits_for_the_trade(trading):
+    """The kernel reports the row and the line apart; the line's report can be looked into first."""
+    trading.sell()
+    assert trading.follower.file_new_lines(False) == 1
+    assert trading.early == [] and trading.booked() == WHOLE
+
+
+def test_a_programs_last_sale_is_booked_before_its_last_words(trading):
+    """Stop while holding: the program sells, books the trade, says so and exits, all between two looks."""
+    sup = trading.follower.fleet.get("og")
+    trading.sells_after_the_logs_are_read(also=lambda: setattr(sup.state, "running", False))
+    trading.follower.pump()
+    trading.follower.pump()
+    assert trading.early == []
+    assert trading.lines() == [SOLD.strip()] and trading.booked() == WHOLE
+
+
+@pytest.mark.parametrize("cut", [30, 60, 80, 95])
+def test_half_a_row_is_never_booked(trading, cut):
+    """A round that came while the program was writing its row booked what was there, for good: a trade with no
+    result, or with "497" for a net of 4,976.97. The same trade is never booked twice, so nothing put it right."""
+    trading.write(ROW[:cut])
+    trading.follower.pump()
+    assert trading.booked() == []
+    trading.write(ROW[cut:])
+    trading.follower.pump()
+    assert trading.booked() == WHOLE
+
+
+def test_a_last_row_without_a_line_end_is_booked_once_the_program_is_done(trading):
+    trading.write(ROW.rstrip("\n"))
+    trading.follower.pump()
+    assert trading.booked() == [], "written this moment: more of it may follow"
+    old = time.time() - 60
+    os.utime(trading.log, (old, old))
+    trading.follower.pump()
+    assert trading.booked() == WHOLE

@@ -108,7 +108,7 @@ size_kb=$(( $(stat -c %s -- "$chosen") / 1024 ))
 [[ "$chosen" == *.db ]] || size_kb=$(( 10 * size_kb ))              # what it may unpack to: a year of data, 6.4 times
 free_kb="$(df --output=avail -k -- "$work" | tail -n 1)"
 (( free_kb >= size_kb + SPARE_MB * 1024 )) || die "NO ROOM TO UNPACK IT: $((free_kb / 1024)) MB free, \
-$((size_kb / 1024 + SPARE_MB)) MB needed. Make room first (docs/RUNBOOK.md, section 19). Nothing was changed."
+$((size_kb / 1024 + SPARE_MB)) MB needed. Make room first (docs/RUNBOOK.md, section 22). Nothing was changed."
 
 log "Unpacking $(basename -- "$chosen"), made $made"
 unopened="It cannot be opened: the file is damaged. Nothing was changed. The others: sudo bash $0 --list"

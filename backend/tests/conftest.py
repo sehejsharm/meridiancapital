@@ -74,6 +74,22 @@ def _stand_ins_print_nothing(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_address_lookup(monkeypatch):
+    """The housekeeping asks an outside site for this server's address on a trading morning; tests do not."""
+    monkeypatch.setattr("app.server_address.real_public_ip", lambda timeout=5.0: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_market_history(monkeypatch):
+    """Nor do they ask Yahoo for NIFTY and India VIX, which the after-close housekeeping does; a test gives its own."""
+    def refused(url):
+        raise OSError("no outside calls in tests")
+
+    monkeypatch.setattr("app.desk_metrics._fetch", refused)
+    monkeypatch.setattr("app.desk_metrics._cache", {})
+
+
+@pytest.fixture(autouse=True)
 def _reset_login_throttle():
     """Keep one test's lockout from leaking into the next.
 

@@ -44,7 +44,7 @@ def test_its_startup_settings_are_filed_as_settings(tmp_path):
     run = subprocess.run([sys.executable, "-c", "import template_copy; template_copy.startup_block('paper')"],
                          cwd=tmp_path, capture_output=True, text=True, timeout=60, check=True)
     lines = run.stdout.splitlines()
-    assert len(lines) >= 9 and {event_types.classify_line(x) for x in lines} == {"config.loaded"}
+    assert len(lines) >= 9 and {event_types.classify_line(x) for x in lines} == {"config.loaded"}, lines
 
 
 def test_template_selftest_passes(tmp_path):

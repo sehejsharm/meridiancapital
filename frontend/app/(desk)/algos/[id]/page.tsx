@@ -15,7 +15,7 @@ import { fetchAlgo } from "@/lib/algos";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istDateTime } from "@/lib/format";
 import { gateText } from "@/lib/gate";
-import { staysDown, stopState } from "@/lib/stopState";
+import { noSale, staysDown, stopState } from "@/lib/stopState";
 import { switchPlan } from "@/lib/switchLive";
 import type { Algo, GateReport as Report } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
@@ -55,8 +55,8 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
       setBusy(true);
       setNotice(null);
       try {
-        await fn();
-        setNotice({ tone: "good", text: success });
+        const unsold = noSale(await fn());
+        setNotice(unsold ? { tone: "critical", text: unsold } : { tone: "good", text: success });
         await load();
       } catch (e) {
         setNotice({ tone: "critical", text: e instanceof Error ? e.message : "failed" });

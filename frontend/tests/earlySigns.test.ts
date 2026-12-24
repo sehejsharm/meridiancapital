@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { closerLine, signText, signsHeadline, type Sign } from "../lib/earlySigns.ts";
+import { MASK, setPresenting } from "../lib/presentation.ts";
 
 const sign = (state: Sign["state"]): Sign => ({ key: state, label: state, value: null, state, text: "" });
 
@@ -26,4 +27,14 @@ test("a group of trades is one plain line", () => {
 test("a sign never parts from its amount at the end of a line", () => {
   assert.equal(signText("trades average Rs -45 a lot. The sign is Rs 1 worse."), "trades average −\u2060₹45 a lot. The sign is ₹1 worse.");
   assert.equal(signText("Rs 0.12 a unit"), "₹0.12 a unit");
+});
+
+test("the amounts are hidden while the desk is shown to someone", () => {
+  setPresenting(true);
+  try {
+    assert.equal(signText("The 31 trades the program closed itself come to Rs -8,412 in all."),
+      `The 31 trades the program closed itself come to ${MASK} in all.`);
+  } finally {
+    setPresenting(false);
+  }
 });

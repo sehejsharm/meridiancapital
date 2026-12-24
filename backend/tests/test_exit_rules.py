@@ -6,6 +6,7 @@ and the research engine's exits on real one-minute paths (tests/fixtures).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -33,7 +34,7 @@ def test_the_stop_level_follows_the_programs_ladder(peak, v8, v10):
 
 
 def test_the_stop_never_moves_down_as_the_peak_rises():
-    for rs in X.STANDARD:
+    for rs in (*X.STANDARD, X.V18):
         last = -9.0
         for i in range(0, 300):
             lv = rs.level(i / 100)
@@ -44,7 +45,7 @@ def test_the_stop_never_moves_down_as_the_peak_rises():
 @pytest.mark.parametrize("trade", FIXTURE["trades"], ids=lambda t: t["label"])
 def test_the_replay_gives_the_research_engines_exit_on_real_paths(trade):
     bars = [(b[0], b[1]) for b in trade["bars"]]
-    for key, rs in (("v8", X.V8), ("v9", X.V9), ("v10", X.V10), ("arm25", X.ARM25)):
+    for key, rs in (("v8", X.V8), ("v9", X.V9), ("v10", X.V10), ("arm25", X.ARM25), ("v18", X.V18)):
         got = X.replay(rs, trade["entry"], trade["entry_time"], bars)
         want = trade["expected"][key]
         assert got["exit_time"] == want["exit_time"], (trade["label"], key)
@@ -128,6 +129,11 @@ def test_the_plan_after_break_even_and_in_the_runner_lock():
 V18_VALUES = {"STOP_FRAC": 0.30, "BE_TRIGGER": 0.20, "TRAIL_FRAC": 0.20, "TRAIL_START": 0.275, "TRAIL_NARROW_MIN": 180,
               "LATE_TP_AFTER_MIN": 180, "LATE_TP_FRAC": 0.40, "RUNNER_AT": 0.90, "RUNNER_FRAC": 0.10,
               "TARGET_PTS": None, "FORCE_CLOSE": "15:10"}
+
+
+def test_the_v18_rule_set_is_what_v18s_own_settings_say():
+    assert dataclasses.replace(X.from_config(V18_VALUES), name=X.V18.name) == X.V18
+    assert X.V18.failed_brk_k is None and X.V18.pday_k is None       # none of the exits v19 and v20 added
 
 
 def test_v18s_trail_width_matches_the_programs_own_self_test():
