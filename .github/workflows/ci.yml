@@ -1,11 +1,12 @@
 name: CI
 
-# Every push to the two branches (main deploys; test is where work lands first)
-# and every pull request. The suite is the only thing standing between a bad edit
-# and an engine that trades on it.
+# Every push to the two branches (main deploys; test is where work lands first), to the
+# branch a Claude session works on (so that it is tested before it reaches test), and
+# every pull request. The suite is the only thing standing between a bad edit and an
+# engine that trades on it.
 on:
   push:
-    branches: [main, test]
+    branches: [main, test, "claude/**"]
   pull_request:
 
 concurrency:
