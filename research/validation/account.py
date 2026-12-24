@@ -1,8 +1,9 @@
 """A whole account under the program's own size and halts, for two versions' exits.   python -I account.py <store with the fresh data> <out.json>
 
 PLAN.md, "v18's exits inside v23.2". Sizes, limits and halts are v23.2's (v21's): one lot per Rs 1,00,000, at most half the balance in a
-trade, the rupee cap per trade, the weekly limit, a session out after 4 losses in a row, no entries from 30% below the peak on. As in
-the program, the peak moves on closed trades and a limit only stops new entries. Results are shares of the starting balance."""
+trade, the rupee cap per trade, the weekly limit, a session out after 4 losses in a row, no entries from 30% below the peak on. A limit
+only stops new entries. The peak moves on closed trades here; the program's own also counts an open trade's gain, so its halt can come a
+little earlier: armed.py runs the program itself. Results are shares of the starting balance."""
 import json
 import sys
 

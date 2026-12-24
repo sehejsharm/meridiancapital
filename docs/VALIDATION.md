@@ -2,11 +2,12 @@
 
 The full institutional checklist, run on the live strategy's rules with real NIFTY option prices: 881 trades, December 2020
 to December 2026. Pass marks were committed before any test ran ([PLAN.md](../research/validation/PLAN.md)). Nothing in the
-program, its stops, its size or its halts was changed. Updated the same day with runs of a real program file, v23.1.
+program, its stops, its size or its halts was changed. Updated the same day with runs of two real program files: v23.1, and v24, the one
+that was to be armed (section 10). v24 has v23.2's rules.
 
-**The call, 23 December 2026: of the versions, keep v23.2. One lot at most, and only once v23.2's own file has passed these
-tests; until then no real money (section 9). Section 8's call, no real money at all, came before real option prices from 2017-2020
-were tested.**
+**The call, 23 December 2026: no real money for now.** v24 works as it should, but on its own trades the edge is not established and one
+of the three conditions for one lot was missed, 79.2% against 80% (section 10). Section 8 said no real money; section 9 moved that to one
+lot at most, once the file itself had been tested. Section 10 is that test.
 
 **Result: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** The code, the data
 and the fills hold up. The statistics do not: the good result sits on the years the settings were chosen on.
@@ -235,7 +236,8 @@ runs a whole account under the program's own size, limits and halts, at its real
 ### What would change the call
 
 Rules that pass this checklist on trades they were not built on. More tuning of these exits is unlikely to get there. Section 9
-ran v23.2 unchanged on option prices no test had used, and the call changed to one lot.
+ran v23.2 unchanged on option prices no test had used, and the call changed to one lot. Section 10 ran the program file itself, and it
+changed back.
 
 ## 9. Two years and five years on option prices no test had used
 
@@ -243,7 +245,8 @@ The owner asked for v23.2 on completely new data. The costs, the marks and the t
 committed before any result ([PLAN.md](../research/validation/PLAN.md)). Only v23.2 was run, so these prices stay unused for any
 other version.
 
-**All three conditions were met. The call moves from no real money to one lot, no more, once v23.2's own file has been tested.**
+**All three conditions were met. The call moves from no real money to one lot, no more, once v23.2's own file has been tested.** (It was,
+as v24: section 10. One condition was then missed.)
 
 | Condition, committed before the run | Needed | Result | With the days the archive lacks |
 |---|---|---|---|
@@ -295,21 +298,121 @@ Ten trades made nearly all of the four-year profit and 2019 alone made three-fif
 - The first account run sat out the wrong day after four losses. The corrected run gains 28% instead of 20% and falls 8% instead of 6%.
 - The first stock run started an hour late each day: -0.6% over the 40 expiries became -0.2%.
 
+## 10. The file that is to be armed
+
+On 23 December 2026 the owner sent the program file itself: v24. The marks for the file, for the edge and for the call were committed
+before the runs they judge ([PLAN.md](../research/validation/PLAN.md), last part). Here the file's own loop makes every trade, on a
+simulated Angel with recorded prices. The file is private and not in this repository.
+
+**The file does what it should. The edge is not established: 79% where 95% was needed. One of the three conditions for one lot
+failed, 79.2% where 80% was needed. By the rule committed before the run, the call goes back to no real money.**
+
+### Is there an edge?
+
+One lot, Rs 0.30 slippage a side and today's charges. A resting stop fills at the first moment the price touches it.
+
+| The file's own trades | Trades | Won | Average trade, % of premium | 95% range | Profit factor | Chance it makes money |
+|---|---|---|---|---|---|---|
+| 2017-2020 | 124 | 44% | +3.8 | -0.2 to +8.2 | 1.86 | 97% |
+| December 2020 to May 2021 | 57 | 37% | +0.6 | -4.9 to +6.1 | 0.99 | 58% |
+| Since 28 May 2026 | 87 | 33% | -2.1 | -8.0 to +4.2 | 0.81 | 24% |
+| **All 268 it was not built on** | 268 | 39% | **+1.2** | -1.7 to +4.3 | 1.14 | **79%** |
+| The years it was built on | 737 | 47% | +3.5 | +1.7 to +5.4 | 1.49 | over 99% |
+
+- **The mark was 95%. 79% is "not established"** on the scale committed before the run.
+- Without the best 3 of the 268 trades no profit is left; without the best 10 it is a clear loss.
+- With every stop filled at the worst price of its minute: +0.6%, profit factor 1.07, chance 67%.
+- Resampled by month, or trade by trade, the chance is 76% to 79%.
+- If the edge really is +1.2% a trade, showing it at 95% takes about 2,600 trades, some 17 years. If the years it was built on were
+  true, about 300 trades would do, some two years.
+
+### The three conditions for one lot
+
+| On the file's own fills | Needed | Result |
+|---|---|---|
+| Chance that the average trade makes money, 2017-2020 | 80% | 97% |
+| The same, pooled with the 775 trades nearest to the live one | 80% | **79.2%, failed** |
+| An account from Rs 1,55,000 in 2019-2020, on the file's own saved state | no -30% halt | no halt, fell 8% |
+
+- **It missed by less than a point.** Ten other random draws gave 78.9% to 79.8%. The line was fixed before the run, so it holds.
+- It hangs on one assumption, also fixed before: that SENSEX and BANKNIFTY trades would lose to real fills what the file's NIFTY trades
+  lose. Without it the figure is 82%. The backtest alone gave 83.5% (section 9).
+- **What would change the call:** the same three conditions, met on more trades. New days can be tested without paper trading: the file is
+  replayed on each month's recorded prices, about 12 trades a month.
+
+### What failed, what it means, and what would have to change
+
+A fix counts only if it is chosen on the years the rules were built on, every test that passes now still passes, and it is then tried
+once on days it has not seen, with the mark written first. The ideas below were tried on the old years only (`fixes.py`).
+
+| Test | Result | Mark | What failing means | What would have to change |
+|---|---|---|---|---|
+| **Edge on the days it was not built on** | 79% | 95% | The profit there can still be luck: without its best 3 trades nothing is left | The average new trade has to make about +2.5% of premium, twice the +1.2% it makes. The work is in the entry |
+| **Pooled with the nearest SENSEX and BANKNIFTY trades** | 79.2% | 80% | The average is too thin to risk even one lot | The same |
+| 1.1a Deflated Sharpe | 0.02 | 0.95 | After 777,845 tried settings, luck alone finds a better one | Nothing in the program: these judge the search, not the rules. Freeze the rules and judge them on new days |
+| 1.3 White, Hansen | 0.11, 0.053 | 0.05 | The best rule may only be the luckiest | The same |
+| 1.2 Cross-validation | 89% | 90% | On 1 of 9 paths, settings picked on the rest lost money | The same, with fewer settings to pick |
+| 1.4 Settings moved | 55% keep half, none of 2,000 is better | 90% | They sit on a peak. The first minute alone, moved by 5, costs 18% to 23% | An entry that does not hang on one minute |
+| 2.3 A minute late | 65% | 70% | A third of the profit is made in the first minute after the breakout | Leave out quiet days: 74% becomes 79% on the old years |
+| 4.3 Other price sources | 94-98% | 99% | The sources differ slightly. The trades come out the same: harmless | Nothing in the program. The exchange's own minute prices would settle it |
+
+- **Now passed:** 5.2, the kill switches. v23.1 and the template failed it. v24 passes every mark set for it, with one gap left (below).
+- **Weak:** 1.1b, 15% to 23% where 10% is good. **Not run:** 5.1, live against backtest, which needs the live trades file.
+- **The entry carries over at half strength.** On the old years the side it picks makes +3.6% and the other side -1.2%; no coin flip
+  of 20,000 beats it. On the new days it is +1.4% against -1.2%, and 5% of coin flips beat it. Exits are not the place to look: 18% of
+  an exit's gain carries over (section 8).
+- **Leaving out quiet days** (India VIX at 12 or lower the evening before) is the one idea that helped: 146 fewer trades, profit factor
+  1.51 to 1.65, the same total profit. It cannot carry the edge test alone: it touches 34 of the 268 new trades, which would have to
+  average -9%. Their results were not looked at here, but test 3.1 had already counted 18 of them, so only 2017-2020 and days still to
+  come can judge it fairly.
+- **The start minute was not cured.** The middle of the flat part is the live setting itself, and buying only breakouts that are new at
+  that minute barely helps.
+- **One gap is left in the order handling:** a frozen price with a jump past the stop (last row of the table below). Selling when
+  NIFTY's move puts the option under its stop would close it. That is a new exit rule: the owner's decision, and a backtest first.
+
+### Does the file do what it should?
+
+**It passes every mark set for it.**
+
+| Test | Result |
+|---|---|
+| Its own self-test, with Angel's library | 382 of 382 |
+| Against v23.1 | Every entry, exit, size and halt function and setting is the same. The changes are in the handling of orders and lists |
+| All 1,005 recorded days with a backtest trade | It traded on every one: the same contract on 992, and the same kind of exit too on 971. No trade left open, no errors, no false guard message, at most 34 order requests in a day |
+| The other 53 days since 28 May 2026 | No trade |
+| Its own state over months | From Rs 1,55,000 on 28 May 2026 it stopped buying at -30% after the trade of 2 September; from Rs 2,00,000 after that of 18 September. It sat out the session after every four losses in a row |
+| Size | 1 lot under Rs 2,00,000, 2 from there, 3 at Rs 3,10,000, never more than 10 |
+| Halts | No buy 31% under the peak, at the weekly limit, or with Halt new entries pressed. Buys 29% under the peak |
+| Stopped or killed with a trade open | Stop sells within 5 seconds. Killed and started again, it takes the trade up, with its stop still resting, and does not buy twice |
+| Candles more than 3 minutes old | No buy on 6 of 6 days |
+| Offer 15% above the last price | No buy on 6 of 6 days; at 2% above it buys |
+| Every sale refused for an hour | 317 order requests in the busiest hour. v23.1 sent about 3,600; Angel's limit is 1,000 |
+| Price frozen, option slides 60% | The stop at Angel sells; a message comes after 3 minutes |
+| Price frozen, option jumps 60% past the stop at once | **Still held after 30 minutes on 5 of 6 days, closed at 15:10.** New: a message after 3 minutes |
+
+### What this corrects
+
+- **The backtest was right about the size of things.** Over the 1,005 trades the file makes 0.12% of premium less a trade than the
+  backtest, most of it on trailing stops and on the early failed-breakout exit.
+- `account.py` moved the peak on closed trades only. The program's own peak also counts an open trade's gain, up to 9.5% above the
+  highest closed balance in 2019-2020. The halts above are the program's own.
+- A deposit after the -30% halt starts it buying again. Run on the file: halted after 2 September, buying again on 16 September once
+  money had come in.
+
+### What is still not known
+
+v24 has never traded on the real Angel. How Angel's own lists and answers behave when it is under strain is only simulated here.
+
 ## For the owner to decide
 
 Nothing below has been done.
 
-1. **Whether to follow the call in sections 8 and 9.** Nothing was halted or started from here.
-2. **If it stays on:** v23 and v23.1 should not be the long-term version, because of the request limit. v23.2 is the fix, once its file
-   has been through the same test.
-3. **Two guards, approved on 23 December 2026 for v23.2.** Built and tested on v23.1; not yet in v23.2, whose file has not been
-   available here. Neither is live.
-   - *Frozen price:* a message when an open trade's price has not changed for 3 minutes. It sells nothing.
-   - *Wide spread:* no buy while the best offer is more than 3% above the last price; it looks again every 20 seconds. If the
-     quote cannot be read, the buy goes ahead as before. Of 41,448 real recorded quotes over 24 days, 3 were above 3%.
-   - In the fault runs, the 15% offer was refused on 6 of 6 days, a 2% offer was bought, and the frozen price was reported after 3
-     minutes. On the 140 days since 28 May 2026 the guarded program made the same 87 trades, same second, price and exit, with
-     no guard message.
+1. **Whether to follow the call in section 10.** Nothing was halted or started from here.
+2. **If it is armed anyway:** v24, not v23 or v23.1, which can pass Angel's request limit. One lot, which means a balance under
+   Rs 2,00,000; stop for good at the -30% halt; no deposit after it.
+3. **Two guards, approved on 23 December 2026, are in v24 and tested (section 10).** A message when an open trade's price has not
+   changed for 3 minutes: it sells nothing. No buy while the best offer is more than 3% above the last price: it looks again every 20
+   seconds, and if the quote cannot be read the buy goes ahead. Of 41,448 real recorded quotes over 24 days, 3 were above 3%.
 4. **Do not pick new settings from the unseen days.** They would stop being unseen.
 
 ## What this cannot show

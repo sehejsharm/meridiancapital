@@ -21,6 +21,8 @@ program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committe
 | `detail.py` | Every breakdown of a trade list, and the account. Its rupee output stays out of the repository (9) |
 | `every_day.py` | The days that archive lacks, priced by the formula of test 3.1, and whether the three conditions still hold (9) |
 | `program.py` | Runs a private program file's own trading loop on recorded prices and simulated faults (2.5, 5.2). Keep the file outside the repository |
+| `armed.py` | The program file itself as the judge: its own trades with stops filled inside the minute, a whole account on its own saved state, its brakes, and whether there is an edge on its fills (10) |
+| `fixes.py` | What would help the failed tests, tried on the old years only (10) |
 | `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
 
 Needs Python 3.12 with numpy, pandas, pyarrow, scipy, numba, duckdb and orjson. Each script's first lines give its arguments.
