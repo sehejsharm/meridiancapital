@@ -1,0 +1,37 @@
+previous close taken from the index history: {'A1': [('2017-07-11', '2017-07-10', 966535.0, 9762.2)], 'A2': [], 'B': [], 'C': []}
+
+TREND-DAY ENTRY WITH v24's EXITS, days it was not chosen on
+  MAIN TEST: A + B + C + D            (mark 95%)              207  +4.98%  (+1.0 to +9.0)  won 46%  pf 1.69  chance 99.4% <- judged
+  NIFTY alone: A + B                   (mark 80%)             124  +3.64%  (-0.8 to +8.3)  won 42%  pf 1.43  chance 94.6% <- judged
+  A: the old main test's days                                  90  +2.40%  (-2.5 to +7.5)  won 38%  pf 1.15  chance 82.6% 
+  days nobody had opened: B + C                               101  +6.25%  (+0.6 to +12.3)  won 50%  pf 1.96  chance 98.5% 
+     A1  NIFTY 2017 to 2020, month-end weeks                   42  +5.62%  (-0.7 to +12.7)  won 45%  pf 2.17  chance 95.7% 
+     A2  NIFTY Dec 2020 to May 2021                            20  +2.03%  (-7.6 to +9.3)  won 40%  pf 1.18  chance 67.8% 
+     A3  NIFTY since 28 May 2026                               28  -2.17%  (-12.3 to +10.1)  won 25%  pf 0.75  chance 33.4% 
+     B  NIFTY 2020, weekly                                     34  +6.93%  (-2.0 to +17.3)  won 53%  pf 2.52  chance 92.7% 
+     C  BANKNIFTY 2020 to May 2021, weekly                     67  +5.91%  (+0.2 to +11.9)  won 49%  pf 1.81  chance 97.9% 
+     D1  SENSEX since 28 May 2026                              11  +10.16%  (-6.1 to +24.0)  won 55%  pf 3.25  chance 89.0% 
+     D2  BANKNIFTY since 28 May 2026                            5  +14.16%  (-1.4 to +32.1)  won 80%  pf 6.92  chance 96.7% 
+
+V24, the same days (shown, not judged)
+  A + B + C + D                                               644  +1.22%  (-1.1 to +3.6)  won 41%  pf 1.06  chance 85.4% 
+  A + B                                                       380  +1.16%  (-1.4 to +3.8)  won 39%  pf 1.07  chance 81.2% 
+  A                                                           268  +1.36%  (-1.5 to +4.3)  won 40%  pf 1.17  chance 82.5% 
+  B + C                                                       312  +2.42%  (-1.0 to +6.0)  won 44%  pf 1.11  chance 91.4% 
+  D                                                            64  -5.26%  (-9.8 to -0.8)  won 33%  pf 0.58  chance 1.1% 
+
+V24 + VIX ABOVE 12, the same days (shown, not judged)
+  A + B + C + D                                               604  +1.37%  (-1.0 to +3.8)  won 41%  pf 1.08  chance 87.0% 
+  A + B                                                       345  +1.37%  (-1.3 to +4.2)  won 39%  pf 1.10  chance 83.8% 
+  A                                                           234  +1.69%  (-1.5 to +5.0)  won 40%  pf 1.23  chance 85.3% 
+  B + C                                                       310  +2.41%  (-1.0 to +6.0)  won 44%  pf 1.11  chance 91.2% 
+  D                                                            60  -5.20%  (-10.1 to -0.4)  won 33%  pf 0.60  chance 1.6% 
+
+ONE LOT EACH: v24 + VIX and trend day (shown, not judged)
+  A + B + C + D                                               811  +2.29%  (+0.0 to +4.6)  won 42%  pf 1.21  chance 97.6% 
+  A + B                                                       469  +1.97%  (-0.6 to +4.5)  won 40%  pf 1.18  chance 93.6% 
+  A                                                           324  +1.89%  (-0.9 to +4.8)  won 39%  pf 1.21  chance 90.7% 
+  B + C                                                       411  +3.35%  (+0.2 to +6.7)  won 45%  pf 1.28  chance 98.1% 
+
+exits of the trend-day trades: {'TRAIL': 65, 'REVBRK': 45, 'EOD': 37, 'PDH': 17, 'SIGBRK': 15, 'STOP': 12, 'BE': 8, 'LATE_TP': 8}
+side: up +7.01% on 100 | down +3.08% on 107
