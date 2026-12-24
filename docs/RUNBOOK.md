@@ -24,8 +24,9 @@ the last word; the dashboard and the program are conveniences on top of it.
 
 1. Look at Reliability → Angel API errors. A handful is normal; a wall of them is not.
 2. If a position is open, watch it in the Angel app, not on the dashboard.
-3. If the program logs "EXIT COULD NOT BE PLACED" or "IS STILL OPEN", sell in the app
-   at once, then press Stop on the dashboard so the program does not try again. Look at the
+3. If the program logs "EXIT COULD NOT BE PLACED" or "IS STILL OPEN", open the app at once,
+   cancel its open orders on that option, sell what is still there, then press Stop on the
+   dashboard so the program does not try again. Look at the
    position once more afterwards: a minus quantity means it sold too, so buy it back at once.
 4. With no position open: press Stop and leave it stopped until the errors clear.
 
@@ -298,7 +299,7 @@ again every 15 minutes until acknowledged (section 15), and most close by themse
 | **TRADE LEFT OPEN** | The program is not running, no restart is due, and no sale of its trade is on record | Position there: square it off, then cancel any stop order left for it. Position gone: the exchange's stop sold it. Only then start the program again |
 | **CUT OFF WHILE STOPPING** | It ran out of time while selling and was ended by force | The same |
 | **EXIT FAILED** | A sale did not go through | Section 2 |
-| **CHECK THE POSITION IN ANGEL** | What Angel holds is not what the program expects: bought or sold twice, or an order it cannot find | **A minus quantity is a short: buy it back at once;** a short option has no limit on its loss. More than the card shows: press Stop, then sell what is left. Then cancel any stop order left |
+| **CHECK THE POSITION IN ANGEL** | What Angel holds is not what the program expects: bought or sold twice, or an order it cannot find | **A minus quantity is a short: buy it back at once;** a short option has no limit on its loss. More than the card shows: press Stop, then sell what is left. Then cancel any stop order left. **If it says it cannot confirm what is held:** cancel the program's open orders on that option in the app first, then sell what is there, then press Stop. **If it says a stop order may still be resting:** open the app's order book and cancel the waiting SELL order on that option; if there is none, nothing is left to do |
 | **TRADE FORGOTTEN** | It crashed while holding, is running again and does not show that trade, and no sale of it is on record. Nothing manages the trade and the program can buy again | Position there: press Stop first, so that it buys nothing, then square the position off and cancel its stop order. More there than the card shows: it has bought twice. Position gone: the exchange's stop sold it, and the desk's record lacks that sale |
 | **Started again with a trade open** | It was restarted while holding | Check that the position and one stop order for the same quantity are there |
 | **NO PRICE for the open trade** | The option's price has been missing for 30 seconds, or the same for 3 minutes. The program's own exits wait for a price; Angel's own stop does not | Check that the stop is in the order book, and watch the price in the app until "Price back". Near 15:10 with v21: press Stop, and if the position is still in the app after 90 seconds, sell it there |
@@ -312,8 +313,10 @@ again every 15 minutes until acknowledged (section 15), and most close by themse
 **Stop first, app second.** While the program still answers, press Stop and let it sell: once it has gone it cannot
 sell a second time. Never sell a trade in the app in the same moment as the program is selling it (just after Stop, Sell
 now or Emergency stop): both orders can fill, and the account is then short. Wait for the answer on the screen, then
-look. If you sold in the app while it was running, cancel its stop order there, press Stop, and look at the position once
-more: a minus quantity must be bought back at once.
+look. If you have to sell in the app while it runs, cancel its open orders on that option there first, and only then sell;
+v23.2 puts no new stop in place for a minute after that, and looks first. Then press Stop, and look at the position once
+more: a minus quantity must be bought back at once. Never place a stop of your own beside the program's, and do not trade
+the option it holds. If a Stop ended with the trade open: sell it in the app, and start the program again only then.
 
 ## 19. "WRONG SERVER ADDRESS"
 
@@ -363,5 +366,11 @@ sudo -u meridian bash -c 'cd /var/lib/meridian/programs/NAME && /opt/meridian/ba
 It shows the contract and waits for you to type `SELLTEST`; anything else sends nothing. The file there is the version that was
 started last, on paper or live.
 
+- **[PASS] order list check** (v23.2 on): Angel takes and lists the ₹0.05 bid the program uses to see whether the order
+  list is up to date (F35). **[NOTE] order list check**: it does not. Send that line to whoever looks after the program
+  before it trades live; cancel that bid in the app if it is still open.
+- **[PASS] one order by itself** (v23.2 on): Angel's answer for a single order can be used (F37). **[NOTE] one order by
+  itself**: it cannot. The program then goes by the lists alone, and what is left of a sale can wait until they are right
+  again. Send that line too.
 - **SELL PATH VERIFIED ON ANGEL**: the version may trade real money, one lot at first, with the Angel One app open.
 - **SELL TEST FAILED** or **SELL FAILED**: sell the position in the app if it is still there, and do not start the version live.

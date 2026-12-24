@@ -2,10 +2,9 @@
 
 Every problem found in the risk review of 22 December 2026, and what was done about each the same day.
 
-- **Fixed in v23**, **Fixed in v23.2**: the program file has the fix. It counts once the owner uploads it. v23.2 is v23
-  with more order-handling fixes; it has every fix of v23. v24 has every fix of v23.2 too,
-  built a second time from v23; it was first built as v23.3, and only the label changed.
-- **Fixed in v24**: only that file is known to have it. v23.2 was not checked for it.
+- **Fixed in v23**, **Fixed in v23.2**, **Fixed in v24**: that program file has the fix. It counts once the owner uploads it.
+  v23.2 and v24 are two separate builds on v23, and both have every fix of v23. v24 (first built as v23.3; only the label
+  changed) has the fixes of F22 to F30, built a second time, and F32 to F34. It was not tested for F35 to F38, or for F40 to F45.
 - **Fixed on the server**: in this repository. It counts once the VM is updated.
 - **Watched**: nothing was changed, but the dashboard now looks for it and says so.
 - **Server: alert**: the dashboard notices it from what the program writes, whichever version runs, and sends a message
@@ -18,9 +17,9 @@ v23 is v21 with its order handling rewritten: the same entries, exits, sizes and
 not the real one. It was first built as v21.1 and renumbered the same day; it is not the "v23 study"
 on the branch `v22-profit-exit`, which changed no program.
 
-On 23 December 2026 the owner had v23 put through five tests (section 10). They found nine more faults, F22 to F30, in
-its order handling. They are fixed in v23.2, which changes nothing else. Building the same fixes again as v24 found three
-more, F32 to F34.
+On 23 December 2026 the owner had v23 put through five tests (section 10). They found nineteen more faults in its order
+handling, F22 to F30, F35 to F38 and F40 to F45, and one in the server, F31. Building the first nine fixes again as v24 found
+three more, F32 to F34. All twenty-two are fixed in v23.2, which changes nothing else.
 
 This repository is public. Rupee results, the live record, account details and security items stay
 with the owner. Results below are in percent, profit factor or counts. "Account" means a model
@@ -44,7 +43,7 @@ How each item is known:
 | ID | Problem | What happens | Seen in | Known by | Status |
 |---|---|---|---|---|---|
 | F1 | The reply to a buy is lost and the broker's position list is 8 or more seconds late | Buys twice | v21, v22 | Reproduced | Fixed in v23: a lost answer is looked up in the order list, never sent again blind |
-| F2 | The same on a sell | Sells twice and is left short; only a warning is logged | v21, v22 | Reproduced | Fixed in v23, the same way. If the order list itself lags more than about 10 seconds, a second sale is still possible; it is then reported. Server: a stop that booked no sale says so, instead of "sold on its way out" |
+| F2 | The same on a sell | Sells twice and is left short; only a warning is logged | v21, v22 | Reproduced | Fixed in v23, the same way, unless the order list itself is more than about 10 seconds behind: fixed in v23.2 (F35). Server: a stop that booked no sale says so, instead of "sold on its way out" |
 | F3 | The balance request times out | The program stops checking its own stop until the request ends | v21, v22 | Reproduced; also seen in the live log | Fixed in v23: the open trade's price is checked first on every pass |
 | F4 | The state file is cut off by a crash or a full disk | Forgets the open trade, can buy again, and resets the drawdown halt and the losing streak. The old stop order stays at the broker | v21, v22 | Reproduced | Fixed in v23: written in one step with a copy kept; if neither can be read, no new trades that day. Server: alert when a program comes back without the trade it held |
 | F5 | Stop is pressed twice, or Emergency Stop after Stop | The program can die with the trade open and no stop at the broker | v21, v22 | Reproduced | Fixed in v23, and on the server: a second stop waits for the first, and a program that runs out of time is reported as cut off, not as stopped |
@@ -55,7 +54,7 @@ How each item is known:
 | F10 | One wrong price reading | Sells at once, with no second check | v22 (v21 not tested) | Reproduced | Fixed in v23: a jump of more than 10% is read again before it is acted on |
 | F11 | Repeated price refusals | Each pause doubles, up to 60 seconds, and does not reset that day | v22 (v21 not tested) | Reproduced; not seen live | Fixed in v23 |
 | F12 | Just after a buy | No stop at the broker for about 2 seconds. If the broker refuses the stop 5 times, there is none | v22 | Read | Fixed in v23: the stop goes in right after the fill, and a missing stop is reported. Server: alert |
-| F13 | A fast fall jumps past the resting stop | The stop will not sell more than 5% below its trigger, so it can stay unfilled. In 17 recorded sessions, prices passed that limit in 0.7% of stop crossings | v22 | Read, measured | No change needed while the program runs: it sells by itself, 1.5 seconds after such a jump in the test. It matters only if the program is down at that moment |
+| F13 | A fast fall jumps past the resting stop | The stop will not sell more than 5% below its trigger, so it can stay unfilled. In 17 recorded sessions, prices passed that limit in 0.7% of stop crossings | v22 | Read, measured | No change needed while the program runs: it sells by itself, 1.5 seconds after such a jump in the test. It matters only if the program is down at that moment, or if the price it reads stands still (F36) |
 | F14 | The option price cannot be read | The program's own exits go quiet, with no alert | v22 | Read | Fixed in v23: reported after 30 seconds. Server: alert |
 | F15 | The server reboots | The program is killed without selling | v22 | Read | Fixed in v23: leaves the trade under the broker's stop and takes it up again when the server is back |
 | F16 | The server's IP address changes | The program refuses to start | v22 | Read | Fixed in v23: also accepts the address in the server's settings, so no new file is needed. Server: the address is checked from 08:30, before the program starts |
@@ -68,19 +67,32 @@ How each item is known:
 | F23 | Angel's order list is old, empty or cut short, and is believed | Sells twice and is left short, or puts a second stop at the exchange | v23 | Reproduced | Fixed in v23.2: a day's list only grows, so one that lacks a known order is not believed |
 | F24 | A quantity comes back blank | Taken as zero: bought or sold again | v23 | Reproduced | Fixed in v23.2: a blank is "not known"; `complete` without a count is the whole order |
 | F25 | A buy that Angel accepted is missing from a late list | Given up as lost: held without a stop, or bought again | v23 | Reproduced | Fixed in v23.2: a buy with an order number is never given up |
-| F26 | Angel gives an order number and there is no order behind it | The program waits for that sale until 15:20, or the trade has no resting stop | v23 | Reproduced | Fixed in v23.2: given up only when Angel refuses to cancel it, no fill is listed and every unit is still held; then sent again, about 75 seconds later |
-| F27 | The order list stands still | The sale waits until the list moves again | v23 | Reproduced | Fixed in v23.2: goes by the position list and the trade list |
+| F26 | Angel gives an order number and there is no order behind it | The program waits for that sale until 15:20, or the trade has no resting stop | v23 | Reproduced | Fixed in v23.2: sent again after about 30 seconds, once an order list that is sure to be up to date does not have it (F35) |
+| F27 | The order list stands still | The sale waits until the list moves again | v23 | Reproduced | Fixed in v23.2: the sale goes out, and a fill in any of Angel's lists closes the trade. What may have been sold already is not sold again (F35) |
 | F28 | The log cannot be written (a full disk, a closed pipe) | The program ends with the trade open | v23 | Reproduced | Fixed in v23.2: printing can no longer end it |
 | F29 | The balance is read while a buy is not yet confirmed | The cost of that buy is taken for money withdrawn, which moves the day's limits | v23 | Reproduced | Fixed in v23.2: no such check until the buy is confirmed |
 | F30 | Angel refuses the stop several times | Up to about 4 minutes without a stop at the exchange; the program watches the price meanwhile | v23 | Reproduced | Fixed in v23.2: tried again every 30 seconds. Server: alert |
 | F31 | The program crashes, is killed, or cannot start (one failed login at 09:05 is enough) | The server wrote "restarting" five times and never started it. An open trade was left to its stop at the exchange, and the program stayed down, the next mornings too, until someone pressed Start | The server | Reproduced: found by killing v23.2 with a trade open under the real server | Fixed on the server: one wait of 30 seconds, then a real start, at most 5 times a session; the count ends with the session. TRADE LEFT OPEN is not sent while a restart is due, so nobody sells by hand just as the program takes the trade up again |
-| F32 | Angel's gateway answers a cancel instead of Angel ("too many requests", an error page) while the order list is down | Taken for a cancelled stop: the program sells while the stop still rests, and that can sell the same lots again | v23 | Reproduced | Fixed in v24: an answer without a status is no answer |
-| F33 | Angel answers no cancel request, while its order list is fine | The sale waits for that answer. If Stop is pressed, the program ends with the trade open | v23 | Reproduced | Fixed in v24: after 10 seconds Angel's own stop does the selling, moved up to just under the price |
-| F34 | The answer to a stop order is lost and the trade is sold before Angel's list shows that order | The stop stays resting after the sale; if it is hit it sells what is no longer held | v23 | Reproduced | Fixed in v24: looked for after the sale and cancelled. If the program is being stopped and Angel's list cannot be read for 2 minutes, a message says so |
+| F32 | Angel's gateway answers a cancel instead of Angel ("too many requests", an error page) while the order list is down | Taken for a cancelled stop: the program sells while the stop still rests, and that can sell the same lots again | v23 | Reproduced | Fixed in v23.2 and v24: an answer without a status is no answer |
+| F33 | Angel answers no cancel request, while its order list is fine | The sale waits for that answer. If Stop is pressed, the program ends with the trade open | v23 | Reproduced | Fixed in v23.2, v24 and the program template: after 10 seconds Angel's own stop does the selling, moved up to just under the price |
+| F34 | The answer to a stop order is lost and the trade is sold before Angel's list shows that order | The stop stays resting after the sale; if it is hit it sells what is no longer held | v23 | Reproduced | Fixed in v23.2 and v24: looked for after the sale and cancelled. v23.2 also writes every stop and every change of it down before it is sent, takes the stop over as soon as any list shows it, and looks again at the next start that day. If the program is being stopped and Angel's list is more than about 2 minutes behind, a message says so (section 10) |
+| F35 | All of Angel's lists stand still, or give only errors, just as the trade is sold or its stop is hit | They go on showing the trade as held, and the program sold it a second time: left short | v23, and the program template | Reproduced: of 112 test cases v23 failed 48, 32 of them short | Fixed in v23.2 and in the template: before anything that sells goes out a second time, one lot is bid for at ₹0.05, which cannot fill, and cancelled at once. An order list that shows it has every order Angel took before it. Until then nothing more is sold, and the program says so every minute. Server: alert |
+| F36 | The option's price stands still at Angel while the option itself falls through the stop and past its limit | The program sells by that price, so it saw nothing to sell. The stop at the exchange was hit and could not fill (F13). Open until 15:10, with no alert | v23 | Reproduced. Rare: in 878 real trades the price stood still for 3 minutes or more once | Fixed in v23.2: a price that has not moved for 3 minutes is reported, and a stop that was hit and does not fill while the price stands still is sold about a minute later. Server: alert |
+| F37 | Angel's order list is wrong or cannot be read just as a sale fills only in part, or as the price falls through the stop | Nothing says what is left to sell. v23 ended short in 66 of 432 test cases; in others the rest stayed unsold until Angel's own square-off around 15:20. One lot alone cannot fill in part | v23 | Reproduced | Fixed in v23.2: Angel is asked for that one order by itself. What it says of a finished order cannot change, so it is kept with the trade and no list that is behind can undo it. If that answer cannot be used either, nothing more is sold until the order list is up to date (F35) |
+| F38 | The server's disk is full when the program buys or sells | A buy that could not be written down is forgotten in a crash, and bought again. A finished trade whose line could not be written stayed open in the books, and was sold again or got a new stop | v23 | Reproduced | Fixed in v23.2: no buy that cannot be written down first (v24 has this too). A finished trade is booked and closed at once, and its line is written when there is room |
+| F39 | The best offer is far above the last price at the moment of buying | The program buys at market and pays that offer; it never looks at bid and offer first | v23, v23.2 | Read. Rare: of 60,240 quotes for the options it would buy, recorded on 9 days, none was more than 2.6% above the last price | **Owner decides**, because a guard changes when the program buys. v24 has one: no buy while the best offer is more than 3% above the last price, looked at again every 20 seconds. The same guard for v23.2 is built apart and not in it |
+| F40 | Angel answers no cancel, and the price has fallen through the limit of the resting stop | The stop cannot fill, and nothing may be sold beside it. The trade stayed open until Angel's own square-off around 15:20, and nothing said so | v23, and the program template | Reproduced | Fixed in v23.2 and in the template: a sale that is not done is always told, after 3½ minutes at the latest (template: 90 seconds), and every few minutes from then on. Once an order list that is sure to be up to date shows that nothing of the stop has sold, the stop is moved down to where it can sell. If Angel does not change it either, only the app is left, and the alert says so. Server: alert |
+| F41 | Angel answers that the stop is cancelled, and it is not | The program sells, and the stop rests on. When the price falls to it, it sells the same lots again: left short | v23, and the program template | Reproduced: v23 ended short in 84 of 1,080 test cases and never said so | Fixed in v23.2 and in the template: a stop whose end no list has shown counts as resting. No second one is put beside it, nothing is sold beside it once the price has been at it, and after the sale it is looked for at once, and again and again until a list that is sure to be up to date shows its end |
+| F42 | The server dies between two steps of a sale or of its booking | v23 books the sale twice when it dies just after writing the trade's line. When it dies while a sale is unanswered and the lists lag, it sells again: left short | v23 | Reproduced: the program was killed just before every request to Angel and every write of 21 trades | Fixed in v23.2: whatever is about to be sent is on file first. The next start finds out what became of it, books the sale once and at the price it really got, and sells only what is still held. The template keeps to the same order of steps |
+| F43 | Angel refuses a sale, the alert asks for a sale by hand, and somebody sells in the app while Angel's lists stand still | The program goes on trying, and an old list shows the trade as held: sold again, left short | v23, and the program template | Reproduced: short in 48 of 132 test cases | Fixed in v23.2 and in the template: from 15 seconds after such an alert, each further try to sell needs an order list no more than 10 seconds behind that shows the trade as still held (F35), and no new stop is put in place, not even when a Stop ends with the trade open. The next start after such a Stop goes by the same rule |
+| F44 | Somebody cancels the program's stop in the Angel app and sells the trade there some seconds later. Angel does the same when it squares off around 15:20 | The program took the missing stop for a fault and put a new one in place at once. Hit later, it sold the same lots again: left short | v23, and the program template | Reproduced: v23 ended short in 97 of 240 test cases, in 9 of them with Angel's lists in order (the server had gone down and come back meanwhile) | Fixed in v23.2 and in the template: a stop that somebody else cancelled is not put back for 60 seconds, and then only for what an order list no more than 10 seconds behind shows as still held (F35). The program says at once that no stop rests. Its own sale waits half a minute and looks first; after Stop or Sell now it sells as soon as an order list made since then shows the trade as held |
+| F45 | Somebody places a second stop in the app, beside the program's own | When the price falls to them both sell: left short. With one lot for each ₹1,00,000, Angel would normally refuse the second one for lack of margin | v23, and the program template | Reproduced: short in all 27 test cases | Fixed in v23.2 and in the template: v23.2 cancels its own stop and manages the other one like it; the template takes its own off and watches the price itself. Before a sale, whatever would sell the trade is cancelled, whoever placed it. No stop is placed for lots that the order list already shows as sold |
 
 Where the fixes are tested. The program: on a simulated Angel that runs its own trading loop, every fault above at least
-once (section 10). The server, in `backend/tests/`: `test_stop_once.py` (F5, F18, F19), `test_crash_restart.py` (F31), `test_server_address.py` (F16),
-`test_api.py` and `test_trade_watch.py` (F20 and the alerts), `test_program_records.py` (F21), `test_early_signs.py` (S12).
+once (section 10). The template: its own self-test and `backend/tests/test_program_template_orders.py`. The server, in
+`backend/tests/`: `test_stop_once.py` (F5, F18, F19), `test_crash_restart.py` (F31), `test_server_address.py` (F16),
+`test_api.py` and `test_trade_watch.py` (F20 and the alerts), `test_program_records.py` (F21), `test_early_signs.py`
+(S12).
 
 What the worst cases cost, at two lots:
 
@@ -241,18 +253,20 @@ a strategy keeps once it leaves its backtest.
 ## 10. The five tests of v23, 23 December 2026
 
 Real NIFTY option prices, December 2020 to December 2026: 878 trades by v23's own rules, 737 of them from the years its
-settings were chosen on and 141 that no setting was ever chosen on. One lot, ₹0.30 slippage a side, STT at 0.15%. The
-marks were written down before each test ran. v23.2 makes the same 878 trades, to the minute and the tick, so the results
-are its results too. Sections 2 to 5 used v22's rules or an earlier list of 873 trades, so their figures differ a little.
+settings were chosen on and 141 that no setting was ever chosen on. One lot, ₹0.30 slippage a side (half the gap between
+bid and offer was ₹0.20 to ₹0.28 on 9 recorded days), STT at 0.15%. The marks were written down before each test ran.
+v23.2 makes the same 878 trades, to the minute: 860 of them order for order as v23, and 18 with the sale at most 5
+seconds apart. So the results are its results too. Sections 2 to 5 used v22's rules or an earlier list of 873 trades, so
+their figures differ a little.
 
 | Test | Mark | Result | |
 |---|---|---|---|
 | 1. Stress | No crash, gap or high-volatility trade costs more than 10% of ₹1,00,000. Still a profit at ₹1 slippage a side, and break-even at ₹2 or more. Still a profit when every stop fills at the worst price of its minute, and of the 3 minutes after it | Worst trade 6.0%. Days NIFTY fell 2% or more: 15 trades, profit factor 10.1. Days it opened 1% or more lower: 22 trades, 6.3. All trades 1.39; at ₹1 a side 1.28, at ₹2 1.15, break-even ₹3.25. Stops at the worst price of their minute 1.27, of the next 3 minutes 1.11, of the next 10 minutes 0.96 | **Passed** |
 | 2. Scenarios | No what-if costs more than 30% of ₹1,00,000 | NIFTY jumps against the trade by 1%, 3%, 5%, 10%: 8.9%, 16.6%, 22.3%, 27.1%. Implied volatility falls by a fifth, a third, a half: 8.1%, 9.6%, 13.0%. Interest rate up 2 points: next to nothing. Worst of all: 27.7%, and about 20% from ₹2,00,000 up | **Passed** |
-| 3. Monte Carlo, 20,000 years | Losing year 25% or less; halted at −30% in 10% of years or less; the drawdown of 1 year in 20 at most 35% | ₹2,00,000: 20%, 6%, 30%. ₹1,00,000: 19%, **18%**: halted too often. ₹3,00,000 and more: 16% or less, 10% or less. Half the profit gone: 45% losing years; all of it gone: 70%. Drawn from the unseen trades alone: 88%, and 54% halted | **Passed from ₹2,00,000**, on all trades |
+| 3. Monte Carlo, 20,000 years | Losing year 25% or less; halted at −30% in 10% of years or less; the drawdown of 1 year in 20 at most 35% | ₹2,00,000: 20%, 6%, 30%. ₹1,25,000: 14%, 9%, 31%. ₹1,00,000: 19%, **18%**: halted too often. ₹3,00,000 and more: 16% or less, 10% or less. Half the profit gone: 45% losing years; all of it gone: 70%. Drawn from the unseen trades alone: 88%, and 54% halted | **Passed from ₹1,25,000**, on all trades |
 | 4a. Walk-forward | Settings chosen again every six months on the past only: a profit after costs, and half or more of what the choice promised | 671 trades, profit factor 1.25 to 1.32; 50% to 78% of the promise | **Passed** |
 | 4b. Unseen trades | The 141 trades no setting was chosen on make a profit after costs | Profit factor 0.91: a small loss (December 2020 to May 2021 1.03, June to December 2026 0.85) | **Not passed** |
-| 5. Pre-mortem | Every cause has a tested guard, a decision by the owner, or is named as open | The table below. It found F22 to F30 | **Done** |
+| 5. Pre-mortem | Every cause has a tested guard, a decision by the owner, or is named as open | The table below. It found F22 to F38 and F40 to F45 | **Done** |
 
 **What was tried for 4b, and why the rules were left alone.** Of 27,648 combinations of exit settings, 26% make a profit on the
 unseen trades and none of the best 1% does. Of 69 simple entry filters, the best is no better than shuffled data
@@ -264,32 +278,61 @@ the test green and prove nothing: the trades would no longer be unseen.
 without a NIFTY trade. Those 191, BANKNIFTY and the 141 unseen NIFTY trades together, 503 in all: 1.05, a small plus that
 luck explains. So the edge is neither shown nor ruled out. The next 60 real trades are the first check (section 7, rank 1).
 
+**A second study, not checked here,** ran the file of v24, which has the same rules, on NIFTY options of 2017 to 2020 as
+well (branch `risk-work`, `docs/VALIDATION.md`, section 10). Those 124 trades made a profit (profit factor 1.86). All
+268 trades the rules were not built on: 1.14, and a 79% chance that the average trade makes money. Its mark was 95%, and
+its call is no real money for now.
+
 **The regime matters more than the crash.** The worst six months of the six years were April to October 2026: quiet and
 choppy. India VIX at 12 or lower the evening before: 0.83. Between 14 and 17: 1.85.
 
 ### Pre-mortem of v23.2: each cause and its guard
 
-Order faults were tested on a simulated Angel that runs the program's own trading loop: 95 planned faults, 26 halts of the whole exchange, 33 long halts, empty order
-numbers and cut-short lists, and 1,200 days with random faults. None ended with a wrong position (v23: 12 of 600 days did).
+Order faults were tested on a simulated Angel that runs the program's own trading loop: 95 planned faults; 26 halts of
+the whole exchange; 33 long halts, empty order numbers and cut-short lists (one sale came 53 seconds after a 45-minute
+halt had ended; the mark was 20); 2,964 cases of lists that are late, stand still or give errors; 3,936 of answers from
+Angel's gateway instead of Angel, stops nobody answered for and full disks; 1,080 of a cancel that Angel confirms and
+does not make; 2,772 of somebody selling, buying, or placing and cancelling orders by hand meanwhile; 3,040 days with
+random faults, and 3,000 on which several of all these came at once. The program was also killed 9,420 times, just
+before every request to Angel and every write of a trade, and started again.
+
+No random day ended with a wrong position. 270 of the other cases ended short, in one of these four ways. The program
+said so in all but one:
+
+- 96: Angel never answered for the stop order, its order list was more than 2 minutes behind, and Stop was pressed in that time.
+- 154: orders placed by hand within seconds of the program's own, or beside a stop that still rested. The one not told is among them.
+- 17: Angel falsely said "cancelled" six times in a row while all its lists stood still.
+- 3: the server went down within a second after the sale, and no list was up to date when it came back.
+
+Where nobody could tell whether a trade was sold, it stayed open until Angel's square-off around 15:20, and the program
+said so every minute. A trade sold while all lists stood still until the close is booked by the next start. v23 did
+worse on the same kinds of test: a wrong position on 12 of 600 random days, in 111 of 276 gateway cases, in 84 of 1,080
+false cancels, none of them told, and in 239 of 1,452 cases of orders by hand. When the answer to its stop order was
+lost and Angel's lists stood still, it bought the same option six times.
 
 | Cause | Guard | Tested | Still open |
 |---|---|---|---|
 | The edge is weaker than the backtest, or gone | Weekly loss limit, a pause after 4 losses in a row, the −30% halt, the early sign after 60 trades | Tests 3 and 4 | **Yes.** No code can fix it: size and patience. Owner decides |
 | A long quiet market | Early sign on VIX; the quiet-day rule is measured (section 9) | Test 4 | **Owner decides** |
-| Bought or sold twice, or left short | Every order written down first and looked up; late, old, blank and cut-short lists not believed (F1, F2, F23 to F27) | Bench. A sale without an answer while both lists run up to 2 minutes late: sold once (v23 sold twice from 28 seconds) | |
+| Bought or sold twice, or left short | Every order written down first and looked up; late, old, blank and cut-short lists not believed; words from Angel's gateway are no answer; an order the lists do not settle is asked for by itself; nothing sold a second time without proof that the order list is up to date; "cancelled" is not believed until a list shows it (F1, F2, F23 to F27, F32 to F35, F37, F38, F41) | Bench. Lists up to 2 minutes late, standing still for a minute or the rest of the day, or giving errors only: sold once (v23 sold twice from 28 seconds) | **In part.** While nobody can tell whether the trade is sold, nothing is sold, at worst up to Angel's own square-off around 15:20. That holds for the first sale too when Angel never answered for the stop order, or when the price was at the stop as it was cancelled: that stop may have sold. No stop may rest at Angel meanwhile. The alert says so once a minute. Chosen because a short has no limit. Of 1,872 test cases with a half-filled sale or a price past the stop, none ended short; in 460 part of the trade stayed open until then |
+| A stop order is left at the exchange after the trade is sold | A stop nobody answered for is taken over as soon as any list shows it, looked for after the sale, and again at the next start that day (F34) | Bench | **In part.** All of this at once: Angel never answers for the stop order, its order list is more than about 2 minutes behind or stands still, and Stop is pressed in that time. The trade is then sold and that stop may still rest. The alert says so: cancel it in the Angel app ([RUNBOOK.md](RUNBOOK.md), section 18) |
+| Someone sells by hand, and the program sells too | Once it has asked for a look in the app, or somebody else has cancelled its stop, it sells nothing more until an order list no more than 10 seconds behind shows the trade as still held, and puts no new stop in place meanwhile (F37, F43, F44). A stop placed by hand takes the place of its own (F45) | Bench: 2,772 cases; 154 of them short. Of the 1,452 that v23 ran too, 70 (v23: 239) | **In part.** A sale by hand in the same seconds as the program's own, or while its stop still rests at Angel and is hit right after. Angel normally refuses the second kind for lack of margin. Use Stop on the dashboard, or cancel the program's open orders in the app first and then sell ([RUNBOOK.md](RUNBOOK.md), section 18) |
+| A trade that should be sold is not, and nobody knows | Every way of waiting is told: at once when Angel refuses, after a minute when the lists cannot be trusted, after 3½ minutes whatever the reason (F40). An error that comes back on every pass is told as well | Bench | **In part.** Angel neither cancels nor changes a stop that the price has fallen through: only the app can sell, or Angel's square-off around 15:20 |
+| The price the program reads is wrong, missing or stands still | A jump is read twice. An alert after 30 seconds without a price, or 3 minutes without a change. The stop at the exchange does not need that price; one that was hit and does not fill is sold (F10, F14, F36) | Bench | A wrong price that moves and looks normal |
 | A trade without a stop at the exchange | Placed right after the fill, asked for again every 30 seconds, an alert after 30 seconds (F12, F26, F30) | Bench | |
 | The exchange or Angel is down during a trade | Tries go on, spaced out (F22); alert | Bench: shut for 4 minutes up to the rest of the day | Shut until the close: nobody can sell, and the alert says so |
 | A sudden jump past the stop | None but size | Test 2 | The loss is the size's: 27% of ₹1,00,000 at a 10% jump |
 | Two copies, or two algorithms, on one account | The server takes one start at a time and refuses a second (F18) | Backend tests | A copy started by hand on the VM: never do that |
-| The server dies, restarts, or its disk fills | The state is written in one step with a copy; the trade is taken up again; the log cannot end the program (F4, F7, F15, F28) | Bench | |
+| The server dies, restarts, or its disk fills | The state is written in one step with a copy; the trade is taken up again; the log cannot end the program; no buy that cannot be written down, and a finished trade is closed whether or not its line can be written; what is about to be sent is on file first (F4, F7, F15, F28, F38, F42) | Bench: killed 9,420 times, before every request and every write | **In part.** The server goes down within about a second after the sale, with no answer for the stop order and every list standing still, and the price falls 60% before it is back: short, and told at once (3 cases) |
 | A new version goes in, or an old one back, with a trade open | Both read the same state file | Bench: between days, with a trade open and just after a buy, both ways | Not on purpose: upload with no trade open |
-| Stop is pressed while Angel refuses everything | It tries for 55 seconds, then says the trade is still open; Angel's stop stays | Bench: 6 of the 1,200 days | Press Start: it sells and books the trade |
+| Stop is pressed while Angel refuses everything | It tries for 55 seconds, then says the trade is still open, or may be sold already. Angel's stop stays if no sale was sent | Bench: on 27 of the 3,040 random days a trade stayed open, told each time | Look in the Angel app, then press Start: it looks again, sells what is left and books the trade |
 | Hand trades in the same account | Reported (F17) | Bench | Owner decides whether to stop them |
 | Size grows past the market, or past the fixed limits | At most 10 lots. The daily and weekly loss limits are fixed amounts, so they stop a larger account sooner | T5 | Owner decides before the account grows |
 | The halt locks in a loss | A message at −20% | Section 9 | Owner decides beforehand what happens at −30% |
-| The real Angel does something the simulated one does not | Paper sessions send no orders, so they cannot show it | Not tested | **Yes.** One real lot first: [RUNBOOK.md](RUNBOOK.md), section 21; then one lot a day with the app open |
+| The real Angel does something the simulated one does not, such as refusing the ₹0.05 bid of F35 or answering for one order in another form (F37) | Paper sessions send no orders, so they cannot show it. An answer it does not know is no answer: it then goes by the lists | Not tested | **Yes.** One real lot first, which tries both: [RUNBOOK.md](RUNBOOK.md), section 21; then one lot a day with the app open |
 | Angel stops taking market orders from algorithms (C1) | A refused market sale goes again as a limit order | Bench | Owner asks Angel in writing |
 
-v24 has all of these guards, with two differences: after Stop it tries for 90 seconds, not 55, and it says so when the open
-trade's price has not moved for 3 minutes. It also buys nothing while the best offer is more than 3% above the last price. How it
-was tested is in [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md).
+v24 has the guards for F1 to F34, with three differences: after Stop it tries for 90 seconds, not 55; it says so when
+the open trade's price has not moved for 3 minutes, but does not sell a stop that was hit and does not fill meanwhile
+(F36); and it buys nothing while the best offer is more than 3% above the last price (F39). It was not tested for F35 to
+F38, or for F40 to F45. How it was tested is in [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md).
