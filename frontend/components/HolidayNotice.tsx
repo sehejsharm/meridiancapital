@@ -16,6 +16,7 @@ export function HolidayNotice() {
   return (
     <div
       role="status"
+      data-e2e="calendar"
       className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-xs ${
         today ? "border-warning/50 bg-warning/10 text-warning" : "border-brand/40 bg-brand-dim text-ink"
       }`}

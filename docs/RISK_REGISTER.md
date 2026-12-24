@@ -1,10 +1,11 @@
-# Risk register: the trading program, v21 to v24
+# Risk register: the trading program, v21 to v25
 
 Every problem found in the risk review of 22 December 2026, and what was done about each the same day.
 
-- **Fixed in v23**, **Fixed in v23.2**, **Fixed in v24**: that program file has the fix. It counts once the owner uploads it.
-  v23.2 and v24 are two separate builds on v23, and both have every fix of v23. v24 (first built as v23.3; only the label
-  changed) has the fixes of F22 to F30, built a second time, and F32 to F34. It was not tested for F35 to F38, or for F40 to F45.
+- **Fixed in v23**, **Fixed in v23.2**, **Fixed in v24**, **Fixed in v25**: that program file has the fix. It counts once the
+  owner uploads it. v23.2 and v24 are two separate builds on v23, and both have every fix of v23. v24 (first built as v23.3; only
+  the label changed) has the fixes of F22 to F30, built a second time, and F32 to F34. It was not tested for F35 to F38, or for
+  F40 to F45. v25 is v24 with another entry (section 12) and the fixes of F46 to F48.
 - **Fixed on the server**: in this repository. It counts once the VM is updated.
 - **Watched**: nothing was changed, but the dashboard now looks for it and says so.
 - **Server: alert**: the dashboard notices it from what the program writes, whichever version runs, and sends a message
@@ -30,6 +31,7 @@ v22 is v21 plus two exits for winning trades: a profit floor (`FLOOR`) and a vol
 
 **Conclusion: do not upload v22.** It made money in the backtest and lost money on data it had
 never seen. v21 did the same. A second, independent data source confirmed both.
+Section 2 is about the breakout entry of v11 to v24. v25 has another entry, judged in section 12.
 
 How each item is known:
 
@@ -182,7 +184,7 @@ Real crash days were not the problem: v22 won on 6 of the 8 trades it took on th
 
 | ID | Problem | Evidence | Status |
 |---|---|---|---|
-| M1 | Quiet markets lose money | 164 trades with India VIX at 12 or lower the evening before lost money overall | Watched, and measured: see section 9. Owner decides |
+| M1 | Quiet markets lose money | 164 trades with India VIX at 12 or lower the evening before lost money overall | Watched, and measured: see sections 9 and 11. Owner decides |
 | M2 | Profit needs wild days | The wildest 5% of days made about 60% of all profit. The calmest quarter lost heavily. Both are known only afterwards | No fix |
 | M3 | A long flat market | 2015–2018 (modelled option prices): 575 trades, profit factor 1.03, so close to nothing for four years | No fix |
 | M4 | Volatility falls while NIFTY stands still | A 30% fall typically costs 2% of the account, and 4% in a 1-in-20 case (modelled) | No fix |
@@ -335,4 +337,84 @@ lost and Angel's lists stood still, it bought the same option six times.
 v24 has the guards for F1 to F34, with three differences: after Stop it tries for 90 seconds, not 55; it says so when
 the open trade's price has not moved for 3 minutes, but does not sell a stop that was hit and does not fill meanwhile
 (F36); and it buys nothing while the best offer is more than 3% above the last price (F39). It was not tested for F35 to
-F38, or for F40 to F45. How it was tested is in [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md).
+F38, or for F40 to F45. How it was tested is in [PROGRAM_CHANGELOG.md](PROGRAM_CHANGELOG.md). v25 has
+v24's order handling and three more guards (F46 to F48, section 12).
+
+## 11. The tests v24 failed: what a better entry can and cannot fix, 24 December 2026
+
+The validation study failed v24 on eight tests. Its results were reproduced here to the trade (268 trades, +1.20%, profit factor 1.14, 79%), then
+better entries were looked for on the years the rules were built on, on SENSEX and BANKNIFTY, and on 2015 to 2020. Plan, code and every
+round: [research/entry](../research/entry/README.md).
+
+**One change helped: no new trade on a day when India VIX closed at 12 or lower the evening before.** Entries, exits and size stay v24's.
+
+| Test | v24 | With the rule | Mark | |
+|---|---|---|---|---|
+| Chance that the average trade makes money, 268 days it was not built on, the program's own fills | 79% | 83% | 95% | **Not passed** |
+| The same with 631 SENSEX and BANKNIFTY trades (the one-lot test) | 77% (79% in the study, which measured what real fills lose on more trades) | 88% | 80% | **Passed** |
+| Cross-validation: paths in profit | 8 of 9 | 9 of 9 | 90% | **Passed** |
+| Bought a minute late, from the program's real first minute | 68% kept | 72% kept | 70% | **Passed**, barely |
+| White, Hansen, with every new try counted | 0.110, 0.035 | 0.133, 0.025 | 0.05 | White **not passed** |
+| Deflated Sharpe | 0.03 | 0.09 | 0.95 | **Not passed** |
+| All settings moved up to 20%: share that keeps half the profit | 53% | 41% (the VIX level moves too) | 90% | **Not passed** |
+| Price sources agree | 94% to 98% | the same | 99% | Harmless: the trades come out the same |
+
+- **Over all 881 trades** the rule leaves out 164, lifts the profit factor from 1.38 to 1.50, keeps 107% of the profit and makes the worst fall a fifth smaller.
+  Any level from 11.5 to 12.5 does much the same.
+- **It is a small plus, not a cure.** The days since December 2020 had been measured with it before (section 9). Its only first look was 2017 to 2020,
+  and there it changed nothing: +3.8% a trade before, +3.7% after. SENSEX and BANKNIFTY helped to choose it, so 88% flatters it.
+- **Deflated Sharpe and White cannot be fixed in the program.** They count how many settings were tried, so every new search makes them harder to
+  pass. Only frozen rules and new days help. At about 10 trades a month the 95% takes some 8 months if new trades go like the backtest, and over 3 years if they go like the 268.
+- **What did not help:** the breadth of the 50 stocks, the day's range, smoothed prices, buffers, 1,364 other kinds of entry over 11 years (the best one
+  fell apart on real option prices), and strikes deeper in the money.
+- **One lead to watch, not a rule:** v24's trades on days when the 50 stocks had traded more shares than usual by the breakout averaged +3.3%, the others +0.9% (1,967 trades
+  outside the 268). It was not tried on the 268 days. Only days still to come can judge it.
+- **2015 to 2020 with modelled option prices:** 718 trades outside the judged days made +0.1% on average, the same picture as M3.
+
+## 12. v25: another entry, and the tests v24 failed, 24 December 2026
+
+The owner's condition for a new version: the main test at 95% or more, and a clear edge. No setting of the breakout entry got there (section 11), so
+the entry was replaced. v25 buys on **trend days**: once NIFTY stands 1.75 times its usual distance from the previous close, between 11:45 and 13:59.
+Contract, size, stops, exits and halts are v24's. Plan, code and every result: [research/trendday](../research/trendday/README.md).
+
+| Test | v24 | v25 | Mark | |
+|---|---|---|---|---|
+| **Main test**: chance that the average trade makes money, on option prices of days the entry was not chosen on (NIFTY, BANKNIFTY, SENSEX) | 85% | **99.4%** | 95% | **Passed** |
+| The same on NIFTY alone | 81% | 94.4% | 80% | **Passed** |
+| The signal alone, NIFTY 2008 to 2014, never opened before | 53.5% | 99.9% | 95% | **Passed** |
+| Cross-validation: paths in profit | 8 of 9 | 9 of 9 | 90% | **Passed** |
+| Bought a minute late | 68% kept | 94% kept | 70% | **Passed** |
+| White, Hansen | 0.110, 0.035 | 0.025, 0.015 | 0.05 | **Passed**, among 180 neighbouring settings |
+| All settings moved up to 20% at once: share that keeps half the profit | 53% | 91% | 90% | **Passed**, barely. On the unseen trades alone 69% |
+| Deflated Sharpe, which counts the tries | 0.03, on its own tuned years | 0.98, on the main test's days | 0.95 | **Passed**, counting the three rules ever looked at on those days. NIFTY alone 0.77, not enough by itself |
+| Price sources agree | 94% to 98% | 94% to 96% on the new prices | 99% | Not passed, harmless: on the 7 days of 2020 that two sources share, v25 makes the same 7 trades |
+
+**The program makes the rule's trades.** Its own trading loop, run over every one of these NIFTY days with real prices and a simulated Angel, made 128 trades: +4.2% of the
+premium each, profit factor 1.51. With them in place of the rule's own, the main test gives 99.7%, and 99.2% if every stop fills at the worst price of its minute.
+
+**What is still weak.** It is an edge, not a promise:
+
+- **The main test is wider than the one v24 failed.** It adds NIFTY and BANKNIFTY days of 2020 and 2021 that nobody had opened, and SENSEX and BANKNIFTY of 2026.
+  On the old test's days alone v25 has 91 trades: +2.5% each and 84%, too few to pass by themselves.
+- **NIFTY since the end of May 2026 lost 2.2% a trade** (28 trades, profit factor 0.75). v24 lost there too, on three times as many trades.
+- **2023 and 2025 made nothing.** NIFTY alone from 2024 to 2026: +1.35% a trade, 76% on its own.
+- **It trades about once a week**, on Wednesday to Friday with today's Tuesday expiries, so the 60 trades of the early sign (section 7) take more than a year.
+- **It earns less than v24's backtest promised.** v24's figure came from the days its settings were chosen on.
+- On v24's own tuned years v24 still looks better. On the days neither was chosen on, v25 made about twice as much with a third of the trades and a third of the worst fall.
+- One correction was made after the look. It added six trades and left the 99.4% as it was; both runs are kept.
+
+**The owner kept one lot per ₹1,00,000 of balance for v25 (24 December 2026)**, so one lot below ₹2,00,000. The other choice was never to go under two lots. In 20,000 years drawn from real weeks,
+most of them from days the entry was chosen on, the rule gives a middle year of +5% against +14% and a losing year in 41% against 22%, but a smaller worst fall (one year in ten: 16% against 21%)
+and hardly ever the −30% halt (0.04% against 2%). v25 needed no change.
+
+**New order handling in v25**, because a trend day can last for hours and a breakout lasts a minute or two. (Before the two branches were
+brought together these were F35 to F37.)
+
+| ID | Problem | What happens | Seen in | Known by | Status |
+|---|---|---|---|---|---|
+| F46 | The disk is full while a trade is open, and the program is started again | The state file could not be saved, so the program knows of no trade today and buys again while the signal is there | v24 (1 of 420 random days) | Reproduced | Fixed in v25: a note of the day's purchase is kept in a second file, written before the buy. The open trade itself stays under Angel's stop and is reported, not managed |
+| F47 | Every buy fails (refused, rejected or no answer) | With a signal that lasts, a new buy every 20 seconds: over 100 orders | v25, before the fix | Reproduced | Fixed in v25: 20 seconds, then twice as long each time, up to 15 minutes; at least 5 minutes after a buy Angel never answered |
+| F48 | A session is missing from Angel's candles, or its last candle is | The move would be measured from the wrong close | v25, before the fix | Reproduced | Fixed in v25: Angel's own previous close has to agree within 0.3%, otherwise no trade that day |
+
+**Not known yet:** v25 has only met a simulated Angel. New on the real one are three requests for 36 days of candles before the market opens, and the previous close Angel quotes for NIFTY.
+The program writes both into its log every morning.
