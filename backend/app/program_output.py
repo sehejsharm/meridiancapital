@@ -392,7 +392,7 @@ class ProgramOutput:
         snap["position"] = None
         snap["ts"] = _minute(trade["exit_ts"]).replace(" ", "T") + ":00"
         self.db.kv_set(key, snap)
-        self.db.add_equity_sample(snap["ts"][:10], equity, realised, peak, day, algo_id=algo_id)
+        self.db.add_equity_sample(snap["ts"][:10], equity, realised, peak, day, algo_id=algo_id, mode=mode)
         self.db.add_event(
             "info", f"last figures brought past the sale of {pos.get('tsym') or 'the open trade'} "
             f"at {_minute(trade['exit_ts'])[11:]}: equity Rs {equity:,.2f}, day {day:+,.2f}",
@@ -440,7 +440,7 @@ class ProgramOutput:
                 self.db.add_equity_sample(
                     snap["market"]["session_date"], acct["equity"], acct["realised_today"],
                     acct["peak_equity"], acct["day_pl"], algo_id=algo_id,
-                    spot=(snap.get("signal") or {}).get("spot"),
+                    spot=(snap.get("signal") or {}).get("spot"), mode=sup.state.mode,
                 )
                 self._sampled[algo_id] = time.time()
             return True

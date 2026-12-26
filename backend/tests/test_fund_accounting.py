@@ -65,6 +65,82 @@ def test_closing_equity_is_the_last_sample_of_each_session(db):
     assert nav.closing_equity(db, "alpha") == {"2026-01-05": D("101000.00"), "2026-01-06": D("99000.56")}
 
 
+def paper(db, day: str, opening: float, profit: float, algo: str = "alpha") -> None:
+    """A session on paper: Angel's real balance that morning, then the same with a paper trade's result on top."""
+    db.add_equity_sample(day, opening, 0.0, opening, 0.0, algo_id=algo, mode="paper")
+    db.add_equity_sample(day, opening + profit, profit, opening + max(profit, 0), profit, algo_id=algo, mode="paper")
+
+
+def test_a_paper_trade_never_reaches_the_nav(db):
+    """On paper the program reports Angel's real balance with the paper result on top. The NAV took that last figure
+    of the day, so a paper win or loss stood in the clients' NAV until the next real-money session."""
+    fid = fund(db, "2026-12-23", NO_FEES)
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 100_000, "2026-12-23")
+    sample(db, "2026-12-23", 100_000)
+    paper(db, "2026-12-29", 100_000, -2_500)
+    paper(db, "2026-12-30", 100_000, 4_000)
+    db.add_equity_sample("2026-12-31", 101_200, 1_200, 101_200, 1_200, algo_id="alpha", mode="live")
+    b = accounting.build(db, fid, "2026-12-31")
+    assert [row(b, d)["nav"] for d in ("2026-12-29", "2026-12-30", "2026-12-31")] == [D("100000"), D("100000"), D("101200")]
+    assert [b.algo_pnl["alpha"][d] for d in ("2026-12-29", "2026-12-30", "2026-12-31")] == [D(0), D(0), D("1200")]
+    assert acct(b, a, "2026-12-30")["capital"] == D("100000")
+    assert_identity(b)
+
+
+def test_a_paper_day_still_shows_what_angel_had_that_morning(db):
+    """Angel's own charges for the last real trade are in the next morning's balance, paper day or not."""
+    sample(db, "2026-12-23", 101_000)
+    paper(db, "2026-12-24", 100_940, 700)
+    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("101000.00"), "2026-12-24": D("100940.00")}
+
+
+def test_real_money_and_paper_on_one_day_close_at_the_real_figure(db):
+    """Real money in the morning and a new version on paper after it, or the other way round."""
+    db.add_equity_sample("2026-12-24", 100_300, 300, 100_300, 300, algo_id="alpha", mode="live")
+    paper(db, "2026-12-24", 100_250, 900)
+    paper(db, "2026-12-28", 100_250, -900)
+    db.add_equity_sample("2026-12-28", 100_800, 550, 100_800, 550, algo_id="alpha", mode="live")
+    assert nav.closing_equity(db, "alpha") == {"2026-12-24": D("100300.00"), "2026-12-28": D("100800.00")}
+
+
+def test_a_paper_day_without_an_opening_balance_carries_the_last_close(db):
+    sample(db, "2026-12-23", 100_000)
+    db.add_equity_sample("2026-12-24", 103_000, None, None, None, algo_id="alpha", mode="paper")
+    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("100000.00")}
+
+
+def test_an_algorithm_that_only_ever_ran_on_paper_keeps_its_paper_curve(db):
+    paper(db, "2026-12-28", 100_000, 500)
+    paper(db, "2026-12-29", 100_500, -200)
+    assert nav.closing_equity(db, "alpha") == {"2026-12-28": D("100500.00"), "2026-12-29": D("100300.00")}
+
+
+def test_an_older_database_learns_which_days_were_paper(tmp_path, monkeypatch):
+    """Balances stored before the column existed take their mode from the run that wrote them."""
+    import sqlite3
+
+    from shared.db import Database
+
+    path = tmp_path / "old.db"
+    db = Database(path)
+    for ts, mode in (("2026-12-23T09:05:00", "live"), ("2026-12-24T09:05:00", "live"), ("2026-12-24T11:37:00", "paper"), ("2026-12-28T09:05:00", "paper")):
+        with db.conn() as c:
+            c.execute("INSERT INTO engine_runs(started_ts, pid, mode, trigger, algo_id) VALUES(?, 1, ?, 'x', 'alpha')", (ts, mode))
+            c.execute("INSERT INTO engine_runs(started_ts, pid, mode, trigger, algo_id) VALUES(?, 2, 'live', 'x', 'beta')", (ts,))
+    marks = (("2026-12-23T15:30:00", 100_000, 0, "alpha"), ("2026-12-24T11:30:00", 100_300, 300, "alpha"), ("2026-12-24T15:30:00", 101_000, 700, "alpha"),
+             ("2026-12-28T15:30:00", 104_000, 3_700, "alpha"), ("2026-12-28T15:30:00", 50_000, 100, "beta"))
+    con = sqlite3.connect(path)
+    con.executescript("ALTER TABLE equity_samples DROP COLUMN mode;")
+    con.executemany("INSERT INTO equity_samples(ts, session_date, equity, day_pl, algo_id) VALUES(?, substr(?1, 1, 10), ?, ?, ?)", marks)
+    con.commit()
+    con.close()
+    monkeypatch.setattr("shared.db._initialised", set())            # the server restarts on the new code
+    db = Database(path)
+    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("100000.00"), "2026-12-24": D("100300.00"), "2026-12-28": D("100300.00")}
+    assert nav.closing_equity(db, "beta") == {"2026-12-28": D("50000.00")}
+
+
 def test_nav_carries_forward_over_days_without_a_session(db):
     fid = fund(db, "2026-01-02", NO_FEES)
     a = investor(db, "A")

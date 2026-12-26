@@ -20,6 +20,10 @@ No figures in this file; the repository is public.
 
 - An algorithm's daily closing equity is the last equity sample of the session the program
   recorded (its Angel balance figure). A fund's NAV is the sum over its algorithms.
+- A session on paper closes at the balance Angel showed that morning. The program's own figure on
+  paper is that balance plus the paper trade's result, which is nobody's money. Each sample is
+  stored with paper or real beside it. An algorithm that has never traded real money keeps its
+  paper curve.
 - Days with no sample carry the previous value forward (weekends, holidays): no P&L.
 - Fund gross P&L for a day = NAV(close) - NAV(previous close) - net external flows booked that
   day. Flows are effective at the start of their day. A deposit into an Angel account must be

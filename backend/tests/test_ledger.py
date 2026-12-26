@@ -92,6 +92,16 @@ def test_headline_figures_are_real_money_only_and_from_angel(tmp_db):
     assert s["reconciled"] == 2
 
 
+def test_the_last_closing_balance_leaves_a_paper_trade_out(tmp_db):
+    """The dashboard's daily balances are Angel's: on a paper day that is the morning's balance."""
+    tmp_db.add_equity_sample("2026-12-23", 50000.0, 0.0, 50000.0, 0.0, algo_id=ALGO, mode="live")
+    tmp_db.add_equity_sample("2026-12-23", 50400.0, 400.0, 50400.0, 400.0, algo_id=ALGO, mode="live")
+    assert ledger.closing_balances(tmp_db, ALGO, today="2026-12-26")[-1]["equity"] == 50400.0
+    tmp_db.add_equity_sample("2026-12-24", 50390.0, 0.0, 50390.0, 0.0, algo_id=ALGO, mode="paper")
+    tmp_db.add_equity_sample("2026-12-24", 51590.0, 1200.0, 51590.0, 1200.0, algo_id=ALGO, mode="paper")
+    assert [r["equity"] for r in ledger.closing_balances(tmp_db, ALGO, today="2026-12-26")] == [50390.0, 50390.0]
+
+
 def test_daily_closing_balances_are_the_next_mornings_opening(tmp_db):
     opening(tmp_db, "2026-10-09", 44013.00)
     opening(tmp_db, "2026-10-12", 45291.21)

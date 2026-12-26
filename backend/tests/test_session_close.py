@@ -177,6 +177,20 @@ def test_a_stopped_status_carries_no_figures():
     assert has_figures({"money": {"balance": 100.0}}) is True
 
 
+def test_a_balance_is_stored_with_paper_or_real_beside_it(tmp_db, tmp_path):
+    """The fund's NAV reads these balances: a paper result must be known as one."""
+    import json
+
+    (tmp_path / "program.py").write_text("# stub\n")
+    (tmp_path / "gk50k_status.json").write_text(json.dumps(LAST_FLAT))
+    for mode in ("paper", "live"):
+        sup = OneSup(tmp_path)
+        sup.state.mode = mode
+        assert ProgramOutput(tmp_db, fleet=None).publish_status("og", sup) is True
+    with tmp_db.conn() as c:
+        assert [r["mode"] for r in c.execute("SELECT mode FROM equity_samples ORDER BY id")] == ["paper", "live"]
+
+
 def test_the_last_words_never_overwrite_the_sessions_figures(tmp_db, tmp_path):
     import json
 

@@ -4,6 +4,9 @@ An algorithm's closing equity for a session is the last equity sample the progra
 recorded that session (its Angel balance figure). Calendar days with no session
 (weekends, holidays, a day it did not run) carry the previous close forward: no P&L.
 
+A session on paper closes at the balance Angel showed that morning. The program's own
+figure is that balance plus the paper trade's result, and no money was made or lost.
+
 Cash booked to an algorithm's account between two sessions is added to the carried
 figure from its date (flows are effective at the start of their day), so a deposit
 made on a Saturday, or before the program's first session, is not read as a loss
@@ -19,7 +22,11 @@ from app.fund.models import ZERO, money
 
 
 def closing_equity(db, algo_id: str) -> dict[str, Decimal]:
-    """{session_date: closing equity} for one algorithm: each session's last sample.
+    """{session_date: closing equity} for one algorithm: each session's last real-money sample.
+
+    On a day that ran on paper only: the opening balance, Angel's own that morning (nothing on
+    record: the day is left out and the last close is carried). An algorithm that has never
+    traded real money keeps its paper curve.
 
     Hops the (algo_id, session_date, id) index from one session to the next, as
     app/ledger.openings does for the first sample: two seeks per session."""
@@ -31,13 +38,23 @@ def closing_equity(db, algo_id: str) -> dict[str, Decimal]:
                    SELECT (SELECT MIN(session_date) FROM equity_samples
                            WHERE algo_id = ?1 AND session_date > day.d)
                    FROM day WHERE day.d IS NOT NULL)
-               SELECT e.session_date, e.equity
+               SELECT e.session_date, e.equity, e.day_pl, e.mode
                FROM day JOIN equity_samples e
-                 ON e.id = (SELECT MAX(id) FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d)
+                 ON e.id = IFNULL(
+                     (SELECT MAX(id) FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d AND mode IS NOT 'paper'),
+                     (SELECT MAX(id) FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d))
                ORDER BY e.session_date""",
             (algo_id,),
         ).fetchall()
-    return {r["session_date"]: money(r["equity"]) for r in rows if r["equity"] is not None}
+    real = any(r["mode"] != "paper" for r in rows)
+    out: dict[str, Decimal] = {}
+    for r in rows:
+        equity = r["equity"]
+        if real and r["mode"] == "paper":
+            equity = None if r["day_pl"] is None else Decimal(str(equity)) - Decimal(str(r["day_pl"]))
+        if equity is not None:
+            out[r["session_date"]] = money(equity)
+    return out
 
 
 def days(start: str, end: str) -> list[str]:
