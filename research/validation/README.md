@@ -24,7 +24,7 @@ program, a stop, a size or a halt. The marks in [PLAN.md](PLAN.md) were committe
 | `armed.py` | The program file itself as the judge: its own trades with stops filled inside the minute, a whole account on its own saved state, its brakes, and whether there is an edge on its fills (10) |
 | `fixes.py` | What would help the failed tests, tried on the old years only (10) |
 | `store_2020.py` | Builds the stores v25 is judged on besides those: weekly options of 2020 to May 2021, and the 2017-2020 store with the index days v25's signal needs in front (11) |
-| `trendday.py` | v25's rule, and the program file's own trades, on the days it was not built on, next to v24's (11) |
+| `trendday.py` | v25's rule, and the program file's own trades, on the days it was not built on, next to v24's (11). Its folder needs both replays of `armed.py`, `trades` and `quiet`: the file trades on two days on which the engine does not |
 | `restarts.py` | What v25's entry hangs on: damaged, late or missing candles, and the process killed at each call to Angel and started again (11) |
 | `track.py`, `baseline.json` | Sections 5.1 and 6: live trades against the backtest |
 

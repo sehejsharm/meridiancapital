@@ -1,15 +1,17 @@
-# Validation of v23.2, 23 December 2026
+# Validation of the live strategy, 23 to 26 December 2026
 
 The full institutional checklist, run on the live strategy's rules with real NIFTY option prices: 881 trades, December 2020
 to December 2026. Pass marks were committed before any test ran ([PLAN.md](../research/validation/PLAN.md)). Nothing in the
-program, its stops, its size or its halts was changed. Updated the same day with runs of two real program files: v23.1, and v24, the one
-that was to be armed (section 10). v24 has v23.2's rules.
+program, its stops, its size or its halts was changed. Sections 1 to 9 are about v23.2's rules, which v24 shares. Three real program files
+were run as well: v23.1, v24 (section 10) and v25, which has another entry (section 11, with a pre-mortem).
 
-**The call, 23 December 2026: no real money for now.** v24 works as it should, but on its own trades the edge is not established and one
-of the three conditions for one lot was missed, 79.2% against 80% (section 10). Section 8 said no real money; section 9 moved that to one
-lot at most, once the file itself had been tested. Section 10 is that test.
+**The call, 26 December 2026: v25 is not to be armed as it is. Once its one fault is fixed, one lot at most.** On days it was
+not built on it just passes the edge test, 95.7% where 95% was needed, and fails once the three rules tried on those days are counted.
+It meets the three conditions for one lot, but it buys on a wrong previous close (section 11). v24 stays at no real money: 79%, and one of
+the three conditions missed (section 10).
 
-**Result: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** The code, the data
+**Result for v23.2: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** (v25: 13 passed, 8 failed,
+2 measured only, 1 could not be run.) The code, the data
 and the fills hold up. The statistics do not: the good result sits on the years the settings were chosen on.
 
 | | Trades | Profit factor | Average trade, % of premium | 95% range |
@@ -403,17 +405,148 @@ once on days it has not seen, with the mark written first. The ideas below were 
 
 v24 has never traded on the real Angel. How Angel's own lists and answers behave when it is under strain is only simulated here.
 
+## 11. v25, the trend-day entry
+
+On 26 December 2026 the owner sent program v25 and asked for every test again, with a pre-mortem. It keeps v24's contract, size, stops,
+exits, halts and order handling. Its entry is new: from 11:45 to 13:59 it buys the side NIFTY has moved to, once that move is 1.75
+times its usual size since the previous close. That is about 48 trades a year instead of 147. The marks were committed before these
+runs ([PLAN.md](../research/validation/PLAN.md), last part). It was not a blind test: the session that built v25 had published its own.
+
+**The edge test just passes: 95.7% where 95% was needed. It is a thin pass, and it fails once the three rules tried on these days are
+counted. The three conditions for one lot are met. The file fails one safety mark: it buys on a wrong previous close. So: not as it is;
+once that is fixed, one lot at most.**
+
+### Is there an edge?
+
+One lot, Rs 0.30 slippage a side, today's charges, the file's own trades on a simulated Angel. "New" means days the entry was not
+chosen on.
+
+| | Trades | Won | Average trade, % of premium | 95% range | Profit factor | Chance it makes money |
+|---|---|---|---|---|---|---|
+| 2017-2020 | 82 | 50% | +6.9 | +1.3 to +13.1 | 2.60 | 99.3% |
+| December 2020 to May 2021 | 20 | 40% | +2.0 | -7.7 to +9.1 | 1.15 | 67% |
+| Since 28 May 2026 | 28 | 25% | -3.5 | -13.7 to +8.7 | 0.69 | 26% |
+| **All new NIFTY days** | 130 | 43% | **+3.9** | -0.5 to +8.7 | 1.48 | **95.7%** |
+| The days v24 was judged on | 93 | 40% | +2.6 | -2.3 to +7.7 | 1.20 | 85% |
+| New days of NIFTY, SENSEX and BANKNIFTY | 215 | 47% | +5.2 | +1.3 to +9.2 | 1.73 | 99.5% |
+| The years it was built on | 239 | 44% | +2.6 | -0.2 to +5.4 | 1.47 | 96.6% |
+
+- **It is a thin pass.** Other random draws give 95.4% to 95.8%, and whole quarters instead of weeks 92%. Two more average losses would put
+  it back under 95%.
+- **Two trades decide it.** My first run replayed only the days on which the rule engine trades: 128 trades, 93.9%. The mark asks for every
+  trade the file itself makes. On 24 April 2017 and 27 August 2018 only the file trades, because the engine finds no price for its contract
+  in the signal minute. Both buys were checked against the recorded prices; both won.
+- **It fails when the tries are counted.** v25 is the third rule judged on these days. Deflated for three tries: 0.82, where 0.95 was needed.
+- **Five trades carry it.** They made 92% of the new-day profit. Without the best 10 of 130 it is a loss.
+- **Nothing since March 2026.** The last new high was on 19 March. The 28 trades since 28 May lost 3.5% each, with ten losses in a row
+  from 17 July to 17 September. 2023 and 2025 made nothing either.
+- **The entry does pick the right side.** On the 128 new trades the other side at the same minute loses, and 3.7% of 20,000 coin flips
+  do as well. Since 28 May 2026 it does not: the other side would have made a small profit.
+- **It hangs on the fills.** With every stop filled at the worst price of its minute: +2.8% a trade, chance 91%.
+- **It did better than v24.** On the same new days v24's rules make +1.2% a trade in 380 trades, chance 81%, and their deepest
+  fall is nearly three times as large.
+- **The signal itself is visible on older index prices.** On NIFTY's index minutes of 2008 to 2014, on which nothing was chosen, the index went
+  on in the signal's direction by 0.07% on average until 15:09 (540 signals, range -0.01% to 0.14%), and by 0.10% (0.05% to 0.16%) when it was
+  sold as soon as the move fell back. BANKNIFTY 2010 to 2014: 0.12% and 0.14% (376 signals). Random entries: nothing. This is my own code and
+  it agrees with the builder's test. It says nothing about option costs.
+- **Why the builder's figures differ:** 99.4% counts SENSEX and BANKNIFTY too, which v25 cannot trade. On NIFTY alone it has 94.4% with its
+  engine and 96.5% on the file's own trades: its replay misses two days after holidays, and trades on one day because a session is
+  missing from its price history.
+- Starting the program at five different minutes, 11:36 to 11:40, changes no trade.
+
+### The three conditions for one lot
+
+| On the file's own fills | Needed | v24 | v25 |
+|---|---|---|---|
+| Chance that the average trade makes money, NIFTY 2017-2020 | 80% | 97% | 99.3% |
+| The same on all the new days, with SENSEX and BANKNIFTY | 80% | 79.2%, failed | 99.5% |
+| An account from Rs 1,55,000 in 2019-2020, on the file's own saved state | no -30% halt | no halt, fell 8% | no halt, fell 7% |
+
+### What failed, what it means, and what would have to change
+
+Two columns for v25: the days v24 was tested on, December 2020 to December 2026 (287 trades), then every NIFTY day since 2017 (367).
+
+| Test | Mark | v24 | v25 | v25, 2017-2026 | What failing means | What would have to change |
+|---|---|---|---|---|---|---|
+| **New days, three tries counted** | 0.95 | 0.53 | 0.82 | | The pass above can still be luck: three rules had a try | More new trades at this average. Nothing in the program |
+| 1.1a Deflated Sharpe, all tries | 0.95 | 0.02 | 0.00 | 0.00 | After 778,545 tried settings, luck alone finds a better one | Freeze the rules and judge them on days still to come |
+| 1.1b Overfitting (PBO) | 10% good, over 50% fails | 15% | 61% | 44% | The setting that looks best on half the days is often below average on the other half: tuning adds nothing | The same. Do not tune it further |
+| 1.2 Cross-validation | 90% | 89% | 78% | **100%** | On 2 of 9 paths, settings picked on the rest lost money | The same |
+| 1.3 White, Hansen | 0.05 | 0.11, 0.053 | 0.056, 0.073 | **0.013**, 0.083 | The best rule may only be the luckiest | The same |
+| 1.4 Settings moved | 90% keep half | 55% | 88% | **92%** | Starting at 12:00 instead of 11:45 costs 44% of the profit | An entry that hangs less on its first minutes |
+| 1.5b Bootstrap | above zero | +1.1% to +4.5% | -0.4% to +4.7% | **+0.6% to +5.6%** | Too few trades to rule out zero | More trades |
+| 3.3 Factors | t of 2 | 3.7 | 1.7 | | Big market days explain much of the profit; the rest may be luck. Against factors one could trade it is 2.0 | More trades |
+| 4.3 Other price sources | 99% | 94-98% | 93-98.5% | | Harmless: traded on the other prices, the results are nearly the same | Nothing in the program |
+| **New: wrong previous close** | never buys on it | not used | buys | | See below | A small guard |
+
+- **More failures than v24, from a third of the trades.** Most of these tests ask whether luck can be ruled out, and 287 trades in
+  six years answer that less well than 881. With 2017 to 2020 added, cross-validation, White's test, the moved settings and the bootstrap
+  pass. Hansen's test and the deflated Sharpe still fail, and overfitting lands between its two marks.
+- **The builder reports 1.2 to 1.4 as passed.** It counts those years and compares v25 with 180 neighbours of its own entry. That way I get
+  White 0.019, Hansen 0.007 and 9 of 9 paths too. The table compares it with 6,000 settings of entry, contract and exits, as for v24.
+- **Now passed, and failed by v24:** a minute late (82% of the profit left, against 65%) and the pooled condition above.
+- **Passed again:** noise, random entries (in 5 of 6 variants, 96% to 98%; the sixth, 79%, buys at a random minute of days already known
+  to have a signal), 10 lots, the 5-second replay (only 7 trades), regimes, BANKNIFTY and SENSEX, look-ahead,
+  missing days, repeat runs. **Not run:** 5.1, live against backtest.
+
+### Does the file do what it should?
+
+| Test | Result |
+|---|---|
+| Its own self-test, with Angel's library | 415 of 415 |
+| Against v24 | Only the entry and what it needs is new. Its signal is the same as mine on all 2,479 sessions |
+| All 367 recorded NIFTY days with a signal | It traded on every one: the same contract on 363, and the same kind of exit too on 353. No trade left open, no errors, no false guard message, at most 29 order requests in a day |
+| All 258 new NIFTY days with a contract to buy and no trade by the engine | No trade on 256; the 2 others are the days above |
+| Size and halts | 1 lot under Rs 2,00,000, 2 from there, 3 at Rs 3,10,000, never more than 10. No buy 31% under the peak, at the weekly limit, or with Halt new entries pressed. Stop sells within 5 seconds |
+| Candles more than 3 minutes old, or an offer 15% above the last price | No buy on 6 of 6 days each; at 2% above it buys |
+| Every sale refused for an hour | 317 order requests in the busiest hour; Angel's limit is 1,000 |
+| No buy goes through | At most 36 requests in an hour, where v24 sent 90 to 225 |
+| Price frozen, option slides 60% | The stop at Angel sells; a message comes after 3 minutes |
+| Price frozen, option jumps 60% past the stop at once | Still held after 30 minutes on 6 of 6 days, closed at 15:10, with a message after 3 minutes, as in v24 |
+| Ended without warning at any call to Angel around the buy and the sale, and started again a minute later (336 crashes on 8 trade days) | Never bought twice, never sold too much, left no trade and no order open. Once it did not buy at all: the order had not reached Angel |
+| The same 336 crashes with the disk full as well | Never bought twice, never sold too much. But it does not manage the open trade any more, and says so: 145 of 214 crashes with a trade open, 32 of them without a stop at Angel |
+| Angel's 36 days of candles refused, empty or not answered | No buy all day, 3 requests a minute at most. Refused until 12:30, it buys at 12:31 |
+| The last session missing from them | No buy without Angel's own previous close. With it, it buys if the two are within 0.3% |
+| **The last price in them 1% wrong, Angel's own previous close right** | **It buys on 11 of 12 days without a signal.** It writes "1% apart" in the log and trusts the candles |
+
+**How far this reaches.** With the last price 1% wrong the program's own functions would buy on 412 to 460 of 590 quiet days, and take the
+wrong side on about one trade day in ten. With 0.5% it is 188 to 245. It has not been seen in the data: on 1,482 real sessions the
+last candle and the official close were never more than 0.68% apart. How often Angel's own candles are wrong is not known.
+**A guard is ready to be proposed:** no buy that day when the two differ by more than 0.5%. It would have blocked 3 of the 1,482
+sessions, none of them with a trade. On a trial copy it stopped every wrong buy of the row above and left the 6
+normal trades as they were. It does not catch smaller errors: at 0.4% there would still be a wrong buy on 146 to 189 of 590 quiet days.
+Asking for the signal from both closes would catch nearly all of them, but it moves or drops 45 of 285 normal trades.
+
+### Pre-mortem
+
+It is December 2027 and v25 has reached its -30% halt. What happened? Most likely causes first; the order is judgement, the evidence is above.
+
+| | Cause | What guards against it now | Tested here | Still open |
+|---|---|---|---|---|
+| 1 | **The edge was luck** | The -30% halt and a small size | Yes, above: a thin pass | **Yes. No code can fix it** |
+| 2 | **A long losing run, and the plan was changed halfway** | Only the -30% halt. In 367 trades the pause after four losses came 20 times and skipped three trades, two of them winners, because v25 trades about once a week. The weekly limit is out of reach at one lot: its worst week used 30% of it | Yes: ten losses in a row in 2026, no halt | **Owner:** decide beforehand what happens at -20% and at -30% |
+| 3 | **It bought on a wrong previous close** | A line in the log. It buys all the same | Yes | **Yes: the guard above** |
+| 4 | **It crashed with a trade open and stayed down** | Angel's stop, and Angel's own square-off near the close. The server's restart is fixed on `test` and not yet on `main` | Yes: started again a minute later it took the trade up again in every one of 336 crashes on 8 trade days | **Yes: bring `main` and the VM up to `test`** |
+| 5 | **The real Angel behaved differently** | None. New for v25: three requests for 36 days of candles before the open, and Angel's own previous close | No: every run here is on a simulated Angel | **Yes, until the first real trades** |
+| 6 | **NIFTY jumped 5% against the trade at once** | None: a stop cannot help. It costs about 12% of Rs 1,00,000 a lot, 25.5% in the worst case, never more than the option cost | Modelled (3.2) | Only the size helps |
+| 7 | **The price froze and the option jumped past the stop** | A message after 3 minutes | Yes: still held after 30 minutes on 6 of 6 days, closed at 15:10 | **Yes: a new exit rule, the owner's decision** |
+| 8 | **It traded two lots, or a deposit started it again after the halt** | None: two lots from Rs 2,00,000, and money added after the halt counts as recovered | Yes | **Owner:** stay under Rs 2,00,000; no deposit after a halt |
+| 9 | **The rules changed**: weekly expiries, the expiry day, market orders from algorithms | It buys only with an expiry 2 to 6 days away. A refused market sale goes again as a limit order | In part | Test again before trading under new rules |
+| 10 | **It was tuned again on the same days** | None | PBO 61%: more tuning adds nothing | Judge changes only on days still to come |
+| 11 | Bought twice, or left short, after a crash | A note of each buy on disk before it is sent | Yes: 336 crashes, before and after each call to Angel around the buy and the sale. It never bought twice, never sold too much and left nothing open. The same 336 crashes with a full disk: again never twice, but it no longer knows its own trade. It says so once and leaves it alone: 145 of the 214 crashes with a trade open, 32 of them without a stop at Angel | A full disk and a crash together: sell the trade by hand. Angel squares it off near the close |
+| 12 | Angel refused every sale and the program flooded it | Tries are spaced out | Yes: at most 317 requests in an hour, the limit is 1,000. 27 to 36 when no buy goes through (v24: 90 to 225) | |
+
 ## For the owner to decide
 
 Nothing below has been done.
 
-1. **Whether to follow the call in section 10.** Nothing was halted or started from here.
-2. **If it is armed anyway:** v24, not v23 or v23.1, which can pass Angel's request limit. One lot, which means a balance under
-   Rs 2,00,000; stop for good at the -30% halt; no deposit after it.
-3. **Two guards, approved on 23 December 2026, are in v24 and tested (section 10).** A message when an open trade's price has not
-   changed for 3 minutes: it sells nothing. No buy while the best offer is more than 3% above the last price: it looks again every 20
-   seconds, and if the quote cannot be read the buy goes ahead. Of 41,448 real recorded quotes over 24 days, 3 were above 3%.
-4. **Do not pick new settings from the unseen days.** They would stop being unseen.
+1. **Whether to follow the call in section 11.** Nothing was halted or started from here.
+2. **The guard against a wrong previous close.** No buy on a day when Angel's own previous close and the last price in its candles differ
+   by more than 0.5%. v25 was written to trust the candles, and its self-test expects that, so this changes its entry: it needs the
+   owner's word, a new file, and the usual checks.
+3. **If v25 is armed after that:** one lot, which means a balance under Rs 2,00,000; stop for good at the -30% halt; no deposit after it.
+   Bring `main` and the VM up to `test` first, outside market hours, so that a crashed program is started again.
+4. **Do not pick new settings from the new days,** and do not tune the entry again on the old ones.
 
 ## What this cannot show
 
