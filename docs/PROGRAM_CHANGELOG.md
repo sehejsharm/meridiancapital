@@ -42,6 +42,7 @@ had never seen. The faults v21 and v22 share, and what is done about each, are i
 
 | Study | Finding |
 |---|---|
+| Every version, v5 to v25, on the same seen and unseen days (26 Dec 2026, asked for by the owner; `research/trendday/versions.py`). 21 versions are 12 different sets of rules; nothing is on record for v1 to v4 | On all unseen days v25 is the best: profit factor 1.69 on 213 trades, 99.4%, and 97% after counting that 12 were compared. Next is v18 with 1.11, 94.8% and 84%. The later exits did better only on the days they were built on: v20 to v24 fall from 1.51 to 1.06. On unseen NIFTY days from Wednesday to Friday, all the program can trade now, v25 is the weakest (0.88 on 58 trades) and v18 the best (1.29 on 182), but v18 is not proven there either: 83% after 12 tries, 0.99 without its best 5 trades. Since 28 May 2026 no version has made money on NIFTY. No change |
 | Exit search (576,232 combinations) | Nothing beat today's exits by more than luck explains (reality check P = 0.73); only 6 combinations beat it in all six years |
 | Arming the trail at +25% | Better over two years, clearly worse over five. Watched on live trades (Analytics), not adopted |
 | Entry filters (quiet market, 30-minute momentum, channel edge, later start, breakout confirmation) | Not proven; entries left alone |

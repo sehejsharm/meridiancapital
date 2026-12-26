@@ -76,6 +76,7 @@ The numbers are at the end of [PLAN.md](PLAN.md), the scripts in `calendar/`.
 | `sources.py`, `sources_bn.py`, `sources_trades.py` | The new option prices against other sources |
 | `cal.py`, `close.py`, `gap.py` | Checks of the calendar, the closing auction and gaps in the prices |
 | `engine3.py` | `research/validation/engine.py` (branch `risk-work`) with a forced entry and later exits added |
+| `versions.py`, `versions.txt` | 26 December: every version's rules, v5 to v25, on the same seen and unseen days |
 | `calendar/` | 26 December: slippage, the eight ideas, the weekdays. `opn.py` holds the shared parts, `look6.py` the one look; `spread.py` reads the quotes. The 5-second scripts are not here |
 | `program/` | Runs the program itself, day after day, and compares it with the rule. The program is private and not here |
 
