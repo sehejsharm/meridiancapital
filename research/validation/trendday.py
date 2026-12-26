@@ -97,7 +97,10 @@ def replaced(X, folder):
     ret, net, used, gap = T["ret"].copy(), T["net"].copy(), [], {}
     nifty = np.array([not s.startswith(("C", "D ")) for s in T["set"]])
     for j in np.flatnonzero(nifty):
-        r = rows[kinds.get(T["set"][j], "mai"), T["date"][j]]
+        r = rows.get((kinds.get(T["set"][j], "mai"), T["date"][j]))
+        if r is None:                                                    # a day that was not replayed (runs over some of the days only)
+            ret[j] = net[j] = np.nan
+            continue
         used.append(r)
         if r["program"] and r["program"]["x"] is not None:
             ret[j] = F.share(r)
