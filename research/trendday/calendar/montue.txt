@@ -1,0 +1,19 @@
+this week's contract, 1 day left
+  NIFTY, Mon and Tue since Sept 2025 (exactly as now)          10  pf 0.23  -7.65%  won 20%    6.9%
+  NIFTY, any weekday, May 2021 to May 2026                     61  pf 0.60  -3.31%  won 38%   12.1%
+  all markets, any weekday                                    159  pf 0.97  -0.76%  won 42%   35.8%
+    the same, stops at the worst price of their minute        159  pf 0.75  -2.80%  won 39%    9.6%
+this week's contract, 0 days left (expiry day)
+  NIFTY, Mon and Tue since Sept 2025 (exactly as now)           9  pf 2.44  +11.75%  won 44%   82.8%
+  NIFTY, any weekday, May 2021 to May 2026                     71  pf 2.16  +9.39%  won 48%   99.2%
+  all markets, any weekday                                    179  pf 1.30  +3.95%  won 45%   94.0%
+    the same, stops at the worst price of their minute        179  pf 0.95  +0.24%  won 42%   53.4%
+next week's contract, 7 or 8 days left
+  NIFTY, Mon and Tue since Sept 2025 (exactly as now)          17  pf 1.12  +1.90%  won 35%   65.3%
+  NIFTY, any weekday, May 2021 to May 2026                    128  pf 1.00  +0.26%  won 41%   56.8%
+  all markets, any weekday                                    212  pf 1.06  +1.04%  won 43%   82.6%
+    the same, stops at the worst price of their minute        212  pf 0.97  +0.44%  won 41%   64.4%
+SENSEX (expires on Thursdays now), 2 or 3 days left
+  SENSEX, Mon and Tue since Sept 2025 (exactly as now)         18  pf 1.16  +2.69%  won 44%   67.5%
+  SENSEX, 2 or 3 days left, any weekday                        48  pf 1.23  -0.60%  won 38%   42.5%
+  SENSEX, 2 to 6 days left, any weekday                       109  pf 1.38  +1.92%  won 45%   80.1%
