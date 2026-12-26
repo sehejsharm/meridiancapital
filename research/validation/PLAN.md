@@ -284,3 +284,11 @@ at any point of the day it never buys twice.
 
 **Pre-mortem.** It is a year from now and the account has hit its halt or worse. Every cause that can be named is listed with its guard, whether
 the guard was tested here, and what is still open. No mark: it is a list, not a test.
+
+## A correction after the first look (26 December 2026)
+
+My first run of the main test replayed only the days on which the rule engine trades: 128 trades, 93.9%, under the mark. The mark above asks
+for the file's own trades on every NIFTY day the rule was not built on. The builder's notes name three days on which only the file trades,
+and their figure (96.5%) made me look. So the other days with a contract to buy were replayed as well, every one of them and not only
+those three. No rule, mark, price or cost was changed. **This correction came after I had seen a result under the mark, and it moves the
+result over it**, so both figures are reported.

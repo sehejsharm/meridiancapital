@@ -6,7 +6,8 @@
 store_old3: NIFTY's month-end options 2017-2020 (nifty_old.py, then store_2020.py longer). store_w20: the weekly options of 2020
 (store_2020.py weekly). store2: store.py's, with the fresh SENSEX and BANKNIFTY days. edge: the rule in the engine. file: the trades the
 program file itself made in the replay (armed.py trades), a line for each folder: stops filled on the way through the minute, or at its
-worst price. Prints shares of the premium, no rupees."""
+worst price. A folder holds the replays of the days with a rule trade and of the quiet days, so that a trade only the file makes counts
+too; the names start with old, w20 or mai, by store. Prints shares of the premium, no rupees."""
 import glob
 import json
 import sys
@@ -85,7 +86,8 @@ def edge(*stores):
 
 def replaced(X, folder):
     """The rule's trades with NIFTY's replaced by the ones the file made, and SENSEX's and BANKNIFTY's moved by what the file loses on
-    average against the engine for that kind of exit (the program cannot trade them). -> (columns, the replayed days)"""
+    average against the engine for that kind of exit (the program cannot trade them). NIFTY days on which only the file traded (replays of
+    the quiet days, in the same folder) are added. -> (columns, the replayed days with a trade, the average loss by kind of exit)"""
     import armed as F
     rows = {}
     for f in sorted(glob.glob(folder + "/*.json")):
@@ -113,7 +115,17 @@ def replaced(X, folder):
         ret[j] += mean[int(T["why"][j])]
         net[j] += mean[int(T["why"][j])] * T["entry"][j] * (net[j] / (T["ret"][j] * T["entry"][j]))
     keep = ~np.isnan(ret)
-    return {k: v[keep] for k, v in (T | {"ret": ret, "net": net}).items()}, used, mean
+    T = {k: v[keep] for k, v in (T | {"ret": ret, "net": net}).items()}
+    for name, S, days in X.sets:
+        for d in [] if name.startswith(("C", "D ")) else days:
+            r = rows.get((kinds.get(name, "mai"), str(S.days[d])))
+            if r is None or r["backtest"] or not r["program"] or r["program"]["x"] is None:
+                continue
+            q, v = r["program"], F.share(r)
+            used.append(r)
+            one = dict(set=name, date=r["day"], week=(S.dord[d] - 1) // 7, ret=v, net=v * q["e"] * 65, entry=q["e"], m=int(q["sec"] // 60) - 1, xm=int(q["xsec"] // 60), day=d)
+            T = {k: np.append(c, one.get(k, np.nan if c.dtype.kind == "f" else -1)) for k, c in T.items()}
+    return T, used, mean
 
 
 def file(old, w20, main, *folders):
@@ -122,9 +134,10 @@ def file(old, w20, main, *folders):
     for f in folders:
         T, used, gap = replaced(X, f)
         done = [r for r in used if r["program"]]
-        same = [r for r in done if r["backtest"]["c"] == r["program"]["c"]]
-        late = np.array([r["program"]["sec"] - r["backtest"]["m"] * 60 for r in done])
-        print(f"== {f}: {len(used)} days with a trade by the rule, the file traded on {len(done)}, the same contract {len(same)}, the same kind of exit too "
+        both = [r for r in done if r["backtest"]]
+        same = [r for r in both if r["backtest"]["c"] == r["program"]["c"]]
+        late = np.array([r["program"]["sec"] - r["backtest"]["m"] * 60 for r in both])
+        print(f"== {f}: {sum(bool(r['backtest']) for r in used)} days with a trade by the rule, the file traded on {len(both)}, and on {len(done) - len(both)} more; the same contract {len(same)}, the same kind of exit too "
               f"{sum(r['backtest']['why'] in R.SAME.get(r['program']['why'], ()) for r in same)}, left open or short {sum(r['program']['held'] != 0 for r in done)}, errors {sum(bool(r['errors']) for r in used)}, "
               f"guard messages {sum(bool(r['said']) for r in used)}, most order requests in a day {max(r['orders'] for r in used)}; bought {np.median(late):.0f} s after the minute (at most {late.max():.0f} s)")
         print("   the file less the engine, by exit, % of premium:", {E.WHY[k]: round(100 * v, 2) for k, v in gap.items()}, "| exits", dict(Counter(r["program"]["why"] for r in done)))
