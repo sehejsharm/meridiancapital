@@ -1,12 +1,12 @@
 """Section 10: the program file that is to be armed, judged by its own trades (PLAN.md, "The file that is to be armed").
 
-    python -I armed.py trades  <program.py> <store> <out.json> <first day> <last day> <worker> <workers> [path|worst]
+    python -I armed.py trades  <program.py> <store> <out.json> <first day> <last day> <worker> <workers> [path|worst] [trades|quiet]
     python -I armed.py account <program.py> <store> <first day> <last day> <opening balance> <out.json> [deposit after the halt]
     python -I armed.py brakes  <program.py> <store> <out.json> <worker> <workers>
     python -I armed.py edge    <store with the fresh data> <folder of trades files> [folder with the worst-price fills]
 
 The program file is private and not in this repository: give a copy with its logins blanked, in a folder of its own. trades runs every
-day on which the backtest trades from the program's real first candle, each from a fresh balance. account runs one balance session after
+day on which the backtest trades from the program's real first candle, each from a fresh balance (quiet: the other days). account runs one balance session after
 session on the program's saved state, loading the program anew every morning as the server does. Prints shares and ratios, no rupees."""
 import glob
 import json
@@ -24,7 +24,7 @@ import engine as E  # noqa: E402
 import program as R  # noqa: E402
 import versions as V  # noqa: E402
 
-RULES = {**V.RULES["v20-v23.2"], "START": 614, "CUT": 839}
+RULES = E.V25 if E.TREND else {**V.RULES["v20-v23.2"], "START": 614, "CUT": 839}      # RULE=v25 in the environment: program v25
 OLD_LAST = "2020-12-28"                                 # the days after it are in the store used before
 
 
@@ -52,7 +52,7 @@ class Angel(R.Angel):
         return {"status": True, "data": {"summary": {"total_charges": f"{t:.2f}", "breakup": []}}}
 
 
-def day(path, S, d, cash, tmp, angel=Angel, start="10:12", end="15:14", book=None, before=None, hook=None, over=None):
+def day(path, S, d, cash, tmp, angel=Angel, start="11:36" if E.TREND else "10:12", end="15:14", book=None, before=None, hook=None, over=None):
     """One session of a freshly loaded program whose files live in tmp. -> (the simulated Angel, the program's lines)"""
     at = str(S.days[d])
     P = R.load(path)
@@ -101,12 +101,12 @@ def filled(api, side):
     return [o for o in api.book if o["transactiontype"] == side and int(o["filledshares"])]
 
 
-def trades(path, store, dst, first, last, worker, workers, fills="path"):
+def trades(path, store, dst, first, last, worker, workers, fills="path", which="trades"):
     R.Angel.path, every = fills == "path", E.run
 
     def only(S, c, **k):                                # days without a backtest trade are left to the full replay of program.py
         r = every(S, c, **k)
-        return {a: b[r["fail"] == 0] for a, b in r.items()}
+        return {a: b[(r["fail"] == 0) == (which == "trades")] for a, b in r.items()}
     E.run = only
     res = R.replay(R.load(path), E.Store(store), first, last, int(worker), int(workers), RULES)
     with open(dst, "w") as f:
@@ -128,7 +128,7 @@ def account(path, store, first, last, cash, dst, deposit="0"):
             if not first <= str(S.days[d]) <= last or not (can(d) or d and can(d - 1)):
                 continue
 
-            def over(api, clock, stop=14 * 60 + 3 if can(d) else 10 * 60 + 17):
+            def over(api, clock, stop=14 * 60 + 3 if can(d) else 11 * 60 + 41 if E.TREND else 10 * 60 + 17):
                 if filled(api, "SELL") and api.held() == 0:
                     return clock.t > max(o.get("at", 0) for o in api.book) + 180
                 return not api.held() and clock.now().hour * 60 + clock.now().minute >= stop

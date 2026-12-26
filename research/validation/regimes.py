@@ -62,7 +62,8 @@ def regimes(S, t, vix, nday):
            "opening gap": {"down 0.5% or more": gap <= -.005, "small": abs(gap) < .005, "up 0.5% or more": gap >= .005},
            "days to expiry": {str(k): t["dte"] == k for k in range(2, 7)},
            "weekly expiry day": {"Thursday (to Aug 2025)": d < "2025-09-01", "Tuesday (since Sep 2025)": d >= "2025-09-01"},
-           "signal time": {"10:15-10:45": S.m[t["i"]] < 645, "10:45-11:30": (S.m[t["i"]] >= 645) & (S.m[t["i"]] < 690), "after 11:30": S.m[t["i"]] >= 690}}
+           "signal time": {"at the first minute, 11:45": S.m[t["i"]] == 704, "11:46 to 12:30": (S.m[t["i"]] > 704) & (S.m[t["i"]] < 750), "after 12:30": S.m[t["i"]] >= 750} if E.TREND else
+           {"10:15-10:45": S.m[t["i"]] < 645, "10:45-11:30": (S.m[t["i"]] >= 645) & (S.m[t["i"]] < 690), "after 11:30": S.m[t["i"]] >= 690}}
     out = {g: {k: row(n[w], u[w]) for k, w in v.items() if w.sum()} for g, v in grp.items()}
     bad = [f"{g}: {k}" for g, v in out.items() for k, r in v.items() if r["trades"] >= 60 and r["pf"] < .8]
     r1 = dict(zip(nd[1:], cl[1:] / cl[:-1] - 1))

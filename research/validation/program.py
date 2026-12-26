@@ -2,7 +2,8 @@
 
     python -I program.py <program.py> <store dir> <out.json> replay|faults [first day] [last day] [worker] [workers] [version]
 
-[version] names the rules in versions.py that the backtest beside the replay uses (v23.2's unless given).
+[version] names the rules in versions.py that the backtest beside the replay uses (v23.2's unless given). For program v25 set RULE=v25
+in the environment: its entry reads 36 days of candles first, so its sessions start a few minutes before its window opens.
 
 The program file is private and is not in this repository: give a copy outside it, in a folder of its own. No network and no
 credentials are used: Angel's library is replaced before the program can load it, and the clock only moves when the program waits.
@@ -24,6 +25,7 @@ import versions as V  # noqa: E402
 
 warnings.simplefilter("ignore")
 DAY0 = datetime(1970, 1, 1)
+START_AT, LEAD = ("11:36", -7) if E.TREND else ("10:14", -2)      # when a replayed session starts, and a fault case before its signal
 IST = timedelta(hours=5, minutes=30)
 DONE = ("complete", "rejected", "cancelled")
 SAME = {"SL@EXCH": ("STOP", "BE", "TRAIL"), "STOP": ("STOP", "BE", "TRAIL"), "LATE_TP": ("LATE_TP",), "REVERSE_BRK": ("REVBRK",),
@@ -66,6 +68,9 @@ class Angel:
         self.ask_over = 0.0                                 # how far the offer is above the last price
         self.no_depth = False                               # the bid and offer cannot be read
         self.bars_until = None                              # no candle after this minute
+        self.close_quoted = S.x[S.d0[d] - 1, 3] / 100.0 if d else None    # the previous close Angel sends with NIFTY's price
+        self.past = lambda rows, lo, hi: rows               # what Angel's candles of earlier sessions look like
+        self.candle_calls = []
         self.fault = lambda o: ""
         self._request = None
         a, b = S.d0[d], S.d0[d + 1]
@@ -196,7 +201,8 @@ class Angel:
     def ltpData(self, exch, _tsym, token):
         self.match()
         px = self.index() if exch == "NSE" else self.quote(int(token))
-        return {"status": True, "data": {"ltp": px}} if px else {"status": False, "message": "no price"}
+        more = {"close": self.close_quoted} if exch == "NSE" and self.close_quoted else {}
+        return {"status": True, "data": {"ltp": px, **more}} if px else {"status": False, "message": "no price"}
 
     def getMarketData(self, mode, tokens):
         if mode == "FULL" and self.no_depth:
@@ -208,15 +214,20 @@ class Angel:
     def getCandleData(self, p):
         lo, hi = (datetime.strptime(p[k], "%Y-%m-%d %H:%M") for k in ("fromdate", "todate"))
         S, out = self.S, []
-        for q in range(max(0, self.d - 8), self.d + 1):
+        self.candle_calls.append((self.clock.t, lo, hi))
+        for q in range(max(0, self.d - 45), self.d + 1):
             day = datetime.fromisoformat(str(S.days[q]))
-            if day.date() < lo.date():
+            if day.date() < lo.date() or day.date() > hi.date():
                 continue
             for j in range(S.d0[q], S.d0[q + 1]):
                 t = day + timedelta(minutes=int(S.m[j]))
                 if lo <= t <= hi and (q < self.d or self.bars_until is None or S.m[j] <= self.bars_until):
                     if t + timedelta(minutes=1) <= self.clock.now():
                         out.append([t.strftime("%Y-%m-%dT%H:%M:%S+05:30"), *(float(v) / 100 for v in S.x[j]), 0])
+        if hi.date() < self.clock.now().date():
+            out = self.past(out, lo, hi)
+            if isinstance(out, dict):
+                return out
         return {"status": bool(out), "data": out}
 
     def rmsLimit(self):
@@ -296,7 +307,7 @@ def replay(P, S, first, last, worker, workers, rules):
         d, day = int(r["day"][g]), str(S.days[r["day"][g]])
         if not first <= day <= last or g % workers != worker:
             continue
-        api, lines, rows = session(P, S, d, "10:14")
+        api, lines, rows = session(P, S, d, START_AT)
         bt = None if r["fail"][g] else dict(m=int(S.m[r["i"][g]]) + 1, c=int(r["c"][g]), e=float(r["entry"][g]), x=float(r["exit"][g]), xm=int(S.m[r["xi"][g]]), why=E.WHY[r["why"][g]])
         buy = next((o for o in api.book if o["transactiontype"] == "BUY" and int(o["filledshares"])), None)
         sells = [o for o in api.book if o["transactiontype"] == "SELL" and int(o["filledshares"])]
@@ -314,13 +325,14 @@ def replay(P, S, first, last, worker, workers, rules):
 def faults(P, S, _first, _last, worker, workers, _rules):
     """Each fault on a few real trade days."""
     r = E.trades(S)
-    pick = [g for g in range(len(r["day"])) if r["entry"][g] < 300 and int(S.m[r["i"][g]]) < 780 and str(S.days[r["day"][g]]) > "2026-07"][::12][:6]
+    pick = [g for g in range(len(r["day"])) if r["entry"][g] < 300 and int(S.m[r["i"][g]]) < 780 and str(S.days[r["day"][g]]) > "2026-07"]
+    pick = pick[::max(1, len(pick) // 6)][:6] if E.TREND else pick[::12][:6]
     out, turn = {}, iter(range(99))
 
     def hhmm(m):
         return f"{m // 60:02d}:{m % 60:02d}"
 
-    def case(name, start_after=-2, end_after=20, **kw):
+    def case(name, start_after=LEAD, end_after=20, **kw):
         if next(turn) % workers != worker:
             return
         res = []

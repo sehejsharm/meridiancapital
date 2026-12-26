@@ -1,4 +1,5 @@
 """The live program's rules (v23.2 = v20's entries and exits) on the store, compiled, with every setting a parameter.
+With RULE=v25 in the environment the settings are program v25's: its trend-day entry (TK, TN), the same exits.
 
 `check.py` shows it gives the research lab's own trades: same day, contract, entry, exit minute, reason and price.
 Research only: nothing here is imported by the backend, the dashboard or the trading program.
@@ -15,12 +16,18 @@ from numba import njit, prange
 STT, SLIP = 0.0015, 0.30
 LOT = {"NIFTY": 65, "BANKNIFTY": 30, "SENSEX": 20}
 NAMES = ["LB", "START", "CUT", "ITM", "DMIN", "DMAX", "PMAX", "STOP", "BE", "W0", "W1", "WT", "RUN_AT", "RUN_GAP",
-         "LTP_LV", "LTP_MIN", "RB_R", "SIG_K", "PD_K", "PD_N", "EOD", "DIN", "DOUT", "WORST"]
+         "LTP_LV", "LTP_MIN", "RB_R", "SIG_K", "PD_K", "PD_N", "EOD", "DIN", "DOUT", "WORST", "TK", "TN"]
 LIVE = dict(LB=90, START=615, CUT=840, ITM=2, DMIN=2, DMAX=6, PMAX=600, STOP=.30, BE=.20, W0=.275, W1=.20, WT=180,
             RUN_AT=.90, RUN_GAP=.10, LTP_LV=.40, LTP_MIN=180, RB_R=1, SIG_K=1, PD_K=.2, PD_N=5, EOD=909,
             DIN=0,      # minutes after the signal's close at which the buy fills (0: at that close, as the lab; d: open of minute d)
             DOUT=0,     # minutes by which every exit is late
-            WORST=-1)   # 0..n: a stop fills at the lowest price of its minute and of the next n (-1: at the stop, as the lab)
+            WORST=-1,   # 0..n: a stop fills at the lowest price of its minute and of the next n (-1: at the stop, as the lab)
+            TK=0,       # v25: buy once the move since the previous close is TK times its usual size (0: the breakout entry)
+            TN=14)      # ... usual: its average size at that minute over the last TN sessions
+V25 = dict(START=704, CUT=839, TK=1.75, TN=14)       # its first candle is 11:44's, which closes at 11:45; its last 13:58's
+TREND = os.environ.get("RULE") == "v25"
+if TREND:
+    LIVE.update(V25)
 IX = {n: i for i, n in enumerate(NAMES)}
 OFF = dict(STOP=.99, BE=99, RUN_AT=99, LTP_LV=99, RB_R=-1, SIG_K=-1, PD_K=-1)      # the value that switches a part off
 WHY = ["STOP", "BE", "TRAIL", "LATE_TP", "REVBRK", "SIGBRK", "PDH", "EOD", "NONE"]
@@ -119,6 +126,52 @@ def signal(P, x, m, a, b):
 
 
 @njit(cache=True)
+def at_minute(m, d0, q, t):
+    """The row of session q's last candle that started at or before minute t (-1: none yet)."""
+    a, b = d0[q], d0[q + 1]
+    j = min(b - 1, a + max(0, t - 555))
+    while j >= a and m[j] > t:
+        j -= 1
+    while a <= j < b - 1 and m[j + 1] <= t:
+        j += 1
+    return j if j >= a else -1
+
+
+@njit(cache=True)
+def trend_signal(P, x, m, d0, d, least=10):
+    """v25's entry: the first closed minute of the window at which the index stands TK times its usual distance or more from the
+    previous session's last close. Usual: the mean distance at that minute over the last TN sessions, each from its own previous
+    close; a session without a price by that minute does not count, and `least` must. Same tuple as signal()."""
+    tn = int(P[25])
+    if d < tn + 1:
+        return -1, 0, 0.0, 0.0
+    prev = float(x[d0[d] - 1, 3])
+    for i in range(d0[d], d0[d + 1]):
+        if m[i] < P[1] or m[i] >= P[2]:
+            continue
+        s, n = 0.0, 0
+        for q in range(d - tn, d):
+            j = at_minute(m, d0, q, m[i])
+            if j >= 0:
+                s += abs(x[j, 3] / x[d0[q] - 1, 3] - 1.0)
+                n += 1
+        if n < min(least, tn) or s <= 0:
+            continue
+        z = (x[i, 3] / prev - 1.0) / (s / n)
+        if abs(z) >= P[24]:
+            hi, lo = 0, 2**31 - 1                    # the channel the exits read: the LB closes before this one
+            for j in range(max(0, i - int(P[0])), i):
+                hi, lo = max(hi, x[j, 3]), min(lo, x[j, 3])
+            return i, (1 if z > 0 else -1), hi / 100.0, lo / 100.0
+    return -1, 0, 0.0, 0.0
+
+
+@njit(cache=True)
+def entry(P, x, m, d0, d):
+    return trend_signal(P, x, m, d0, d) if P[24] > 0 else signal(P, x, m, d0[d], d0[d + 1])
+
+
+@njit(cache=True)
 def trade(P, i, b, sg, c, k, dte, chh, chl, lv, x, m, p):
     """One trade from its signal row i to its sale, once the contract c (strike k) is known. b: the session's end, lv: the previous
     session's high (call) or low (put). Same result tuple as one_day."""
@@ -201,7 +254,9 @@ def trade(P, i, b, sg, c, k, dte, chh, chl, lv, x, m, p):
             if P[16] >= 0 and ((s_ <= chh - P[16] * (chh - chl)) if sg > 0 else (s_ >= chl + P[16] * (chh - chl))):
                 why = 4
             if why < 0 and P[17] >= 0:
-                wrong = (1.0 - s_ / chh) if sg > 0 else (s_ / chl - 1.0)
+                # from the channel's edge, or from the entry's own close for a v25 trade bought inside the channel
+                top, low = (min(chh, spot), max(chl, spot)) if P[24] > 0 else (chh, chl)
+                wrong = (1.0 - s_ / top) if sg > 0 else (s_ / low - 1.0)
                 if wrong >= P[17] * sig * math.sqrt(max(1.0, float(held))):
                     why = 5
             if why < 0 and P[18] >= 0 and lv == lv and held >= P[19] and sg * (s_ - (lv + sg * buf)) <= 0:
@@ -237,12 +292,12 @@ def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
     a, b = d0[d], d0[d + 1]
     if fi >= 0:
         i, sg = fi, fs
-        ch, cl = x[i, 3], x[i, 3]
+        ch = cl = x[i, 3] if P[24] <= 0 else x[max(0, i - 1), 3]       # v25 leaves the entry's own close out of its channel
         for j in range(max(0, i - int(P[0])), i):
             ch, cl = max(ch, x[j, 3]), min(cl, x[j, 3])
         chh, chl = ch / 100.0, cl / 100.0
     else:
-        i, sg, chh, chl = signal(P, x, m, a, b)
+        i, sg, chh, chl = entry(P, x, m, d0, d)
     if i < 0:
         return (1,) + no
     best = -1

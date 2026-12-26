@@ -105,6 +105,7 @@ def five_sec(S, t, raw):
         i = t["i"][j]
         ch = S.x[i - 90:i, 3] / 100
         hi, lo, spot = ch.max(), ch.min(), S.x[i, 3] / 100
+        top, low = (min(hi, spot), max(lo, spot)) if E.TREND else (hi, lo)      # what the failed-breakout exit measures from
         lv = S.ph[t["day"][j]] if sg > 0 else S.pl[t["day"][j]]
         ok = np.isfinite(lv) and ((lo < lv < spot) if sg > 0 else (spot < lv < hi))
         buf = .2 * iv * spot * math.sqrt(60 / 375 / 252)
@@ -117,7 +118,7 @@ def five_sec(S, t, raw):
                 why = None
                 if (s <= lo) if sg > 0 else (s >= hi):
                     why = "REVBRK"
-                elif ((1 - s / hi) if sg > 0 else (s / lo - 1)) >= iv / math.sqrt(94500) * math.sqrt(max(1, held)):
+                elif ((1 - s / top) if sg > 0 else (s / low - 1)) >= iv / math.sqrt(94500) * math.sqrt(max(1, held)):
                     why = "SIGBRK"
                 elif ok and held >= 5 and sg * (s - (lv + sg * buf)) <= 0:
                     why = "PDH"

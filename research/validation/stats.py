@@ -1,6 +1,7 @@
 """Section 1 of PLAN.md: is the profit real, or found by searching?   python -I stats.py <store dir> <out.json> <part>
 
 Parts: overfit (1.1-1.3), sens (1.4), noise and search (1.5a), boot (1.5b), ablate (1.6). Research only.
+RULE=v25 in the environment runs them on program v25: its entry's settings are drawn, moved and taken out with the exits'.
 """
 from __future__ import annotations
 
@@ -19,7 +20,10 @@ import engine as E  # noqa: E402
 # Settings the change log and the lab record as tried up to v20 and after it: 576,232 exits, 166,000 no-trail exits,
 # 27,648 and 3,600 and 2,300 and 2,000 more, and 65 entry changes.
 ON_RECORD = 576_232 + 166_000 + 27_648 + 3_600 + 2_300 + 2_000 + 65
+if E.TREND:                                       # v25 kept those exits and tried about 700 settings of its entry (branch test, research/trendday)
+    ON_RECORD += 700
 NSET = 6000
+FEW = 60 if E.TREND else 200                      # settings with fewer trades than this are left out: about a quarter of the live rule's
 
 
 def universe(n, seed=11):
@@ -30,6 +34,12 @@ def universe(n, seed=11):
     while len(rows) < n:
         dmin, dmax = pick((0, 6), (1, 6), (2, 6), (3, 6), (2, 4), (2, 8), (0, 2), (4, 8))
         w0 = pick(.15, .2, .25, .275, .3, .35)
+        if E.TREND:                                   # clock times are the start of the last candle read: 674 is 11:15
+            rows.append(E.cfg(LB=pick(30, 45, 60, 75, 90, 105, 120), START=pick(674, 689, 704, 719, 734, 749, 764), CUT=pick(779, 809, 839, 869), TK=pick(1.25, 1.5, 1.75, 2., 2.25), TN=pick(10, 12, 14, 17, 20),
+                              ITM=pick(-1, 0, 1, 2, 3, 4), DMIN=dmin, DMAX=dmax, STOP=pick(.2, .25, .3, .35, .45, .6), BE=pick(.1, .15, .2, .25, .3, .4),
+                              W0=w0, W1=min(w0, pick(.1, .15, .2, .25)), RUN_AT=pick(.6, .9, 1.2, 99), LTP_LV=pick(.3, .4, .5, .6, 99),
+                              LTP_MIN=pick(120, 180, 240), RB_R=pick(-1, .5, .75, 1), SIG_K=pick(-1, .75, 1, 1.5, 2), PD_K=pick(-1, .1, .2, .3)))
+            continue
         rows.append(E.cfg(LB=pick(30, 45, 60, 75, 90, 105, 120, 150, 180), START=pick(585, 600, 615, 630, 660), CUT=pick(720, 780, 840, 870),
                           ITM=pick(-1, 0, 1, 2, 3, 4), DMIN=dmin, DMAX=dmax, STOP=pick(.2, .25, .3, .35, .45, .6), BE=pick(.1, .15, .2, .25, .3, .4),
                           W0=w0, W1=min(w0, pick(.1, .15, .2, .25)), RUN_AT=pick(.6, .9, 1.2, 99), LTP_LV=pick(.3, .4, .5, .6, 99),
@@ -144,7 +154,7 @@ def overfit(S):
     D = E.many(S, U, days)
     seen = ~S.unseen[days]
     n = (D != 0).sum(1)
-    keep = (n >= 200) | (np.arange(len(U)) == 0)
+    keep = (n >= FEW) | (np.arange(len(U)) == 0)
     U, D = U[keep], D[keep]
     out = {"settings": len(U)}
     for name, k in (("tuned", seen), ("all", np.ones(len(days), bool))):
@@ -175,19 +185,20 @@ def overfit(S):
 def sens(S):
     days = np.flatnonzero(S.has)
     names, rows = ["live"], [E.cfg()]
-    cont = ["LB", "START", "CUT", "PMAX", "STOP", "BE", "W0", "W1", "WT", "RUN_AT", "RUN_GAP", "LTP_LV", "LTP_MIN", "RB_R", "SIG_K", "PD_K", "PD_N"]
+    cont = ["LB", "START", "CUT", "PMAX", "STOP", "BE", "W0", "W1", "WT", "RUN_AT", "RUN_GAP", "LTP_LV", "LTP_MIN", "RB_R", "SIG_K", "PD_K", "PD_N"] + (["TK", "TN"] if E.TREND else [])
 
     def move(n, f):
         v = E.LIVE[n]
         if n in ("START", "CUT"):                     # clock settings move as minutes after the open
             return 555 + round((v - 555) * f)
-        return max(1, round(v * f)) if n in ("LB", "WT", "LTP_MIN", "PD_N") else v * f
+        return max(1, round(v * f)) if n in ("LB", "WT", "LTP_MIN", "PD_N", "TN") else v * f
     for n in cont:
         for f in (.8, .9, 1.1, 1.2):
             names.append(f"{n} {f - 1:+.0%}")
             rows.append(E.cfg(**{n: move(n, f)}))
     for n, vs in (("ITM", (0, 1, 3, 4)), ("DMIN", (1, 3)), ("DMAX", (5, 7, 8)), ("LB", (30, 45, 60, 120, 150, 180, 240)), ("STOP", (.15, .2, .4, .5, .6)),
-                  ("START", (585, 600, 630, 645, 660)), ("CUT", (690, 720, 780, 870))):
+                  ("START", (674, 689, 699, 703, 705, 709, 719, 734, 749) if E.TREND else (585, 600, 630, 645, 660)), ("CUT", (779, 809, 869) if E.TREND else (690, 720, 780, 870)),
+                  *((("TK", (1., 1.25, 1.5, 2., 2.25, 2.5)), ("TN", (7, 10, 20, 30))) if E.TREND else ())):
         for v in vs:
             names.append(f"{n}={v}")
             rows.append(E.cfg(**{n: v}))
@@ -215,7 +226,7 @@ def _noise_day(P, d, x, m, d0, b0, blocks, lo, hi, ph, pl, step, band, iv, fair)
     fair: its time value runs off in trading minutes, at the pace the made-up index moves, so that holding it is worth
     nothing before costs. Otherwise in calendar time, as real quotes are read."""
     a, b = d0[d], d0[d + 1]
-    i, sg, _h, _l = E.signal(P, x, m, a, b)
+    i, sg, _h, _l = E.entry(P, x, m, d0, d)
     if i < 0:
         return 1, 0.0, 0.0
     best = -1
@@ -347,8 +358,8 @@ def search(S, runs=16, tries=150):
     A = np.stack([_noise(P, days, 1, runs, 9000, S.x, S.m, S.d0, S.b0, S.blocks, S.step, S.band, iv, E.SLIP, float(S.lot), E.STT) for P in U], 1)
     for r in range(runs):
         half = len(days) // 2
-        sh = [E.sharpe(v) if (v != 0).sum() > 200 else -9 for v in A[r]]
-        first = [E.sharpe(v[:half]) if (v != 0).sum() > 200 else -9 for v in A[r]]
+        sh = [E.sharpe(v) if (v != 0).sum() > FEW else -9 for v in A[r]]
+        first = [E.sharpe(v[:half]) if (v != 0).sum() > FEW else -9 for v in A[r]]
         best[r] = max(sh), E.sharpe(A[r][int(np.argmax(first))][half:])
     t = E.trades(S)
     d = np.zeros(len(days))
@@ -381,6 +392,8 @@ def ablate(S, runs=2000):
            "no reverse-breakout exit": dict(RB_R=-1), "no failed-breakout exit": dict(SIG_K=-1), "no previous-day exit": dict(PD_K=-1),
            "no index exits at all": dict(RB_R=-1, SIG_K=-1, PD_K=-1), "no exits, hold to 15:09": E.OFF, "stop only": {**E.OFF, "STOP": .30},
            "no start time (09:16)": dict(START=556), "no cut-off (15:00)": dict(CUT=900), "any expiry 0-8 days": dict(DMIN=0, DMAX=8), "at the money": dict(ITM=0), "no premium cap": dict(PMAX=1e9)}
+    if E.TREND:
+        off |= {"any size of move: the day's side at 11:45": dict(TK=.001), "from 09:31": dict(START=570), "the breakout entry (v24)": dict(TK=0, START=614)}
     D = E.many(S, np.array([E.cfg(**v) for v in off.values()]), days)
     out = {"parts": {n: dict(profit=round(float(D[i].sum() / base.sum()), 3), pf=round(E.pf(D[i]), 3), pf_tuned=round(E.pf(D[i][~un]), 3), pf_unseen=round(E.pf(D[i][un]), 3), trades=int((D[i] != 0).sum()))
                      for i, n in enumerate(off)}}
