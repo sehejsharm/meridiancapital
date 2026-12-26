@@ -5,10 +5,10 @@ to December 2026. Pass marks were committed before any test ran ([PLAN.md](../re
 program, its stops, its size or its halts was changed. Sections 1 to 9 are about v23.2's rules, which v24 shares. Three real program files
 were run as well: v23.1, v24 (section 10) and v25, which has another entry (section 11, with a pre-mortem).
 
-**The call, 26 December 2026: v25 is not to be armed as it is. Once its one fault is fixed, one lot at most.** On days it was
-not built on it just passes the edge test, 95.7% where 95% was needed, and fails once the three rules tried on those days are counted.
-It meets the three conditions for one lot, but it buys on a wrong previous close (section 11). v24 stays at no real money: 79%, and one of
-the three conditions missed (section 10).
+**The call, 26 December 2026: v25 at one lot at most, and only with a check by hand every trading day.** It buys on a wrong previous
+close, and the owner keeps the file as it is; the check is under "For the owner to decide". On days it was not built on it just passes the
+edge test, 95.7% where 95% was needed, and fails once the three rules tried on those days are counted. It meets the three conditions for one
+lot (section 11). v24 stays at no real money: 79%, and one of the three conditions missed (section 10).
 
 **Result for v23.2: 13 passed, 7 failed, 1 weak, 2 measured only, 1 could not be run. The edge is not proven.** (v25: 13 passed, 8 failed,
 2 measured only, 1 could not be run.) The code, the data
@@ -413,8 +413,8 @@ times its usual size since the previous close. That is about 48 trades a year in
 runs ([PLAN.md](../research/validation/PLAN.md), last part). It was not a blind test: the session that built v25 had published its own.
 
 **The edge test just passes: 95.7% where 95% was needed. It is a thin pass, and it fails once the three rules tried on these days are
-counted. The three conditions for one lot are met. The file fails one safety mark: it buys on a wrong previous close. So: not as it is;
-once that is fixed, one lot at most.**
+counted. The three conditions for one lot are met. The file fails one safety mark: it buys on a wrong previous close. So: one lot at most,
+and only with that fault fixed or checked by hand.**
 
 ### Is there an edge?
 
@@ -512,7 +512,7 @@ Two columns for v25: the days v24 was tested on, December 2020 to December 2026 
 **How far this reaches.** With the last price 1% wrong the program's own functions would buy on 412 to 460 of 590 quiet days, and take the
 wrong side on about one trade day in ten. With 0.5% it is 188 to 245. It has not been seen in the data: on 1,482 real sessions the
 last candle and the official close were never more than 0.68% apart. How often Angel's own candles are wrong is not known.
-**A guard is ready to be proposed:** no buy that day when the two differ by more than 0.5%. It would have blocked 3 of the 1,482
+**A guard was proposed and declined** (see the decisions below): no buy that day when the two differ by more than 0.5%. It would have blocked 3 of the 1,482
 sessions, none of them with a trade. On a trial copy it stopped every wrong buy of the row above and left the 6
 normal trades as they were. It does not catch smaller errors: at 0.4% there would still be a wrong buy on 146 to 189 of 590 quiet days.
 Asking for the signal from both closes would catch nearly all of them, but it moves or drops 45 of 285 normal trades.
@@ -525,7 +525,7 @@ It is December 2027 and v25 has reached its -30% halt. What happened? Most likel
 |---|---|---|---|---|
 | 1 | **The edge was luck** | The -30% halt and a small size | Yes, above: a thin pass | **Yes. No code can fix it** |
 | 2 | **A long losing run, and the plan was changed halfway** | Only the -30% halt. In 367 trades the pause after four losses came 20 times and skipped three trades, two of them winners, because v25 trades about once a week. The weekly limit is out of reach at one lot: its worst week used 30% of it | Yes: ten losses in a row in 2026, no halt | **Owner:** decide beforehand what happens at -20% and at -30% |
-| 3 | **It bought on a wrong previous close** | A line in the log. It buys all the same | Yes | **Yes: the guard above** |
+| 3 | **It bought on a wrong previous close** | A line in the log. It buys all the same | Yes | **Owner:** the guard was declined; the check by hand below |
 | 4 | **It crashed with a trade open and stayed down** | Angel's stop, and Angel's own square-off near the close. The server's restart is fixed on `test` and not yet on `main` | Yes: started again a minute later it took the trade up again in every one of 336 crashes on 8 trade days | **Yes: bring `main` and the VM up to `test`** |
 | 5 | **The real Angel behaved differently** | None. New for v25: three requests for 36 days of candles before the open, and Angel's own previous close | No: every run here is on a simulated Angel | **Yes, until the first real trades** |
 | 6 | **NIFTY jumped 5% against the trade at once** | None: a stop cannot help. It costs about 12% of Rs 1,00,000 a lot, 25.5% in the worst case, never more than the option cost | Modelled (3.2) | Only the size helps |
@@ -538,13 +538,13 @@ It is December 2027 and v25 has reached its -30% halt. What happened? Most likel
 
 ## For the owner to decide
 
-Nothing below has been done.
-
-1. **Whether to follow the call in section 11.** Nothing was halted or started from here.
-2. **The guard against a wrong previous close.** No buy on a day when Angel's own previous close and the last price in its candles differ
-   by more than 0.5%. v25 was written to trust the candles, and its self-test expects that, so this changes its entry: it needs the
-   owner's word, a new file, and the usual checks.
-3. **If v25 is armed after that:** one lot, which means a balance under Rs 2,00,000; stop for good at the -30% halt; no deposit after it.
+1. **Decided on 26 December 2026: no guard against a wrong previous close. v25 stays as it is.** The same check can be made by hand. At
+   09:16, long before the first possible buy at 11:45, v25 writes a line that starts with "PREVIOUS CLOSE" in the Journal. When it says that
+   the two figures are more than 0.50% apart, Halt new entries keeps it from buying for the rest of that day; an open trade is still
+   managed, and the halt is gone the next day. No message is sent, so it has to be looked at. Tested on 6 days without a signal, with a
+   close that was 1% wrong: left alone it bought on all 6, with the halt pressed at 09:30 on none.
+2. **Whether to follow the call at the top.** Nothing was halted or started from here.
+3. **If v25 is armed:** one lot, which means a balance under Rs 2,00,000; stop for good at the -30% halt; no deposit after it.
    Bring `main` and the VM up to `test` first, outside market hours, so that a crashed program is started again.
 4. **Do not pick new settings from the new days,** and do not tune the entry again on the old ones.
 

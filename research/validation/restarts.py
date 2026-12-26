@@ -2,10 +2,12 @@
 
     RULE=v25 python -I restarts.py figures <program.py> <store> <out.json> <worker> <workers>
     RULE=v25 python -I restarts.py served  <program.py> <store> <out.json> <worker> <workers>
+    RULE=v25 python -I restarts.py hand    <program.py> <store> <out.json> <worker> <workers>
     RULE=v25 python -I restarts.py killed  <program.py> <store> <out.json> <worker> <workers> [disk]
 
 figures: on every session with a contract to buy, the candles are damaged in one way and the program's own functions decide; the
 decision is compared with the one on whole candles. served: Angel refuses, fails or delays those candles while the program runs.
+hand: the last price in them is wrong, and Halt new entries is pressed at 09:30 or not.
 killed: the process is ended for good (no clean-up, as by kill -9) at one call to Angel, before or after Angel acted on it, and started
 again a minute later; disk: nothing can be written from the buy on. The program file is the owner's and stays outside the repository.
 """
@@ -171,6 +173,22 @@ def served(P, S, worker, workers):
     return out
 
 
+def by_hand(P, S, worker, workers):
+    """The last price in the candles 1% too low on days without a signal, started at 09:05 as on the server: left alone, and with
+    Halt new entries pressed at 09:30. What the owner can do instead of a guard in the program."""
+    out = []
+    for d, _m in some(S, 6)[1][worker::workers]:
+        for press in (False, True):
+            def put(a, c, press=press):
+                at = str(a.S.days[a.d - 1])
+                a.past = lambda rows, lo, hi: [r[:4] + [round(r[4] * 0.99, 2), 0] if r[0][:10] == at and r[0][11:16] == "15:29" else r for r in rows]
+                P.read_control = lambda path=None: {"entries": "halt"} if press and c.now().hour * 60 + c.now().minute >= 570 else {}
+            api, lines, _ = R.session(P, S, d, "09:05", "14:03", setup=put, stop_flat=True)
+            out.append(dict(day=str(S.days[d]), pressed=press, bought=any(o["transactiontype"] == "BUY" and int(o["filledshares"]) for o in api.book),
+                            said=[x[:170] for x in lines if "PREVIOUS CLOSE:" in x]))
+    return out
+
+
 CALLS = ("placeOrderFullResponse", "modifyOrder", "cancelOrder", "orderBook", "tradeBook", "position", "ltpData", "getCandleData", "getMarketData", "rmsLimit")
 
 
@@ -273,7 +291,7 @@ if __name__ == "__main__":
     if what == "killed":
         res = killed(path_, S_, int(w_), int(n_), len(sys.argv) > 7)
     else:
-        res = (figures if what == "figures" else served)(R.load(path_), S_, int(w_), int(n_))
+        res = {"figures": figures, "served": served, "hand": by_hand}[what](R.load(path_), S_, int(w_), int(n_))
     with open(dst_, "w") as f_:
         json.dump(res, f_, indent=1)
     print(dst_, len(res))
