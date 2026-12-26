@@ -1,0 +1,15 @@
+"""Real bid and ask of NIFTY options, Sep to Dec 2026. Spreads only: no return of any rule is computed here."""
+import pandas as pd, numpy as np
+x = pd.read_parquet("/lab/v26/quotes/x/nifty_option_chain_snapshots.parquet", columns=["timestamp_ist", "expiry_date", "dte", "strike", "option_type", "spot_price", "last_price", "bid", "ask", "bid_qty", "ask_qty"])
+x = x[(x.bid > 0) & (x.ask > 0) & (x.last_price > 0)].copy(); x["d"] = x.timestamp_ist.dt.strftime("%Y-%m-%d"); x["m"] = x.timestamp_ist.dt.hour * 60 + x.timestamp_ist.dt.minute + x.timestamp_ist.dt.second / 60; bad = (x.ask < x.bid).mean(); x = x[x.ask >= x.bid]
+at = (x.spot_price / 50).round() * 50; x["itm"] = np.where(x.option_type == "CE", (at - x.strike) / 50, (x.strike - at) / 50); x["mid"] = (x.bid + x.ask) / 2; x["half"] = 100 * (x.ask - x.mid) / x.mid; x["rs"] = x.ask - x.bid; x["up"] = 100 * (x.ask / x.last_price - 1); x["dn"] = 100 * (1 - x.bid / x.last_price)
+print("rows with both sides", len(x), "crossed", f"{bad:.2%}", "sessions", x.d.nunique()); q = [.5, .9, .99]
+def row(nm, z):
+    if len(z) < 20: print(f"  {nm:34s} {len(z)} quotes"); return
+    h, u = z.half.quantile(q).values, z.up.quantile(q).values; print(f"  {nm:34s} {len(z):6d} quotes, {z.d.nunique():2d} days | spread Rs {z.rs.median():.2f} | half of it in % of the price: middle {h[0]:.2f}, 9 in 10 under {h[1]:.2f}, 99 in 100 under {h[2]:.2f} | offer over the last price: mean {z.up.mean():+.2f}%, 9 in 10 under {u[1]:.2f}, 99 under {u[2]:.2f}; over 1%: {(z.up>1).mean():.1%}, 2%: {(z.up>2).mean():.1%}, 3%: {(z.up>3).mean():.1%} | units at the offer {z.ask_qty.median():.0f}, at least 130: {(z.ask_qty>=130).mean():.0%}")
+E = x[(x.dte.between(2, 6)) & (x.itm == 2)]
+print("\nv25's contract: 2 strikes in the money, 2 to 6 days"); row("11:45 to 14:00", E[E.m.between(705, 840)]); row("  calls", E[E.m.between(705, 840) & (E.option_type == "CE")]); row("  puts", E[E.m.between(705, 840) & (E.option_type == "PE")]); row("9:16 to 9:45", E[E.m.between(556, 585)]); row("9:45 to 11:45", E[E.m.between(585, 705)]); row("14:00 to 15:30", E[E.m.between(840, 930)]); row("around 15:10", E[E.m.between(900, 915)])
+print("\nother strikes, same days to expiry, 11:45 to 14:00"); [row(f"{k:+d} in the money", x[(x.dte.between(2, 6)) & (x.itm == k) & x.m.between(705, 840)]) for k in (-2, -1, 0, 1, 2, 3, 4)]
+print("\nby days to expiry, 2 in the money, 11:45 to 14:00"); [row(f"{k} days", x[(x.dte == k) & (x.itm == 2) & x.m.between(705, 840)]) for k in sorted(x.dte.unique()) if k <= 8]
+z = E[E.m.between(585, 920)].sort_values(["d", "option_type", "strike", "timestamp_ist"]); g = z.groupby(["d", "option_type", "strike"]); z["nx"] = g.up.shift(-1); z["gap"] = (g.timestamp_ist.shift(-1) - z.timestamp_ist).dt.total_seconds(); w = z[(z.up > 1) & (z.gap < 180)]; print(f"\nafter an offer more than 1% over the last price ({len(w)} cases): next look {w.gap.median():.0f} s later, still over 1% in {(w.nx>1).mean():.0%}")
+s = E[E.m.between(705, 840)].groupby("d").half.agg(["median", "size"]); print("\nmiddle half-spread by day:", " ".join(f"{a[5:]} {b['median']:.2f}({int(b['size'])})" for a, b in s.iterrows()))

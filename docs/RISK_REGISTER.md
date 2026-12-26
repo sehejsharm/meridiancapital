@@ -118,6 +118,7 @@ Real option prices, two lots, ₹0.30 slippage a side, broker charges with STT a
 | S10 | The sample is small | 141 unseen trades show the backtest is too optimistic, not that the edge is zero. Being sure would take about 360 trades, or 2.5 years | Watched: average of the last 60 real trades |
 | S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v23, on the dashboard, in the program template and in the research lab |
 | S12 | Live results are a mix | Some live trades were closed by hand. Judge the program only on trades it closed itself | Fixed on the server: Analytics counts the two apart, and "Live against the backtest" and the quarterly study leave out trades closed by hand |
+| S13 | v25's evidence is thin on the days it can trade now | Its main test passed on Mondays and Tuesdays. From Wednesday to Friday, all it can trade since NIFTY expires on Tuesdays, NIFTY made +1.3% a trade on 169 trades: 78%, not 95%. Corrected for lucky index moves and at the quoted spread +1.4%, 83%. Seven ideas to improve it failed (section 12) | Owner decides: real money or paper |
 
 October–December 2026 was profitable for both versions; the losses came from June to September.
 
@@ -160,7 +161,7 @@ NIFTY jumps against an open trade before the stop can act (modelled, sold 5% bel
 
 | ID | Problem | Evidence | Status |
 |---|---|---|---|
-| T1 | Slippage removes the profit | Break-even is ₹3.53 a side on all trades. Against the assumed ₹0.30, ₹1 a side takes away 22% of the profit and ₹2 takes 53% | Watched: a message when real fills cost more than ₹1. At today's costs break-even is ₹3.07 |
+| T1 | Slippage removes the profit | Break-even is ₹3.53 a side on all trades. Against the assumed ₹0.30, ₹1 a side takes away 22% of the profit and ₹2 takes 53% | Watched: a message when real fills cost more than ₹1. At today's costs break-even is ₹3.07. v25: real quotes put the spread at ₹0.40, so 0.11% of the price each way; its main test still passes at 1.0% each way and nothing is left at 2.6% (NIFTY alone 1.9%). A limit order first was tried in 16 ways and costs more than it saves |
 | T2 | Stops slip more than assumed | Real quotes were 0.8% below the stop level on average, and 2.6% in a 1-in-20 case. That takes away about 11% of the profit | No fix |
 | T3 | Late exits | 5 minutes late on every trade costs 10% of the profit; 15 minutes costs 35% | Alerts are quicker (F6, F12, F14) |
 | T4 | The program dies with a trade open | With the broker's stop resting, it costs 69–84% of an average trade's profit, worst 6% of the account. With no stop at the broker, worst 14% | Fixed in v23 (F12, F15) |
@@ -347,6 +348,18 @@ Contract, size, stops, exits and halts are v24's. Plan, code and every result: [
 
 **The program makes the rule's trades.** Its own trading loop, run over every one of these NIFTY days with real prices and a simulated Angel, made 128 trades: +4.2% of the
 premium each, profit factor 1.51. With them in place of the rule's own, the main test gives 99.7%, and 99.2% if every stop fills at the worst price of its minute.
+
+**Correction, 26 December 2026: this is not shown on the days v25 can trade now.** NIFTY has expired on Tuesdays since September 2025, so v25 can only buy from Wednesday to Friday. The main test passed on its
+Mondays and Tuesdays:
+
+| Trades of v25's rule | Number | Average, % of the premium | Chance it makes money |
+|---|---|---|---|
+| Main test, Monday and Tuesday | 124 | +7.3% | 99.8% |
+| **Main test, Wednesday to Friday** | 87 | +1.5% | **68.9%** |
+| NIFTY, Wednesday to Friday, with the days it was chosen on | 169 | +1.3% | 78.1% |
+| the same, since September 2025 only | 59 | −1.6% | 29.9% |
+
+No cause was found: the signal is as good on those days in 18 years of index prices, and a contract with more days left pays the same on the same signal. It may be luck, but that is not shown (S13).
 
 **What is still weak.** It is an edge, not a promise:
 

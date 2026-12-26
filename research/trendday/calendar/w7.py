@@ -1,0 +1,13 @@
+import sys; sys.path.insert(0, "/lab/v26")
+from opn import *
+b, res = pd.read_pickle(HF + "v26/w2.pkl"); Ts = load(); FW = {k: base(k, T) for k, T in Ts.items()}; f = lambda k, T: FW[k]; HO = dict(BE=99., RUN_AT=99., LTP_LV=99., RB_R=-1, SIG_K=-1, PD_K=-1, W0=9., W1=9.)
+for nm, kw in {"hold, 30% stop": {**HO, "STOP": .30}, "hold, 40% stop": {**HO, "STOP": .40}, "hold, 50% stop": {**HO, "STOP": .50}, "hold, no stop": {**HO, "STOP": .99}, "hold to 14:30, 30% stop": {**HO, "STOP": .30, "EOD": 870}, "break-even only, 30% stop": {**HO, "STOP": .30, "BE": .20}}.items(): res[nm] = allsets(Ts, f, **kw)
+q = (b.dte >= 4).values; B0 = b[q].reset_index(drop=True); R = {n: x[q].reset_index(drop=True) for n, x in res.items()}; W_ = np.unique(WK(B0.date.values)); wk = lambda x: np.bincount(np.searchsorted(W_, WK(x.date.values)), x.p.values, len(W_))
+B = wk(B0); D = np.array([wk(x) - B for x in R.values()]); nm = list(R); se = D.std(1, ddof=1) / len(W_) ** .5 + 1e-12; tt = D.mean(1) / se; g = np.random.default_rng(5); C = D - D.mean(1, keepdims=True); mx = np.array([(C[:, j].mean(1) / se).max() for j in (g.integers(0, len(W_), len(W_)) for _ in range(3000))])
+row("v25's exits, 4-6 days", B0); print("\nbest 8 changes"); [row(f"{nm[i][:27]:27s} t{tt[i]:+5.2f}", R[nm[i]]) for i in np.argsort(-tt)[:8]]; print("\nholding instead"); [row(n, R[n]) for n in nm if n.startswith("hold") or n.startswith("break-even only")]
+print(f"\nagainst luck, {len(nm)} changes: best t {tt.max():.2f}; luck alone gives that in {np.mean(mx >= tt.max()):.0%} of the draws")
+a = pd.read_pickle(HF + "v26/dte2.pkl"); a["wd"] = pd.to_datetime(a.date).dt.day_name().str[:3]
+def r(nm, x): c, z = chance(x.p.values, WK(x.date.values)); print(f"  {nm:40s} {len(x):4d}  {100*x.p.mean():+6.2f}%  ({100*z[0]:+.1f} to {100*z[1]:+.1f})  t {t(x.p.values):5.2f}  pf {E.pf(x.n.values):.2f}  {c:6.1%}  index {x.ix.mean():+5.1f} bp")
+print("\nby weekday, open / judged"); [r(f"{w} {s}", a[(a.wd == w) & (a["where"] == s)]) for w in ("Mon", "Tue", "Wed", "Thu", "Fri") for s in ("open", "unseen")]
+print("the days v25 can trade now"); d3 = a.wd.isin(["Wed", "Thu", "Fri"]); r("Wed to Fri, open", a[d3 & (a["where"] == "open")]); r("Wed to Fri, judged", a[d3 & (a["where"] == "unseen")]); r("Wed to Fri, NIFTY, all", a[d3 & (a.sym == "NIFTY")]); r("Mon and Tue, NIFTY, all", a[~d3 & (a.sym == "NIFTY")])
+g = np.random.default_rng(4); lab = d3.values; dd = a.p.values[~lab].mean() - a.p.values[lab].mean(); s = np.array([(lambda k: a.p.values[~k].mean() - a.p.values[k].mean())(g.permutation(lab)) for _ in range(5000)]); print(f"  Mon-Tue minus Wed-Fri {100*dd:+.2f}% a trade; shuffled trades give that much either way in {np.mean(np.abs(s) >= abs(dd)):.1%}")

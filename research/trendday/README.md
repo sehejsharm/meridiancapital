@@ -38,6 +38,17 @@ On the 1,860 days without a signal it bought once, because the option files lack
 neighbouring settings, all of which make money; with every setting moved up to 20% at once, 91% of 2,000 draws keep half the profit (mark 90%), and 69% on the unseen trades alone.
 Deflated Sharpe on the main test's trades, counting the three rules ever looked at on those days: 0.98 (mark 0.95). NIFTY alone reaches 0.77, so it does not pass this one by itself.
 
+## Slippage, seven more ideas and today's calendar (26 December 2026)
+
+- **Correction: the main test does not show an edge on the days v25 can trade now.** NIFTY has expired on Tuesdays since September 2025, so v25 trades from Wednesday to Friday only. Monday and Tuesday made the
+  99.4%: 124 trades, +7.3% each. Wednesday to Friday made +1.5% on 87 trades, 68.9%. With the open days added, NIFTY from Wednesday to Friday has 169 trades, +1.3%, **78.1%**: not the 95% asked for.
+- **No reason was found for the gap.** The index moves as far after the signal on those days, and next week's contract pays the same as this week's on the same signals. So it may be luck, but that is not shown.
+- **Slippage is not the danger.** Real quotes put it at 0.11% of the price each way; the main test still passes at 1.0%.
+- **Seven ideas for a stronger edge failed their marks**: more days, a move that must last, the bank index agreeing, 172 other exits for winning trades (104 single changes and 68 pairs), the expiry day, no trades in quiet markets, and exits
+  made for longer contracts. One of them, the quiet markets, passed on the open days and was judged once on the closed ones ([look6.txt](calendar/look6.txt)): it failed there. v25 was not changed.
+
+The numbers are at the end of [PLAN.md](PLAN.md), the scripts in `calendar/`.
+
 ## What to be careful about
 
 - **NIFTY since 28 May 2026 lost**: 28 trades, -2.2% a trade, profit factor 0.75. SENSEX and BANKNIFTY made money on the same days; v25 trades only NIFTY.
@@ -65,6 +76,7 @@ Deflated Sharpe on the main test's trades, counting the three rules ever looked 
 | `sources.py`, `sources_bn.py`, `sources_trades.py` | The new option prices against other sources |
 | `cal.py`, `close.py`, `gap.py` | Checks of the calendar, the closing auction and gaps in the prices |
 | `engine3.py` | `research/validation/engine.py` (branch `risk-work`) with a forced entry and later exits added |
+| `calendar/` | 26 December: slippage, the seven ideas, the weekdays. `opn.py` holds the shared parts, `look6.py` the one look; `spread.py` reads the quotes. The 5-second scripts are not here |
 | `program/` | Runs the program itself, day after day, and compares it with the rule. The program is private and not here |
 
 Paths are written as `/lab/...`. The scripts need the price files, which are not in this repository:
