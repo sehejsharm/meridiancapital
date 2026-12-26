@@ -118,7 +118,7 @@ Real option prices, two lots, ₹0.30 slippage a side, broker charges with STT a
 | S10 | The sample is small | 141 unseen trades show the backtest is too optimistic, not that the edge is zero. Being sure would take about 360 trades, or 2.5 years | Watched: average of the last 60 real trades |
 | S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v23, on the dashboard, in the program template and in the research lab |
 | S12 | Live results are a mix | Some live trades were closed by hand. Judge the program only on trades it closed itself | Fixed on the server: Analytics counts the two apart, and "Live against the backtest" and the quarterly study leave out trades closed by hand |
-| S13 | v25's evidence is thin on the days it can trade now | Its main test passed on Mondays and Tuesdays. From Wednesday to Friday, all it can trade since NIFTY expires on Tuesdays, NIFTY made +1.3% a trade on 169 trades: 78%, not 95%. Corrected for lucky index moves and at the quoted spread +1.4%, 83%. Seven ideas to improve it failed (section 12) | Owner decides: real money or paper |
+| S13 | v25's evidence is thin on the days it can trade now | Its main test passed on Mondays and Tuesdays. From Wednesday to Friday, all it can trade since NIFTY expires on Tuesdays, NIFTY made +1.3% a trade on 169 trades: 78%, not 95%. Corrected for lucky index moves and at the quoted spread +1.4%, 83%. Eight ideas to improve it failed, Mondays and Tuesdays in next week's contract among them (section 12) | Owner decides: real money or paper |
 
 October–December 2026 was profitable for both versions; the losses came from June to September.
 

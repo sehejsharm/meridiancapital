@@ -121,7 +121,7 @@ Averages are over the trades both made. Main test with the program's trades in p
 Only the rule: 23 Oct 2017 and 29 Oct 2019, the sessions after a holiday in mid-week, because the simulated Angel gives no previous close there and v25 then does not trade.
 Only the program: 24 Apr 2017 and 27 Aug 2018 (the engine finds no price in the minute of the signal), and 24 Jul 2017 (the option files lack 10 July 2017, so the 14 sessions are not the same).
 
-# 26 December 2026: slippage, seven more ideas and today's calendar
+# 26 December 2026: slippage, eight more ideas and today's calendar
 
 The plan and the marks of each idea were written before its results were looked at; the results follow each one.
 
@@ -252,3 +252,24 @@ On 5-second prices (September to December 2026) a stop 10 to 30% under the best 
 | Nothing left at | 2.6% | 1.9% |
 
 These are other costs on the same trades, not a new test.
+
+### Idea 8, before looking: Mondays and Tuesdays with next week's contract
+**Why:** v25 cannot trade these two days now, because this week's contract has 0 or 1 day left. The frozen rule did best there (main test, NIFTY: 69 trades, +7.2%, 99.3%), and next week's contract paid the same as this
+week's on the same signals (122 days). If the weekday matters, these are the good days; if it does not, they are as good as the others and add two thirds more trades. It is not a free idea: it was written
+after the weekdays had been split, and idea 1 (7 or 8 days on any weekday) had failed with 82.5%.
+**Rule:** on Monday or Tuesday, v25's signal, bought in the contract of 7 to 11 days (on NIFTY today: 8 and 7). Strike, size, stops, exits as v25.
+**Marks on the open days** (NIFTY May 2021 to May 2026, SENSEX August 2023 to May 2026; BANKNIFTY's next contract is in no source): at least 95% that it makes money, NIFTY and SENSEX each above zero, at least 80% with
+1% slippage each way, and the trades with 7 or 8 days, as they would be now, above zero.
+**The one look:** set E's NIFTY Mondays and Tuesdays since 28 May 2026 (37 sessions, never opened in any contract). Too few signals for a verdict of their own: they have to be above zero together.
+**Then, for the owner's 95%:** NIFTY alone, every day v25 could trade in today's calendar (Wednesday to Friday as now, Monday and Tuesday in next week's contract), all years, at least 95%.
+A pass is a proposal, not a change: the contract window is the owner's setting.
+
+**Result of idea 8 on the open days: fails every mark.**
+| | Trades | Average | Chance it makes money | Mark |
+|---|---|---|---|---|
+| All | 180 | +1.1% | 77.8% | 95%: fails |
+| NIFTY, SENSEX | 137, 43 | +1.5%, -0.2% | 86.3%, 46.0% | both above zero: fails |
+| With 1% slippage each way | 180 | -0.7% | 32.9% | 80%: fails |
+| With 7 or 8 days, as they would be now | 42 | -0.4% | 42.8% | above zero: fails |
+
+So set E was not opened: it is still unseen by any rule. v25 stays as it is, and stays out on Mondays and Tuesdays.
