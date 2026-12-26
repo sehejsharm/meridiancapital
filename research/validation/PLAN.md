@@ -236,3 +236,51 @@ promising, not proven; 50% to 80% is not established; under 50% is none.
 pooled with the 775 trades nearest to the live one (the 631 on SENSEX and BANKNIFTY, which the file cannot trade, lose per kind of exit
 what the file's NIFTY trades lose against the backtest); and no -30% halt in 2019-2020 from Rs 1,55,000. If one fails, the call goes
 back to no real money.
+
+---
+
+# v25, the program with the trend-day entry: the whole checklist again (written 26 December 2026, before any run of mine)
+
+The owner sent program v25 and asked for every test again, with a pre-mortem. Its order handling, size, stops and halts are v24's; its
+entry is new: from 11:45 to 13:59 it buys the side NIFTY has moved to once that move is 1.75 times its usual size since the previous
+close. **This is not a blind test.** The session that built v25 published its own results on branch `test` (99.4% on three markets
+together, 94.4% on NIFTY alone, 83.6% on the days v24 was judged on, -2.2% a trade on NIFTY since 28 May 2026). I had read them when I
+wrote this. So no mark here is new: each is the one v24 was judged by. The signal, the engine and the price files are my own, except
+the 2020 option prices, which I download and check again.
+
+**Days v25 was not built on.** Its entry was chosen on options of NIFTY, BANKNIFTY and SENSEX from 24 May 2021 to 27 May 2026 and on index
+prices of 2015 to 2026 without the days below.
+
+| Set | What it is |
+|---|---|
+| A | The days of the 268 trades v24 was judged on: NIFTY 2017-2020 (month-end options), 29 December 2020 to 23 May 2021, since 28 May 2026 |
+| B | NIFTY's weekly options of 2020 on days that are not in A (Kaggle) |
+| C | BANKNIFTY's weekly options, January 2020 to 23 May 2021 (Kaggle) |
+| D | SENSEX and BANKNIFTY after 27 May 2026 |
+
+**There is an edge only if** the chance that the average trade makes money after costs is 95% or more on A + B: every NIFTY day with real
+option prices that the rule was not built on, the file's own trades, whole calendar weeks resampled. The same scale as before: 80% to 95%
+promising, not proven; 50% to 80% not established; under 50% none. A alone, the test v24 failed, is shown next to it, and v24 on A + B.
+SENSEX and BANKNIFTY do not decide it, because the program cannot trade them.
+
+**One lot only if** the three conditions v24 was held to are met: 80% on NIFTY 2017-2020; 80% on all the days nobody built on together, A + B
++ C + D (v24's pool also had SENSEX and BANKNIFTY from before 28 May 2026; v25's entry was chosen on those days, so they do not count for
+it); and an account started from Rs 1,55,000 does not reach its -30% halt in 2019-2020. If one fails, the call is no real money.
+
+**Looks are counted.** A has now judged three rules (v24, v24 with a VIX rule, v25). So the deflated Sharpe is also taken on A + B with three
+tries, mark 0.95.
+
+**The checklist:** the table at the top of this file, same marks, NIFTY 2020-2026 as before. What the new entry changes: the settings drawn for
+1.1 to 1.3 come from its own ranges (start 11:15 to 12:45, end 13:00 to 14:30, size 1.25 to 2.25, 10 to 20 sessions) with the exits' ranges as
+before, 6,000 of them; the tries on record are the 777,845 of the exits, which v25 carries over, and about 700 for the entry; and 1.4 moves the
+size, the sessions and the clock times of the entry with the exits.
+
+**The file passes if** it does what was asked of v24's: its self-test in full; on days with a backtest trade it trades on 95% and buys the same
+contract on 90%, never ends a day with a trade open, never sells more than it holds; no buy on candles over 3 minutes old or at an offer 15%
+above the last price; a message when an open trade's price stands still; under 1,000 order requests in any hour when every sale is refused; it
+stops buying at -30% and sits out after four losses. **New for v25**, because its entry hangs on 36 days of candles read before the buy: when they
+are refused, late, or miss a session, or the previous close in them is wrong, it never buys on a wrong figure; and started again after a crash
+at any point of the day it never buys twice.
+
+**Pre-mortem.** It is a year from now and the account has hit its halt or worse. Every cause that can be named is listed with its guard, whether
+the guard was tested here, and what is still open. No mark: it is a list, not a test.
