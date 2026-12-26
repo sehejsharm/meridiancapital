@@ -7,7 +7,8 @@
 
 The program file is private and not in this repository: give a copy with its logins blanked, in a folder of its own. trades runs every
 day on which the backtest trades from the program's real first candle, each from a fresh balance (quiet: the other days). account runs one balance session after
-session on the program's saved state, loading the program anew every morning as the server does. Prints shares and ratios, no rupees."""
+session on the program's saved state, loading the program anew every morning as the server does; its store may be several, each with the
+last day it is used for (store_old3@2019-12-31,store_w20), and v25's sessions without a signal are ended at 11:41. Prints shares and ratios, no rupees."""
 import glob
 import json
 import os
@@ -116,36 +117,51 @@ def trades(path, store, dst, first, last, worker, workers, fills="path", which="
 
 def account(path, store, first, last, cash, dst, deposit="0"):
     R.Angel.path = True
-    S, cash, deposit, start = E.Store(store), float(cash), float(deposit), float(cash)
+    cash, deposit, start, legs = float(cash), float(deposit), float(cash), []
+    for s in store.split(","):
+        name, _, until = s.partition("@")
+        legs.append((E.Store(name), first, until or last))
+        first = until + "~"                             # the next store from the day after
+    rows, below = [], 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for leg_ in legs:
+            cash, deposit, below = sessions(path, *leg_, cash, deposit, start, tmp, rows, below)
+            if below == 6:
+                break
+    with open(dst, "w") as f:
+        json.dump(rows, f, indent=1)
+    told(rows)
+
+
+def sessions(path, S, first, last, cash, deposit, start, tmp, rows, below):
+    """One store's part of account(). below: sessions in a row under -30% without a buy."""
+    r = E.run(S, E.cfg(**RULES)) if E.TREND else None
+    hot = set(r["day"][r["fail"] == 0].tolist()) if E.TREND else ()
 
     def can(d):                                         # there is a contract the rules may buy
         t = date.fromisoformat(str(S.days[d])).toordinal()
         return any(2 <= int(b[1]) - t <= 6 for b in S.blocks[S.b0[d]:S.b0[d + 1]])
-    rows, below = [], 0
-    with tempfile.TemporaryDirectory() as tmp:
-        for d in range(len(S.days)):
-            # a session with nothing to buy, that does not follow one with something to buy, would only start and stop
-            if not first <= str(S.days[d]) <= last or not (can(d) or d and can(d - 1)):
-                continue
+    for d in range(len(S.days)):
+        # a session with nothing to buy, that does not follow one with something to buy, would only start and stop
+        if not first <= str(S.days[d]) <= last or not (can(d) or d and can(d - 1)):
+            continue
 
-            def over(api, clock, stop=14 * 60 + 3 if can(d) else 11 * 60 + 41 if E.TREND else 10 * 60 + 17):
-                if filled(api, "SELL") and api.held() == 0:
-                    return clock.t > max(o.get("at", 0) for o in api.book) + 180
-                return not api.held() and clock.now().hour * 60 + clock.now().minute >= stop
-            api, lines = day(path, S, d, cash, tmp, over=over)
-            st = json.load(open(os.path.join(tmp, "gk50k_state.json")))
-            buys = filled(api, "BUY")
-            rows.append(dict(day=str(S.days[d]), lots=sum(int(o["filledshares"]) for o in buys) // S.lot, opening=round(cash / start, 4), closing=round(api.cash / start, 4), peak=round(st["peak_equity"] / start, 4),
-                             held=api.held(), sat_out=st["sat_out"], halted=st["halted"], week_halted=st["week_halted"], errors=[x for x in lines if "loop error" in x or "SystemExit" in x][:2]))
-            cash = api.cash
-            below = below + 1 if cash <= .7 * st["peak_equity"] and not buys else 0
-            if below == 6:                              # halted, and it stayed halted for six sessions
-                if not deposit:
-                    break
-                cash, deposit = cash + deposit, 0.0
-    with open(dst, "w") as f:
-        json.dump(rows, f, indent=1)
-    told(rows)
+        def over(api, clock, stop=(14 * 60 + 3 if d in hot else 11 * 60 + 41) if E.TREND else 14 * 60 + 3 if can(d) else 10 * 60 + 17):
+            if filled(api, "SELL") and api.held() == 0:
+                return clock.t > max(o.get("at", 0) for o in api.book) + 180
+            return not api.held() and clock.now().hour * 60 + clock.now().minute >= stop
+        api, lines = day(path, S, d, cash, tmp, over=over)
+        st = json.load(open(os.path.join(tmp, "gk50k_state.json")))
+        buys = filled(api, "BUY")
+        rows.append(dict(day=str(S.days[d]), lots=sum(int(o["filledshares"]) for o in buys) // S.lot, opening=round(cash / start, 4), closing=round(api.cash / start, 4), peak=round(st["peak_equity"] / start, 4),
+                         held=api.held(), sat_out=st["sat_out"], halted=st["halted"], week_halted=st["week_halted"], errors=[x for x in lines if "loop error" in x or "SystemExit" in x][:2]))
+        cash = api.cash
+        below = below + 1 if cash <= .7 * st["peak_equity"] and not buys else 0
+        if below == 6:                                  # halted, and it stayed halted for six sessions
+            if not deposit:
+                break
+            cash, deposit, below = cash + deposit, 0.0, 0
+    return cash, deposit, below
 
 
 def told(rows):
@@ -160,7 +176,8 @@ def brakes(path, store, dst, worker, workers):
     """Each brake of the program on three real trade days."""
     R.Angel.path, S = True, E.Store(store)
     r = E.run(S, E.cfg(**RULES))
-    good = [g for g in range(len(r["day"])) if r["fail"][g] == 0 and str(S.days[r["day"][g]]) > "2026-07" and 120 < r["entry"][g] < 230 and S.m[r["i"][g]] < 760 and S.m[r["xi"][g]] - S.m[r["i"][g]] > 45]
+    since, dearest = ("2026-01", 400) if E.TREND else ("2026-07", 230)               # v25 makes about one trade a week
+    good = [g for g in range(len(r["day"])) if r["fail"][g] == 0 and str(S.days[r["day"][g]]) > since and 120 < r["entry"][g] < dearest and S.m[r["i"][g]] < 760 and S.m[r["xi"][g]] - S.m[r["i"][g]] > 45]
     pick, out, turn = [good[k] for k in (0, len(good) // 3, 2 * len(good) // 3)], {}, iter(range(99))
 
     def hhmm(m):

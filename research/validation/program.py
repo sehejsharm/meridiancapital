@@ -25,7 +25,7 @@ import versions as V  # noqa: E402
 
 warnings.simplefilter("ignore")
 DAY0 = datetime(1970, 1, 1)
-START_AT, LEAD = ("11:36", -7) if E.TREND else ("10:14", -2)      # when a replayed session starts, and a fault case before its signal
+START_AT, LEAD = (os.environ.get("START_AT", "11:36"), -7) if E.TREND else ("10:14", -2)      # when a replayed session starts, and a fault case before its signal
 IST = timedelta(hours=5, minutes=30)
 DONE = ("complete", "rejected", "cancelled")
 SAME = {"SL@EXCH": ("STOP", "BE", "TRAIL"), "STOP": ("STOP", "BE", "TRAIL"), "LATE_TP": ("LATE_TP",), "REVERSE_BRK": ("REVBRK",),

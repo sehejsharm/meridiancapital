@@ -1,10 +1,16 @@
 """Program v25's rule on the days it was not built on, next to v24's (PLAN.md, "v25, the program with the trend-day entry").
 
     python -I trendday.py edge <store_old3> <store_w20> <store2>
+    RULE=v25 python -I trendday.py file <store_old3> <store_w20> <store2> <folder of armed.py's trades>...
 
 store_old3: NIFTY's month-end options 2017-2020 (nifty_old.py, then store_2020.py longer). store_w20: the weekly options of 2020
-(store_2020.py weekly). store2: store.py's, with the fresh SENSEX and BANKNIFTY days. Prints shares of the premium, no rupees."""
+(store_2020.py weekly). store2: store.py's, with the fresh SENSEX and BANKNIFTY days. edge: the rule in the engine. file: the trades the
+program file itself made in the replay (armed.py trades), a line for each folder: stops filled on the way through the minute, or at its
+worst price. Prints shares of the premium, no rupees."""
+import glob
+import json
 import sys
+from collections import Counter
 
 import numpy as np
 
@@ -77,5 +83,54 @@ def edge(*stores):
         print(f"{name:32s} v25 {line(a, part(a, w))}\n{'':32s} v24 {line(b, part(b, w))}")
 
 
+def replaced(X, folder):
+    """The rule's trades with NIFTY's replaced by the ones the file made, and SENSEX's and BANKNIFTY's moved by what the file loses on
+    average against the engine for that kind of exit (the program cannot trade them). -> (columns, the replayed days)"""
+    import armed as F
+    rows = {}
+    for f in sorted(glob.glob(folder + "/*.json")):
+        kind = f.split("/")[-1][:3]
+        for r in json.load(open(f)):
+            rows[kind, r["day"]] = r
+    T = X.play(E.V25)
+    kinds = {"A 2017-2020": "old", "B weekly 2020": "w20"}
+    ret, net, used, gap = T["ret"].copy(), T["net"].copy(), [], {}
+    nifty = np.array([not s.startswith(("C", "D ")) for s in T["set"]])
+    for j in np.flatnonzero(nifty):
+        r = rows[kinds.get(T["set"][j], "mai"), T["date"][j]]
+        used.append(r)
+        if r["program"] and r["program"]["x"] is not None:
+            ret[j] = F.share(r)
+            net[j] = ret[j] * r["program"]["e"] * 65
+            gap.setdefault(int(T["why"][j]), []).append(ret[j] - T["ret"][j])
+        else:
+            ret[j] = net[j] = np.nan
+    mean = {k: float(np.mean(v)) for k, v in gap.items()}
+    for j in np.flatnonzero(~nifty):
+        ret[j] += mean[int(T["why"][j])]
+        net[j] += mean[int(T["why"][j])] * T["entry"][j] * (net[j] / (T["ret"][j] * T["entry"][j]))
+    keep = ~np.isnan(ret)
+    return {k: v[keep] for k, v in (T | {"ret": ret, "net": net}).items()}, used, mean
+
+
+def file(old, w20, main, *folders):
+    import program as R
+    X = Days(old, w20, main)
+    for f in folders:
+        T, used, gap = replaced(X, f)
+        done = [r for r in used if r["program"]]
+        same = [r for r in done if r["backtest"]["c"] == r["program"]["c"]]
+        late = np.array([r["program"]["sec"] - r["backtest"]["m"] * 60 for r in done])
+        print(f"== {f}: {len(used)} days with a trade by the rule, the file traded on {len(done)}, the same contract {len(same)}, the same kind of exit too "
+              f"{sum(r['backtest']['why'] in R.SAME.get(r['program']['why'], ()) for r in same)}, left open or short {sum(r['program']['held'] != 0 for r in done)}, errors {sum(bool(r['errors']) for r in used)}, "
+              f"guard messages {sum(bool(r['said']) for r in used)}, most order requests in a day {max(r['orders'] for r in used)}; bought {np.median(late):.0f} s after the minute (at most {late.max():.0f} s)")
+        print("   the file less the engine, by exit, % of premium:", {E.WHY[k]: round(100 * v, 2) for k, v in gap.items()}, "| exits", dict(Counter(r["program"]["why"] for r in done)))
+        for name, w in PARTS.items():
+            print(f"{name:32s} {line(T, part(T, w))}")
+        k = part(T, ("A", "B"))
+        v = np.sort(T["net"][k])[::-1]
+        print(f"A + B: the best 3 made {v[:3].sum() / v.sum():.2f} of the total, the best 5 {v[:5].sum() / v.sum():.2f}, the best 10 {v[:10].sum() / v.sum():.2f}")
+
+
 if __name__ == "__main__":
-    edge(*sys.argv[2:])
+    {"edge": edge, "file": file}[sys.argv[1]](*sys.argv[2:])

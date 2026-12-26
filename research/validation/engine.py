@@ -289,7 +289,7 @@ def one_day(P, d, x, m, d0, b0, blocks, p, lo, hi, ph, pl, step, band, fi, fs):
     """One session. fi/fs: a forced entry row and side (fi < 0: the program's own signal).
     -> (fail code, entry, exit, reason, entry row, exit row, side, contract, peak gain, days to expiry, entry IV)"""
     no = (0.0, 0.0, 8, -1, -1, 0, -1, 0.0, -1, math.nan)
-    a, b = d0[d], d0[d + 1]
+    b = d0[d + 1]
     if fi >= 0:
         i, sg = fi, fs
         ch = cl = x[i, 3] if P[24] <= 0 else x[max(0, i - 1), 3]       # v25 leaves the entry's own close out of its channel

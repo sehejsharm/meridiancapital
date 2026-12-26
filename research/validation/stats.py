@@ -225,7 +225,7 @@ def _noise_day(P, d, x, m, d0, b0, blocks, lo, hi, ph, pl, step, band, iv, fair)
     """The rules on one made-up session; the option is priced by Black-Scholes at that day's real at-the-money volatility.
     fair: its time value runs off in trading minutes, at the pace the made-up index moves, so that holding it is worth
     nothing before costs. Otherwise in calendar time, as real quotes are read."""
-    a, b = d0[d], d0[d + 1]
+    b = d0[d + 1]
     i, sg, _h, _l = E.entry(P, x, m, d0, d)
     if i < 0:
         return 1, 0.0, 0.0
