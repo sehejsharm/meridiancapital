@@ -223,8 +223,9 @@ its own for every request (five of them were more than half of a small request's
   algorithm, isolation by `algo_id`), `supervisor.py` (spawn detached, adopt by pidfile and
   `/proc/<pid>/cmdline`), `scheduler.py` (level-triggered: arms an algorithm on start, brings
   it up at the open and down after the close; a mid-session stop disarms it for the day, over
-  an API restart too; one that ended with an error waits for a person), `programs.py` (standalone programs run as written, paper/live flag passed
-  in; one live process at most), `program_control.py` (the control file: `entries: halt`,
+  an API restart too; one that ended with an error is started again, five times a session at
+  most), `programs.py` (standalone programs run as written, paper/live flag passed in; one live
+  process at most), `program_control.py` (the control file: `entries: halt`,
   one-shot `exit_now`), `child_env.py`, `paper_first.py` (paper sessions before live),
   `special_sessions.py`, `shared/market_calendar.py`, `shared/nse_holidays.py`.
 - **Reading programs**: `program_output.py` (output → journal), `program_status.py`
