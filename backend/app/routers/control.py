@@ -31,6 +31,9 @@ NUKE_PHRASE = "NUKE ALL"
 
 # How long the engines get to claim and act on their exit before being killed.
 NUKE_DRAIN_SEC = 3.0
+# How much later than the ones on real money the programs on paper are told: enough that a busy server
+# cannot swap the two, and nothing of theirs is at Angel.
+NUKE_PAPER_LATER_SEC = 0.2
 
 
 def _audit(request: Request, principal: Principal, action: str, detail: str = "") -> None:
@@ -621,14 +624,18 @@ async def nuke(
             {"algo_id": algo_id, "had_position": had_position, "command_id": command_id}
         )
 
-    # 2. Bring the fleet down and keep it down.
+    # 2. Bring the fleet down and keep it down. Disarmed in one go, off the event loop so the desk keeps updating
+    # through an emergency: one by one, a paper program whose turn at the database came first was stopped first.
+    await asyncio.to_thread(c.fleet.disarm, *(algo_id for algo_id, _ in running))
+    real_money = any(sup.state.mode == "live" for _, sup in running)
+
     async def down(algo_id: str, sup) -> dict:
         if not sup.is_program(sup.state.pid):
             # Give an engine a moment to claim and act on its flatten command.
             await asyncio.sleep(NUKE_DRAIN_SEC)
+        elif real_money and sup.state.mode != "live":
+            await asyncio.sleep(NUKE_PAPER_LATER_SEC)
         try:
-            # Off the event loop, so the desk keeps updating through an emergency.
-            await asyncio.to_thread(c.fleet.disarm, algo_id)
             result = await asyncio.to_thread(
                 c.fleet.stop, algo_id, reason=f"emergency stop by {principal.subject}", force=True
             )

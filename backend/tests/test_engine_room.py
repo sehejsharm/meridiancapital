@@ -333,6 +333,7 @@ def _two_programs(client, monkeypatch, stop):
 def test_the_nuke_tells_everything_at_once_real_money_first(client, auth, monkeypatch):
     """They were told one after another: a paper program slow to end held back the one with the real trade."""
     import threading
+    import time
 
     told, live_told = [], threading.Event()
 
@@ -344,6 +345,14 @@ def test_the_nuke_tells_everything_at_once_real_money_first(client, auth, monkey
         return {"ok": live_told.wait(5), "detail": "stopped"}
 
     c = _two_programs(client, monkeypatch, stop)
+    disarm = c.fleet.disarm
+
+    def slow_for_the_real_one(*algo_ids):
+        """The database lets the paper one's entry in first, as it did on a busy machine."""
+        time.sleep(0.1 if "z-live" in algo_ids else 0)
+        disarm(*algo_ids)
+
+    monkeypatch.setattr(c.fleet, "disarm", slow_for_the_real_one)
     body = client.post("/api/control/nuke", json={"confirm": "NUKE ALL"}, headers=auth).json()
     assert body["ok"] is True, "the paper program's stop held back the real one"
     assert told[0] == "z-live" and sorted(told) == ["a-paper", "z-live"]

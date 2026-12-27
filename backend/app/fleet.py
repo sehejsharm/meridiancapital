@@ -228,11 +228,12 @@ class Fleet:
             sup.hold_for_today()
         return sup.stop(reason=reason, force=force)
 
-    def disarm(self, algo_id: str) -> None:
+    def disarm(self, *algo_ids: str) -> None:
         """Not started by the scheduler again until someone starts it. Never raises: a stop does not wait for
-        this, and until the database takes it the memory of it counts (start())."""
+        this, and until the database takes it the memory of it counts (start()). Several together cost one
+        try at a database that refuses, not one each."""
         with self._off_lock:
-            self._off.add(algo_id)
+            self._off.update(algo_ids)
         self._save_off()
 
     def _save_off(self) -> None:

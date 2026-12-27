@@ -27,6 +27,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+from app.fund import nav
 from app.programs import PROGRAM_DIR
 
 LEDGER = "Angel ledger"          # next session's opening balance
@@ -252,19 +253,10 @@ def closing_balances(db, algo_id: str, live_balance: float | None = None,
         elif live_balance is not None and (today is None or d == today):
             out.append({"session_date": d, "equity": _f(_d(live_balance)), "source": BALANCE})
         else:
-            last = _last_sample(db, algo_id, d)
+            last = nav.closing_equity(db, algo_id).get(d)      # a paper result is not money at Angel
             if last is not None:
                 out.append({"session_date": d, "equity": _f(last), "source": RECORDED})
     return out
-
-
-def _last_sample(db, algo_id: str, day: str) -> Decimal | None:
-    with db.conn() as c:
-        row = c.execute(
-            "SELECT equity FROM equity_samples WHERE algo_id = ? AND session_date = ? ORDER BY id DESC LIMIT 1",
-            (algo_id, day),
-        ).fetchone()
-    return _d(row["equity"]) if row and row["equity"] is not None else None
 
 
 # ── what reconciliation was done, against what, and when ─────────────────────

@@ -1,0 +1,28 @@
+no VIX for 0 trades
+v25 as judged on 24 December
+  main test A + B + C + D                       213  +4.88%  (+1.1 to +8.8)  won 46%  pf 1.69   99.4%
+  NIFTY alone A + B                             128  +3.48%  (-0.8 to +8.0)  won 42%  pf 1.42   94.4%
+with the VIX rule
+  main test                                     195  +4.63%  (+0.8 to +8.6)  won 47%  pf 1.67   99.1%   mark 95%: PASS
+  NIFTY alone                                   112  +3.19%  (-1.0 to +7.6)  won 43%  pf 1.38   92.8%   mark 95%: FAIL
+  main test, 1% slippage each way               195  +2.96%  (-0.8 to +6.8)  won 45%  pf 1.39   93.5%   mark 95%: FAIL
+     the same without the rule                  213  +3.21%  (-0.5 to +7.1)  won 45%  pf 1.41   95.3%
+  average higher than v25's on the same days: +4.63% against +4.88%: FAIL
+the trades left out
+  all                                            18  +7.56%  (-9.3 to +26.6)  won 44%  pf 1.93   77.6%
+  NIFTY                                          16  +5.47%  (-10.3 to +24.7)  won 38%  pf 1.63   71.5%
+each set with the rule / left out
+  A1                                             35  +5.89%  (-0.9 to +13.8)  won 46%  pf 2.25   95.2%
+     left out                                     8  +4.91%  (-8.0 to +18.5)  won 50%  pf 2.02   76.1%
+  A2                                             20  +2.03%  (-7.6 to +9.3)  won 40%  pf 1.18   67.8%
+     left out                                  0 trades  +nan%
+  A3                                             21  -5.70%  (-13.3 to +2.0)  won 24%  pf 0.44    7.1%
+     left out                                     7  +8.42%  (-24.7 to +48.8)  won 29%  pf 1.62   65.3%
+  B                                              36  +6.40%  (-2.1 to +16.3)  won 53%  pf 2.45   92.0%
+     left out                                  1 trades  -10.64%
+  C                                              68  +6.01%  (+0.4 to +11.7)  won 50%  pf 1.82   98.2%
+     left out                                  1 trades  +2.79%
+  D1                                             11  +10.16%  (-6.1 to +24.0)  won 55%  pf 3.25   89.0%
+     left out                                  0 trades  +nan%
+  D2                                           4 trades  +6.28%
+     left out                                  1 trades  +45.66%

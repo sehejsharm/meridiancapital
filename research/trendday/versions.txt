@@ -1,0 +1,213 @@
+sessions: {'seen': 1231, 'A1': 129, 'A2': 57, 'A3': 88, 'B': 112, 'C': 201, 'D1': 53, 'D2': 12}
+check, v25: 213 trades, all the same as in the main test: True
+check, v20-v24: 644 trades, all the same as in the main test: True
+
+SEEN, NIFTY
+   v5-v6     1213 trades  +0.24% a trade  pf 1.03  won  47%  chance  61.8%
+   v7-v8     1213 trades  +0.13% a trade  pf 1.03  won  54%  chance  56.0%
+   v9        1213 trades  -0.03% a trade  pf 1.02  won  54%  chance  48.5%
+   v10       1213 trades  +0.03% a trade  pf 1.03  won  54%  chance  51.2%
+   v11        737 trades  +0.77% a trade  pf 1.16  won  57%  chance  76.9%
+   v12-v16    737 trades  +1.61% a trade  pf 1.21  won  59%  chance  94.3%
+   v17        737 trades  +1.72% a trade  pf 1.22  won  58%  chance  96.5%
+   v18        737 trades  +2.72% a trade  pf 1.33  won  53%  chance  99.6%
+   v19        737 trades  +3.25% a trade  pf 1.43  won  50%  chance 100.0%
+   v20-v24    737 trades  +3.61% a trade  pf 1.51  won  48%  chance 100.0%
+   v22        737 trades  +3.67% a trade  pf 1.54  won  51%  chance 100.0%
+   v25        239 trades  +2.66% a trade  pf 1.45  won  45%  chance  97.6%
+
+SEEN, NIFTY, Wednesday to Friday
+   v5-v6      728 trades  +0.38% a trade  pf 1.01  won  48%  chance  64.9%
+   v7-v8      728 trades  -0.48% a trade  pf 0.95  won  52%  chance  31.0%
+   v9         728 trades  -0.63% a trade  pf 0.94  won  52%  chance  25.6%
+   v10        728 trades  -0.59% a trade  pf 0.94  won  52%  chance  26.9%
+   v11        318 trades  -0.53% a trade  pf 1.00  won  53%  chance  36.6%
+   v12-v16    318 trades  +0.39% a trade  pf 1.04  won  56%  chance  59.7%
+   v17        318 trades  +0.80% a trade  pf 1.09  won  55%  chance  70.5%
+   v18        318 trades  +2.14% a trade  pf 1.22  won  52%  chance  90.7%
+   v19        318 trades  +3.32% a trade  pf 1.40  won  48%  chance  98.8%
+   v20-v24    318 trades  +3.74% a trade  pf 1.48  won  46%  chance  99.7%
+   v22        318 trades  +3.71% a trade  pf 1.50  won  51%  chance  99.7%
+   v25        111 trades  +2.24% a trade  pf 1.33  won  44%  chance  89.5%
+
+UNSEEN, all markets
+   v5-v6      646 trades  +1.22% a trade  pf 0.98  won  50%  chance  79.7%  after 12 tries  53.4%
+   v7-v8      646 trades  +1.48% a trade  pf 1.02  won  57%  chance  83.1%  after 12 tries  59.5%
+   v9         646 trades  +1.19% a trade  pf 0.98  won  57%  chance  78.4%  after 12 tries  52.0%
+   v10        646 trades  +1.13% a trade  pf 0.98  won  57%  chance  77.1%  after 12 tries  50.1%
+   v11        646 trades  +1.13% a trade  pf 0.98  won  57%  chance  77.1%  after 12 tries  50.1%
+   v12-v16    644 trades  +1.23% a trade  pf 1.00  won  57%  chance  79.5%  after 12 tries  53.5%
+   v17        644 trades  +1.86% a trade  pf 1.08  won  55%  chance  92.7%  after 12 tries  78.8%
+   v18        644 trades  +2.19% a trade  pf 1.11  won  50%  chance  94.8%  after 12 tries  84.3%
+   v19        644 trades  +1.59% a trade  pf 1.08  won  44%  chance  90.5%  after 12 tries  73.1%
+   v20-v24    644 trades  +1.22% a trade  pf 1.06  won  41%  chance  85.4%  after 12 tries  62.6%
+   v22        644 trades  +1.05% a trade  pf 1.05  won  44%  chance  82.8%  after 12 tries  58.4%
+   v25        213 trades  +4.88% a trade  pf 1.69  won  46%  chance  99.4%  after 12 tries  97.1%
+
+UNSEEN, NIFTY
+   v5-v6      382 trades  +1.64% a trade  pf 0.99  won  47%  chance  82.7%  after 12 tries  58.3%
+   v7-v8      382 trades  +1.61% a trade  pf 1.01  won  57%  chance  82.6%  after 12 tries  58.4%
+   v9         382 trades  +1.61% a trade  pf 1.01  won  57%  chance  82.8%  after 12 tries  58.6%
+   v10        382 trades  +1.56% a trade  pf 1.01  won  57%  chance  81.9%  after 12 tries  57.2%
+   v11        382 trades  +1.56% a trade  pf 1.01  won  57%  chance  81.9%  after 12 tries  57.2%
+   v12-v16    380 trades  +1.85% a trade  pf 1.07  won  57%  chance  87.1%  after 12 tries  65.9%
+   v17        380 trades  +2.22% a trade  pf 1.12  won  55%  chance  93.3%  after 12 tries  79.5%
+   v18        380 trades  +2.37% a trade  pf 1.15  won  49%  chance  94.0%  after 12 tries  81.4%
+   v19        380 trades  +1.67% a trade  pf 1.09  won  43%  chance  88.8%  after 12 tries  69.4%
+   v20-v24    380 trades  +1.16% a trade  pf 1.07  won  39%  chance  81.2%  after 12 tries  55.4%
+   v22        380 trades  +0.61% a trade  pf 1.00  won  42%  chance  69.1%  after 12 tries  38.2%
+   v25        128 trades  +3.48% a trade  pf 1.42  won  42%  chance  94.4%  after 12 tries  81.2%
+
+UNSEEN, NIFTY, Wednesday to Friday (all v25 can trade since September 2025)
+   v5-v6      183 trades  +1.85% a trade  pf 1.03  won  45%  chance  77.7%  after 12 tries  49.6%
+   v7-v8      183 trades  +2.65% a trade  pf 1.14  won  57%  chance  85.2%  after 12 tries  62.7%
+   v9         183 trades  +2.79% a trade  pf 1.15  won  57%  chance  86.6%  after 12 tries  65.0%
+   v10        183 trades  +2.70% a trade  pf 1.14  won  57%  chance  85.7%  after 12 tries  63.3%
+   v11        183 trades  +2.70% a trade  pf 1.14  won  57%  chance  85.7%  after 12 tries  63.3%
+   v12-v16    182 trades  +2.87% a trade  pf 1.19  won  55%  chance  87.7%  after 12 tries  67.4%
+   v17        182 trades  +3.64% a trade  pf 1.25  won  54%  chance  94.5%  after 12 tries  81.7%
+   v18        182 trades  +3.85% a trade  pf 1.29  won  49%  chance  95.3%  after 12 tries  83.3%
+   v19        182 trades  +2.02% a trade  pf 1.13  won  40%  chance  83.6%  after 12 tries  59.8%
+   v20-v24    182 trades  +1.58% a trade  pf 1.09  won  37%  chance  78.5%  after 12 tries  51.3%
+   v22        182 trades  +1.32% a trade  pf 1.07  won  41%  chance  75.2%  after 12 tries  46.4%
+   v25         58 trades  -0.64% a trade  pf 0.88  won  31%  chance  40.5%  after 12 tries  12.6%
+
+UNSEEN, all markets, Monday and Tuesday
+   v5-v6      366 trades  +0.93% a trade  pf 0.96  won  52%  chance  67.4%
+   v7-v8      366 trades  +0.22% a trade  pf 0.87  won  57%  chance  54.6%
+   v9         366 trades  +0.08% a trade  pf 0.86  won  57%  chance  51.6%
+   v10        366 trades  -0.05% a trade  pf 0.86  won  57%  chance  48.9%
+   v11        366 trades  -0.05% a trade  pf 0.86  won  57%  chance  48.9%
+   v12-v16    365 trades  +0.15% a trade  pf 0.89  won  58%  chance  52.7%
+   v17        365 trades  +0.85% a trade  pf 0.99  won  56%  chance  69.3%
+   v18        365 trades  +1.44% a trade  pf 1.06  won  50%  chance  78.9%
+   v19        365 trades  +1.08% a trade  pf 1.03  won  46%  chance  73.5%
+   v20-v24    365 trades  +0.79% a trade  pf 1.03  won  43%  chance  67.8%
+   v22        365 trades  +0.38% a trade  pf 0.99  won  44%  chance  58.5%
+   v25        124 trades  +7.33% a trade  pf 2.30  won  52%  chance  99.8%
+
+UNSEEN, all markets, Wednesday to Friday
+   v5-v6      278 trades  +1.94% a trade  pf 1.05  won  49%  chance  83.0%
+   v7-v8      278 trades  +3.48% a trade  pf 1.26  won  57%  chance  92.6%
+   v9         278 trades  +3.00% a trade  pf 1.20  won  57%  chance  90.4%
+   v10        278 trades  +3.01% a trade  pf 1.20  won  57%  chance  90.2%
+   v11        278 trades  +3.01% a trade  pf 1.20  won  57%  chance  90.2%
+   v12-v16    277 trades  +2.99% a trade  pf 1.21  won  56%  chance  91.2%
+   v17        277 trades  +3.43% a trade  pf 1.23  won  55%  chance  95.2%
+   v18        277 trades  +3.42% a trade  pf 1.22  won  49%  chance  94.8%
+   v19        277 trades  +2.46% a trade  pf 1.17  won  42%  chance  91.4%
+   v20-v24    277 trades  +1.97% a trade  pf 1.13  won  39%  chance  87.0%
+   v22        277 trades  +2.11% a trade  pf 1.16  won  43%  chance  89.3%
+   v25         87 trades  +1.55% a trade  pf 1.13  won  38%  chance  68.9%
+
+UNSEEN, NIFTY 2017 to May 2021
+   v5-v6      295 trades  +3.52% a trade  pf 1.13  won  49%  chance  97.1%
+   v7-v8      295 trades  +2.60% a trade  pf 1.09  won  57%  chance  93.5%
+   v9         295 trades  +2.72% a trade  pf 1.10  won  57%  chance  94.3%
+   v10        295 trades  +2.76% a trade  pf 1.10  won  57%  chance  94.5%
+   v11        295 trades  +2.76% a trade  pf 1.10  won  57%  chance  94.5%
+   v12-v16    293 trades  +3.10% a trade  pf 1.18  won  59%  chance  96.6%
+   v17        293 trades  +2.85% a trade  pf 1.17  won  57%  chance  96.9%
+   v18        293 trades  +2.98% a trade  pf 1.21  won  51%  chance  97.1%
+   v19        293 trades  +2.74% a trade  pf 1.21  won  45%  chance  96.8%
+   v20-v24    293 trades  +2.19% a trade  pf 1.19  won  41%  chance  94.0%
+   v22        293 trades  +1.60% a trade  pf 1.10  won  42%  chance  88.9%
+   v25        100 trades  +5.06% a trade  pf 1.91  won  47%  chance  98.7%
+
+UNSEEN, BANKNIFTY 2020 to May 2021
+   v5-v6      200 trades  +2.01% a trade  pf 1.04  won  57%  chance  84.3%
+   v7-v8      200 trades  +1.78% a trade  pf 1.03  won  58%  chance  79.3%
+   v9         200 trades  +1.16% a trade  pf 0.98  won  58%  chance  71.1%
+   v10        200 trades  +1.14% a trade  pf 0.98  won  58%  chance  70.7%
+   v11        200 trades  +1.14% a trade  pf 0.98  won  58%  chance  70.7%
+   v12-v16    200 trades  +1.20% a trade  pf 0.98  won  58%  chance  72.1%
+   v17        200 trades  +2.10% a trade  pf 1.08  won  57%  chance  88.4%
+   v18        200 trades  +3.19% a trade  pf 1.15  won  52%  chance  94.8%
+   v19        200 trades  +3.30% a trade  pf 1.19  won  49%  chance  96.4%
+   v20-v24    200 trades  +3.40% a trade  pf 1.21  won  47%  chance  97.2%
+   v22        200 trades  +3.62% a trade  pf 1.24  won  48%  chance  98.1%
+   v25         69 trades  +5.96% a trade  pf 1.83  won  51%  chance  98.2%
+
+UNSEEN, NIFTY since 28 May 2026
+   v5-v6       87 trades  -4.74% a trade  pf 0.71  won  41%  chance  10.0%
+   v7-v8       87 trades  -1.74% a trade  pf 0.87  won  55%  chance  34.2%
+   v9          87 trades  -2.15% a trade  pf 0.85  won  55%  chance  30.5%
+   v10         87 trades  -2.51% a trade  pf 0.83  won  55%  chance  27.2%
+   v11         87 trades  -2.51% a trade  pf 0.83  won  55%  chance  27.2%
+   v12-v16     87 trades  -2.34% a trade  pf 0.83  won  51%  chance  28.0%
+   v17         87 trades  +0.08% a trade  pf 1.01  won  51%  chance  49.9%
+   v18         87 trades  +0.30% a trade  pf 1.02  won  45%  chance  52.5%
+   v19         87 trades  -1.95% a trade  pf 0.83  won  34%  chance  26.0%
+   v20-v24     87 trades  -2.32% a trade  pf 0.80  won  33%  chance  21.8%
+   v22         87 trades  -2.72% a trade  pf 0.77  won  40%  chance  16.3%
+   v25         28 trades  -2.17% a trade  pf 0.75  won  25%  chance  33.4%
+
+UNSEEN, BANKNIFTY and SENSEX since 28 May 2026
+   v5-v6       64 trades  -3.76% a trade  pf 0.76  won  44%  chance  17.6%
+   v7-v8       64 trades  -0.21% a trade  pf 0.98  won  52%  chance  47.6%
+   v9          64 trades  -1.16% a trade  pf 0.90  won  52%  chance  39.0%
+   v10         64 trades  -1.45% a trade  pf 0.89  won  52%  chance  36.0%
+   v11         64 trades  -1.45% a trade  pf 0.89  won  52%  chance  36.0%
+   v12-v16     64 trades  -2.42% a trade  pf 0.84  won  52%  chance  28.1%
+   v17         64 trades  -0.96% a trade  pf 0.92  won  52%  chance  38.3%
+   v18         64 trades  -2.00% a trade  pf 0.84  won  42%  chance  27.8%
+   v19         64 trades  -4.17% a trade  pf 0.71  won  36%  chance   7.1%
+   v20-v24     64 trades  -5.26% a trade  pf 0.58  won  33%  chance   1.1%
+   v22         64 trades  -4.40% a trade  pf 0.64  won  44%  chance   1.4%
+   v25         16 trades  +11.41% a trade  pf 3.82  won  62%  chance  96.7%
+
+UNSEEN, all markets, Rs 1 slippage on NIFTY and Rs 3.30 on the others
+   v5-v6      646 trades  +0.10% a trade  pf 0.91  won  49%  chance  53.1%
+   v7-v8      646 trades  +0.36% a trade  pf 0.94  won  53%  chance  59.2%
+   v9         646 trades  +0.07% a trade  pf 0.91  won  53%  chance  51.7%
+   v10        646 trades  +0.00% a trade  pf 0.91  won  53%  chance  50.2%
+   v11        646 trades  +0.00% a trade  pf 0.91  won  53%  chance  50.2%
+   v12-v16    644 trades  +0.32% a trade  pf 0.93  won  54%  chance  58.2%
+   v17        644 trades  +0.96% a trade  pf 1.00  won  52%  chance  77.2%
+   v18        644 trades  +1.28% a trade  pf 1.03  won  48%  chance  83.1%
+   v19        644 trades  +0.69% a trade  pf 1.00  won  43%  chance  70.9%
+   v20-v24    644 trades  +0.31% a trade  pf 0.97  won  39%  chance  60.3%
+   v22        644 trades  +0.14% a trade  pf 0.96  won  42%  chance  54.9%
+   v25        213 trades  +3.98% a trade  pf 1.55  won  45%  chance  98.0%
+
+UNSEEN, all markets, without each one's best 5 trades
+   v5-v6      641 trades  +0.71% a trade  pf 0.94  won  50%  chance  68.7%
+   v7-v8      641 trades  +0.85% a trade  pf 0.94  won  56%  chance  71.4%
+   v9         641 trades  +0.59% a trade  pf 0.91  won  56%  chance  65.6%
+   v10        641 trades  +0.51% a trade  pf 0.91  won  56%  chance  63.7%
+   v11        641 trades  +0.51% a trade  pf 0.91  won  56%  chance  63.7%
+   v12-v16    639 trades  +0.67% a trade  pf 0.93  won  57%  chance  67.6%
+   v17        639 trades  +1.23% a trade  pf 1.00  won  55%  chance  82.9%
+   v18        639 trades  +1.49% a trade  pf 1.02  won  49%  chance  87.4%
+   v19        639 trades  +0.89% a trade  pf 0.97  won  44%  chance  77.5%
+   v20-v24    639 trades  +0.51% a trade  pf 0.95  won  41%  chance  67.6%
+   v22        639 trades  +0.39% a trade  pf 0.95  won  43%  chance  63.8%
+   v25        208 trades  +3.21% a trade  pf 1.36  won  45%  chance  96.2%
+
+UNSEEN, NIFTY, Wednesday to Friday, without the best 5
+   v5-v6      178 trades  +0.25% a trade  pf 0.90  won  44%  chance  54.3%
+   v7-v8      178 trades  +0.26% a trade  pf 0.90  won  56%  chance  54.7%
+   v9         178 trades  +0.40% a trade  pf 0.91  won  56%  chance  57.0%
+   v10        178 trades  +0.43% a trade  pf 0.91  won  56%  chance  57.4%
+   v11        178 trades  +0.43% a trade  pf 0.91  won  56%  chance  57.4%
+   v12-v16    177 trades  +0.32% a trade  pf 0.94  won  54%  chance  56.1%
+   v17        177 trades  +1.11% a trade  pf 0.98  won  53%  chance  71.4%
+   v18        177 trades  +1.59% a trade  pf 0.99  won  47%  chance  76.7%
+   v19        177 trades  -0.35% a trade  pf 0.82  won  38%  chance  42.1%
+   v20-v24    177 trades  -0.80% a trade  pf 0.77  won  35%  chance  31.8%
+   v22        177 trades  -1.07% a trade  pf 0.75  won  40%  chance  25.6%
+   v25         53 trades  -6.26% a trade  pf 0.33  won  25%  chance   0.1%
+
+PARTLY SEEN, NIFTY since September 2025, Wednesday to Friday
+   v5-v6      187 trades  -1.93% a trade  pf 0.86  won  46%  chance  20.3%
+   v7-v8      187 trades  -1.01% a trade  pf 0.95  won  53%  chance  35.1%
+   v9         187 trades  -0.98% a trade  pf 0.95  won  53%  chance  35.5%
+   v10        187 trades  -1.05% a trade  pf 0.95  won  53%  chance  34.4%
+   v11        187 trades  -1.05% a trade  pf 0.95  won  53%  chance  34.4%
+   v12-v16    187 trades  +0.24% a trade  pf 1.02  won  54%  chance  53.7%
+   v17        187 trades  +1.07% a trade  pf 1.11  won  53%  chance  67.4%
+   v18        187 trades  +1.48% a trade  pf 1.15  won  50%  chance  73.3%
+   v19        187 trades  +1.22% a trade  pf 1.14  won  43%  chance  71.0%
+   v20-v24    187 trades  +0.95% a trade  pf 1.12  won  40%  chance  66.9%
+   v22        187 trades  +0.73% a trade  pf 1.11  won  46%  chance  63.4%
+   v25         59 trades  -1.61% a trade  pf 0.74  won  32%  chance  29.9%

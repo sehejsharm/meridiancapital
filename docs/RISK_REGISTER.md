@@ -75,10 +75,11 @@ How each item is known:
 | F28 | The log cannot be written (a full disk, a closed pipe) | The program ends with the trade open | v23 | Reproduced | Fixed in v23.2: printing can no longer end it |
 | F29 | The balance is read while a buy is not yet confirmed | The cost of that buy is taken for money withdrawn, which moves the day's limits | v23 | Reproduced | Fixed in v23.2: no such check until the buy is confirmed |
 | F30 | Angel refuses the stop several times | Up to about 4 minutes without a stop at the exchange; the program watches the price meanwhile | v23 | Reproduced | Fixed in v23.2: tried again every 30 seconds. Server: alert |
-| F31 | The program crashes, is killed, or cannot start (one failed login at 09:05 is enough) | The server wrote "restarting" five times and never started it. An open trade was left to its stop at the exchange, and the program stayed down, the next mornings too, until someone pressed Start | The server | Reproduced: found by killing v23.2 with a trade open under the real server | Fixed on the server: one wait of 30 seconds, then a real start, at most 5 times a session; the count ends with the session. TRADE LEFT OPEN is not sent while a restart is due, so nobody sells by hand just as the program takes the trade up again |
+| F31 | The program crashes, is killed, or cannot start (one failed login at 09:05 is enough) | The server wrote "restarting" five times and never started it. An open trade was left to its stop at the exchange, and the program stayed down, the next mornings too, until someone pressed Start | The server | Reproduced: found by killing v23.2 with a trade open under the real server | Fixed on the server: one wait of 30 seconds, then a real start, at most 5 times a session; the count ends with the session. TRADE LEFT OPEN is not sent while a restart is due, so nobody sells by hand just as the program takes the trade up again. Replayed on 26 December with v25 itself, the released server and a simulated Angel, real-money mode, killed with a trade open: started again after 31 s, no second BUY, the same stop left in place, sold at 15:10:05; killed ten seconds before 15:10: started again after 41 s and sold at 15:10:31 |
 | F32 | Angel's gateway answers a cancel instead of Angel ("too many requests", an error page) while the order list is down | Taken for a cancelled stop: the program sells while the stop still rests, and that can sell the same lots again | v23 | Reproduced | Fixed in v24: an answer without a status is no answer |
 | F33 | Angel answers no cancel request, while its order list is fine | The sale waits for that answer. If Stop is pressed, the program ends with the trade open | v23 | Reproduced | Fixed in v24: after 10 seconds Angel's own stop does the selling, moved up to just under the price |
 | F34 | The answer to a stop order is lost and the trade is sold before Angel's list shows that order | The stop stays resting after the sale; if it is hit it sells what is no longer held | v23 | Reproduced | Fixed in v24: looked for after the sale and cancelled. If the program is being stopped and Angel's list cannot be read for 2 minutes, a message says so |
+| F38 | A version runs on paper on the account that holds the real money | The fund's NAV took the program's last balance of the day, which has the paper trade's result in it. The NAV was wrong for that day, and the next real session put it right | The server | Reproduced: v25 on paper under the live server's code, with a trade | Fixed on the server: each balance is stored with paper or real beside it, and a paper day closes at Angel's own balance that morning. Days stored before are put right from the list of runs |
 
 Where the fixes are tested. The program: on a simulated Angel that runs its own trading loop, every fault above at least
 once (section 10). The server, in `backend/tests/`: `test_stop_once.py` (F5, F18, F19), `test_crash_restart.py` (F31), `test_server_address.py` (F16),
@@ -118,6 +119,7 @@ Real option prices, two lots, ₹0.30 slippage a side, broker charges with STT a
 | S10 | The sample is small | 141 unseen trades show the backtest is too optimistic, not that the edge is zero. Being sure would take about 360 trades, or 2.5 years | Watched: average of the last 60 real trades |
 | S11 | Costs were understated | The lab and v22's code use STT 0.10%; the broker charges 0.15%. The profit floor keeps slightly less than stated | Fixed in v23, on the dashboard, in the program template and in the research lab |
 | S12 | Live results are a mix | Some live trades were closed by hand. Judge the program only on trades it closed itself | Fixed on the server: Analytics counts the two apart, and "Live against the backtest" and the quarterly study leave out trades closed by hand |
+| S13 | v25's evidence is thin on the days it can trade now | Its main test passed on Mondays and Tuesdays. From Wednesday to Friday, all it can trade since NIFTY expires on Tuesdays, NIFTY made +1.3% a trade on 169 trades: 78%, not 95%. Corrected for lucky index moves and at the quoted spread +1.4%, 83%. Eight ideas to improve it failed, Mondays and Tuesdays in next week's contract among them (section 12). No contract it could buy on a Monday or Tuesday now passes either: 1 day left 36%, the expiring one 94% (53% with stops at the worst price of their minute), next week's 83%, SENSEX 68% on 18 trades (`research/trendday/calendar/montue.txt`). On unseen NIFTY days from Wednesday to Friday it is the weakest of the 12 sets of rules the program has had: profit factor 0.88 on 58 trades. v18's rules are the best there, 1.29 on 182, but not proven: 83% after counting 12 tries (`research/trendday/versions.txt`) | Decided 26 December: real money after its three paper sessions. Confirmed by the owner the same day, after seeing the comparison with every other version and the Monday and Tuesday test, against the advice to stay on paper |
 
 October–December 2026 was profitable for both versions; the losses came from June to September.
 
@@ -160,7 +162,7 @@ NIFTY jumps against an open trade before the stop can act (modelled, sold 5% bel
 
 | ID | Problem | Evidence | Status |
 |---|---|---|---|
-| T1 | Slippage removes the profit | Break-even is ₹3.53 a side on all trades. Against the assumed ₹0.30, ₹1 a side takes away 22% of the profit and ₹2 takes 53% | Watched: a message when real fills cost more than ₹1. At today's costs break-even is ₹3.07 |
+| T1 | Slippage removes the profit | Break-even is ₹3.53 a side on all trades. Against the assumed ₹0.30, ₹1 a side takes away 22% of the profit and ₹2 takes 53% | Watched: a message when real fills cost more than ₹1. At today's costs break-even is ₹3.07. v25: real quotes put the spread at ₹0.40, so 0.11% of the price each way; its main test still passes at 1.0% each way and nothing is left at 2.6% (NIFTY alone 1.9%). A limit order first was tried in 16 ways and costs more than it saves |
 | T2 | Stops slip more than assumed | Real quotes were 0.8% below the stop level on average, and 2.6% in a 1-in-20 case. That takes away about 11% of the profit | No fix |
 | T3 | Late exits | 5 minutes late on every trade costs 10% of the profit; 15 minutes costs 35% | Alerts are quicker (F6, F12, F14) |
 | T4 | The program dies with a trade open | With the broker's stop resting, it costs 69–84% of an average trade's profit, worst 6% of the account. With no stop at the broker, worst 14% | Fixed in v23 (F12, F15) |
@@ -347,6 +349,18 @@ Contract, size, stops, exits and halts are v24's. Plan, code and every result: [
 
 **The program makes the rule's trades.** Its own trading loop, run over every one of these NIFTY days with real prices and a simulated Angel, made 128 trades: +4.2% of the
 premium each, profit factor 1.51. With them in place of the rule's own, the main test gives 99.7%, and 99.2% if every stop fills at the worst price of its minute.
+
+**Correction, 26 December 2026: this is not shown on the days v25 can trade now.** NIFTY has expired on Tuesdays since September 2025, so v25 can only buy from Wednesday to Friday. The main test passed on its
+Mondays and Tuesdays:
+
+| Trades of v25's rule | Number | Average, % of the premium | Chance it makes money |
+|---|---|---|---|
+| Main test, Monday and Tuesday | 124 | +7.3% | 99.8% |
+| **Main test, Wednesday to Friday** | 87 | +1.5% | **68.9%** |
+| NIFTY, Wednesday to Friday, with the days it was chosen on | 169 | +1.3% | 78.1% |
+| the same, since September 2025 only | 59 | −1.6% | 29.9% |
+
+No cause was found: the signal is as good on those days in 18 years of index prices, and a contract with more days left pays the same on the same signal. It may be luck, but that is not shown (S13).
 
 **What is still weak.** It is an edge, not a promise:
 
