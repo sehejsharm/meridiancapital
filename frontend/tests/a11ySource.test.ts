@@ -5,7 +5,9 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+
+import { istToday } from "../lib/istDay.ts";
 
 const src = (p: string) => readFileSync(p, "utf8");
 
@@ -64,6 +66,28 @@ test("Journal: no date read during the prerender (React #418)", () => {
   const s = src("app/(desk)/journal/page.tsx");
   assert.doesNotMatch(s, /useState<string>\(istToday\)/);
   assert.match(s, /useState<string>\(""\)/);
+});
+
+test("today's date is worked out in one place, for India, whatever the browser's time zone", () => {
+  // Three components had their own. The Journal's was right only for a browser outside India: in India it gave
+  // yesterday from midnight to 05:30 (28 Dec 2026).
+  const now = new Date("2026-12-27T20:34:00Z");
+  const zone = process.env.TZ;
+  try {
+    for (const tz of ["Asia/Kolkata", "UTC", "America/New_York"]) {
+      process.env.TZ = tz;
+      assert.equal(istToday(now), "2026-12-28", tz);
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+  const own = /getTimezoneOffset|new Date\(\)\.toISOString\(\)\.slice\(0, ?10\)|new Date\(Date\.now\(\) \+ 5\.5/;
+  for (const dir of ["app", "components"]) {
+    for (const f of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (/\.tsx?$/.test(f)) assert.doesNotMatch(src(`${dir}/${f}`), own, `${dir}/${f}`);
+    }
+  }
 });
 
 test("heatmap cells: the accessible name contains the one-decimal figure the cell shows", () => {

@@ -14,7 +14,8 @@ import { useAlgoFleet } from "@/components/management/overview";
 import { dayLabel, money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
 import { CRYSTALLIZATION_REASON, feeTermsLabel, fundPaths, readFeeBooks, readFunds, readNavRows, type FeeBook, type NavRow } from "@/lib/fund";
 import { compactMoney, feeRate, rangeStart } from "@/lib/fundMath";
-import { csvLine, downloadText, istToday, useAction, useFundData, useMgmtRole } from "@/lib/management";
+import { istToday } from "@/lib/istDay";
+import { csvLine, downloadText, useAction, useFundData, useMgmtRole } from "@/lib/management";
 import { apiDelete } from "@/lib/client-api";
 import { sensitive } from "@/lib/presentation";
 

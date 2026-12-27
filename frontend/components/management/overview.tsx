@@ -27,7 +27,8 @@ import {
   type Overview,
 } from "@/lib/fund";
 import { alignSeries, compactMoney, drawdownSeries, equityIndex, meterSegments, rangeStart, readAnalytics, share, withFallbacks } from "@/lib/fundMath";
-import { istToday, usePolled } from "@/lib/management";
+import { istToday } from "@/lib/istDay";
+import { usePolled } from "@/lib/management";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { sensitive } from "@/lib/presentation";
 import type { Algo, HealthDetail, SystemStatus, TickerPayload } from "@/lib/types";

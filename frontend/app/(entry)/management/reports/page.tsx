@@ -10,7 +10,8 @@ import { fetchAlgos } from "@/lib/algos";
 import { money, signedMoney, signedPercent, pnlClass } from "@/lib/format";
 import { fundPaths, periodLabel, readFeeBooks, readFunds, readNavRows } from "@/lib/fund";
 import { daysBefore } from "@/lib/fundMath";
-import { csvLine, downloadText, istToday, useFundData } from "@/lib/management";
+import { istToday } from "@/lib/istDay";
+import { csvLine, downloadText, useFundData } from "@/lib/management";
 import type { Algo } from "@/lib/types";
 
 const LINK =

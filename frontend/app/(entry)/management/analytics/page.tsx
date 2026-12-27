@@ -9,7 +9,8 @@ import { BooksMissing, ErrorLine, Loading, Panel, Segmented } from "@/components
 import { fetchAlgos } from "@/lib/algos";
 import { fundPaths, readFunds } from "@/lib/fund";
 import { rangeStart, readAnalytics } from "@/lib/fundMath";
-import { istToday, useFundData } from "@/lib/management";
+import { istToday } from "@/lib/istDay";
+import { useFundData } from "@/lib/management";
 import type { Algo } from "@/lib/types";
 
 type Mode = "firm" | "fund" | "algo" | "compare";

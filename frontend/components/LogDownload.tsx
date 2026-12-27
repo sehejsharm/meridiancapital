@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIsOwner } from "@/components/OwnerAccess";
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
+import { istToday } from "@/lib/istDay";
 
 interface LogSummary {
   day: string;
@@ -14,13 +15,6 @@ interface LogSummary {
   errors: number;
   first_ts: string | null;
   last_ts: string | null;
-}
-
-export function istToday(): string {
-  // The desk runs on IST; the browser may not.
-  const now = new Date();
-  const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60_000);
-  return ist.toISOString().slice(0, 10);
 }
 
 /**

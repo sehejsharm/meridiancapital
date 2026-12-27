@@ -5,15 +5,12 @@ import { useEffect, useState } from "react";
 import { Card, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { pnlClass, signedMoney } from "@/lib/format";
+import { istToday } from "@/lib/istDay";
 import { periodLabel } from "@/lib/periods";
 import type { TearSheet } from "@/lib/types";
 
 const LINK =
   "inline-flex items-center rounded-md border border-brand bg-brand px-3 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-[color:var(--plane)] transition-colors hover:bg-brand-bright touch:min-h-[44px] touch:px-4";
-
-function todayIst(): string {
-  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-}
 
 /**
  * A one-page PDF for a week or a month: KPIs, the P&L curve, each session's
@@ -21,7 +18,9 @@ function todayIst(): string {
  */
 export function TearSheetCard({ algoId }: { algoId: string }) {
   const [period, setPeriod] = useState<"week" | "month">("week");
-  const [day, setDay] = useState(todayIst());
+  // Today, but only once the page is open: the build renders this card too, and its date in the HTML was another
+  // text than the browser's on every day after a release (React error #418, a hydration mismatch).
+  const [day, setDay] = useState("");
   const [sheet, setSheet] = useState<TearSheet | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +29,11 @@ export function TearSheetCard({ algoId }: { algoId: string }) {
   const query = params.toString();
 
   useEffect(() => {
+    setDay(istToday());
+  }, []);
+
+  useEffect(() => {
+    if (!day) return;
     let live = true;
     setSheet(null);
     setError(null);
@@ -39,7 +43,7 @@ export function TearSheetCard({ algoId }: { algoId: string }) {
     return () => {
       live = false;
     };
-  }, [query]);
+  }, [query, day]);
 
   const s = sheet?.summary;
   return (
@@ -72,7 +76,7 @@ export function TearSheetCard({ algoId }: { algoId: string }) {
         </div>
 
         <div className="rounded-md border border-hairline px-3 py-3">
-          <div className="text-2xs uppercase tracking-[0.14em] text-ink-muted">{periodLabel(period, day)}</div>
+          <div className="text-2xs uppercase tracking-[0.14em] text-ink-muted">{day ? periodLabel(period, day) : "\u00a0"}</div>
           {error ? (
             <p role="alert" className="mt-2 text-xs text-critical">{error}</p>
           ) : !sheet || !s ? (

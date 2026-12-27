@@ -278,10 +278,13 @@ jobs:
           pip install -q --require-hashes -r ../backend/requirements.lock
           npm ci
           npx playwright install --with-deps chromium
+      # Built with a clock ten days slow (e2e/older-build.cjs): a page that writes the day of the build into
+      # its HTML is found here, not by whoever opens the desk the day after a release.
       - name: Build the dashboard
         run: npx next build
         env:
           MERIDIAN_API_URL: http://127.0.0.1:8090
+          NODE_OPTIONS: --require ./e2e/older-build.cjs
       # playwright.config.ts starts the throwaway check API (made-up data, no broker) and
       # the built dashboard itself. A new axe violation, console error, visual change or
       # missing security header fails; the known ones are listed in e2e/known-issues.json.

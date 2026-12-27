@@ -14,6 +14,7 @@ import { istDateTime } from "@/lib/format";
 import { errorText } from "@/lib/resource";
 import { calendarDay, yearWithoutList } from "@/lib/holidays";
 import { useLiveFeed } from "@/lib/LiveContext";
+import { istToday } from "@/lib/istDay";
 import { noSale } from "@/lib/stopState";
 import type { Holiday, SpecialSession } from "@/lib/types";
 
@@ -646,7 +647,7 @@ function HolidayCalendar({ onNotice, today }: { onNotice: (n: Notice) => void; t
     }
   };
 
-  const now = today ?? new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  const now = today ?? istToday();
   const all = holidays ?? [];
   const upcoming = all.filter((h) => h.day >= now);
   const past = all.filter((h) => h.day < now);

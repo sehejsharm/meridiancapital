@@ -22,7 +22,8 @@ import {
   type TxnType,
 } from "@/lib/fund";
 import { draftKey } from "@/lib/sessionPolicy";
-import { istToday, useAction, useDraftState } from "@/lib/management";
+import { istToday } from "@/lib/istDay";
+import { useAction, useDraftState } from "@/lib/management";
 import { sensitive } from "@/lib/presentation";
 import type { Algo } from "@/lib/types";
 

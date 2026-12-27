@@ -23,6 +23,10 @@ npm run build          # with MERIDIAN_API_URL=http://127.0.0.1:8090
 npm run e2e            # starts the check API (:8090) and `next start` (:3100) when not up
 ```
 
+CI builds with a clock ten days slow, because a release is usually some days old when somebody opens the desk:
+`NODE_OPTIONS="--require ./e2e/older-build.cjs" npm run build`. A page that writes today's date into its HTML at build
+time then fails on the page error React gives (#418). Today's date comes from `lib/istDay.ts`, after the page is open.
+
 Other ports or servers you started yourself: `E2E_BASE_URL`, `E2E_API_URL`,
 `E2E_DATA_DIR` (the check API's data folder, for the trade id) and the same
 `MERIDIAN_RELAY_SECRET` in all three processes. `E2E_PYTHON` picks the Python

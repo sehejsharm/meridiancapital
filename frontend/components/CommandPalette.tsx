@@ -6,11 +6,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useIsOwner } from "@/components/OwnerAccess";
 import { fetchAlgos } from "@/lib/algos";
 import { algoCommands, baseCommands, forRole, matchCommands, type Command } from "@/lib/commands";
+import { istToday } from "@/lib/istDay";
 import { isTypingTarget, keyLabel, pressKey, shortcutsFor, type SeqState } from "@/lib/shortcuts";
 
-function istToday(): string {
-  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-}
 
 const HELP_HREF = "#shortcuts";
 

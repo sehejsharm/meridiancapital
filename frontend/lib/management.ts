@@ -191,7 +191,6 @@ export function useAction() {
   return { busy, error, run, setError };
 }
 
-const IST_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
 const IST_CLOCK = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Kolkata",
   hour: "2-digit",
@@ -199,11 +198,6 @@ const IST_CLOCK = new Intl.DateTimeFormat("en-GB", {
   second: "2-digit",
   hour12: false,
 });
-
-/** Today's date in India, YYYY-MM-DD. */
-export function istToday(now = new Date()): string {
-  return IST_DAY.format(now);
-}
 
 /** A moment as the IST wall clock reads it, "14:32:05". */
 export function istClockAt(ms: number): string {

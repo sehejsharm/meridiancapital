@@ -4,6 +4,7 @@ import { PageHead } from "@/components/management/Frame";
 import { Blank, BooksMissing, Chip, ErrorLine, Loading, Panel } from "@/components/management/kit";
 import { apiPost } from "@/lib/client-api";
 import { fundPaths } from "@/lib/fund";
+import { istToday } from "@/lib/istDay";
 import { useAction, useFundData, useMgmtRole } from "@/lib/management";
 
 type RoleRow = { subject: string; displayName: string; role: string; fixed: boolean; grantedBy: string | null; grantedAt: string | null; disabled: boolean };
@@ -126,7 +127,7 @@ export default function RolesPage() {
               <li key={r.id} className="flex flex-wrap justify-between gap-2 py-2">
                 <a href={`/management/investors/${encodeURIComponent(r.investorId)}`} className="text-ink hover:text-brand">{r.investorName || `Investor ${r.investorId}`}</a>
                 <span className={r.status === "pending" ? "text-warning" : "text-ink-muted"}>
-                  {r.status}{r.decidedBy ? ` by ${r.decidedBy}` : ""}{r.createdMs ? ` · ${new Date(r.createdMs).toISOString().slice(0, 10)}` : ""}
+                  {r.status}{r.decidedBy ? ` by ${r.decidedBy}` : ""}{r.createdMs ? ` · ${istToday(new Date(r.createdMs))}` : ""}
                 </span>
               </li>
             ))}

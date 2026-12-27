@@ -6,6 +6,7 @@ import { Badge, Card, Empty, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { pnlClass, signedMoney } from "@/lib/format";
 import { type LossExits, lossExitsCount } from "@/lib/lossExits";
+import { istToday } from "@/lib/istDay";
 import type { ResearchExecution, ResearchRules, ResearchSummary } from "@/lib/types";
 
 /** v18's exits against today's, on the only trades where the two differ. */
@@ -68,7 +69,7 @@ export function ResearchCard() {
   }
   if (!rules || !exec || !sum) return <Card title="Exit rules on live trades"><Skeleton rows={4} /></Card>;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   return (
     <Card
       title="Exit rules on live trades"

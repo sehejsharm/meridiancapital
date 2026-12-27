@@ -37,7 +37,8 @@ import {
   type TxnType,
 } from "@/lib/fund";
 import { share } from "@/lib/fundMath";
-import { istToday, useAction, useFundData, useMgmtRole, type MgmtRole } from "@/lib/management";
+import { istToday } from "@/lib/istDay";
+import { useAction, useFundData, useMgmtRole, type MgmtRole } from "@/lib/management";
 
 type SheetKind = "edit" | "commit" | "txn" | "invite" | null;
 

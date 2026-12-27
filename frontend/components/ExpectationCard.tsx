@@ -7,6 +7,7 @@ import { apiGet, apiPost } from "@/lib/client-api";
 import { band, byHandText, verdict, verdictText } from "@/lib/expectation";
 import type { BandPoint, ExpectationView } from "@/lib/expectation";
 import { dayLabel, pnlClass, signedMoney } from "@/lib/format";
+import { istToday } from "@/lib/istDay";
 
 const input = "mt-1 w-full rounded-md border border-hairline bg-surface-raised px-3 py-2 text-sm text-ink outline-none focus:border-brand";
 const W = 100;
@@ -62,7 +63,7 @@ export function ExpectationCard() {
   const leftOut = byHandText(view.by_hand, signedMoney);
 
   const open = () => {
-    setForm({ mean: exp ? String(exp.mean) : "", sd: exp ? String(exp.sd) : "", since: exp?.since ?? new Date().toISOString().slice(0, 10), label: exp?.label ?? "" });
+    setForm({ mean: exp ? String(exp.mean) : "", sd: exp ? String(exp.sd) : "", since: exp?.since ?? istToday(), label: exp?.label ?? "" });
     setError("");
     setEditing(true);
   };
