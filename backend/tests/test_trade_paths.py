@@ -143,8 +143,10 @@ def test_the_api_returns_a_trades_path_and_captures_it_on_demand(client, auth): 
     from app.deps import ctx
 
     db = ctx().db
-    tid = _trade(db)
+    # The prices first, as in life: they are read while the trade is open. The app's housekeeping runs beside this
+    # test; between a closed trade and its prices it stored an empty path (GitHub, 28 Dec 2026).
     _ticks(db, ["11:20", "11:21", "11:22"])
+    tid = _trade(db)
     r = client.get(f"/api/trades/{tid}/path", headers=auth)
     assert r.status_code == 200, r.text
     body = r.json()
