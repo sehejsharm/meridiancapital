@@ -79,6 +79,31 @@ def test_entries_cut_off_the_end_are_caught(tmp_db):
     assert not out["ok"] and out["problems"][-1]["kind"] == "truncated"
 
 
+def test_an_entry_written_during_the_check_is_no_tampering(tmp_db, monkeypatch):
+    """The rows and the head were read one after the other: whoever signed in during the check made a sound log
+    look cut off at the end, and the journal got a critical line about it (29 times in the long run of Dec 2026)."""
+    _fill(tmp_db)
+    real, written = audit_chain.row_hash, []
+
+    def somebody_signs_in(row, prev):
+        if not written:
+            written.append(True)
+            tmp_db.audit("sehej", "login.success", "during the check", "10.0.0.2")
+        return real(row, prev)
+
+    monkeypatch.setattr(audit_chain, "row_hash", somebody_signs_in)
+    out = audit_log.verify(tmp_db)
+    assert written and out["ok"], out["problems"]
+    assert out["checked"] == 5 and out["head"]["id"] == 5          # the log as it was when the check began
+    after = audit_log.verify(tmp_db)
+    assert after["ok"] and after["checked"] == 6
+    # Nothing is left open: the next entry is written at once, and a real cut is still found.
+    tmp_db.audit("sehej", "logout")
+    with _as_attacker(tmp_db) as c:
+        c.execute("DELETE FROM audit_log WHERE id = 7")
+    assert [p["kind"] for p in audit_log.verify(tmp_db)["problems"]] == ["truncated"]
+
+
 def test_a_rehashed_entry_still_breaks_the_next_link(tmp_db):
     """Recomputing an edited row's own hash is not enough: the next row names the old one."""
     _fill(tmp_db)

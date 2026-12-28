@@ -138,7 +138,22 @@ def backfill(conn: sqlite3.Connection) -> int:
 
 def verify(conn: sqlite3.Connection, limit_problems: int = 50) -> dict:
     """Walk the whole chain. ``ok`` only when every row links to the one before it,
-    every hash matches its row, nothing is unsealed, and the newest row is the head."""
+    every hash matches its row, nothing is unsealed, and the newest row is the head.
+
+    The rows and the head are read as they were at one moment. Read one after the other, an entry written in
+    between was in the head and not among the rows, and a sound log was reported as cut off at the end: a
+    critical line about tampering, whenever somebody signed in during the check (long run, 28 Dec 2026)."""
+    own = not conn.in_transaction
+    if own:
+        conn.execute("BEGIN")          # reads only: the first one fixes the moment, and writers go on meanwhile
+    try:
+        return _verify(conn, limit_problems)
+    finally:
+        if own and conn.in_transaction:
+            conn.execute("ROLLBACK")
+
+
+def _verify(conn: sqlite3.Connection, limit_problems: int) -> dict:
     problems: list[dict] = []
 
     def problem(row_id, kind: str, detail: str) -> None:
