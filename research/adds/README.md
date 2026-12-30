@@ -26,6 +26,38 @@ The added lots leave with the first ones. v24's entries, stops and exits are unc
 
 The first package earns more a trade than v24, with a smaller average loss, in each of the five groups (NIFTY tuned, NIFTY unseen, NIFTY new, BANKNIFTY new, BANKNIFTY with SENSEX).
 
+## Four lot plans, 1,000,000 simulated years each (30 December 2026)
+
+Asked for by the owner. A year is 50 real weeks from a pool of weeks that is itself redrawn each time, so the edge is uncertain too. All plans go through the same weeks, with v24's size
+limits and brakes and the lots fixed. "1, then 3" means 3 lots in all. No quiet-day rule here, so the days are v24's own. Shown: years in profit / years that hit the 30% limit.
+
+| Real trades drawn from | v24, 2 lots | 1, then 3 | 1, then 4 | 2, then 3 | 2, then 4 |
+|---|---|---|---|---|---|
+| NIFTY 2017 to 2026 | 85% / 12% | 87% / 8% | 83% / 15% | 83% / 16% | 79% / 23% |
+| NIFTY, never tuned on | 62% / 26% | 68% / 18% | 66% / 27% | 63% / 31% | 61% / 38% |
+| NIFTY, 4 to 6 days to expiry | 77% / 10% | 81% / 5% | 81% / 9% | 78% / 13% | 76% / 18% |
+| BANKNIFTY and SENSEX | 70% / 21% | 78% / 10% | 76% / 18% | 70% / 25% | 68% / 30% |
+| Bad fills: triple slippage, stops at the worst price of their minute | 67% / 27% | 66% / 25% | 60% / 38% | 63% / 35% | 57% / 46% |
+| NIFTY since 28 May 2026 | 26% / 75% | 41% / 56% | 40% / 62% | 29% / 75% | 31% / 76% |
+
+Average trade against v24's, and average loss against v24's, on the same trades in their real order:
+
+| Real trades | 1, then 3 | 1, then 4 | 2, then 3 | 2, then 4 |
+|---|---|---|---|---|
+| NIFTY 2017 to 2026 | 0.98 / 0.67 | 1.22 / 0.79 | 1.24 / 1.00 | 1.49 / 1.08 |
+| NIFTY, never tuned on | 1.38 / 0.70 | 1.79 / 0.82 | 1.51 / 1.03 | 2.04 / 1.13 |
+| NIFTY, 4 to 6 days to expiry | 1.22 / 0.66 | 1.53 / 0.77 | 1.35 / 0.98 | 1.71 / 1.08 |
+| BANKNIFTY and SENSEX | 1.25 / 0.64 | 1.65 / 0.74 | 1.38 / 1.00 | 1.77 / 1.06 |
+| Bad fills: triple slippage, stops at the worst price of their minute | 0.82 / 0.72 | 1.03 / 0.86 | 1.17 / 1.03 | 1.36 / 1.14 |
+
+- **1, then 4 is the best balance**: a larger average trade than v24 in all six sets with a smaller average loss. With bad fills its lead is gone and it hits the 30% limit more often.
+- **1, then 3 is the safest**: about v24's profit on all NIFTY trades, two thirds of its average loss, the fewest years at the limit in every set.
+- **2, then 4 earns most and hits the limit most.** 2, then 3 lies between, with v24's average loss.
+- **Correction to the table of packages above:** it compares v24 on all days with packages that skip quiet days. Skipping quiet days alone lifts v24's average trade by about a quarter there; the rest is the added lots.
+- A second simulator, written separately, gives the same figures within its error; other random numbers move them by under 0.1 points.
+
+`plans.py` (each trade under each plan), `montecarlo.py`, `montecarlo_check.py`.
+
 ## What to be careful about
 - **It depends on a few large winners.** Without its best 5 trades the added lot makes +1.8% on the days v24 was not tuned on, and -0.2% on their NIFTY part alone.
 - **Stops filled at the worst price of their minute** cut the added lot to +1.0% on the first 1,445 trades and to +0.3% outside the tuned years.
