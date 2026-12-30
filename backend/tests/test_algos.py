@@ -8,6 +8,7 @@ or write each other's state.
 
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 
@@ -22,6 +23,7 @@ os.environ.setdefault("MERIDIAN_PASSWORD_HASH", hash_password(PASSWORD, rounds=1
 
 BACKEND = Path(__file__).resolve().parent.parent
 REFERENCE = (BACKEND / "engine" / "builtin_gk50k.py").read_text()
+PIDS = itertools.count(4001)      # the pretend programs' process numbers
 
 
 class FakeSupervisor:
@@ -64,7 +66,8 @@ class FakeSupervisor:
         if self.state.running:
             return {"ok": False, "detail": "already running"}
         self.state.running = True
-        self.state.pid = 4000 + abs(hash(self.algo_id)) % 1000
+        # One after another, never by chance: a hash of the name gave two programs the same number once in 1,000 runs.
+        self.state.pid = next(PIDS)
         self.state.mode = self.desired_mode()
         return {"ok": True, "pid": self.state.pid, "mode": self.state.mode}
 
