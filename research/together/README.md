@@ -34,6 +34,25 @@ One year with v24's brakes, lots following the balance, 1,000,000 runs, losing y
 - Replayed in the real order on all days, F1 beats v24 in 5 of 7 years from 2020; it is behind in 2023 and 2026, and both reach the 30% limit in 2026.
 - It buys up to 3 lots at v24's starting capital, against the owner's rule of one lot a lakh. Inside that rule (1 and 1) it earns less than v24 and falls far less.
 
+## Side by side with adding lots at +20% (30 December 2026)
+
+Same days, fills, size limits and simulator; lots follow the balance in the same proportion in every plan. Average trading day with v24 = 1 / chance of a better total than v24 / losing years / years at the 30% limit.
+
+| Plan | All NIFTY | Never tuned on | 4 to 6 days to expiry | 4 to 6 days, never tuned on |
+|---|---|---|---|---|
+| v24 | 1.00 / - / 21% / 3.4% | 1.00 / - / 48% / 7.5% | 1.00 / - / 33% / 0.9% | 1.00 / - / 46% / 3.1% |
+| 1 then 3 | 0.99 / 47% / 15% / 4.6% | 1.38 / 75% / 36% / 10.7% | 1.25 / 87% / 22% / 1.6% | 1.68 / 80% / 34% / 4.6% |
+| 1 then 4 | 1.24 / 93% / 17% / 12.9% | 1.79 / 84% / 36% / 21.2% | 1.58 / 97% / 21% / 5.0% | 2.09 / 85% / 32% / 10.6% |
+| v24 + v25 | 1.40 / 99% / 14% / 3.0% | 1.96 / 98% / 33% / 7.6% | 1.27 / 70% / 29% / 1.2% | 1.60 / 82% / 39% / 4.0% |
+| 1 then 3, quiet days skipped | 1.25 / 63% / 12% / 2.5% | 1.80 / 85% / 32% / 8.0% | 1.62 / 84% / 20% / 0.7% | 2.46 / 90% / 28% / 2.4% |
+| 1 then 4, quiet days skipped | 1.57 / 96% / 13% / 7.9% | 2.33 / 92% / 32% / 16.7% | 2.06 / 97% / 18% / 2.5% | 3.07 / 93% / 26% / 6.1% |
+
+- Over all years v24 + v25 has the best Sharpe. **With 4 to 6 days to expiry, all NIFTY offers now, adding lots does better than v24 + v25**, and more so without quiet days.
+- v24 + v25 leaves quiet days out; the first two adding plans do not. The last two rows are the like-for-like ones.
+- 1 then 4 earns most and reaches the 30% limit most often. None reaches 95% on days it was not tuned on with 4 to 6 days to expiry.
+
+`four.py`, `check4.py` (second simulator).
+
 ## What failed
 | Idea | Result |
 |---|---|
