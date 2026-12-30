@@ -135,6 +135,21 @@ def test_a_backup_without_room_for_it_writes_nothing_and_says_so(box):  # noqa: 
     assert after.pop("last-backup-failure.json") and after == before
 
 
+def test_a_backup_is_made_on_the_disk_where_tmp_is_memory(box, tmp_path):  # noqa: F811
+    """30 Dec 2026: "no room, 475 MB free" on a disk with 38 GB free. 475 MB was /tmp, which new Ubuntus keep in memory."""
+    df = tmp_path / "bin" / "df"
+    df.parent.mkdir()
+    df.write_text('#!/bin/bash\necho Avail\ncase "${!#}" in /tmp/tmp.*) echo 486400;; *) echo 39000000;; esac\n')
+    df.chmod(0o755)
+    box["env"]["PATH"] = f"{df.parent}:{box['env']['PATH']}"
+    box["env"].pop("TMPDIR", None)
+    r = run("backup.sh", box)
+    assert r.returncode == 0, r.stderr
+    from tests.test_deploy_safety import DEPLOY
+    for script in ("backup.sh", "restore-test.sh", "migrate.sh"):
+        assert 'mktemp -d)' not in (DEPLOY / script).read_text(), f"{script} works on the disk"
+
+
 # ── a program written from the template ──────────────────────────────────────
 class Running:
     """A program that buys at once and holds, on paper, with Angel's library replaced by the template's simulated Angel.

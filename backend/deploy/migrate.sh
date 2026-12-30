@@ -117,7 +117,7 @@ do_export() {
     echo "    stopped; nothing here will start again by itself"
 
     stamp="$(date +%Y%m%d-%H%M%S)"
-    work="$(mktemp -d)"
+    work="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"     # on the disk: /tmp may be memory
     trap 'rm -rf "$work"' EXIT
     mkdir -p "$work/data"
 
@@ -181,7 +181,7 @@ do_import() {
     [[ -x "$VENV_PY" ]] || die "Run install.sh on this VM first — it builds the venv and the service."
     id -u "$APP_USER" >/dev/null 2>&1 || die "No '$APP_USER' account — run install.sh on this VM first."
 
-    work="$(mktemp -d)"
+    work="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"     # on the disk: /tmp may be memory
     trap 'rm -rf "$work"' EXIT
     tar -C "$work" -xzf "$bundle"
     [[ -f "$work/data/meridian.db" && -f "$work/meridian.env" ]] || die "$bundle is not a migrate.sh bundle."

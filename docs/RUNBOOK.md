@@ -493,7 +493,8 @@ To make room, on the VM:
 Never delete `meridian.db`, `meridian.db-wal` or `meridian.db-shm`. Nothing needs a restart afterwards: "The server can
 save again" and "The server's disk has room again" arrive by themselves.
 
-A backup needs room for two copies of the database plus 1 GB, and is not made without it ("NO ROOM FOR A BACKUP" in
+A backup needs room for two copies of the database plus 1 GB on the disk (it works in `/var/tmp`; `/tmp` may be
+memory, and far smaller), and is not made without it ("NO ROOM FOR A BACKUP" in
 `journalctl -u meridian-backup -u meridian-backup-hourly`); a missed one is alerted the next morning.
 
 ## 23. "The desk's service ended by itself", "THE SERVER RESTARTED"

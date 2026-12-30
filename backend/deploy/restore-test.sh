@@ -59,7 +59,7 @@ fi
 mkdir -p -- "$BACKUP_DIR"
 # Root-only scratch space; the report is written here and renamed into place, so a
 # link planted in the backup folder is replaced, never written through.
-work="$(mktemp -d)"
+work="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"     # on the disk: /tmp may be memory
 trap 'rm -rf -- "$work"' EXIT
 chmod 700 -- "$work"
 

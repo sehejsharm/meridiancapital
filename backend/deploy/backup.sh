@@ -104,7 +104,8 @@ if [[ ! -f "$DB" ]]; then
 fi
 
 # Root-only scratch space: the plaintext snapshot never sits in the backup folder.
-work="$(mktemp -d)"
+# On the disk, not in /tmp: on a new Ubuntu that is half of the machine's memory (475 MB here), too small for a copy.
+work="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
 why="the backup script failed: sudo journalctl -u meridian-backup -u meridian-backup-hourly"
 made=""
 ended() {
