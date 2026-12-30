@@ -53,6 +53,28 @@ Same days, fills, size limits and simulator; lots follow the balance in the same
 
 `four.py`, `check4.py` (second simulator).
 
+## Only since the weekly expiry moved to Tuesday (September 2025 to December 2026)
+
+Asked for by the owner: the four plans on this period alone, 191 trading days in 66 weeks, trading every Wednesday, Thursday and Friday. 1,000,000 simulated years each.
+
+| Plan | Profit, v24 = 1 | Yearly Sharpe | Simulated profit / deepest fall | Years at the 30% limit | Wed to Fri sessions with a trade, before any brake |
+|---|---|---|---|---|---|
+| v24 | 1.00 | 0.54 | 0.91 | 24% | 100% |
+| 1 then 3 | 1.63 | 0.86 | 1.50 | 24% | 100% |
+| 1 then 4 | 2.05 | 0.89 | 1.75 | 36% | 100% |
+| v24 + v25 | 1.21 | 0.63 | 0.98 | 29% | 100% |
+| 1 then 3, quiet days skipped | 1.80 | 1.08 | 2.01 | 11% | 66% |
+| 1 then 4, quiet days skipped | 2.19 | 1.10 | 2.24 | 18% | 66% |
+| v24 + v25, quiet days skipped | 1.63 | 0.99 | 1.45 | 14% | 78% |
+
+- Trading every day, 1 then 4 is first on profit and on profit against risk; on Sharpe it is level with 1 then 3. It is the best of the four on profit in 70% of redraws and on Sharpe in 48%: 66 weeks settle little.
+- It is ahead of v24 on profit with 86%, not the 95% asked for elsewhere. It reaches the 30% limit most often, and then trades no more.
+- Leaving quiet days out makes every plan safer and loses no profit here, but trades only two sessions in three.
+- In the real order from v24's starting capital, all four that trade every day reach the 30% limit in 2026. With bad fills v24 and v24 + v25 lose money and the adding plans make little.
+- Most of the period up to May 2026 belongs to the days v24 was tuned on. About six sessions have no prices, and nothing after 15 December 2026 is in.
+
+`era2.py`, `era_check.py` (second simulator).
+
 ## What failed
 | Idea | Result |
 |---|---|
