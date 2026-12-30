@@ -33,7 +33,7 @@ PATTERNS = {
     "Google API key": re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     "AI provider API key": re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}"),
     "broker credential with a value": re.compile(
-        r"""\bANGEL_(?:API_KEY|CLIENT_ID|PASSWORD|TOTP_SECRET)[ \t]*[:=][ \t]*["']?[A-Za-z0-9]{4,}"""),
+        r"""\bANGEL_(?:API_KEY|CLIENT_ID|PASSWORD|TOTP_SECRET)(?:__\w+)?[ \t]*[:=][ \t]*["']?[A-Za-z0-9]{4,}"""),
     "dashboard secret with a value": re.compile(
         r"""\bMERIDIAN_(?:JWT_SECRET|PASSWORD_HASH|RELAY_SECRET|SESSION_SECRET|BACKUP_PASSPHRASE|TELEGRAM_BOT_TOKEN"""
         r"""|DATA_KEY)[ \t]*[:=][ \t]*["']?(?!\$|<|\{|/)[A-Za-z0-9+/=_.$-]{16,}"""),

@@ -34,6 +34,8 @@ def test_no_tracked_file_holds_a_live_looking_credential():
 def test_the_scan_would_catch_one():
     sample = "ANGEL_TOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP\nMERIDIAN_JWT_SECRET=" + "q" * 40
     assert PATTERNS["broker credential with a value"].search(sample)
+    assert PATTERNS["broker credential with a value"].search("ANGEL_API_KEY__OG_REAL_3=aBcD1234")      # one program's own
+    assert not PATTERNS["broker credential with a value"].search("ANGEL_API_KEY__OG_REAL_3=")
     assert PATTERNS["dashboard secret with a value"].search(sample)
     assert PATTERNS["dashboard secret with a value"].search("MERIDIAN_DATA_KEY=" + "A" * 43 + "=")
     assert not PATTERNS["dashboard secret with a value"].search("MERIDIAN_JWT_SECRET=$S")
