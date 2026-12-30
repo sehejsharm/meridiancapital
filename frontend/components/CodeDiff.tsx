@@ -6,6 +6,7 @@ import { Badge, Card, Empty, Skeleton } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { type CodeDiff as Diff, defaultPair, hunkHeader, isHidden } from "@/lib/codeDiff";
 import { istDateTime } from "@/lib/format";
+import { versionAndUpload, versionName } from "@/lib/programVersion";
 import type { AlgoVersion } from "@/lib/types";
 
 const ROW = {
@@ -53,7 +54,7 @@ export function CodeDiff({ algoId, versions }: { algoId: string; versions: AlgoV
       >
         {sorted.map((v) => (
           <option key={v.id} value={v.id}>
-            v{v.version} · {istDateTime(v.created_ts)}
+            {versionAndUpload(v)} · {istDateTime(v.created_ts)}
           </option>
         ))}
       </select>
@@ -96,7 +97,7 @@ export function CodeDiff({ algoId, versions }: { algoId: string; versions: AlgoV
               <Badge tone="good">+{diff.added}</Badge>
               <Badge tone="critical">−{diff.removed}</Badge>
               <span>
-                v{diff.a.version} → v{diff.b.version} · {diff.lines.b} lines · {diff.hidden.b} credential line
+                {versionName(diff.a)} → {versionName(diff.b)} · {diff.lines.b} lines · {diff.hidden.b} credential line
                 {diff.hidden.b === 1 ? "" : "s"} hidden
                 {diff.truncated ? " · cut short: a comparison never shows a whole file" : ""}
               </span>

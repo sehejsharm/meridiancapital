@@ -21,8 +21,8 @@ export interface DiffHunk {
 }
 
 export interface CodeDiff {
-  a: Pick<AlgoVersion, "id" | "version" | "created_ts" | "sha256">;
-  b: Pick<AlgoVersion, "id" | "version" | "created_ts" | "sha256">;
+  a: Pick<AlgoVersion, "id" | "version" | "created_ts" | "sha256" | "program_version" | "program_label">;
+  b: Pick<AlgoVersion, "id" | "version" | "created_ts" | "sha256" | "program_version" | "program_label">;
   hunks: DiffHunk[];
   added: number;
   removed: number;

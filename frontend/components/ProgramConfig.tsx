@@ -5,6 +5,7 @@ import { memo } from "react";
 import { Badge, Card } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { builtinDifferences, driftSummary, effectiveValue, formatParam, runningCell, unlistedSummary } from "@/lib/programConfig";
+import { versionName } from "@/lib/programVersion";
 import { recordedAt } from "@/lib/recorded";
 import type { ProgramConfigReport } from "@/lib/types";
 import { useResource, type Resource } from "@/lib/useResource";
@@ -12,6 +13,10 @@ import { useResource, type Resource } from "@/lib/useResource";
 export interface ProgramConfigs {
   programs: ProgramConfigReport[];
   builtin: { name: string; version: string };
+}
+
+function codeName(code: NonNullable<ProgramConfigReport["code"]>): string {
+  return versionName({ ...code, version: code.version ?? 0 });
 }
 
 const loadConfigs = () => apiGet<ProgramConfigs>("/tuning/programs");
@@ -66,13 +71,13 @@ export function ProgramConfigCard({
       subtitle={
         report.running && stopped
           ? `Not running. Left: what it ran at its last start, ${recordedAt(report.running.logged_ts)} IST. Its next start runs the code${
-              report.code ? ` (v${report.code.version ?? "?"})` : ""
+              report.code ? ` (${codeName(report.code)})` : ""
             }.`
           : report.running
           ? `As it logged at its last startup, ${recordedAt(report.running.logged_ts)} IST${
-              report.code ? ` · code v${report.code.version ?? "?"}` : ""
+              report.code ? ` · code ${codeName(report.code)}` : ""
             }`
-          : `It has not started yet: these are the constants in its code${report.code ? ` (v${report.code.version ?? "?"})` : ""}`
+          : `It has not started yet: these are the constants in its code${report.code ? ` (${codeName(report.code)})` : ""}`
       }
       action={
         report.drift.length ? (
@@ -141,7 +146,7 @@ export function ProgramConfigCard({
         {report.rows.some((r) => !r.running_known && r.code_known) && (
           <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
             &ldquo;from code&rdquo;: the program did not print this setting at startup, so the value shown is the one in
-            its uploaded code{report.code ? ` (v${report.code.version ?? "?"})` : ""}.
+            its uploaded code{report.code ? ` (${codeName(report.code)})` : ""}.
           </p>
         )}
         {unlistedSummary(report) && (

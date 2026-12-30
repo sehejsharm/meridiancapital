@@ -42,6 +42,9 @@ code 3 when a trade is left open, two copies of the state file, `equity` left em
   missing packages after upload.
 - It is uploaded on the dashboard's **Algorithms** page. Every upload becomes a new version of
   that algorithm **and switches it off**: press Start once, or it will not run the next morning.
+- **Say which version it is, in the file.** The desk shows the highest `vN` that opens a comment or a
+  docstring (`# v24: what changed`), then the `VERSION` line; uploads are only counted (`upload 27`).
+  Note every change that way, and do not open a comment with a version the file is not yet.
 
 ---
 

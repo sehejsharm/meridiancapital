@@ -71,7 +71,7 @@ def has_main_guard(source: str) -> bool:
 # file parsed some 500 times an hour. A stored version's source never changes and
 # its id is never reused, so the id is a sound key.
 _FACTS: dict[tuple[str, int, str], object] = {}
-_FACTS_MAX = 256
+_FACTS_MAX = 1024
 
 
 def cached_fact(db, version: dict | None, name: str, compute):
