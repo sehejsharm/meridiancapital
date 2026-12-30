@@ -110,7 +110,7 @@ def text(f: dict) -> str:
                 f"{away} Programs run on without it.")
     else:
         said = (f"The desk's service ended without being told to. {away} The server itself ran on, and programs run on without "
-                f"the desk. Why it ended is in the server check (docs/RUNBOOK.md).")
+                f"the desk. How to find out why: docs/RUNBOOK.md, section 23.")
     times = len(f["ends"])
     return said + (f" This was the {_nth(times)} time in 24 hours." if times > 1 and not f["told"] else "")
 
