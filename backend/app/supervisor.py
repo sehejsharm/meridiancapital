@@ -421,7 +421,11 @@ class Supervisor:
         # Everything the program had before, minus the API's own secrets (the
         # dashboard's signing key, PIN hash, relay and backup secrets): it never
         # needed them. Broker credentials are untouched.
-        env = child_env.for_program()
+        try:
+            env = child_env.for_program(algo_id=self.algo_id)
+        except child_env.LoginIncomplete as e:
+            self.state.last_start_error = str(e)
+            return {"ok": False, "detail": f"not started: {e}"}
         env["MERIDIAN_TRADING_MODE"] = mode
         env["PYTHONUNBUFFERED"] = "1"
         python = settings.python_bin or sys.executable
@@ -499,7 +503,8 @@ class Supervisor:
             self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
                                                   version_id=getattr(self, "version_id", None))
         late.event(
-            self.db, "ok", f"engine started in {mode.upper()} mode (pid {proc.pid}, trigger {trigger})",
+            self.db, "ok", f"engine started in {mode.upper()} mode (pid {proc.pid}, trigger {trigger})"
+                           + (" with its own Angel login" if child_env.login_of(self.algo_id) == "own" else ""),
             source="supervisor", algo_id=self.algo_id,
         )
         return {"ok": True, "pid": proc.pid, "mode": mode}

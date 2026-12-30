@@ -247,10 +247,18 @@ def config() -> None:
         when(there, f"{'there' if there else 'MISSING'}: {gives}")
     angel = [n for n in ("ANGEL_API_KEY", "ANGEL_CLIENT_ID", "ANGEL_PASSWORD", "ANGEL_TOTP_SECRET") if have.get(n)]
     say("ok", f"Angel's settings: {len(angel)} of 4 there")
+    own: dict[str, int] = {}                                  # ANGEL_API_KEY__TRISHUL: one program's own login
+    for n in (n for n in have if re.fullmatch(r"ANGEL_(?:API_KEY|CLIENT_ID|PASSWORD|TOTP_SECRET)__\w+", n)):
+        own[n.split("__", 1)[1]] = own.get(n.split("__", 1)[1], 0) + bool(have[n])
+    if own:
+        short = sum(there < 4 for there in own.values())
+        when(not short, f"programs with an Angel login of their own: {len(own)}, not complete: {short}"
+             + (" (those are not started)" if short else ""), "BAD")
     say("ok", "; ".join(f"{n.removeprefix('MERIDIAN_')}={have[n]}" for n in SHOWN if re.fullmatch(r"[\w.-]{1,20}", have.get(n, ""))) or "nothing else set")
     read = "".join(p.read_text(errors="replace") for folder in ("app", "engine", "shared", "scripts", "deploy")
                    for p in (APP / "backend" / folder).rglob("*") if p.suffix in (".py", ".sh", ".service"))
-    odd = sorted(n for n in have if n not in read)
+    odd = sorted({re.sub(r"__\w+$", "__...", n) for n in have if n not in read
+                  and not re.fullmatch(r"ANGEL_(?:API_KEY|CLIENT_ID|PASSWORD|TOTP_SECRET)__\w+", n)})
     when(not odd, f"names nothing reads, perhaps misspelt: {', '.join(odd) or 'none'}")
 
 

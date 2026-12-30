@@ -48,8 +48,9 @@ _RULES: tuple[tuple[re.Pattern, object], ...] = (
                 + _V),
      _quoted),
     # ── named credentials ────────────────────────────────────────────────────
-    # ANGEL_API_KEY=..., ANGEL_PASSWORD: ..., os.environ["ANGEL_TOTP_SECRET"] = "..."
-    (re.compile(r"""(ANGEL_[A-Z_]+['"\]]*\s*[=:]\s*)""" + _V), _quoted),
+    # ANGEL_API_KEY=..., ANGEL_PASSWORD: ..., os.environ["ANGEL_TOTP_SECRET"] = "...", and one program's own
+    # (ANGEL_PASSWORD__OG_REAL_3: an id can have digits)
+    (re.compile(r"""(ANGEL_[A-Z0-9_]+['"\]]*\s*[=:]\s*)""" + _V), _quoted),
     # password=..., pin: ..., totp_secret = ..., api_key=..., client_code=..., jwtToken: ..., "clientcode": "..."
     (re.compile(r"""(?i)\b((?:api[_-]?key|apikey|secret|\w*token|password|passwd|pwd|m?pin|totp(?:[_-]?secret)?|"""
                 r"""client[_-]?(?:code|id)|clientcode|private[_-]?key|privatekey|passphrase|session[_-]?id)"""

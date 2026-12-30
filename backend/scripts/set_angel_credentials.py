@@ -8,6 +8,10 @@
         copies them from the newest uploaded program that has them written in
         (v13 and older, v15 onward); nothing to type.
 
+    ... --for trishul
+        the login of that one program alone (its id is under its name on its page). Every other program goes on
+        with the login it has. Works with both ways above.
+
 Then restart the API (it does this for you if you answer yes):  sudo systemctl restart meridian-api
 
 The values are written to /etc/meridian/meridian.env only. They are never printed: the
@@ -33,6 +37,11 @@ DB_PATHS = (Path(os.environ.get("MERIDIAN_DB_PATH", "/var/lib/meridian/meridian.
 KEYS = ("ANGEL_API_KEY", "ANGEL_CLIENT_ID", "ANGEL_PASSWORD", "ANGEL_TOTP_SECRET")
 LABELS = {"ANGEL_API_KEY": "SmartAPI key", "ANGEL_CLIENT_ID": "Client code",
           "ANGEL_PASSWORD": "PIN", "ANGEL_TOTP_SECRET": "TOTP seed (the long code shown when you set up the authenticator)"}
+
+
+def own_name(key: str, algo_id: str) -> str:
+    """The setting's name for one program's own login. As app/child_env.py, which reads it."""
+    return f"{key}__{re.sub(r'[^A-Z0-9]', '_', algo_id.removesuffix('-shadow').upper())}"
 
 
 def problem(key: str, value: str) -> str | None:
@@ -102,19 +111,37 @@ def open_source(algo_id: str, version: int, stored: str, key_b64: str) -> str:
         return ""
 
 
-def from_database(db_path: Path, env_path: Path | None = None) -> tuple[dict[str, str], str]:
-    """(values, where they came from) from the newest uploaded version that has them."""
+def programs(db_path: Path) -> list[str]:
+    """The ids of the programs on the desk."""
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        return [r[0] for r in con.execute("SELECT id FROM algos WHERE kind != 'builtin' ORDER BY id")]
+    finally:
+        con.close()
+
+
+class Several(Exception):
+    """Programs with different logins written in them: whose is meant has to be said."""
+
+
+def from_database(db_path: Path, env_path: Path | None = None, algo_id: str | None = None) -> tuple[dict[str, str], str]:
+    """(values, where they came from) from the newest uploaded version that has them: of this program, or of any
+    when they all have the same."""
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         rows = con.execute("SELECT algo_id, version, source FROM algo_versions ORDER BY id DESC").fetchall()
     finally:
         con.close()
     key = data_key(env_path)
-    for algo_id, version, source in rows:
-        found = from_source(open_source(algo_id, version, source or "", key))
-        if found:
-            return found, f"{algo_id} version {version}"
-    return {}, ""
+    newest: dict[str, tuple[dict[str, str], str]] = {}
+    for aid, version, source in rows:
+        if aid not in newest and algo_id in (None, aid):
+            found = from_source(open_source(aid, version, source or "", key))
+            if found:
+                newest[aid] = (found, f"{aid} version {version}")
+    if len({tuple(sorted(found.items())) for found, _ in newest.values()}) > 1:
+        raise Several(", ".join(sorted(newest)))
+    return next(iter(newest.values()), ({}, ""))
 
 
 def rewrite(path: Path, updates: dict[str, str]) -> None:
@@ -164,18 +191,28 @@ def ask() -> dict[str, str] | None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Put the Angel One values in the server's settings file")
     ap.add_argument("--from-program", action="store_true", help="copy them from an uploaded program that has them")
+    ap.add_argument("--for", dest="algo", metavar="PROGRAM", help="this program's own login, which no other program uses")
     ap.add_argument("--env", default=str(ENV_PATH))
     ap.add_argument("--db", default=str(DB_PATHS[0]))
     ap.add_argument("--no-restart", action="store_true", help="do not offer to restart the API")
     args = ap.parse_args(argv)
     env = Path(args.env)
+    try:
+        known = programs(Path(args.db)) if args.algo else []
+        if args.algo and args.algo not in known:
+            print(f"There is no program {args.algo!r} on the desk. There is: {', '.join(known) or 'none'}. "
+                  "Nothing was changed.", file=sys.stderr)
+            return 1
+        values, where = from_database(Path(args.db), env, args.algo) if args.from_program else ({}, "")
+    except sqlite3.Error as e:
+        print(f"Could not read the desk's database at {args.db} ({e}). Run with sudo.", file=sys.stderr)
+        return 1
+    except Several as e:
+        print(f"These programs have different logins written in: {e}. Say whose with --for; the login every other "
+              "program uses is typed in, without --from-program. Nothing was changed.", file=sys.stderr)
+        return 1
 
     if args.from_program:
-        try:
-            values, where = from_database(Path(args.db), env)
-        except sqlite3.Error as e:
-            print(f"Could not read the desk's database at {args.db} ({e}). Run with sudo.", file=sys.stderr)
-            return 1
         if not values:
             print("No uploaded program has all four values written in. Run again without --from-program "
                   "to type them.", file=sys.stderr)
@@ -187,19 +224,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"Found all four in {where}.")
     else:
-        print("Enter the four Angel One values. Nothing is shown as you type.")
+        print(f"Enter the four Angel One values{f' for {args.algo} alone' if args.algo else ''}. Nothing is shown as you type.")
         values = ask()
         if values is None:
             return 1
 
     try:
-        rewrite(env, values)
+        rewrite(env, {own_name(k, args.algo) if args.algo else k: v for k, v in values.items()})
     except PermissionError:
         print(f"Cannot write {env}: run it with sudo.", file=sys.stderr)
         return 1
     for k in KEYS:
         print(f"  {k:<18} set, {len(values[k])} characters")
-    print(f"Written to {env}.")
+    print(f"Written to {env}" + (f", for {args.algo} alone. It uses them from its next start." if args.algo else "."))
 
     if args.no_restart:
         print("Restart the API to use them:  sudo systemctl restart meridian-api")
