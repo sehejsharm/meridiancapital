@@ -15,6 +15,8 @@ export default function TodayPage() {
   const account = snapshot?.account;
   const pos = live ? (snapshot?.position ?? null) : null;
   const liveCount = status?.fleet?.live_running ?? 0;
+  // Whose money the figures below are: the run's that published them, not what else is running.
+  const paper = snapshot?.engine?.mode === "paper";
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <NoTradeNotice always />
@@ -27,16 +29,17 @@ export default function TodayPage() {
           <Empty>No figures yet today.</Empty>
         ) : (
           <>
-            <div className="text-2xs uppercase tracking-[0.14em] text-ink-muted">Day&apos;s P&amp;L after charges</div>
+            <div className="text-2xs uppercase tracking-[0.14em] text-ink-muted">Day&apos;s P&amp;L after charges{paper ? ", on paper" : ""}</div>
             <div className={`mt-1 text-4xl font-semibold tabular-nums ${pnlClass(account.day_pl)}`}>{signedMoney(account.day_pl)}</div>
-            <div className="mt-1 text-xs tabular-nums text-ink-secondary">Balance {money(account.equity, true)}</div>
+            <div className="mt-1 text-xs tabular-nums text-ink-secondary">{paper ? "Paper balance" : "Balance"} {money(account.equity, true)}</div>
+            {paper && <p className="mt-2 text-2xs text-warning">Practice money: nothing of this is real.</p>}
           </>
         )}
       </Card>
 
       {pos ? (
         <>
-          <Card title="Open trade" subtitle={`${pos.tsym} · ${qty(pos.lots)} lot · held ${minutes(pos.hold_min)}`}>
+          <Card title={paper ? "Open trade, on paper" : "Open trade"} subtitle={`${pos.tsym} · ${qty(pos.lots)} lot · held ${minutes(pos.hold_min)}`}>
             <div className={`text-3xl font-semibold tabular-nums ${pnlClass(pos.unrealised)}`}>{signedMoney(pos.unrealised)}</div>
             <div className={`mt-1 text-sm tabular-nums ${pnlClass(pos.gain_pct)}`}>{signedPercent(pos.gain_pct != null ? pos.gain_pct / 100 : null)} on premium</div>
             <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">

@@ -12,7 +12,8 @@ import { CrystallizeForm, FundForm, LinkAlgoForm, TxnForm, unlinkAlgo } from "@/
 import { Blank, BooksMissing, Chip, ErrorLine, Light, Loading, Panel, Readout, ReadOnlyNote, Segmented } from "@/components/management/kit";
 import { useAlgoFleet } from "@/components/management/overview";
 import { dayLabel, money, pnlClass, signedMoney, signedPercent } from "@/lib/format";
-import { CRYSTALLIZATION_REASON, feeTermsLabel, fundPaths, readFeeBooks, readFunds, readNavRows, type FeeBook, type NavRow } from "@/lib/fund";
+import { PartnersPanel } from "@/components/management/partners";
+import { CRYSTALLIZATION_REASON, feeTermsLabel, fundPaths, paperOnly, readFeeBooks, readFundDetail, readFunds, readNavRows, type FeeBook, type NavRow } from "@/lib/fund";
 import { compactMoney, feeRate, rangeStart } from "@/lib/fundMath";
 import { istToday } from "@/lib/istDay";
 import { csvLine, downloadText, useAction, useFundData, useMgmtRole } from "@/lib/management";
@@ -33,6 +34,8 @@ export default function FundDetailPage() {
   const navPath = useMemo(() => fundPaths.nav(id, rangeStart(range, istToday())), [id, range]);
   const nav = useFundData(navPath, readNavRows);
   const fees = useFundData(fundPaths.fees(id), readFeeBooks);
+  // Who has what in it: on the fund's own answer, not on the list of funds.
+  const detail = useFundData(fundPaths.fund(id), readFundDetail, 60_000);
   const { algos, fleet } = useAlgoFleet();
   const [sheet, setSheet] = useState<"edit" | "crystallize" | "link" | "fee" | null>(null);
   const unlink = useAction();
@@ -55,7 +58,9 @@ export default function FundDetailPage() {
     void funds.reload();
     void nav.reload();
     void fees.reload();
+    void detail.reload();
   };
+  const partners = detail.data?.partners ?? null;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -66,6 +71,7 @@ export default function FundDetailPage() {
           <span className="mt-1 flex flex-wrap items-center gap-1.5">
             {fund.isTest && <Chip tone="warning">TEST · not in any total</Chip>}
             <Chip tone={fund.status === "active" ? "good" : "neutral"}>{fund.status}</Chip>
+            {paperOnly(fund) && <Chip tone="warning">on paper · no real money in it</Chip>}
             <Chip tone="brand">{feeTermsLabel(fund.terms)}</Chip>
             <Chip>hurdle {feeRate(fund.terms.hurdle)}</Chip>
             <Chip>{fund.terms.hwm ? "high-water mark" : "no HWM"}</Chip>
@@ -117,9 +123,11 @@ export default function FundDetailPage() {
         <Readout label="Algorithms" value={fund.algoIds.length} size="sm" />
       </Panel>
 
+      {partners && <PartnersPanel partners={partners} title="Partners: who has what" index={2} />}
+
       <Panel
         title="NAV"
-        kicker="Daily close: the sum of the fund's algorithm accounts, carried over holidays"
+        kicker="Daily close: the real money in the fund's algorithm accounts, carried over holidays"
         index={2}
         action={
           <Segmented label="Range" size="xs" value={range} onChange={setRange} options={(["1M", "3M", "YTD", "1Y", "ALL"] as Range[]).map((r) => ({ value: r, label: r === "ALL" ? "All" : r }))} />
@@ -170,6 +178,7 @@ export default function FundDetailPage() {
               const fa = fleet?.algos.find((x) => x.algo_id === aid);
               const running = fa?.running ?? a?.runtime.running ?? false;
               const live = running && (fa?.mode ?? a?.runtime.mode) === "live";
+              const paper = fund.paperAlgoIds.includes(aid);
               return (
                 <li key={aid} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -177,7 +186,8 @@ export default function FundDetailPage() {
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-ink">{a?.display_name || a?.name || aid}</p>
                       <p className="truncate text-[0.625rem] text-ink-muted">
-                        {live ? "Live" : running ? "Paper" : "Stopped"}
+                        {live ? "Running on real money" : running ? "Running on paper" : "Stopped"}
+                        {paper ? " · only ever on paper: not in the NAV" : ""}
                         {a?.angel_account_label ? ` · ${sensitive(a.angel_account_label)}` : ""}
                       </p>
                     </div>

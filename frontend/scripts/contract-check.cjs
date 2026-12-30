@@ -39,6 +39,7 @@ const SAMPLES = {
   "/planner/week?start=*&days=7": [`/planner/week?start=${today}&days=7`],
   "/algos/*": ["/algos/check"],
   "/algos/*/shadow": ["/algos/check/shadow"],
+  "/algos/*/removal": ["/algos/check/removal"],
   "/algos/*/versions/*": ["/algos/check/versions/1"],
   "/control/exit-settings?algo_id=*": ["/control/exit-settings?algo_id=check"],
   "/equity?limit=600&daily=0*": ["/equity?limit=600&daily=0", "/equity?limit=600&daily=0&algo=check"],

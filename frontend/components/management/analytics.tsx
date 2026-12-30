@@ -66,17 +66,22 @@ export function ScopeView({ a, title, names = {} }: { a: Analytics; title: strin
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      {a.paper && (
+        <p role="note" className="rounded-lg border border-dashed border-warning/50 bg-warning/5 px-4 py-2.5 text-xs text-ink-secondary">
+          <strong className="font-semibold text-warning">On paper.</strong> {title} has only ever traded practice money. None of these figures is in the firm&apos;s or a fund&apos;s.
+        </p>
+      )}
       <MetricsGrid metrics={metrics} />
       <Panel
-        title="Equity"
-        kicker={curve === "value" ? `${title}: NAV by day` : `${title}: growth of 100, from net daily returns (flows excluded)`}
+        title={a.paper ? "Paper balance" : "Equity"}
+        kicker={curve === "value" ? `${title}: ${a.paper ? "paper balance" : "NAV"} by day` : `${title}: growth of 100, from net daily returns (flows excluded)`}
         index={2}
         action={
           haveValues ? (
             <span className="inline-flex gap-1 text-[0.625rem] uppercase tracking-[0.12em]">
               {(["value", "index"] as const).map((c) => (
                 <button key={c} type="button" onClick={() => setCurve(c)} className={`rounded-md px-2 py-1 ${curve === c ? "nav-active" : "text-ink-muted hover:text-ink"}`}>
-                  {c === "value" ? "₹ NAV" : "Index"}
+                  {c === "index" ? "Index" : a.paper ? "₹ on paper" : "₹ NAV"}
                 </button>
               ))}
             </span>
@@ -179,6 +184,8 @@ export function CompareView({ picks, names, from, rf, firm }: { picks: { id: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, from, rf]);
 
+  // One on paper is never beside the others without saying so.
+  const nameOf = (id: string) => `${names[id] ?? id}${data?.[id]?.paper ? " (paper)" : ""}`;
   const chart = useMemo(() => {
     if (!data) return null;
     const dates = [...new Set(ids.flatMap((id) => data[id]?.daily.map((d) => d.date) ?? []))].sort();
@@ -187,7 +194,7 @@ export function CompareView({ picks, names, from, rf, firm }: { picks: { id: str
       // A day the algorithm has no return for is flat for it (it did not trade).
       const idx = rebase(equityIndex(dates.map((d) => by.get(d) ?? 0)));
       const first = dates.findIndex((d) => by.has(d));
-      return { id, name: names[id] ?? id, color: picks[i].color, values: idx.map((v, k) => (first >= 0 && k >= first ? v : null)) };
+      return { id, name: nameOf(id), color: picks[i].color, values: idx.map((v, k) => (first >= 0 && k >= first ? v : null)) };
     });
     return { dates, series };
     // `key` stands for the picks.
@@ -203,7 +210,7 @@ export function CompareView({ picks, names, from, rf, firm }: { picks: { id: str
       </Panel>
     );
   }
-  const corr = subMatrix(firm?.correlation ?? null, ids, ids.map((id) => names[id] ?? id));
+  const corr = subMatrix(firm?.correlation ?? null, ids, ids.map(nameOf));
   const attribution = (firm?.attribution ?? []).filter((r) => ids.includes(r.id));
 
   return (
@@ -219,7 +226,7 @@ export function CompareView({ picks, names, from, rf, firm }: { picks: { id: str
               {ids.map((id, i) => (
                 <th key={id} className="truncate px-2 py-2.5 text-right font-medium">
                   <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle" style={{ background: picks[i].color }} aria-hidden="true" />
-                  {names[id] ?? id}
+                  {nameOf(id)}
                 </th>
               ))}
             </tr>

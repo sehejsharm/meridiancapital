@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { accountFigures, valueLabel } from "../lib/account.ts";
+import { accountFigures, dayLabelOf, valueLabel } from "../lib/account.ts";
 
 test("a figureless record shows as unknown, never as ₹0.00 (6 Nov 2026)", () => {
   const f = accountFigures({ equity: 0, day_pl: 0, money: null });
@@ -50,4 +50,17 @@ test("Angel's figures, flat and settled: balance = opening + trading + in/out", 
 test("no account at all is unknown", () => {
   const f = accountFigures(null);
   assert.equal(f.value, null);
+});
+
+test("a run on paper is never called Angel's, whatever figures the program sends with it", () => {
+  const money = {
+    balance: 1000100, opening_balance: 1000000, added: 0, day_gross: 100, realised_gross: 100, charges: 0, charges_estimated: false,
+    equity: 1000100, day_net: 100, source: null, rms: {},
+  };
+  const angel = { equity: 1000100, day_pl: 100, money };
+  assert.equal(valueLabel(accountFigures(angel), true), "Paper balance");
+  assert.equal(valueLabel(accountFigures(angel, true), true), "Paper account value");
+  assert.equal(valueLabel(accountFigures({ equity: 1000100, day_pl: 100, money: null }), true), "Paper balance");
+  assert.equal(dayLabelOf(true), "Day's P&L, on paper");
+  assert.equal(dayLabelOf(false), "Day's trading P&L");
 });

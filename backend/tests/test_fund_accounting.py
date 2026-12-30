@@ -297,6 +297,22 @@ def test_at_a_loss_a_payout_takes_its_part_of_the_loss_with_it(db, payouts, left
     assert D(str(last["capital_in"])) == D(left)
 
 
+def test_one_days_lines_run_from_the_contribution_to_the_payout_however_they_were_booked(db):
+    """The capital beside each line is the one after it in the order the pages show, so the day's last line is what is
+    in the fund: a payout booked before the same day's contribution left it at the wrong one."""
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 10_000, "2026-02-02")
+    sample(db, "2026-02-02", 10_000)
+    tx(db, fid, a, "distribution", 500, "2026-02-03")               # booked in the wrong order on purpose
+    tx(db, fid, a, "redemption", 1_500, "2026-02-03")
+    tx(db, fid, a, "contribution", 5_000, "2026-02-03")
+    rows = views.tx_rows(db, models.transactions(db, investor_id=a))
+    assert [(r["type"], r["capital_in"]) for r in rows] == [
+        ("contribution", 10_000.0), ("distribution", 13_000.0), ("redemption", 13_500.0), ("contribution", 15_000.0)]
+    assert money(accounting.build(db, fid, "2026-02-03"), a)["capital_in"] == D(13_000)
+
+
 def test_the_profit_of_the_day_itself_can_be_taken(db):
     """The books take a payout at the last close, before the day's result. A profit made in the morning and paid out in
     the afternoon was then capital; and one paid out in the morning of a day that ends lower stays a profit."""

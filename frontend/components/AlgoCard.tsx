@@ -6,7 +6,7 @@ import { Badge, Breakable, Button } from "@/components/ui";
 import { duration, istTime, money, signedMoney, pnlClass, qty } from "@/lib/format";
 import { maskMoneyText, sensitive } from "@/lib/presentation";
 import { useLiveFeed } from "@/lib/LiveContext";
-import { accountFigures, valueLabel } from "@/lib/account";
+import { accountFigures, dayLabelOf, valueLabel } from "@/lib/account";
 import { gateText } from "@/lib/gate";
 import { versionName } from "@/lib/programVersion";
 import { recordedAt } from "@/lib/recorded";
@@ -27,6 +27,7 @@ export function AlgoCard({
   busy,
   onStart,
   onStop,
+  onRemove,
   compact = false,
   wide,
 }: {
@@ -37,6 +38,8 @@ export function AlgoCard({
   busy?: boolean;
   onStart?: () => void;
   onStop?: () => void;
+  /** Takes it off the desk for good (the owner's; the dialog asks first). */
+  onRemove?: () => void;
   compact?: boolean;
   /** From which breakpoint the card is wide enough to lay its four figures
    *  out in one line — earlier when it has the row to itself. */
@@ -51,6 +54,7 @@ export function AlgoCard({
   const account = starting ? null : (snapshot?.account ?? recorded?.account ?? null);
   const position = starting ? null : snapshot ? snapshot.position : (recorded?.position ?? null);
   const figures = accountFigures(account, Boolean(position));
+  const paper = !starting && (snapshot ? snapshot.engine?.mode : recorded?.mode) === "paper";
   // What it last said, while it starts up and when it stopped because something
   // went wrong. A normal stop ends with the program's own end-of-day printout,
   // whose "equity" and "drawdown from peak" are measured differently from the
@@ -107,9 +111,9 @@ export function AlgoCard({
             wide === "md" ? "md:grid-cols-4" : wide === "xl" ? "xl:grid-cols-4" : ""
           }`}
         >
-          <Figure label={valueLabel(figures)} value={figures.value != null ? money(figures.value) : "—"} />
+          <Figure label={valueLabel(figures, paper)} value={figures.value != null ? money(figures.value) : "—"} />
           <Figure
-            label="Day's trading P&L"
+            label={dayLabelOf(paper)}
             value={figures.trading != null ? signedMoney(figures.trading) : "—"}
             tone={figures.trading != null ? pnlClass(figures.trading) : undefined}
           />
@@ -168,11 +172,21 @@ export function AlgoCard({
         </p>
       )}
 
-      <footer className="mt-auto flex items-center justify-between gap-3 border-t border-hairline px-4 py-2.5">
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-hairline px-4 py-2.5">
         <span className="min-w-0 text-2xs text-ink-muted">
           {gateText(algo.gate.status, algo.runtime_kind)}
         </span>
-        <span className="flex shrink-0 items-center gap-2">
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          {algo.kind !== "builtin" && onRemove && (
+            <button
+              type="button"
+              onClick={onRemove}
+              disabled={busy}
+              className="rounded-md px-2 py-1.5 text-2xs uppercase tracking-[0.1em] text-ink-muted transition-colors hover:text-critical disabled:opacity-50 touch:min-h-[36px]"
+            >
+              Remove
+            </button>
+          )}
           {algo.kind !== "builtin" && (
             <Link
               href={`/algos?update=${encodeURIComponent(algo.id)}`}

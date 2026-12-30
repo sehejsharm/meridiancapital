@@ -6,8 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModeBadge } from "@/components/AlgoCard";
 import { GateReport } from "@/components/GateReport";
 import { useIsOwner } from "@/components/OwnerAccess";
+import { RemoveAlgoDialog } from "@/components/RemoveAlgoDialog";
 import { Badge, Breakable, Button, Card, Empty, Skeleton } from "@/components/ui";
-import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
+import { apiGet, apiPost } from "@/lib/client-api";
 import { gateText, gateTone } from "@/lib/gate";
 import { fetchAlgos } from "@/lib/algos";
 import { pickedAlgo } from "@/lib/algoSelection";
@@ -53,7 +54,8 @@ export default function AlgosPage() {
   const [target, setTarget] = useState("");
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Algo | null>(null);
+  const [removed, setRemoved] = useState<string | null>(null);
   const [result, setResult] = useState<UploadResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -124,23 +126,6 @@ export default function AlgosPage() {
     }
   }, [name, source, load, updating]);
 
-  const remove = useCallback(
-    async (algoId: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await apiDelete(`/algos/${algoId}`);
-        setRemoving(null);
-        await load();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : `could not remove ${algoId}`);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [load],
-  );
-
   const onFile = useCallback(async (file: File) => {
     setSource(await file.text());
     if (!target && !name.trim()) setName(file.name.replace(/\.py$/i, ""));
@@ -170,9 +155,25 @@ export default function AlgosPage() {
         <code className="text-ink">--live</code>. You pick paper or real money when you start it.
       </div>
 
+      <RemoveAlgoDialog
+        algo={removing}
+        onClose={() => setRemoving(null)}
+        onRemoved={(text) => {
+          setRemoving(null);
+          setError(null);
+          setRemoved(text);
+          void load();
+        }}
+      />
+
       {error && (
         <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
           {error}
+        </div>
+      )}
+      {removed && (
+        <div role="status" className="rounded-lg border border-good/40 bg-good/10 px-4 py-3 text-xs text-good">
+          {removed}
         </div>
       )}
 
@@ -208,24 +209,15 @@ export default function AlgosPage() {
                     </Badge>
                   )}
                   <span className="ml-auto flex gap-2">
-                    {owner && a.kind !== "builtin" && removing !== a.id && (
-                      <Button disabled={busy} onClick={() => updateCode(a.id)}>
-                        Update code
-                      </Button>
-                    )}
-                    {a.kind === "builtin" || !owner ? null : removing === a.id ? (
+                    {owner && a.kind !== "builtin" && (
                       <>
-                        <Button variant="danger" disabled={busy} onClick={() => void remove(a.id)}>
-                          {a.runtime.running ? "Stop + remove" : "Remove"}
+                        <Button disabled={busy} onClick={() => updateCode(a.id)}>
+                          Update code
                         </Button>
-                        <Button variant="ghost" disabled={busy} onClick={() => setRemoving(null)}>
-                          Keep
+                        <Button variant="ghost" disabled={busy} onClick={() => setRemoving(a)}>
+                          Remove
                         </Button>
                       </>
-                    ) : (
-                      <Button variant="ghost" disabled={busy} onClick={() => setRemoving(a.id)}>
-                        Remove
-                      </Button>
                     )}
                   </span>
                 </div>
@@ -281,21 +273,12 @@ export default function AlgosPage() {
                       </Badge>
                     </td>
                     <td className="py-2.5 text-right">
-                      {a.kind === "builtin" || !owner ? null : removing === a.id ? (
-                        <span className="inline-flex gap-1.5 whitespace-nowrap">
-                          <Button variant="danger" disabled={busy} onClick={() => void remove(a.id)}>
-                            {a.runtime.running ? "Stop and remove" : "Remove"}
-                          </Button>
-                          <Button variant="ghost" disabled={busy} onClick={() => setRemoving(null)}>
-                            Keep
-                          </Button>
-                        </span>
-                      ) : (
+                      {a.kind === "builtin" || !owner ? null : (
                         <span className="inline-flex gap-1.5 whitespace-nowrap">
                           <Button disabled={busy} onClick={() => updateCode(a.id)}>
                             Update code
                           </Button>
-                          <Button variant="ghost" disabled={busy} onClick={() => setRemoving(a.id)}>
+                          <Button variant="ghost" disabled={busy} onClick={() => setRemoving(a)}>
                             Remove
                           </Button>
                         </span>

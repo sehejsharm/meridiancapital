@@ -216,23 +216,30 @@ def accounts(db, investor_id: int) -> list[dict]:
     return [x for x in (account(db, investor_id, fid) for fid in investor_fund_ids(db, investor_id)) if x]
 
 
+# The order of one day's lines wherever they are shown (and the dashboard's, lib/fund.ts capitalTimeline).
+DAY_ORDER = ("call", "contribution", "redemption", "distribution")
+
+
 def tx_rows(db, rows: list[dict]) -> list[dict]:
-    """An investor's or a fund's flows for the pages (all of them, oldest first, as models.transactions gives them). A
-    payout says how much of it was profit, and every line how much of the investor's capital was in the fund after it."""
+    """An investor's or a fund's flows for the pages, in the order they were given. A payout says how much of it was
+    profit, and every line how much of the investor's capital was in the fund after it."""
     split_of = {f: accounting.build(db, f).payouts for f in {t["fund_id"] for t in rows}}
+    splits = {t["id"]: split_of[t["fund_id"]].get(t["id"]) for t in rows}
+    counted = [t for t in rows if t["investor_id"] is not None and not t.get("voided_ts")]
+    counted.sort(key=lambda t: (t["date"], DAY_ORDER.index(t["type"]) if t["type"] in DAY_ORDER else 9, t["id"]))
     capital: dict[tuple, Decimal] = {}
+    after: dict[int, Decimal] = {}
+    for t in counted:
+        who = (t["investor_id"], t["fund_id"])
+        put_in = t["amount"] if t["type"] == "contribution" else -splits[t["id"]][2] if splits[t["id"]] else ZERO
+        capital[who] = after[t["id"]] = capital.get(who, ZERO) + put_in
     out = []
     for t in rows:
         v = models.tx_view(t)
-        who = (t["investor_id"], t["fund_id"])
-        if t["investor_id"] is not None and not t.get("voided_ts"):
-            split = split_of[t["fund_id"]].get(t["id"])
-            if split:
-                v |= {"from_profit": f2(split[0]), "from_capital": f2(split[1])}
-                capital[who] = capital.get(who, ZERO) - split[2]
-            elif t["type"] == "contribution":
-                capital[who] = capital.get(who, ZERO) + t["amount"]
-            v["capital_in"] = f2(capital.get(who, ZERO))
+        if t["id"] in after:
+            v["capital_in"] = f2(after[t["id"]])
+            if splits[t["id"]]:
+                v |= {"from_profit": f2(splits[t["id"]][0]), "from_capital": f2(splits[t["id"]][1])}
         out.append(v)
     return out
 

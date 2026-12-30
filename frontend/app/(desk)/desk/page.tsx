@@ -17,6 +17,8 @@ import { LazyMarkedChart } from "@/components/LazyMarkedChart";
 import { NewsPanel } from "@/components/NewsPanel";
 import { NiftyTicker } from "@/components/NiftyTicker";
 import { RateGauges } from "@/components/RateGauges";
+import { useIsOwner } from "@/components/OwnerAccess";
+import { RemoveAlgoDialog } from "@/components/RemoveAlgoDialog";
 import { RunModeDialog } from "@/components/RunModeDialog";
 import { StalenessMonitor } from "@/components/StalenessMonitor";
 import { NiftyChart } from "@/components/NiftyChart";
@@ -27,7 +29,7 @@ import { Sparkline } from "@/components/Sparkline";
 import { ErrorState } from "@/components/Async";
 import { Badge, Card, Empty, Pending, Skeleton, StatTile } from "@/components/ui";
 import { apiGet, apiPost } from "@/lib/client-api";
-import { accountFigures, valueLabel, type AccountFigures } from "@/lib/account";
+import { accountFigures, dayLabelOf, valueLabel, type AccountFigures } from "@/lib/account";
 import { fetchAlgos } from "@/lib/algos";
 import { errorText } from "@/lib/resource";
 import { dayLabel, money, signedMoney } from "@/lib/format";
@@ -87,7 +89,7 @@ function Deck() {
   const own = useAlgoSnapshot(scopeId, scope?.runtime.pid ?? null, Boolean(scope?.runtime.running));
   const { snapshot, live } = own;
   const [equity, setEquity] = useState<EquityPoint[]>([]);
-  const [equityDay, setEquityDay] = useState<{ date: string; recorded: boolean } | null>(null);
+  const [equityDay, setEquityDay] = useState<{ date: string; recorded: boolean; paper: boolean | null } | null>(null);
   const [trades, setTrades] = useState<TradeRow[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   // TradingView's free widget does not reliably carry NSE's NIFTY, so the
@@ -129,15 +131,16 @@ function Deck() {
         const [e, t] = await Promise.all([
           // The control plane returns today's samples as "intraday"; this read
           // "curve", which never existed, so the chart was always empty.
-          apiGet<{ intraday?: EquityPoint[]; session_date?: string; recorded?: boolean }>(
+          apiGet<{ intraday?: EquityPoint[]; session_date?: string; recorded?: boolean; paper?: boolean }>(
             `/equity?limit=600&daily=0${q}`,
           ),
           // The rows only: the headline figures and reconciliation (summary) are the Trades page's.
           apiGet<{ trades: TradeRow[] }>(`/trades?limit=80&summary=0${q}`),
         ]);
         setEquity(e.intraday ?? []);
-        setEquityDay(e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded) } : null);
-        setTrades(t.trades ?? []);
+        setEquityDay(e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded), paper: e.paper ?? null } : null);
+        // The marks are one account's, and so are the buys and sells drawn on them (a server that does not say: all).
+        setTrades((t.trades ?? []).filter((x) => e.paper === undefined || (x.mode === "paper") === e.paper));
         setChartRead(true);
         setChartError(null);
       } catch (e) {
@@ -164,6 +167,11 @@ function Deck() {
     [loadAlgos],
   );
 
+  // Removing one takes it off the desk for good; the desk then opens on the next one.
+  const owner = useIsOwner();
+  const [removing, setRemoving] = useState<Algo | null>(null);
+  const [removed, setRemoved] = useState<string | null>(null);
+
   // Starting is never one tap: the desk asks which money this will trade.
   const [asking, setAsking] = useState<string | null>(null);
   const pickMode = useCallback(
@@ -186,6 +194,8 @@ function Deck() {
   const isLive = scope?.mode === "live" || scope?.runtime.mode === "live";
   const account = snapshot?.account;
   const figures = accountFigures(account, Boolean(snapshot?.position));
+  // Whose money these figures are: the run's that published them.
+  const paper = snapshot?.engine?.mode === "paper";
   const asOf = snapshot && !live ? `last recorded ${recordedAt(snapshot.ts)} IST` : null;
 
   return (
@@ -196,6 +206,16 @@ function Deck() {
         busy={busy !== null}
         onPick={(mode) => void pickMode(mode)}
         onCancel={() => setAsking(null)}
+      />
+      <RemoveAlgoDialog
+        algo={removing}
+        onClose={() => setRemoving(null)}
+        onRemoved={(text) => {
+          setRemoving(null);
+          setNotice(null);
+          setRemoved(text);
+          void loadAlgos();
+        }}
       />
 
       <HolidayNotice />
@@ -215,6 +235,12 @@ function Deck() {
         </div>
       )}
 
+      {removed && (
+        <div role="status" className="rounded-lg border border-good/40 bg-good/10 px-4 py-3 text-xs text-good">
+          {removed}
+        </div>
+      )}
+
       {scope?.runtime.running && scope.runtime.mode === "live" && (
         <div className="rounded-lg border border-critical/50 bg-critical/10 px-4 py-2.5 text-xs text-critical">
           <strong className="font-semibold">{scope.display_name || scope.name} is trading real money.</strong>{" "}
@@ -222,16 +248,23 @@ function Deck() {
         </div>
       )}
 
+      {paper && account && (
+        <div role="note" className="rounded-lg border border-dashed border-warning/50 bg-warning/5 px-4 py-2.5 text-xs text-ink-secondary">
+          <strong className="font-semibold text-warning">On paper.</strong>{" "}
+          {scope ? scope.display_name || scope.name : "This algorithm"} trades practice money: no figure on this desk is real, and none is in the fund&apos;s books.
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatTile
-          label={valueLabel(figures)}
+          label={valueLabel(figures, paper)}
           value={account ? <CountUpMoney value={figures.value} /> : "—"}
           hint={account ? breakdown(figures, asOf) : undefined}
-          tone="brand"
-          spark={<Sparkline values={equity.map((p) => p.equity)} className="text-brand" label="Equity through the session" />}
+          tone={paper ? undefined : "brand"}
+          spark={<Sparkline values={equity.map((p) => p.equity)} className={paper ? "text-ink-muted" : "text-brand"} label="Equity through the session" />}
         />
         <StatTile
-          label="Day's trading P&L"
+          label={dayLabelOf(paper)}
           value={account ? <CountUpMoney value={figures.trading} signed /> : "—"}
           spark={
             <Sparkline
@@ -290,6 +323,7 @@ function Deck() {
             wide="md"
             onStart={() => setAsking(scope.id)}
             onStop={() => void control(scope.id, "stop")}
+            onRemove={owner ? () => setRemoving(scope) : undefined}
           />
         )}
       </section>
@@ -326,7 +360,7 @@ function Deck() {
           <ChainSection />
 
           <Card
-            title="Day's trading P&L"
+            title={dayLabelOf(equityDay?.paper ?? false)}
             subtitle={
               equityDay?.recorded
                 ? `Last session, ${dayLabel(equityDay.date)} · after charges · every buy and sell marked`
@@ -352,7 +386,7 @@ function Deck() {
         <div className="min-w-0 space-y-5">
           {live && <ExitPlanCard position={snapshot?.position ?? null} />}
           {account?.money && (
-            <AngelBalance m={account.money} recorded={!live} position={snapshot?.position ?? null} />
+            <AngelBalance m={account.money} recorded={!live} paper={paper} position={snapshot?.position ?? null} />
           )}
           <HealthStrip />
           <RateGauges api={snapshot?.health?.api} recordedAt={live ? null : (snapshot?.ts ?? null)} />

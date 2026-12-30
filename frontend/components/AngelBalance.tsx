@@ -10,10 +10,13 @@ import { Card } from "@/components/ui";
 export function AngelBalance({
   m,
   recorded = false,
+  paper = false,
   position = null,
 }: {
   m: AngelMoney;
   recorded?: boolean;
+  /** The figures are a paper account's: the same lines, and nothing of them is at Angel. */
+  paper?: boolean;
   /** The trade held now: what was paid for it is out of the balance until it sells. */
   position?: Position | null;
 }) {
@@ -26,19 +29,19 @@ export function AngelBalance({
       ? Math.round((m.balance - (m.opening_balance + (m.added ?? 0) + (m.realised_gross ?? 0) - Math.abs(m.charges ?? 0))) * 100) / 100
       : null;
   const rows: { label: string; value: string; hint?: string; strong?: boolean; tone?: string }[] = [
-    { label: "Opening ledger balance", value: money(m.opening_balance) },
+    { label: paper ? "Opening paper balance" : "Opening ledger balance", value: money(m.opening_balance) },
     ...(m.added != null && Math.abs(m.added) >= 0.005
       ? [{
           label: m.added > 0 ? "Funds added" : "Funds withdrawn",
           value: signedMoney(m.added),
-          hint: "In Angel's trading balance, not yet in its ledger — paid in or out today (or collateral)",
+          hint: paper ? "Paid in or out of the paper account today" : "In Angel's trading balance, not yet in its ledger — paid in or out today (or collateral)",
           tone: "text-ink",
         }]
       : []),
     {
       label: "Premium received",
       value: signedMoney(m.realised_gross),
-      hint: "P&L before charges on trades closed today, from Angel's position book",
+      hint: paper ? "P&L before charges on paper trades closed today" : "P&L before charges on trades closed today, from Angel's position book",
       tone: (m.realised_gross ?? 0) >= 0 ? "text-profit" : "text-loss",
     },
     ...(paid != null && position
@@ -59,19 +62,21 @@ export function AngelBalance({
       ? [{
           label: other < 0 ? "Money out after the open, not a trade" : "Money in after the open, not a trade",
           value: signedMoney(other),
-          hint: "A fee, a payout or a deposit Angel booked after the open. Money in/out, never trading P&L",
+          hint: paper ? "Money in/out, never trading P&L" : "A fee, a payout or a deposit Angel booked after the open. Money in/out, never trading P&L",
           tone: "text-ink",
         }]
       : []),
-    { label: "Trading balance", value: money(m.balance), strong: true },
+    { label: paper ? "Paper balance" : "Trading balance", value: money(m.balance), strong: true },
   ];
   const rms = Object.entries(m.rms ?? {}).filter(([, v]) => typeof v === "number" && Number.isFinite(v));
   const open = m.day_gross != null && m.realised_gross != null && Math.abs(m.day_gross - m.realised_gross) >= 0.005;
   return (
     <Card
-      title="Angel One balance"
+      title={paper ? "Paper balance" : "Angel One balance"}
       subtitle={
-        recorded
+        paper
+          ? `Practice money, not your Angel One account${recorded ? ". Last recorded figures" : ""}`
+          : recorded
           ? "Last recorded figures — the same lines as the Angel app's Trading Balance Summary"
           : "The same lines as the Angel app's Trading Balance Summary, read from Angel"
       }
@@ -93,14 +98,14 @@ export function AngelBalance({
           </div>
         ))}
       </dl>
-      {!m.charges_estimated && m.charges != null && (
+      {!paper && !m.charges_estimated && m.charges != null && (
         <p className="mt-3 border-t border-hairline pt-2.5 text-2xs leading-relaxed text-ink-muted">
           The Angel app&apos;s &ldquo;Estimated charges&rdquo; line can read a paisa lower. Angel&apos;s charges run to
           fractions of a paisa and that line rounds them down, while its trading balance carries the full amount. The
           balance is the figure that matches to the paisa.
         </p>
       )}
-      {rms.length > 0 && (
+      {!paper && rms.length > 0 && (
         <details className="mt-2 text-2xs text-ink-muted">
           <summary className="cursor-pointer select-none py-1 hover:text-ink-secondary">
             Raw figures from Angel (RMS limits)

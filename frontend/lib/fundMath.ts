@@ -108,6 +108,8 @@ export interface Attribution {
 
 export interface Analytics {
   scope: string;
+  /** An algorithm that has only ever run on paper: every figure is its paper account's. */
+  paper: boolean;
   metrics: Metrics;
   daily: DailyPoint[];
   monthly: MonthlyPoint[];
@@ -215,6 +217,7 @@ export function readAnalytics(raw: unknown, scope = ""): Analytics {
     .sort((a, b) => (b.pnl ?? 0) - (a.pnl ?? 0));
   return {
     scope: str(pick(raw, "scope")) ?? scope,
+    paper: pick(raw, "paper") === true,
     metrics: readMetrics(raw),
     daily,
     monthly: monthlyRaw.filter((m) => m.month).length ? monthlyRaw.filter((m) => m.month) : monthlyFromDaily(daily),

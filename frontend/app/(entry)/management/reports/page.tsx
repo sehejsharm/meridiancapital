@@ -21,7 +21,7 @@ export default function ReportsPage() {
   const today = istToday();
   return (
     <div className="space-y-4 sm:space-y-5">
-      <PageHead kicker="Paper trail" title="Reports" sub="Period reports for the firm, each fund and each algorithm, and every investor's monthly statement." />
+      <PageHead kicker="Records" title="Reports" sub="Period reports for the firm, each fund and each algorithm, and every investor's monthly statement." />
       <TradingReports today={today} />
       <FundReports today={today} />
       <Statements today={today} />

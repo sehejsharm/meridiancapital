@@ -5,12 +5,14 @@ import { useState } from "react";
 import { PageHead } from "@/components/management/Frame";
 import { BooksMissing, Blank, ErrorLine, Light, Loading, Panel } from "@/components/management/kit";
 import { AlertsRail, AlgoTiles, FeesPanel, FundCard, Hero, NavCurve, SystemStrip } from "@/components/management/overview";
-import { fundPaths, readOverview } from "@/lib/fund";
+import { PartnersPanel } from "@/components/management/partners";
+import { fundPaths, paperOnly, readOverview } from "@/lib/fund";
 import { istClockAt, useFundData } from "@/lib/management";
 
 /**
- * Mission control: the firm at a glance. AUM and its periods, capital and fees, the NAV
- * curve, each fund and each algorithm, the alerts the books raise and the systems underneath.
+ * Mission control: the firm at a glance. AUM and its periods, who has what in each fund, capital and fees, the NAV
+ * curve, each fund and each algorithm, the alerts the books raise and the systems underneath. Real money only: an
+ * algorithm on paper is listed on its own, and is in no figure.
  * The overview polls every 30 s while the page is visible.
  */
 export default function ManagementOverviewPage() {
@@ -56,8 +58,12 @@ export default function ManagementOverviewPage() {
           {ov.error && <ErrorLine>Showing the last good figures: {ov.error}</ErrorLine>}
           <Hero overview={data} navSpark={navSpark} />
 
+          {data.funds.map((f) =>
+            f.partners && f.partners.rows.length ? <PartnersPanel key={f.id} partners={f.partners} title={`Partners in ${f.name}`} index={2} /> : null,
+          )}
+
           <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-            <NavCurve funds={data.funds} index={2} onSpark={setNavSpark} onFundSparks={setFundSparks} />
+            <NavCurve funds={data.funds.filter((f) => !paperOnly(f))} index={2} onSpark={setNavSpark} onFundSparks={setFundSparks} />
             <AlertsRail alerts={data.alerts} index={3} />
           </div>
 

@@ -9,6 +9,8 @@ import type { AngelMoney } from "@/lib/types";
  * - Trading P&L: what trades made or lost, after Angel's charges.
  * - Money in/out: anything else that moved the balance — a deposit, a
  *   withdrawal, a fee Angel took outside a trade.
+ * - Paper balance: practice money, the account a run on paper keeps for itself.
+ *   It is on no page beside real money without that word.
  *
  * And one rule, which every figure built here keeps to the paisa:
  *
@@ -78,8 +80,17 @@ export function accountFigures(account: AccountLike | null | undefined, inTrade 
   };
 }
 
-/** The tile's name for `value`. */
-export function valueLabel(f: AccountFigures): string {
+/**
+ * The tile's name for `value`. A run on paper has an account of its own, whose balance is practice money: it is never
+ * called Angel's, whatever figures the program sends with it.
+ */
+export function valueLabel(f: AccountFigures, paper = false): string {
+  if (paper) return f.inTrade ? "Paper account value" : "Paper balance";
   if (!f.fromAngel) return "Equity, the bot's figure";
   return f.inTrade ? "Account value" : "Angel balance";
+}
+
+/** The day's trading result, which is no money at all when it was made on paper. */
+export function dayLabelOf(paper: boolean): string {
+  return paper ? "Day's P&L, on paper" : "Day's trading P&L";
 }

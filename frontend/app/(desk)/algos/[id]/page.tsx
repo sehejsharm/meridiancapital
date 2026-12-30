@@ -7,10 +7,11 @@ import { use, useCallback, useEffect, useState } from "react";
 import { ModeBadge } from "@/components/AlgoCard";
 import { useIsOwner } from "@/components/OwnerAccess";
 import { GateReport } from "@/components/GateReport";
+import { RemoveAlgoDialog } from "@/components/RemoveAlgoDialog";
 import { RunModeDialog } from "@/components/RunModeDialog";
 import { ShadowPanel } from "@/components/ShadowPanel";
 import { Badge, Button, Card, Empty, Field } from "@/components/ui";
-import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
+import { apiGet, apiPost } from "@/lib/client-api";
 import { fetchAlgo } from "@/lib/algos";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istDateTime } from "@/lib/format";
@@ -37,7 +38,9 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  // Its page has nothing left to show once it is removed; polling on would only read "not found".
+  const [removed, setRemoved] = useState<string | null>(null);
   const [openReport, setOpenReport] = useState<number | null>(null);
   const [reports, setReports] = useState<Record<number, Report>>({});
 
@@ -49,7 +52,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
     }
   }, [id]);
 
-  useEffect(() => pollWhileVisible(() => void load(), 8000), [load]);
+  useEffect(() => (removed ? undefined : pollWhileVisible(() => void load(), 8000)), [load, removed]);
 
   const act = useCallback(
     async (fn: () => Promise<unknown>, success: string) => {
@@ -103,6 +106,18 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
     [id, openReport, reports],
   );
 
+  if (removed) {
+    return (
+      <div className="space-y-4">
+        <div role="status" className="rounded-lg border border-good/40 bg-good/10 px-4 py-3 text-xs text-good">
+          {removed}
+        </div>
+        <Link href="/algos" className="inline-block text-xs text-brand hover:underline">
+          The algorithms that are left
+        </Link>
+      </div>
+    );
+  }
   if (!algo) {
     return notice ? (
       <div className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
@@ -129,6 +144,14 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
         busy={busy}
         onPick={(mode) => void pickMode(mode)}
         onCancel={() => setAsking(false)}
+      />
+      <RemoveAlgoDialog
+        algo={removing ? algo : null}
+        onClose={() => setRemoving(false)}
+        onRemoved={(text) => {
+          setRemoving(false);
+          setRemoved(text);
+        }}
       />
 
       {notice && (
@@ -243,28 +266,11 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                 Upload a new version
               </Link>
             )}
-            {owner && algo.kind !== "builtin" &&
-              (confirmingDelete ? (
-                <>
-                  <Button
-                    variant="danger"
-                    disabled={busy}
-                    onClick={() => {
-                      setConfirmingDelete(false);
-                      void act(() => apiDelete(`/algos/${id}`), "Removed.");
-                    }}
-                  >
-                    {running ? "Stop and remove" : "Really remove"}
-                  </Button>
-                  <Button variant="ghost" disabled={busy} onClick={() => setConfirmingDelete(false)}>
-                    Keep
-                  </Button>
-                </>
-              ) : (
-                <Button variant="ghost" disabled={busy} onClick={() => setConfirmingDelete(true)}>
-                  Remove
-                </Button>
-              ))}
+            {owner && algo.kind !== "builtin" && (
+              <Button variant="ghost" disabled={busy} onClick={() => setRemoving(true)}>
+                Remove
+              </Button>
+            )}
           </div>
         </Card>
 

@@ -13,6 +13,8 @@
  * Pure (no React, no `@/` imports): the tests import it directly.
  */
 
+import { readPartnerMoney, readPartners, sumPartnerMoney, type PartnerMoney, type Partners } from "./partnerMoney.ts";
+
 // ── readers ─────────────────────────────────────────────────────────────────
 
 type Raw = Record<string, unknown>;
@@ -218,6 +220,15 @@ export interface FundSummary {
   spark: number[];
   /** Test data: badged TEST, never in any firm total. */
   isTest: boolean;
+  /** Of its algorithms, the ones that have only ever run on paper: nothing of them is in the figures. */
+  paperAlgoIds: string[];
+  /** Who has what in it; null from a server that does not send it. */
+  partners: Partners | null;
+}
+
+/** Every algorithm of this fund runs on paper and no money was ever booked to it: there is nothing real in it. */
+export function paperOnly(f: Pick<FundSummary, "algoIds" | "paperAlgoIds" | "nav">): boolean {
+  return f.algoIds.length > 0 && f.algoIds.every((a) => f.paperAlgoIds.includes(a)) && !f.nav;
 }
 
 function readIds(v: unknown): string[] {
@@ -240,7 +251,8 @@ function countOf(v: unknown): number | null {
 export function readFundDetail(raw: unknown): FundSummary {
   const f = pick(raw, "fund");
   const s = pick(raw, "summary");
-  return readFund(isObj(f) || isObj(s) ? { ...(isObj(f) ? f : {}), ...(isObj(s) ? s : {}) } : raw);
+  const partners = pick(raw, "partners");
+  return readFund(isObj(f) || isObj(s) ? { ...(isObj(f) ? f : {}), ...(isObj(s) ? s : {}), ...(isObj(partners) ? { partners } : {}) } : raw);
 }
 
 export function readFund(o: unknown): FundSummary {
@@ -268,6 +280,8 @@ export function readFund(o: unknown): FundSummary {
     managerBalance: num(pick(o, "manager_balance")),
     asOf: str(pick(o, "as_of")),
     spark: readSpark(pick(o, "spark", "nav_spark", "sparkline", "nav_series")),
+    paperAlgoIds: readIds(pick(o, "paper_algos")),
+    partners: readPartners(pick(o, "partners")),
   };
 }
 
@@ -291,6 +305,9 @@ export interface FirmTotals {
   /** Equity of algorithms in no fund: the firm's own trading money, never part of AUM. */
   proprietaryCapital: number | null;
   proprietaryAlgos: number | null;
+  /** How many algorithms have only ever run on paper: their money is in no figure here. Null from a server that does
+   *  not say, whose figures may still hold paper money. */
+  paperAlgos: number | null;
 }
 
 export interface AlgoSummary {
@@ -307,6 +324,8 @@ export interface AlgoSummary {
   spark: number[];
   itdRet: number | null;
   lastSession: string | null;
+  /** It has only ever run on paper: these are its paper account's figures. Null from a server that does not say. */
+  paper: boolean | null;
 }
 
 export type Severity = "critical" | "warning" | "info";
@@ -349,6 +368,7 @@ export function readAlgoSummary(o: unknown): AlgoSummary {
     spark: readSpark(pick(o, "spark", "equity_spark", "sparkline")),
     itdRet: readPeriod(o, "itd").ret,
     lastSession: str(pick(o, "last_session")),
+    paper: typeof pick(o, "paper") === "boolean" ? Boolean(pick(o, "paper")) : null,
   };
 }
 
@@ -438,6 +458,7 @@ export function readOverview(raw: unknown): Overview {
       houseCapital: num(pick(firmRaw, "house_capital")),
       proprietaryCapital: num(pick(firmRaw, "proprietary_capital")),
       proprietaryAlgos: countOf(pick(firmRaw, "proprietary_algos")),
+      paperAlgos: countOf(pick(firmRaw, "paper_algos")),
     },
     funds: listOf(pick(raw, "funds")).map(readFund),
     algos: listOf(pick(raw, "algos", "algorithms")).map(readAlgoSummary),
@@ -595,8 +616,8 @@ export interface InvestorAccount {
   perfFeesPaid: number | null;
   perfFeeAccrued: number | null;
   hwm: number | null;
-  /** Fraction of the fund. */
-  share: number | null;
+  /** What the partner gave, took out, has and made, and what part of the fund that is (lib/partnerMoney.ts). */
+  money: PartnerMoney;
 }
 
 function readFeesPaid(o: unknown): { mgmt: number | null; perf: number | null } {
@@ -624,7 +645,7 @@ export function readAccount(o: unknown): InvestorAccount {
     perfFeesPaid: fees.perf,
     perfFeeAccrued: num(pick(o, "perf_fee_accrued")),
     hwm: num(pick(o, "hwm", "high_water_mark")),
-    share: pct(pick(o, "share_of_fund_pct", "share_pct")),
+    money: readPartnerMoney(o),
   };
 }
 
@@ -669,6 +690,8 @@ export interface Investor {
   mgmtFeesPaid: number | null;
   perfFeesPaid: number | null;
   accounts: InvestorAccount[];
+  /** Every account together; the shares only with one account (they are of one fund). */
+  money: PartnerMoney;
   portal: Portal | null;
   createdAt: string | null;
   /** Test data: shown with a TEST badge, never in any total. */
@@ -765,6 +788,7 @@ export function readInvestor(o: unknown): Investor {
     mgmtFeesPaid: fees.mgmt ?? sumOf(accounts.map((a) => a.mgmtFeesPaid)),
     perfFeesPaid: fees.perf ?? sumOf(accounts.map((a) => a.perfFeesPaid)),
     accounts,
+    money: sumPartnerMoney(accounts.map((a) => a.money)),
     portal: readPortal(pick(o, "portal")),
     createdAt: str(pick(o, "created", "created_at", "created_ts")),
     isTest: Boolean(pick(o, "is_test")),
@@ -811,6 +835,11 @@ export interface Txn {
   voided: boolean;
   voidReason: string | null;
   voidedBy: string | null;
+  /** A payout: how much of it was profit and how much capital. Null when the server does not say. */
+  fromProfit: number | null;
+  fromCapital: number | null;
+  /** The investor's capital in the fund after this line. */
+  capitalIn: number | null;
 }
 
 export function readTxns(raw: unknown): Txn[] {
@@ -828,6 +857,9 @@ export function readTxns(raw: unknown): Txn[] {
       voided: Boolean(pick(o, "voided")),
       voidReason: str(pick(o, "void_reason")),
       voidedBy: str(pick(o, "voided_by")),
+      fromProfit: num(pick(o, "from_profit")),
+      fromCapital: num(pick(o, "from_capital")),
+      capitalIn: num(pick(o, "capital_in")),
     }))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -863,24 +895,32 @@ export interface TimelineEntry {
   amount: number | null;
   fundId: string | null;
   note: string;
-  /** Running contributed-minus-returned capital after this entry. */
-  netInvested: number;
+  fromProfit: number | null;
+  fromCapital: number | null;
+  /** The capital that is in after this entry, every fund together. */
+  capitalIn: number;
 }
 
 /**
- * The capital account as a story, oldest first: commitments, calls, contributions and money
- * returned, with the running net invested (contributions minus redemptions and distributions).
+ * The capital account as a story, oldest first: commitments, calls, contributions and money returned, with the capital
+ * that was in after each. That is the server's figure: a payout is profit first, so one of profit alone leaves the
+ * capital as it was. A server that does not send it: contributions minus everything paid out, as before.
  */
 export function capitalTimeline(txns: Txn[], commitments: Commitment[]): TimelineEntry[] {
+  const none = { fromProfit: null, fromCapital: null, after: null };
   const all = [
-    ...commitments.filter((c) => !c.voided).map((c) => ({ date: c.date, type: "commitment", amount: c.amount, fundId: c.fundId, note: "" })),
-    ...txns.filter((t) => !t.voided).map((t) => ({ date: t.date, type: t.type, amount: t.amount, fundId: t.fundId, note: t.note })),
+    ...commitments.filter((c) => !c.voided).map((c) => ({ date: c.date, type: "commitment", amount: c.amount, fundId: c.fundId, note: "", ...none })),
+    ...txns.filter((t) => !t.voided).map((t) => ({
+      date: t.date, type: t.type, amount: t.amount, fundId: t.fundId, note: t.note,
+      fromProfit: t.fromProfit, fromCapital: t.fromCapital, after: t.capitalIn,
+    })),
   ].sort((a, b) => a.date.localeCompare(b.date) || order(a.type) - order(b.type));
-  let net = 0;
-  return all.map((e) => {
+  const inFund = new Map<string | null, number>();
+  return all.map(({ after, ...e }) => {
     const d = txnDirection(e.type);
-    if (d !== 0 && e.type !== "mgmt_fee" && e.type !== "perf_fee") net += d * Math.abs(e.amount ?? 0);
-    return { ...e, netInvested: Math.round(net * 100) / 100 };
+    const flow = d !== 0 && e.type !== "mgmt_fee" && e.type !== "perf_fee" ? d * Math.abs(e.amount ?? 0) : 0;
+    inFund.set(e.fundId, after ?? (inFund.get(e.fundId) ?? 0) + flow);
+    return { ...e, capitalIn: Math.round([...inFund.values()].reduce((a, b) => a + b, 0) * 100) / 100 };
   });
 }
 

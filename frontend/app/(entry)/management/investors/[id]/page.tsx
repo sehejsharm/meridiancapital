@@ -9,7 +9,9 @@ import { Button } from "@/components/ui";
 import { PageHead } from "@/components/management/Frame";
 import { Ring } from "@/components/management/charts";
 import { CommitmentForm, InvestorForm, InviteSheet, TxnForm } from "@/components/management/forms";
-import { Blank, BooksMissing, Chip, ErrorLine, Loading, Panel, PnlPair, Private, Readout, ReadOnlyNote } from "@/components/management/kit";
+import { Blank, BooksMissing, Chip, ErrorLine, Loading, Panel, PnlPair, Private, ReadOnlyNote } from "@/components/management/kit";
+import { MoneyPanel } from "@/components/management/partners";
+import { FitMoney } from "@/components/FitMoney";
 import { fetchMe } from "@/lib/admin";
 import { apiDelete, apiPatch, apiPost } from "@/lib/client-api";
 import { dateTimeLabel, dayLabel, money, signedMoney } from "@/lib/format";
@@ -36,9 +38,9 @@ import {
   type TimelineEntry,
   type TxnType,
 } from "@/lib/fund";
-import { share } from "@/lib/fundMath";
 import { istToday } from "@/lib/istDay";
 import { useAction, useFundData, useMgmtRole, type MgmtRole } from "@/lib/management";
+import { payoutParts } from "@/lib/partnerMoney";
 
 type SheetKind = "edit" | "commit" | "txn" | "invite" | null;
 
@@ -89,7 +91,6 @@ export default function InvestorDetailPage() {
     void txnsQuery.reload();
   };
   const first = timeline[0]?.date ?? inv.createdAt;
-  const feesPaid = (inv.mgmtFeesPaid ?? 0) + (inv.perfFeesPaid ?? 0);
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -146,15 +147,19 @@ export default function InvestorDetailPage() {
         }
       />
 
-      <Panel index={1} bodyClass="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4 sm:p-5 lg:grid-cols-7">
-        <Readout label="Committed" value={money(inv.committed)} size="sm" />
-        <Readout label="Called" value={money(inv.called)} size="sm" />
-        <Readout label="Contributed" value={money(inv.contributed)} size="sm" />
-        <Readout label="Returned" value={money(inv.distributed)} size="sm" />
-        <Readout label="Value" value={money(inv.value)} size="sm" tone="text-brand" />
-        <Readout label="P&L" value={<PnlPair pnl={inv.pnl} ret={null} />} sub={<PnlPair pnl={null} ret={inv.pnlPct} />} size="sm" />
-        <Readout label="Fees paid" value={money(feesPaid)} size="sm" sub={`mgmt ${money(inv.mgmtFeesPaid)} · perf ${money(inv.perfFeesPaid)}`} />
-      </Panel>
+      {inv.accounts.length > 1 && (
+        <MoneyPanel m={inv.money} title="All funds together" kicker="Every capital account of this investor, added up" index={1} />
+      )}
+      {inv.accounts.map((a) => (
+        <MoneyPanel
+          key={a.fundId}
+          m={a.money}
+          title={`Money in ${a.fundName ?? fundName(a.fundId)}`}
+          kicker="What they gave, made and took out, and what is there now"
+          index={1}
+          footer="A payout comes out of profit first, so taking profit out leaves their capital, and what they own, as it was."
+        />
+      ))}
 
       <Accounts investor={inv} fundName={fundName} />
 
@@ -223,6 +228,9 @@ export default function InvestorDetailPage() {
                           Voided{t.voidReason ? ` · ${t.voidReason}` : ""}
                         </span>
                       )}
+                      {payoutParts(t.fromProfit, t.fromCapital, money) && (
+                        <span className="block text-[0.625rem] leading-snug text-ink-muted">{payoutParts(t.fromProfit, t.fromCapital, money)}</span>
+                      )}
                       {t.algoId && <span className="block truncate text-[0.625rem] text-ink-muted">{t.algoId}</span>}
                     </td>
                     <td className="hidden truncate px-3 py-2.5 text-ink-secondary md:table-cell">{fundName(t.fundId)}</td>
@@ -279,7 +287,7 @@ export default function InvestorDetailPage() {
 
 function Accounts({ investor, fundName }: { investor: Investor; fundName: (id: string | null) => string }) {
   return (
-    <Panel title="Capital accounts" kicker="One per fund: the investor's own high-water mark and share" index={2} bodyClass="p-0">
+    <Panel title="Commitment, fees and return" kicker="One capital account per fund, with the investor's own high-water mark" index={2} bodyClass="p-0">
       {!investor.accounts.length ? (
         <div className="p-5">
           <Blank>No capital account yet: record a commitment to open one.</Blank>
@@ -289,12 +297,11 @@ function Accounts({ investor, fundName }: { investor: Investor; fundName: (id: s
           <thead className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">
             <tr className="border-b border-hairline">
               <th className="px-4 py-2.5 font-medium sm:px-5">Fund</th>
-              <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">Committed</th>
-              <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Contributed</th>
-              <th className="px-3 py-2.5 text-right font-medium">Value</th>
-              <th className="px-3 py-2.5 text-right font-medium">P&amp;L</th>
-              <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">HWM</th>
-              <th className="hidden px-4 py-2.5 text-right font-medium sm:px-5 md:table-cell">Share</th>
+              <th className="px-3 py-2.5 text-right font-medium">Committed</th>
+              <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Called</th>
+              <th className="px-3 py-2.5 text-right font-medium">Fees paid</th>
+              <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">High-water mark</th>
+              <th className="hidden px-4 py-2.5 text-right font-medium sm:px-5 md:table-cell">Return</th>
             </tr>
           </thead>
           <tbody>
@@ -305,19 +312,22 @@ function Accounts({ investor, fundName }: { investor: Investor; fundName: (id: s
                     {a.fundName ?? fundName(a.fundId)}
                   </Link>
                 </td>
-                <td className="hidden truncate px-3 py-2.5 text-right text-ink-secondary md:table-cell">{money(a.committed)}</td>
-                <td className="hidden truncate px-3 py-2.5 text-right text-ink-secondary sm:table-cell">{money(a.contributed)}</td>
-                <td className="truncate px-3 py-2.5 text-right font-semibold text-ink">{money(a.value)}</td>
-                <td className="px-3 py-2.5 text-right">
-                  <span className="block truncate">
-                    <PnlPair pnl={a.pnl} ret={null} />
-                  </span>
-                  <span className="block text-[0.625rem]">
-                    <PnlPair pnl={null} ret={a.pnlPct} />
-                  </span>
+                <td className="px-3 py-2.5 text-right text-ink-secondary"><FitMoney value={a.committed} /></td>
+                <td className="hidden px-3 py-2.5 text-right text-ink-secondary sm:table-cell"><FitMoney value={a.called} /></td>
+                <td className="px-3 py-2.5 text-right text-ink-secondary">
+                  <FitMoney value={(a.mgmtFeesPaid ?? 0) + (a.perfFeesPaid ?? 0)} />
+                  {investor.feeExempt ? (
+                    <span className="block text-[0.625rem] text-ink-muted">fee exempt</span>
+                  ) : (
+                    <span className="hidden text-[0.625rem] text-ink-muted sm:block">
+                      management {money(a.mgmtFeesPaid)} · performance {money(a.perfFeesPaid)}
+                    </span>
+                  )}
                 </td>
-                <td className="hidden truncate px-3 py-2.5 text-right text-ink-secondary lg:table-cell">{money(a.hwm)}</td>
-                <td className="hidden px-4 py-2.5 text-right text-ink-secondary sm:px-5 md:table-cell">{share(a.share)}</td>
+                <td className="hidden px-3 py-2.5 text-right text-ink-secondary lg:table-cell"><FitMoney value={a.hwm} /></td>
+                <td className="hidden px-4 py-2.5 text-right sm:px-5 md:table-cell">
+                  <PnlPair pnl={null} ret={a.pnlPct} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -360,8 +370,11 @@ function Timeline({ entries, fundName }: { entries: TimelineEntry[]; fundName: (
                     {dayLabel(e.date)} · {fundName(e.fundId)}
                     {e.note ? ` · ${e.note}` : ""}
                   </span>
-                  <span>net invested {money(e.netInvested)}</span>
+                  <span>capital in the fund {money(e.capitalIn)}</span>
                 </div>
+                {payoutParts(e.fromProfit, e.fromCapital, money) && (
+                  <p className="mt-0.5 text-[0.625rem] tabular-nums text-ink-muted">{payoutParts(e.fromProfit, e.fromCapital, money)}</p>
+                )}
               </li>
             );
           })}

@@ -11,6 +11,7 @@ import {
   isBooksMissing,
   liveTotal,
   num,
+  paperOnly,
   readAlert,
   readChecklist,
   readFund,
@@ -168,16 +169,33 @@ test("an investor without top-level totals adds up its capital accounts", () => 
   assert.equal(inv.contact, "x@y · 1");
 });
 
-test("the capital timeline runs oldest first with net invested", () => {
+const line = (id: string, type: Txn["type"], amount: number, date: string, more: Partial<Txn> = {}): Txn => ({
+  id, investorId: "i", investorName: null, fundId: "f", type, amount, date, note: "", algoId: null, voided: false, voidReason: null, voidedBy: null,
+  fromProfit: null, fromCapital: null, capitalIn: null, ...more,
+});
+
+test("the capital timeline runs oldest first with the capital in the fund", () => {
   const txns: Txn[] = [
-    { id: "2", investorId: "i", investorName: null, fundId: "f", type: "contribution", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false, voidReason: null, voidedBy: null },
-    { id: "3", investorId: "i", investorName: null, fundId: "f", type: "redemption", amount: 100, date: "2026-06-01", note: "", algoId: null, voided: false, voidReason: null, voidedBy: null },
-    { id: "1", investorId: "i", investorName: null, fundId: "f", type: "call", amount: 600, date: "2026-02-01", note: "", algoId: null, voided: false, voidReason: null, voidedBy: null },
+    line("2", "contribution", 600, "2026-02-01"),
+    line("3", "redemption", 100, "2026-06-01"),
+    line("1", "call", 600, "2026-02-01"),
   ];
   const tl = capitalTimeline(txns, [{ id: "c1", fundId: "f", amount: 1000, date: "2026-01-15", voided: false, voidReason: null },
     { id: "c2", fundId: "f", amount: 9000, date: "2026-01-16", voided: true, voidReason: "withdrawn" }]);
   assert.deepEqual(tl.map((e) => e.type), ["commitment", "call", "contribution", "redemption"], "a voided commitment is left out");
-  assert.deepEqual(tl.map((e) => e.netInvested), [0, 0, 600, 500]);
+  assert.deepEqual(tl.map((e) => e.capitalIn), [0, 0, 600, 500], "a server that does not say: every payout counted as capital, as before");
+});
+
+test("a payout of profit leaves the capital in the fund as it was", () => {
+  const txns = readTxns({ transactions: [
+    { id: 1, type: "contribution", amount: 1000, date: "2026-02-01", capital_in: 1000 },
+    { id: 2, type: "distribution", amount: 90, date: "2026-03-01", from_profit: 90, from_capital: 0, capital_in: 1000 },
+    { id: 3, type: "distribution", amount: 60, date: "2026-04-01", from_profit: 20, from_capital: 40, capital_in: 960 },
+    { id: 4, type: "distribution", amount: 500, date: "2026-04-02", voided: true, void_reason: "typed twice" },
+  ] });
+  const tl = capitalTimeline(txns, []);
+  assert.deepEqual(tl.map((e) => e.capitalIn), [1000, 1000, 960]);
+  assert.deepEqual(tl.map((e) => [e.fromProfit, e.fromCapital]), [[null, null], [90, 0], [20, 40]]);
 });
 
 test("voided transactions are read with their reason and count for nothing", () => {
@@ -377,7 +395,8 @@ test("as built: overview fees, net returns, investor detail beside the investor,
   });
   assert.equal(d.investor.value, 110);
   assert.equal(d.investor.pnlPct, 0.095);
-  assert.equal(d.investor.accounts[0].share, 0.25);
+  assert.equal(d.investor.accounts[0].money.ofFund, 0.25);
+  assert.equal(d.investor.accounts[0].money.owns, null, "a server that does not send the part of the capital: no figure, never a guess");
   assert.equal(d.investor.contact, null);
   assert.equal(d.investor.portal?.active, true);
   assert.deepEqual(d.statements, ["2026-11", "2026-10"]);
@@ -407,4 +426,36 @@ test("presenting: every money and return figure in the control center is masked"
     assert.equal(feeRate(0.02), "2%");
   });
   assert.equal(compactMoney(1000), "₹1.00 K");
+});
+
+test("an algorithm on paper is told apart from real money, and a fund with only such ones from an empty fund", () => {
+  const ov = readOverview({
+    firm: { aum: 500, paper_algos: 2, proprietary_capital: 0, proprietary_algos: 0 },
+    funds: [
+      { id: 1, name: "Real", algo_ids: ["a", "b"], paper_algos: ["b"], nav: 500 },
+      { id: 2, name: "Practice", algo_ids: ["c"], paper_algos: ["c"], nav: 0 },
+      { id: 3, name: "New", algo_ids: [], paper_algos: [], nav: 0 },
+    ],
+    algos: [
+      { algo_id: "a", name: "A", day_pnl: 5, paper: false },
+      { algo_id: "c", name: "C", day_pnl: 9000, paper: true },
+    ],
+  });
+  assert.equal(ov.firm.paperAlgos, 2);
+  assert.deepEqual(ov.funds.map(paperOnly), [false, true, false]);
+  assert.deepEqual(ov.algos.map((a) => a.paper), [false, true]);
+  // The firm's own money outside the funds: real money only, and none of it here.
+  assert.equal(ov.firm.proprietaryCapital, 0);
+});
+
+test("a server that does not say which money it is, is not taken for one with real money only", () => {
+  const ov = readOverview({
+    firm: { aum: 500, proprietary_capital: 100000 },
+    funds: [{ id: 1, name: "F", algo_ids: ["a"], nav: 500 }],
+    algos: [{ algo_id: "a", name: "A", day_pnl: 5 }],
+  });
+  assert.equal(ov.firm.paperAlgos, null);
+  assert.equal(ov.algos[0].paper, null);
+  assert.equal(paperOnly(ov.funds[0]), false);
+  assert.equal(ov.funds[0].partners, null);
 });

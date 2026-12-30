@@ -364,8 +364,8 @@ export const ZERO_COMMITMENT = "A commitment must be more than zero; to reduce o
 const TXN_HINT: Record<TxnType, string> = {
   call: "A request for part of the commitment. No money moves yet.",
   contribution: "Money received. If it went into an algorithm's Angel account, booking it here stops it reading as profit.",
-  redemption: "Capital returned at the investor's request; crystallizes their performance fee pro rata.",
-  distribution: "Money paid out to the investor; treated like a redemption for the performance fee.",
+  redemption: "Money paid out because the investor asked for it. It comes out of their profit first, then out of their capital. Crystallizes their performance fee pro rata.",
+  distribution: "Money paid out to the investor, out of their profit first, then out of their capital. Treated like a redemption for the performance fee.",
   fee_payment: "The manager's balance (fees collected) paid out of the fund. Names no investor.",
 };
 

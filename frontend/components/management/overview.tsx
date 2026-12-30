@@ -20,6 +20,7 @@ import {
   feeTermsLabel,
   fundPaths,
   isReconciliationAlert,
+  paperOnly,
   readNavRows,
   type AlgoSummary,
   type FundAlert,
@@ -117,6 +118,7 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
   const f = overview.firm;
   const [basis, setBasis] = useState<"gross" | "net">("gross");
   const periods = basis === "net" && f.net ? f.net : f.periods;
+  const proprietary = f.paperAlgos === null ? 0 : (f.proprietaryCapital ?? 0);
   return (
     <Panel index={1} bodyClass="p-0">
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -130,7 +132,9 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
             <div className="mt-2 min-w-0 text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-ink sm:text-[2.6rem]">
               <RollMoney value={f.aum} fit />
             </div>
-            {(f.houseCapital !== null || f.proprietaryCapital !== null) && (
+            {/* A server from before paper was told apart (paperAlgos null) puts paper money in this box: left out until
+                it is updated. */}
+            {((f.houseCapital ?? 0) > 0 || proprietary > 0) && (
               <dl className="mt-3 grid grid-cols-1 gap-2 text-2xs sm:grid-cols-2" data-testid="capital-split">
                 {f.houseCapital !== null && f.houseCapital > 0 && (
                   <div className="min-w-0 rounded-md border border-hairline px-2.5 py-1.5">
@@ -138,12 +142,12 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
                     <dd className="min-w-0 tabular-nums text-ink"><FitMoney value={f.houseCapital} /></dd>
                   </div>
                 )}
-                {f.proprietaryCapital !== null && (
+                {proprietary > 0 && (
                   <div className="min-w-0 rounded-md border border-dashed border-hairline px-2.5 py-1.5">
-                    <dt className="uppercase tracking-[0.14em] text-ink-muted">Proprietary algorithm capital · not AUM</dt>
+                    <dt className="uppercase tracking-[0.14em] text-ink-muted">Our own money outside the funds · not AUM</dt>
                     <dd className="min-w-0 tabular-nums text-ink">
-                      <FitMoney value={f.proprietaryCapital} />
-                      <span className="block text-ink-muted">{f.proprietaryAlgos ?? 0} algorithm{f.proprietaryAlgos === 1 ? "" : "s"} in no fund</span>
+                      <FitMoney value={proprietary} />
+                      <span className="block text-ink-muted">real money, {f.proprietaryAlgos ?? 0} algorithm{f.proprietaryAlgos === 1 ? "" : "s"} in no fund</span>
                     </dd>
                   </div>
                 )}
@@ -152,6 +156,9 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
             <div className="mt-2 text-2xs text-ink-muted">
               {overview.funds.length} fund{overview.funds.length === 1 ? "" : "s"} · {overview.algos.length} algorithm{overview.algos.length === 1 ? "" : "s"}
               {f.investorCount !== null && ` · ${f.investorCount} investor${f.investorCount === 1 ? "" : "s"}`}
+              {f.paperAlgos !== null && f.paperAlgos > 0 && (
+                <span className="mt-0.5 block">Real money only. {f.paperAlgos} algorithm{f.paperAlgos === 1 ? " runs" : "s run"} on paper and {f.paperAlgos === 1 ? "counts" : "count"} for nothing here.</span>
+              )}
             </div>
             <div className="mt-4 h-10 text-brand">
               <Sparkline values={navSpark} height={40} label="Firm NAV, recent days" />
@@ -304,7 +311,7 @@ export function NavCurve({
           tipFormat={(v) => money(v)}
           height={230}
           label="Net asset value by day"
-          empty={funds.length ? "No NAV recorded in this range." : "No funds yet."}
+          empty={funds.length ? "No NAV recorded in this range." : "No fund with real money in it yet."}
         />
       )}
       {funds.length > SERIES.length && view === "funds" && (
@@ -318,6 +325,7 @@ export function NavCurve({
 
 export function FundCard({ fund, i, spark }: { fund: FundSummary; i: number; spark?: (number | null)[] }) {
   const seg = meterSegments(fund.committed, fund.called, fund.contributed);
+  const paper = paperOnly(fund);
   return (
     <Link
       href={`/management/funds/${encodeURIComponent(fund.id)}`}
@@ -332,8 +340,9 @@ export function FundCard({ fund, i, spark }: { fund: FundSummary; i: number; spa
             {fund.investorCount !== null && ` · ${fund.investorCount} investor${fund.investorCount === 1 ? "" : "s"}`}
           </p>
         </div>
-        <Chip tone={fund.status === "active" ? "good" : "neutral"}>{fund.status}</Chip>
+        <Chip tone={paper ? "warning" : fund.status === "active" ? "good" : "neutral"}>{paper ? "on paper" : fund.status}</Chip>
       </div>
+      {paper && <p className="mt-2 text-2xs text-ink-muted">Its algorithm{fund.algoIds.length === 1 ? " runs" : "s run"} on paper: there is no real money in this fund.</p>}
       <div className="mt-3 flex items-end justify-between gap-3">
         <Readout label="NAV" value={money(fund.nav)} size="md" />
         <div className="text-right">
@@ -432,15 +441,28 @@ export function AlgoTiles({ summaries, funds, index, books = true }: { summaries
   const risk = useAlgoRisk(ids, books && algos !== null);
   const fundOf = (id: string, s?: AlgoSummary) => funds.find((f) => f.id === s?.fundId) ?? funds.find((f) => f.algoIds.includes(id));
 
+  // Which money a tile's figures are: the books' word. Without it (an older server) only a run on paper right now is sure.
+  const tiles = ids.map((id) => {
+    const a = algos?.find((x) => x.id === id);
+    const s = summaries.find((x) => x.algoId === id);
+    const fa = fleet?.algos.find((x) => x.algo_id === id);
+    const state = algoState(a, fa?.running, fa?.mode);
+    return { id, a, s, state, paper: s?.paper ?? state === "paper" };
+  });
+  const groups = [
+    { key: "real", tiles: tiles.filter((t) => !t.paper) },
+    { key: "paper", tiles: tiles.filter((t) => t.paper) },
+  ].filter((g) => g.tiles.length);
+
   return (
     <Panel
       title="Algorithms"
-      kicker="Run state from the supervisor; today's P&L and drawdown from the books"
+      kicker="Run state from the supervisor; the day's P&L and drawdown from the books"
       index={index}
       action={
         fleet ? (
           <span className="text-2xs tabular-nums text-ink-muted">
-            {fleet.running}/{fleet.total} running · {fleet.live_running} live
+            {fleet.running}/{fleet.total} running · {fleet.live_running} on real money
           </span>
         ) : null
       }
@@ -450,79 +472,116 @@ export function AlgoTiles({ summaries, funds, index, books = true }: { summaries
       ) : !ids.length ? (
         <Blank>No algorithms registered.</Blank>
       ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {ids.map((id, i) => {
-            const a = algos?.find((x) => x.id === id);
-            const s = summaries.find((x) => x.algoId === id);
-            const fa = fleet?.algos.find((x) => x.algo_id === id);
-            const state = algoState(a, fa?.running, fa?.mode);
-            const fund = fundOf(id, s);
-            const rk = risk[id];
-            const dd = s?.drawdown ?? rk?.drawdown ?? null;
-            const maxDd = s?.maxDrawdown ?? rk?.maxDrawdown ?? null;
-            // The bar is today's drawdown against the deepest one on record.
-            const ddDepth = dd !== null && maxDd ? Math.min(1, Math.abs(dd) / Math.abs(maxDd)) : dd !== null ? Math.min(1, Math.abs(dd) / 0.2) : 0;
-            return (
-              <li key={id} className="mc-rise min-w-0" style={{ ["--i" as string]: i + index }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pickAlgo(id);
-                    router.push("/desk");
-                  }}
-                  className="group block h-full w-full rounded-lg border border-hairline bg-surface-raised/50 p-3.5 text-left transition-colors hover:border-brand/50"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-ink">{a?.display_name || a?.name || s?.name || id}</p>
-                      <p className="truncate text-[0.625rem] text-ink-muted">
-                        {fund ? fund.name : "No fund"}
-                        {a?.angel_account_label ? ` · ${sensitive(a.angel_account_label)}` : ""}
-                      </p>
-                    </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.14em] ${
-                        state === "live" ? "live-glow border-critical/50 bg-critical/15 text-critical" : state === "paper" ? "border-good/40 text-good" : "border-hairline text-ink-muted"
-                      }`}
-                    >
-                      <Light tone={state === "live" ? "critical" : state === "paper" ? "good" : "muted"} live={state !== "stopped"} />
-                      {state}
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-start justify-between gap-2">
-                    {/* Equal halves whatever the figures: a cell sized by its own text would stay at the
-                        short form of a figure after the tile grew (FitMoney measures the cell). */}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Today</div>
-                      <div className={`min-w-0 text-sm font-semibold tabular-nums ${pnlClass(s?.dayPnl ?? null)}`}><FitMoney value={s?.dayPnl ?? null} signed /></div>
-                    </div>
-                    <div className="min-w-0 flex-1 text-right">
-                      <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">Equity</div>
-                      <div className="min-w-0 text-xs tabular-nums text-ink"><FitMoney value={s?.equity ?? null} /></div>
-                    </div>
-                  </div>
-                  <div className="mt-2.5 h-6 text-brand">
-                    <Sparkline values={s?.spark.length ? s.spark : (rk?.spark ?? [])} height={24} fill={false} />
-                  </div>
-                  <div className="mt-2">
-                    <div className="flex justify-between text-[0.625rem] tabular-nums text-ink-muted">
-                      <span>Drawdown{maxDd !== null ? ` · worst ${signedPercent(maxDd, 1)}` : ""}</span>
-                      <span className={dd ? "text-loss" : ""}>{signedPercent(dd, 2)}</span>
-                    </div>
-                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-raised">
-                      <div className="mc-grow h-full rounded-full bg-loss/70" style={{ width: `${ddDepth * 100}%` }} />
-                    </div>
-                  </div>
-                  <span className="mt-2.5 inline-flex items-center gap-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-brand opacity-70 transition-opacity group-hover:opacity-100">
-                    Open desk <span className="transition-transform group-hover:translate-x-0.5">→</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="space-y-5">
+          {groups.map((g) => (
+            <section key={g.key} aria-label={g.key === "paper" ? "On paper" : "Real money"} data-money={g.key}>
+              {(groups.length > 1 || g.key === "paper") && (
+                <p className="mb-2 text-2xs text-ink-muted">
+                  <span className={`mr-2 font-semibold uppercase tracking-[0.16em] ${g.key === "paper" ? "text-warning" : "text-ink"}`}>{g.key === "paper" ? "On paper" : "Real money"}</span>
+                  {g.key === "paper" ? "Practice money, not real. It is in none of the figures above." : ""}
+                </p>
+              )}
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {g.tiles.map((t, i) => (
+                  <AlgoTile
+                    key={t.id}
+                    {...t}
+                    fund={fundOf(t.id, t.s)}
+                    risk={risk[t.id]}
+                    order={i + index}
+                    onOpen={() => {
+                      pickAlgo(t.id);
+                      router.push("/desk");
+                    }}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
     </Panel>
+  );
+}
+
+function AlgoTile({
+  id,
+  a,
+  s,
+  state,
+  paper,
+  fund,
+  risk,
+  order,
+  onOpen,
+}: {
+  id: string;
+  a?: Algo;
+  s?: AlgoSummary;
+  state: AlgoState;
+  paper: boolean;
+  fund?: FundSummary;
+  risk?: AlgoRisk;
+  order: number;
+  onOpen: () => void;
+}) {
+  const dd = s?.drawdown ?? risk?.drawdown ?? null;
+  const maxDd = s?.maxDrawdown ?? risk?.maxDrawdown ?? null;
+  // The bar is today's drawdown against the deepest one on record.
+  const ddDepth = dd !== null && maxDd ? Math.min(1, Math.abs(dd) / Math.abs(maxDd)) : dd !== null ? Math.min(1, Math.abs(dd) / 0.2) : 0;
+  return (
+    <li className="mc-rise min-w-0" style={{ ["--i" as string]: order }}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className={`group block h-full w-full rounded-lg border bg-surface-raised/50 p-3.5 text-left transition-colors hover:border-brand/50 ${paper ? "border-dashed border-hairline" : "border-hairline"}`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-ink">{a?.display_name || a?.name || s?.name || id}</p>
+            <p className="truncate text-[0.625rem] text-ink-muted">
+              {fund ? fund.name : "No fund"}
+              {a?.angel_account_label ? ` · ${sensitive(a.angel_account_label)}` : ""}
+            </p>
+          </div>
+          <span
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.5625rem] font-bold uppercase tracking-[0.14em] ${
+              state === "live" ? "live-glow border-critical/50 bg-critical/15 text-critical" : state === "paper" ? "border-good/40 text-good" : "border-hairline text-ink-muted"
+            }`}
+          >
+            <Light tone={state === "live" ? "critical" : state === "paper" ? "good" : "muted"} live={state !== "stopped"} />
+            {state}
+          </span>
+        </div>
+        <div className="mt-3 flex items-start justify-between gap-2">
+          {/* Equal halves whatever the figures: a cell sized by its own text would stay at the
+              short form of a figure after the tile grew (FitMoney measures the cell). */}
+          <div className="min-w-0 flex-1">
+            <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">{paper ? "Today, on paper" : "Today"}</div>
+            <div className={`min-w-0 text-sm font-semibold tabular-nums ${paper ? "text-ink-secondary" : pnlClass(s?.dayPnl ?? null)}`}><FitMoney value={s?.dayPnl ?? null} signed /></div>
+          </div>
+          <div className="min-w-0 flex-1 text-right">
+            <div className="text-[0.625rem] uppercase tracking-[0.14em] text-ink-muted">{paper ? "Paper balance" : "Balance"}</div>
+            <div className={`min-w-0 text-xs tabular-nums ${paper ? "text-ink-secondary" : "text-ink"}`}><FitMoney value={s?.equity ?? null} /></div>
+          </div>
+        </div>
+        <div className={`mt-2.5 h-6 ${paper ? "text-ink-muted" : "text-brand"}`}>
+          <Sparkline values={s?.spark.length ? s.spark : (risk?.spark ?? [])} height={24} fill={false} />
+        </div>
+        <div className="mt-2">
+          <div className="flex justify-between text-[0.625rem] tabular-nums text-ink-muted">
+            <span>Drawdown{maxDd !== null ? ` · worst ${signedPercent(maxDd, 1)}` : ""}</span>
+            <span className={dd && !paper ? "text-loss" : ""}>{signedPercent(dd, 2)}</span>
+          </div>
+          <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-raised">
+            <div className={`mc-grow h-full rounded-full ${paper ? "bg-ink-muted/50" : "bg-loss/70"}`} style={{ width: `${ddDepth * 100}%` }} />
+          </div>
+        </div>
+        <span className="mt-2.5 inline-flex items-center gap-1 text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-brand opacity-70 transition-opacity group-hover:opacity-100">
+          Open desk <span className="transition-transform group-hover:translate-x-0.5">→</span>
+        </span>
+      </button>
+    </li>
   );
 }
 

@@ -9,17 +9,19 @@ import { Button } from "@/components/ui";
 import { PageHead } from "@/components/management/Frame";
 import { InvestorForm, TxnForm } from "@/components/management/forms";
 import { Blank, BooksMissing, Chip, ErrorLine, Loading, Panel, PnlPair, Readout, ReadOnlyNote, Segmented } from "@/components/management/kit";
-import { money } from "@/lib/format";
+import { FitMoney } from "@/components/FitMoney";
+import { money, percent, pnlClass } from "@/lib/format";
+import { payoutParts, sumPartnerMoney } from "@/lib/partnerMoney";
 import { INVESTOR_STATUSES, STATUS_TONE, checklistProgress, fundPaths, readFunds, readInvestors, type Investor } from "@/lib/fund";
 import { useFundData } from "@/lib/management";
 
 type Filter = "all" | (typeof INVESTOR_STATUSES)[number];
-type SortKey = "name" | "value" | "committed" | "pnl";
+type SortKey = "name" | "value" | "given" | "pnl";
 
 const SORTS: Record<SortKey, (a: Investor, b: Investor) => number> = {
   name: (a, b) => a.name.localeCompare(b.name),
   value: (a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity),
-  committed: (a, b) => (b.committed ?? -Infinity) - (a.committed ?? -Infinity),
+  given: (a, b) => (b.money.given ?? -Infinity) - (a.money.given ?? -Infinity),
   pnl: (a, b) => (b.pnl ?? -Infinity) - (a.pnl ?? -Infinity),
 };
 
@@ -43,10 +45,11 @@ export default function InvestorsPage() {
 
   const totals = useMemo(() => {
     const list = investors.data ?? [];
-    const s = (k: keyof Investor) => list.reduce((acc, i) => acc + ((i[k] as number | null) ?? 0), 0);
     const by: Record<string, number> = {};
     for (const i of list) by[i.status] = (by[i.status] ?? 0) + 1;
-    return { committed: s("committed"), contributed: s("contributed"), value: s("value"), pnl: s("pnl"), fees: s("mgmtFeesPaid") + s("perfFeesPaid"), by, n: list.length };
+    // Test records are listed, and are in no total (as everywhere else in the books).
+    const m = sumPartnerMoney(list.filter((i) => !i.isTest && i.accounts.length).map((i) => i.money));
+    return { m, by, n: list.length };
   }, [investors.data]);
 
   return (
@@ -54,7 +57,7 @@ export default function InvestorsPage() {
       <PageHead
         kicker="CRM and capital"
         title="Investors"
-        sub="Every capital account: commitments, calls, contributions, value, fees and onboarding."
+        sub="Every capital account: what they gave, what they took out, what is there now and how much of it is profit."
         actions={
           owner ? (
             <>
@@ -79,11 +82,11 @@ export default function InvestorsPage() {
         <>
           <Panel index={1} bodyClass="grid grid-cols-2 gap-4 p-4 sm:grid-cols-3 sm:p-5 lg:grid-cols-6">
             <Readout label="Investors" value={totals.n} size="sm" sub={INVESTOR_STATUSES.map((s) => `${totals.by[s] ?? 0} ${s}`).slice(1, 3).join(" · ")} />
-            <Readout label="Committed" value={money(totals.committed)} size="sm" />
-            <Readout label="Contributed" value={money(totals.contributed)} size="sm" />
-            <Readout label="Value" value={money(totals.value)} size="sm" tone="text-brand" />
-            <Readout label="P&L" value={<PnlPair pnl={totals.pnl} ret={null} />} size="sm" />
-            <Readout label="Fees paid" value={money(totals.fees)} size="sm" />
+            <Readout label="Capital given" value={<FitMoney value={totals.m.given} />} size="sm" />
+            <Readout label="Taken out" value={<FitMoney value={totals.m.takenOut} />} size="sm" sub={payoutParts(totals.m.takenProfit, totals.m.takenCapital, money) ?? undefined} />
+            <Readout label="In the fund now" value={<FitMoney value={totals.m.now} />} size="sm" tone="text-brand" />
+            <Readout label="Over the capital" value={<FitMoney value={totals.m.over} signed />} size="sm" tone={pnlClass(totals.m.over, 0.005)} />
+            <Readout label="Profit so far" value={<FitMoney value={totals.m.profit} signed />} size="sm" tone={pnlClass(totals.m.profit, 0.005)} sub="after charges and fees" />
           </Panel>
 
           <Panel
@@ -115,9 +118,9 @@ export default function InvestorsPage() {
                 value={sort}
                 onChange={setSort}
                 options={[
-                  { value: "value", label: "Value" },
-                  { value: "committed", label: "Committed" },
-                  { value: "pnl", label: "P&L" },
+                  { value: "value", label: "In the fund" },
+                  { value: "given", label: "Capital given" },
+                  { value: "pnl", label: "Profit" },
                   { value: "name", label: "Name" },
                 ]}
               />
@@ -130,13 +133,13 @@ export default function InvestorsPage() {
               <table className="w-full table-fixed text-left text-xs">
                 <thead className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">
                   <tr className="border-b border-hairline">
-                    <th className="w-[38%] px-4 py-2.5 font-medium sm:w-[26%] sm:px-5 lg:w-[22%]">Investor</th>
-                    <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">Committed</th>
-                    <th className="hidden px-3 py-2.5 text-right font-medium xl:table-cell">Called</th>
-                    <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">Contributed</th>
-                    <th className="px-3 py-2.5 text-right font-medium">Value</th>
-                    <th className="px-3 py-2.5 text-right font-medium sm:px-3">P&amp;L</th>
-                    <th className="hidden px-4 py-2.5 text-right font-medium sm:table-cell sm:px-5">Fees paid</th>
+                    <th className="w-[34%] px-4 py-2.5 font-medium sm:w-[26%] sm:px-5 lg:w-[22%]">Investor</th>
+                    <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">Capital given</th>
+                    <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">Taken out</th>
+                    <th className="px-3 py-2.5 text-right font-medium">In the fund now</th>
+                    <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Over the capital</th>
+                    <th className="px-3 py-2.5 text-right font-medium">Profit so far</th>
+                    <th className="hidden px-4 py-2.5 text-right font-medium sm:table-cell sm:px-5">Owns</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -162,21 +165,20 @@ export default function InvestorsPage() {
                               </span>
                             )}
                           </span>
+                          {i.money.owns !== null && <span className="mt-1 block text-[0.625rem] text-ink-muted sm:hidden">owns {percent(i.money.owns, 2)}</span>}
                         </td>
-                        <td className="hidden truncate px-3 py-3 text-right text-ink-secondary md:table-cell">{money(i.committed)}</td>
-                        <td className="hidden truncate px-3 py-3 text-right text-ink-secondary xl:table-cell">{money(i.called)}</td>
-                        <td className="hidden truncate px-3 py-3 text-right text-ink-secondary lg:table-cell">{money(i.contributed)}</td>
-                        <td className="truncate px-3 py-3 text-right font-semibold text-ink">{money(i.value)}</td>
-                        <td className="px-3 py-3 text-right">
-                          <span className="block truncate">
-                            <PnlPair pnl={i.pnl} ret={null} />
-                          </span>
+                        <td className="hidden px-3 py-3 text-right text-ink-secondary md:table-cell"><FitMoney value={i.money.given} /></td>
+                        <td className="hidden px-3 py-3 text-right text-ink-secondary lg:table-cell"><FitMoney value={i.money.takenOut} /></td>
+                        <td className="px-3 py-3 text-right font-semibold text-ink"><FitMoney value={i.money.now} /></td>
+                        <td className={`hidden px-3 py-3 text-right sm:table-cell ${pnlClass(i.money.over, 0.005)}`}><FitMoney value={i.money.over} signed /></td>
+                        <td className={`px-3 py-3 text-right ${pnlClass(i.money.profit, 0.005)}`}>
+                          <FitMoney value={i.money.profit} signed />
                           <span className="block text-[0.625rem]">
                             <PnlPair pnl={null} ret={i.pnlPct} />
                           </span>
                         </td>
-                        <td className="hidden truncate px-4 py-3 text-right text-ink-secondary sm:table-cell sm:px-5">
-                          {money((i.mgmtFeesPaid ?? 0) + (i.perfFeesPaid ?? 0))}
+                        <td className="hidden px-4 py-3 text-right font-semibold text-brand sm:table-cell sm:px-5" title="of the partners' capital in the fund">
+                          {i.accounts.length > 1 ? `${i.accounts.length} funds` : percent(i.money.owns, 2)}
                         </td>
                       </tr>
                     );
