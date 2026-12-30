@@ -19,6 +19,7 @@ from app.params import NEW_ALGO_ID
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
+from app.fund import models as fund_models
 from app import algo_meta, code_redact, late, log_redact, paper_first, program_control, program_version, shadow, trade_watch
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
@@ -668,37 +669,83 @@ async def stop_algo(
 
 @router.delete("/{algo_id}")
 async def delete_algo(
-    algo_id: str, request: Request, principal: Principal = Depends(require_owner_step_up)
+    algo_id: str, request: Request, anyway: bool = False,
+    principal: Principal = Depends(require_owner_step_up),
 ) -> dict:
-    db = ctx().db
+    """Take an algorithm off the desk for good: its card, its desk and every stored version of its code. Its trades,
+    account values and journal stay.
+
+    Not while a real-money trade of it may be open: the answer used to be "removed" whatever the program had left at
+    Angel, and once it is gone nothing on the desk looks after that trade or says a word about it. Nor, without a
+    second word, while partners' money is counted from its account. 428 then, with what to do; ``anyway`` is the
+    owner's answer to it."""
+    c = ctx()
+    db = c.db
     algo = db.algo(algo_id)
     if not algo:
         raise HTTPException(status_code=404, detail="no such algorithm")
     if algo.get("kind") == "builtin":
         raise HTTPException(status_code=409, detail="the built-in build cannot be removed")
+    name = algo["name"]
+    fund = _fund_of(db, algo_id)
+    if fund and not anyway:
+        raise HTTPException(
+            status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+            detail=f"'{name}' is linked to the fund '{fund}': partners' money is counted from its account. Removed, its "
+                   f"last value stays in the fund and no longer moves. To take it out of the fund first: Management, "
+                   f"Funds, '{fund}', Linked algorithms, Unlink.",
+        )
 
-    # Removing a registration that is mid-session would leave an orphan engine
-    # holding a position with nothing left to supervise it, so stop it first.
-    # Its shadow goes with it for the same reason.
-    removed = []
-    for target in (f"{algo_id}{SHADOW_SUFFIX}", algo_id):
-        if not db.algo(target):
-            continue
-        if ctx().fleet.is_running(target):
-            await asyncio.to_thread(ctx().fleet.stop, target, reason=f"removed by {principal.subject}", force=True)
+    # Its shadow goes with it. Everything is stopped before anything is deleted: a process whose registration has
+    # gone holds its position with nothing left to supervise it.
+    targets = [t for t in (f"{algo_id}{SHADOW_SUFFIX}", algo_id) if db.algo(t)]
+    for target in targets:
+        cut_off = None
+        if c.fleet.is_running(target):
+            ip = client_ip(request)
+
+            def stop(target: str = target) -> dict:
+                # As its Stop button does (stop_algo): disarmed before it is told.
+                late.audit(db, principal.subject, "algo.stop", f"{target} (to be removed)", ip, algo_id=target)
+                c.fleet.disarm(target)
+                return c.fleet.stop(target, reason=f"removed by {principal.subject}", force=True)
+
+            res = await asyncio.to_thread(stop)
+            res = await asyncio.to_thread(trade_watch.after_stop, db, target, res)
+            if not res.get("ok"):
+                raise HTTPException(status_code=409, detail=f"'{name}' was not removed: {res.get('detail')}")
+            cut_off = res.get("detail") if res.get("cut_off") else None
+        left = trade_watch.open_on_record(db, target)
+        open_trade = trade_watch.left_open_text(left, True) if left and left["real"] else cut_off
+        if open_trade and not anyway:
+            raise HTTPException(
+                status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+                detail=f"'{name}' is stopped, but not removed. {open_trade} Remove it once nothing is open there.",
+            )
+
+    versions = len(db.versions(algo_id, limit=1_000_000))
+    for target in targets:
         db.delete_algo(target)
-        removed.append(target)
     # Drops the supervisors that no longer have a registration behind them.
-    ctx().fleet.sync()
-    for target in removed:
+    c.fleet.sync()
+    for target in targets:
         algo_meta.forget(db, target)
 
-    _audit(request, principal, "algo.delete", ", ".join(removed))
+    _audit(request, principal, "algo.delete", ", ".join(targets) + (" (anyway)" if anyway else ""))
     db.add_event(
-        "warn", f"algorithm '{algo['name']}' removed by {principal.subject}",
+        "warn", f"algorithm '{name}' removed by {principal.subject}: {versions} stored version{'' if versions == 1 else 's'} "
+        f"of its code deleted, its trades and journal kept",
         source="api", algo_id=algo_id,
     )
-    return {"ok": True, "deleted": removed}
+    return {"ok": True, "deleted": targets, "versions": versions}
+
+
+def _fund_of(db, algo_id: str) -> str | None:
+    """The name of the fund whose books count this algorithm's account, or None."""
+    fund_models.ensure(db)
+    fund_id = fund_models.fund_of_algo(db, algo_id)
+    fund = fund_models.get_fund(db, fund_id) if fund_id is not None else None
+    return fund["name"] if fund and not fund.get("deleted") else None
 
 
 # ── shadow mode ──────────────────────────────────────────────────────────────

@@ -290,6 +290,18 @@ def test_an_account_value_that_is_no_number_is_never_booked_as_nothing(desk, wro
     assert desk.publish(ts=_at(0), equity=51400.0) and desk.shown() == 51400.0
 
 
+def test_a_balance_is_stored_with_what_the_open_trade_adds_to_it(desk):
+    """The partners' unrealised profit is that of the balance it is in (fund/nav.open_profit)."""
+    from app.fund import nav
+
+    today = now_ist().date().isoformat()
+    assert desk.publish(ts=_at(-6), position=FULL["position"])
+    adds = desk.db.kv_get(snapshot_key("og"))["position"]["unrealised"]
+    assert adds and float(nav.open_profit(desk.db, "og", today, today)) == adds
+    assert desk.publish(ts=_at(-3), position=None)
+    assert nav.open_profit(desk.db, "og", today, today) == 0, "sold: nothing is open"
+
+
 @pytest.mark.parametrize("wrong", ["garbage", "10:15:00", "22-12-2026 10:15:00", "9999-12-31T23:59:59", 7, None, "", "2026-12-22", "20261222"])
 def test_a_time_that_cannot_be_true_gives_the_books_no_such_day(desk, wrong):
     """The day stayed in the account's record for good, and the fund overview or the replay failed from then on."""

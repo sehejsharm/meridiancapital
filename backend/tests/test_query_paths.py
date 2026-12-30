@@ -53,6 +53,38 @@ def test_openings_take_each_sessions_first_sample(tmp_db):
     assert ledger.openings(tmp_db, "og") == {"2026-10-12": Decimal("45291.21"), "2026-10-13": Decimal("46910.77")}
 
 
+def test_a_year_on_paper_is_not_walked_to_find_the_real_money_days(tmp_db):
+    """An algorithm on paper has a balance a minute that is none of Angel's: each reading of the books asks the index of
+    the real ones and finds the few there are."""
+    from app.fund import nav
+
+    for d in range(1, 29):
+        for _ in range(40):
+            tmp_db.add_equity_sample(f"2026-11-{d:02d}", 200_000.0, 0.0, None, 0.0, algo_id="og", mode="paper")
+    tmp_db.add_equity_sample("2026-11-10", 50_100.0, 0.0, None, 100.0, algo_id="og", mode="live")
+    tmp_db.add_equity_sample("2026-11-10", 50_300.0, 0.0, None, 300.0, algo_id="og")            # from before the column
+    steps = []
+
+    def work(fn):
+        """How much the database does for it (not how long it takes): the thread's connection is used again."""
+        steps.clear()
+        with tmp_db.conn() as c:
+            c.set_progress_handler(lambda: steps.append(1) and None, 100)
+        try:
+            return fn(), len(steps)
+        finally:
+            with tmp_db.conn() as c:
+                c.set_progress_handler(None, 0)
+
+    every, walked = work(lambda: ledger.openings(tmp_db, "og", paper=True))
+    assert set(every) == {f"2026-11-{d:02d}" for d in range(1, 29)} and walked > 0
+    for fn, want in ((lambda: ledger.openings(tmp_db, "og"), {"2026-11-10": Decimal("50000.00")}),
+                     (lambda: nav.closing_equity(tmp_db, "og"), {"2026-11-10": Decimal("50300.00")}),
+                     (lambda: nav.on_paper_only(tmp_db, "og"), False)):
+        got, steps_for = work(fn)
+        assert got == want and steps_for < walked / 4, (got, steps_for, walked)
+
+
 def _insert_events(db, rows):
     with db.conn() as c:
         c.executemany("INSERT INTO events(ts, level, source, message, extra, algo_id) VALUES(?,?,?,?,?,?)", rows)

@@ -20,11 +20,12 @@ No figures in this file; the repository is public.
 
 - An algorithm's daily closing equity is the last equity sample of the session the program
   recorded (its Angel balance figure). A fund's NAV is the sum over its algorithms.
-- A session on paper closes at the balance Angel showed that morning. The program's own figure on
-  paper is that balance plus the paper trade's result, which is nobody's money. Each sample is
-  stored with paper or real beside it. An algorithm that has never traded real money keeps its
-  paper curve.
-- Days with no sample carry the previous value forward (weekends, holidays): no P&L.
+- **Paper money is never in the books.** Each sample is stored with paper or real beside it, and
+  only real-money ones count. A day that ran on paper only is a day without a session. An
+  algorithm that has never traded real money is worth the cash booked to it, and nothing if none
+  is. The pages list it as "on paper" with its paper account's own figures, and add it to nothing:
+  not to the NAV, AUM, profit, proprietary capital, the alerts or the checks against Angel.
+- Days with no real-money sample carry the previous value forward (weekends, holidays): no P&L.
 - Fund gross P&L for a day = NAV(close) - NAV(previous close) - net external flows booked that
   day. Flows are effective at the start of their day. A deposit into an Angel account must be
   booked as a contribution, or it would read as profit; the desk's existing "fund transfer"
@@ -49,6 +50,27 @@ Per fund, per day, in order:
 - Money is `Decimal`, rounded to the paisa; any rounding residual goes to the manager account,
   so investor capital + manager balance always equals fund NAV exactly (a test checks this).
 
+## What a partner has, and what a partner owns
+
+Every page and the partner's own portal show the same figures (`views.money_of`), and they add up:
+
+    put in + profit made - paid out  =  in the fund now  =  capital still in + profit still in
+
+- **A payout is profit first.** It comes out of the profit in the account, and only what is more
+  than that comes out of the capital. The profit there is to take is what was there at the last
+  close or what is there with that day's result, whichever is larger. At a loss a payout takes its
+  part of the loss with it: half of the account paid out is half of the capital gone. A redemption
+  and a distribution count the same here.
+- **Share of the capital** (`share_of_capital_pct`): the partner's capital still in, out of all the
+  partners'. This is what a partner owns, and taking a profit out does not change it.
+- **Share of the money in the fund** (`share_of_fund_pct`): the partner's account out of the NAV.
+  A day's P&L is shared out by this one (step 2 above): whoever leaves a profit in has more money
+  working and earns more on it.
+- **Unrealised** is the partner's part of what the open real-money trades add to the NAV, taken from
+  the same sample as the NAV. **Realised** is all the rest of the profit made, after charges and fees.
+
+The first two are bookkeeping beside the capital account: no step of the allocation or the fees reads them.
+
 ## Roles
 
 | Role | Reaches |
@@ -71,6 +93,8 @@ Management (`/api/fund/*`, owner or operator; writes owner-only + step-up, all a
   ITD return and P&L, fees accrued and collected by type), per-fund and per-algorithm
   summaries, alerts (unexplained balance moves, stale NAV, overdue calls, KYC expiring).
 - `GET|POST /api/fund/funds`, `PATCH /api/fund/funds/{id}` (name, terms, inception, status).
+  The overview's funds and `GET /api/fund/funds/{id}` carry `partners`: every partner's money, the
+  totals, and the fees still in the fund (no partner's). The lines and those fees are the NAV.
 - `POST /api/fund/funds/{id}/algos` `{algo_id}` / `DELETE .../algos/{algo_id}`.
 - `GET /api/fund/funds/{id}/nav?from&to` → daily rows: date, nav, flows, gross_pnl,
   mgmt_fee, perf_fee_accrued, perf_fee_crystallized, net_return_pct.
@@ -95,8 +119,9 @@ Investor (`/api/investor/*`, scope investor, own data only):
   `POST /api/investor/activate/confirm` `{code, totp}`.
 - `POST /api/investor/login` `{username, password, totp}`; `POST /api/investor/logout`.
 - `GET /api/investor/me`, `GET /api/investor/accounts` (per fund: committed, called,
-  contributed, distributed, current value, P&L absolute and %, fees paid by type, HWM,
-  share of fund), `GET /api/investor/nav?fund_id`, `GET /api/investor/transactions`,
+  contributed, distributed, current value, P&L absolute and %, fees paid by type, HWM, and the
+  figures of "What a partner has" above), `GET /api/investor/nav?fund_id`,
+  `GET /api/investor/transactions` (a payout says how much of it was profit),
   `GET /api/investor/statements`, `GET /api/investor/statements/{period}.pdf`,
   `GET /api/investor/updates`.
 

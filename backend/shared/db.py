@@ -387,6 +387,8 @@ _ADDED_COLUMNS = (
     # Paper or real money, for each balance: on paper the balance has a trade in it that never happened
     # (fund/nav.py). NULL on rows from before that a real-money run wrote.
     ("equity_samples", "mode", "TEXT"),
+    # What the trade open at that moment added to the balance: the partners' unrealised profit (fund/nav.py). NULL: flat.
+    ("equity_samples", "unrealised", "REAL"),
 )
 
 # The balances stored before that column, by the run that wrote them. Only days with a paper run are looked at.
@@ -419,6 +421,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_equity_session ON equity_samples(session_date, id)"
+    )
+    # The books and the ledger read real-money balances only (fund/nav.py). An algorithm that runs on paper has a
+    # sample a minute that is not one: without this each read walked all of them to find that out.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_equity_real ON equity_samples(algo_id, session_date, id) "
+        "WHERE mode IS NOT 'paper'"
     )
 
 
@@ -1084,14 +1092,15 @@ class Database:
     # ── equity curve ─────────────────────────────────────────────────────────
     def add_equity_sample(self, session_date: str, equity: float, realised_today: float | None,
                           peak_equity: float | None, day_pl: float | None,
-                          algo_id: str = DEFAULT_ALGO, spot: float | None = None, mode: str | None = None) -> None:
+                          algo_id: str = DEFAULT_ALGO, spot: float | None = None, mode: str | None = None,
+                          unrealised: float | None = None) -> None:
         with self.conn() as c:
             c.execute(
                 """INSERT INTO equity_samples(ts, session_date, equity, realised_today,
-                                              peak_equity, day_pl, algo_id, spot, mode)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                                              peak_equity, day_pl, algo_id, spot, mode, unrealised)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (now_ist().isoformat(timespec="seconds"), session_date, equity,
-                 realised_today, peak_equity, day_pl, algo_id, spot, mode),
+                 realised_today, peak_equity, day_pl, algo_id, spot, mode, unrealised),
             )
 
     # ── position ticks (research recorder) ───────────────────────────────────

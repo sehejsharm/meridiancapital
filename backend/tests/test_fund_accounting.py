@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.fund import accounting, fees, models, nav
+from app.fund import accounting, fees, models, nav, views
 
 D = Decimal
 NO_FEES = {"mgmt_fee_pct": 0, "perf_fee_pct": 0}
@@ -88,11 +88,23 @@ def test_a_paper_trade_never_reaches_the_nav(db):
     assert_identity(b)
 
 
-def test_a_paper_day_still_shows_what_angel_had_that_morning(db):
-    """Angel's own charges for the last real trade are in the next morning's balance, paper day or not."""
+def test_a_paper_day_is_a_day_without_a_session(db):
+    """It used to close at the balance the program had that morning, taken for Angel's. A program that keeps a paper
+    account of its own (docs/templates does) then put that account into the partners' NAV. What Angel takes for the
+    last real trade is in the next real-money balance."""
+    fid = fund(db, "2026-12-23", NO_FEES)
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 100_000, "2026-12-23")
     sample(db, "2026-12-23", 101_000)
-    paper(db, "2026-12-24", 100_940, 700)
-    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("101000.00"), "2026-12-24": D("100940.00")}
+    paper(db, "2026-12-24", 200_000, 700)                           # its own paper account
+    paper(db, "2026-12-28", 100_940, -900)                          # or Angel's balance: nothing says which
+    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("101000.00")}
+    b = accounting.build(db, fid, "2026-12-28")
+    assert {row(b, d)["nav"] for d in ("2026-12-24", "2026-12-28")} == {D("101000.00")}
+    assert "2026-12-24" not in b.session_days
+    sample(db, "2026-12-29", 100_940)
+    b = accounting.build(db, fid, "2026-12-29")
+    assert (row(b, "2026-12-29")["nav"], row(b, "2026-12-29")["gross_pnl"]) == (D("100940.00"), D("-60.00"))
 
 
 def test_real_money_and_paper_on_one_day_close_at_the_real_figure(db):
@@ -104,16 +116,32 @@ def test_real_money_and_paper_on_one_day_close_at_the_real_figure(db):
     assert nav.closing_equity(db, "alpha") == {"2026-12-24": D("100300.00"), "2026-12-28": D("100800.00")}
 
 
-def test_a_paper_day_without_an_opening_balance_carries_the_last_close(db):
-    sample(db, "2026-12-23", 100_000)
-    db.add_equity_sample("2026-12-24", 103_000, None, None, None, algo_id="alpha", mode="paper")
-    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("100000.00")}
+def test_an_algorithm_that_only_ever_ran_on_paper_is_worth_no_money(db):
+    """A fund with an algorithm on paper in it had the whole paper balance in the firm's assets and, with no
+    contribution behind it, in its profit."""
+    paper(db, "2026-12-28", 50_000, 500)
+    paper(db, "2026-12-29", 50_500, -200)
+    assert nav.closing_equity(db, "alpha") == {} and nav.on_paper_only(db, "alpha")
+    assert nav.closing_equity(db, "alpha", paper=True) == {"2026-12-28": D("50500.00"), "2026-12-29": D("50300.00")}
+    fid = fund(db, "2026-12-28", NO_FEES)
+    b = accounting.build(db, fid, "2026-12-29")
+    assert [(r["nav"], r["gross_pnl"]) for r in b.rows] == [(D(0), D(0))] * 2 and not b.session_days
+    # Money put into it before it trades real money is worth what was put in, whatever happens on paper.
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 20_000, "2026-12-29")
+    b = accounting.build(db, fid, "2026-12-29")
+    assert row(b, "2026-12-29")["nav"] == acct(b, a, "2026-12-29")["value"] == D("20000.00")
+    assert row(b, "2026-12-29")["gross_pnl"] == 0
+    assert_identity(b)
+    # And from its first day on real money, Angel's balance.
+    sample(db, "2026-12-30", 20_150)
+    assert not nav.on_paper_only(db, "alpha")
+    b = accounting.build(db, fid, "2026-12-30")
+    assert (row(b, "2026-12-30")["nav"], row(b, "2026-12-30")["gross_pnl"]) == (D("20150.00"), D("150.00"))
 
 
-def test_an_algorithm_that_only_ever_ran_on_paper_keeps_its_paper_curve(db):
-    paper(db, "2026-12-28", 100_000, 500)
-    paper(db, "2026-12-29", 100_500, -200)
-    assert nav.closing_equity(db, "alpha") == {"2026-12-28": D("100500.00"), "2026-12-29": D("100300.00")}
+def test_an_algorithm_without_a_balance_is_not_called_paper(db):
+    assert nav.closing_equity(db, "alpha") == {} and not nav.on_paper_only(db, "alpha")
 
 
 def test_an_older_database_learns_which_days_were_paper(tmp_path, monkeypatch):
@@ -131,13 +159,13 @@ def test_an_older_database_learns_which_days_were_paper(tmp_path, monkeypatch):
     marks = (("2026-12-23T15:30:00", 100_000, 0, "alpha"), ("2026-12-24T11:30:00", 100_300, 300, "alpha"), ("2026-12-24T15:30:00", 101_000, 700, "alpha"),
              ("2026-12-28T15:30:00", 104_000, 3_700, "alpha"), ("2026-12-28T15:30:00", 50_000, 100, "beta"))
     con = sqlite3.connect(path)
-    con.executescript("ALTER TABLE equity_samples DROP COLUMN mode;")
+    con.executescript("DROP INDEX idx_equity_real; ALTER TABLE equity_samples DROP COLUMN mode;")
     con.executemany("INSERT INTO equity_samples(ts, session_date, equity, day_pl, algo_id) VALUES(?, substr(?1, 1, 10), ?, ?, ?)", marks)
     con.commit()
     con.close()
     monkeypatch.setattr("shared.db._initialised", set())            # the server restarts on the new code
     db = Database(path)
-    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("100000.00"), "2026-12-24": D("100300.00"), "2026-12-28": D("100300.00")}
+    assert nav.closing_equity(db, "alpha") == {"2026-12-23": D("100000.00"), "2026-12-24": D("100300.00")}
     assert nav.closing_equity(db, "beta") == {"2026-12-28": D("50000.00")}
 
 
@@ -203,6 +231,138 @@ def test_a_redemption_beyond_the_value_is_flagged(db):
     tx(db, fid, a, "redemption", 1_500, "2026-02-03")
     b = accounting.build(db, fid, "2026-02-03")
     assert any("exceeds" in p for p in b.problems)
+    assert_identity(b)
+
+
+# ── the capital each partner has in: a payout is profit first ───────────────
+def money(b: accounting.Books, iid: int) -> dict:
+    """A partner's money, checked: put in + profit made - paid out = in the fund now = capital still in + profit in it."""
+    m = {k: D(str(v)) for k, v in views.money_of(b, iid).items()}
+    assert m["contributed"] + m["pnl"] - m["distributed"] == m["current_value"] == m["capital_in"] + m["profit_in"], m
+    assert m["paid_from_profit"] + m["paid_from_capital"] == m["distributed"] and m["realised"] + m["unrealised"] == m["pnl"], m
+    return m
+
+
+def test_taking_a_profit_out_leaves_a_partners_share_as_it_was(db):
+    """Two partners put in the same and one takes its profit out: the page then made it the smaller owner of the two.
+    That share is of the money in the fund, by which a day's result is shared out. What each of them owns is its part
+    of the capital."""
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a, b_ = investor(db, "A"), investor(db, "B")
+    tx(db, fid, a, "contribution", 50_050, "2026-02-02")
+    tx(db, fid, b_, "contribution", 50_000, "2026-02-02")
+    sample(db, "2026-02-02", 102_051)                               # +2%
+    tx(db, fid, a, "distribution", 1_000, "2026-02-03")             # of the 1,001 A made
+    sample(db, "2026-02-03", 101_051 + 2_021.02)                    # +2% on what is there
+    b = accounting.build(db, fid, "2026-02-03")
+    ma, mb = money(b, a), money(b, b_)
+    assert (ma["capital_in"], ma["paid_from_profit"], ma["paid_from_capital"]) == (D("50050"), D("1000"), D(0))
+    assert (ma["share_of_capital_pct"], mb["share_of_capital_pct"]) == (D("50.025"), D("49.975"))
+    assert ma["share_of_fund_pct"] < 50 < mb["share_of_fund_pct"], "B left its profit in, so B earns on more"
+    assert (ma["pnl"], mb["pnl"]) == (D("1001") + D("1001.02"), D("1000") + D("1020"))      # by the money in the fund
+    assert ma["profit_in"] == D("1002.02") and mb["profit_in"] == D("2020")
+    assert_identity(b)
+
+
+def test_what_is_more_than_the_profit_comes_out_of_the_capital(db):
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a, b_ = investor(db, "A"), investor(db, "B")
+    for i in (a, b_):
+        tx(db, fid, i, "contribution", 10_000, "2026-02-02")
+    sample(db, "2026-02-02", 22_000)                                # 1,000 each
+    tx(db, fid, a, "redemption", 4_000, "2026-02-03")
+    b = accounting.build(db, fid, "2026-02-03")
+    m = money(b, a)
+    assert (m["paid_from_profit"], m["paid_from_capital"], m["capital_in"], m["profit_in"]) == (D(1000), D(3000), D(7000), D(0))
+    assert m["share_of_capital_pct"] == D("41.1765") and money(b, b_)["share_of_capital_pct"] == D("58.8235")   # 7 to 10
+    [out] = [t for t in views.tx_rows(db, models.transactions(db, investor_id=a)) if t["type"] == "redemption"]
+    assert (out["from_profit"], out["from_capital"], out["capital_in"]) == (1000.0, 3000.0, 7000.0)
+
+
+@pytest.mark.parametrize("payouts, left", [([4_500], "5000"), ([9_000], "0"), ([3_000, 3_000, 3_000], "0")])
+def test_at_a_loss_a_payout_takes_its_part_of_the_loss_with_it(db, payouts, left):
+    """10,000 put in and worth 9,000: half of the account paid out is half of the capital gone, not 4,500 of it."""
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a, b_ = investor(db, "A"), investor(db, "B")
+    for i in (a, b_):
+        tx(db, fid, i, "contribution", 10_000, "2026-02-02")
+    sample(db, "2026-02-02", 18_000)
+    for p in payouts:
+        tx(db, fid, a, "redemption", p, "2026-02-03")
+    b = accounting.build(db, fid, "2026-02-03")
+    m = money(b, a)
+    assert m["capital_in"] == D(left) and m["paid_from_profit"] == 0 and m["paid_from_capital"] == sum(payouts)
+    assert money(b, b_)["capital_in"] == D(10_000)
+    last = views.tx_rows(db, models.transactions(db, investor_id=a))[-1]
+    assert D(str(last["capital_in"])) == D(left)
+
+
+def test_the_profit_of_the_day_itself_can_be_taken(db):
+    """The books take a payout at the last close, before the day's result. A profit made in the morning and paid out in
+    the afternoon was then capital; and one paid out in the morning of a day that ends lower stays a profit."""
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 10_000, "2026-02-02")
+    sample(db, "2026-02-02", 10_000)
+    tx(db, fid, a, "distribution", 500, "2026-02-03")
+    sample(db, "2026-02-03", 10_100)                                # made 600 and paid out 500 of it
+    b = accounting.build(db, fid, "2026-02-03")
+    assert (money(b, a)["capital_in"], money(b, a)["paid_from_profit"]) == (D(10_000), D(500))
+    tx(db, fid, a, "distribution", 100, "2026-02-04")               # the 100 left of it
+    sample(db, "2026-02-04", 9_300)                                 # and then a loss of 700
+    b = accounting.build(db, fid, "2026-02-04")
+    assert (money(b, a)["capital_in"], money(b, a)["paid_from_profit"], money(b, a)["profit_in"]) == (D(10_000), D(600), D(-700))
+
+
+def test_a_payout_on_the_day_of_the_first_contribution(db):
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a = investor(db, "A")
+    tx(db, fid, a, "contribution", 10_000, "2026-02-02")
+    tx(db, fid, a, "redemption", 4_000, "2026-02-02")
+    b = accounting.build(db, fid, "2026-02-02")
+    assert (money(b, a)["capital_in"], money(b, a)["paid_from_capital"]) == (D(6_000), D(4_000))
+
+
+def test_the_open_trade_is_the_unrealised_part_of_a_partners_profit(db):
+    """Realised and unrealised come from one balance: the last real-money one, with what the open trade adds to it."""
+    fid = fund(db, "2026-02-02", NO_FEES)
+    a, b_ = investor(db, "A"), investor(db, "B")
+    tx(db, fid, a, "contribution", 10_000, "2026-02-02")
+    tx(db, fid, b_, "contribution", 30_000, "2026-02-02")
+    sample(db, "2026-02-02", 41_000)
+    db.add_equity_sample("2026-02-03", 41_800, 0.0, 41_800, 800, algo_id="alpha", mode="live", unrealised=800.0)
+    db.add_equity_sample("2026-02-03", 90_000, 0.0, 90_000, 0.0, algo_id="alpha", mode="paper", unrealised=5_000.0)
+    b = accounting.build(db, fid, "2026-02-03")
+    assert b.open_pnl == D("800.00")
+    assert [(money(b, i)["realised"], money(b, i)["unrealised"]) for i in (a, b_)] == [(D(250), D(200)), (D(750), D(600))]
+    assert views.partners(db, b)["open_trade"] is True
+    db.add_equity_sample("2026-02-03", 41_600, 600.0, 41_800, 600, algo_id="alpha", mode="live")       # sold
+    b = accounting.build(db, fid, "2026-02-03")
+    assert [(money(b, i)["realised"], money(b, i)["unrealised"]) for i in (a, b_)] == [(D(400), D(0)), (D(1200), D(0))]
+    assert views.partners(db, b)["open_trade"] is False
+
+
+def test_what_the_partners_have_adds_up_to_the_fund(db):
+    """The table of who has what: its lines, the fees taken from the partners and still there, and the NAV."""
+    fid = fund(db, "2026-01-01", {"mgmt_fee_pct": 2, "perf_fee_pct": 20, "crystallization": "quarterly"})
+    house, client, gone = investor(db, "House", fee_exempt=True), investor(db, "Client"), investor(db, "Gone")
+    for i, amount in ((house, 50_000), (client, 40_000), (gone, 10_000)):
+        tx(db, fid, i, "contribution", amount, "2026-01-01")
+    promised = investor(db, "Promised only")
+    models.add_commitment(db, promised, fid, 5_000, "2026-01-01", "owner")
+    sample(db, "2026-01-01", 100_000)
+    sample(db, "2026-02-02", 110_000)
+    left = accounting.build(db, fid, "2026-02-02").accounts[gone][-1]["value"]
+    tx(db, fid, gone, "redemption", left, "2026-02-03")
+    sample(db, "2026-02-03", 110_000 - float(left) + 1_500)
+    b = accounting.build(db, fid, "2026-02-03")
+    p = views.partners(db, b)
+    assert [r["investor_id"] for r in p["rows"]] == [house, client, gone], "whoever has most in first; not who only promised"
+    assert p["nav"] == round(p["total"]["current_value"] + p["fees_in_fund"], 2) and p["fees_in_fund"] > 0
+    assert sum(r["share_of_capital_pct"] for r in p["rows"]) == pytest.approx(100, abs=0.001)
+    assert p["rows"][2]["capital_in"] == 0 and p["rows"][2]["share_of_capital_pct"] == 0 and p["rows"][2]["pnl"] > 0
+    for i in (house, client, gone):
+        money(b, i)
     assert_identity(b)
 
 
@@ -400,6 +560,9 @@ def test_investor_capital_plus_manager_equals_nav_exactly_every_day(db):
             eq_a -= 1_000
     b = accounting.build(db, fid, "2026-06-30")
     assert_identity(b)
+    for i in ids:
+        money(b, i)
+        assert all(0 <= r["principal"] <= b.totals[i].contributed for r in b.accounts[i])
     assert row(b, "2026-01-01")["gross_pnl"] == 0          # cash in, no session yet: no P&L
     # Pro rata: the fee-exempt house and a fee payer make the same gross return each day.
     for i in range(2, len(b.days)):

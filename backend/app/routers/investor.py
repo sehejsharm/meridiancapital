@@ -316,9 +316,10 @@ def transactions(who: InvestorPrincipal = Depends(require_investor)) -> dict:
     db = _db()
     rows = models.transactions(db, investor_id=who.investor_id)
     names = _fund_names(db, sorted({t["fund_id"] for t in rows}))
-    return {"transactions": [{"id": t["id"], "fund_id": t["fund_id"], "fund_name": names.get(t["fund_id"], ""),
-                              "type": t["type"], "amount": views.f2(t["amount"]), "date": t["date"]}
-                             for t in rows][::-1]}
+    return {"transactions": [{"fund_name": names.get(t["fund_id"], ""),
+                              **{k: t[k] for k in ("id", "fund_id", "type", "amount", "date", "from_profit", "from_capital")
+                                 if k in t}}
+                             for t in views.tx_rows(db, rows)][::-1]}
 
 
 @router.get("/statements")

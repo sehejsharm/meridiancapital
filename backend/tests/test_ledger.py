@@ -13,6 +13,7 @@ reconciles.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 
 import pytest
 
@@ -92,14 +93,22 @@ def test_headline_figures_are_real_money_only_and_from_angel(tmp_db):
     assert s["reconciled"] == 2
 
 
-def test_the_last_closing_balance_leaves_a_paper_trade_out(tmp_db):
-    """The dashboard's daily balances are Angel's: on a paper day that is the morning's balance."""
-    tmp_db.add_equity_sample("2026-12-23", 50000.0, 0.0, 50000.0, 0.0, algo_id=ALGO, mode="live")
-    tmp_db.add_equity_sample("2026-12-23", 50400.0, 400.0, 50400.0, 400.0, algo_id=ALGO, mode="live")
-    assert ledger.closing_balances(tmp_db, ALGO, today="2026-12-26")[-1]["equity"] == 50400.0
-    tmp_db.add_equity_sample("2026-12-24", 50390.0, 0.0, 50390.0, 0.0, algo_id=ALGO, mode="paper")
-    tmp_db.add_equity_sample("2026-12-24", 51590.0, 1200.0, 51590.0, 1200.0, algo_id=ALGO, mode="paper")
-    assert [r["equity"] for r in ledger.closing_balances(tmp_db, ALGO, today="2026-12-26")] == [50390.0, 50390.0]
+def test_a_paper_day_is_no_balance_of_angels(tmp_db):
+    """The dashboard's daily balances are Angel's. A paper day's morning balance counted as one, and a program with a
+    paper account of its own then "moved" the balance by the difference between the two accounts."""
+    real = dict(algo_id=ALGO, mode="live")
+    tmp_db.add_equity_sample("2026-12-23", 50000.0, 0.0, 50000.0, 0.0, **real)
+    tmp_db.add_equity_sample("2026-12-23", 50400.0, 400.0, 50400.0, 400.0, **real)
+    tmp_db.add_equity_sample("2026-12-24", 200000.0, 0.0, 200000.0, 0.0, algo_id=ALGO, mode="paper")
+    tmp_db.add_equity_sample("2026-12-24", 201200.0, 1200.0, 201200.0, 1200.0, algo_id=ALGO, mode="paper")
+    assert [r["equity"] for r in ledger.closing_balances(tmp_db, ALGO, today="2026-12-26")] == [50400.0]
+    assert ledger.openings(tmp_db, ALGO) == {"2026-12-23": Decimal("50000.00")}
+    assert ledger.openings(tmp_db, ALGO, paper=True) == {"2026-12-24": Decimal("200000.00")}
+    # Paper first and real money after it on one day: Angel's is the one the real-money run read.
+    tmp_db.add_equity_sample("2026-12-28", 201200.0, 0.0, 201200.0, 0.0, algo_id=ALGO, mode="paper")
+    tmp_db.add_equity_sample("2026-12-28", 50690.0, 300.0, 50690.0, 300.0, **real)
+    assert ledger.openings(tmp_db, ALGO)["2026-12-28"] == Decimal("50390.00")
+    assert [r["equity"] for r in ledger.closing_balances(tmp_db, ALGO, today="2026-12-28")] == [50390.0, 50690.0]
 
 
 def test_daily_closing_balances_are_the_next_mornings_opening(tmp_db):

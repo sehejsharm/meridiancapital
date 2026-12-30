@@ -62,8 +62,8 @@ def seeded(client, auth, monkeypatch):
             "net": 2000.0 if i % 2 else -1200.0, "charges": 80.0,
             "reason": "TARGET" if i % 2 else "STOP", "algo_id": "gk50k",
         })
-    db.add_equity_sample("2026-09-01", 50000, 0, 50000, 0, algo_id="gk50k")
-    db.add_equity_sample("2026-09-02", 46000, -4000, 50000, -4000, algo_id="gk50k")
+    db.add_equity_sample("2026-09-01", 50000, 0, 50000, 0, algo_id="gk50k", mode="paper")
+    db.add_equity_sample("2026-09-02", 46000, -4000, 50000, -4000, algo_id="gk50k", mode="paper")
     db.add_event("error", "broker timeout", source="engine", algo_id="gk50k")
     return db
 
@@ -284,7 +284,7 @@ def test_report_summary_maths(client, auth, seeded):
     # they closed: 48,800 (1,200 below 50,000 = 2.4%), 50,800, 49,600 (1,200 below 50,800 = 2.36%).
     assert s["max_drawdown_rs"] == pytest.approx(1200.0)
     assert s["max_drawdown_pct"] == pytest.approx(2.4)
-    # The return basis is stated: Angel's opening balance of the period's first session.
+    # The return basis is stated: the opening balance of the period's first session (this one's on paper, like its trades).
     assert (s["opening_capital"], s["opening_capital_date"]) == (50000.0, "2026-09-01")
     assert s["return_pct"] == pytest.approx(3.2)                 # 1,600 / 50,000
     assert "start_balance" not in s, "the 'usual balance' (median opening) denominator is gone"

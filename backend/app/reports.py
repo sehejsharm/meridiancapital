@@ -72,7 +72,7 @@ def inception(db, algo_id: str | None, every: list[dict] | None = None) -> str |
     days = [str(t["session_date"]) for t in every if t.get("session_date")]
     curve_algo = algo_id or ledger.live_algo(db)
     if curve_algo:
-        days += list(ledger.openings(db, curve_algo))
+        days += list(ledger.openings(db, curve_algo)) or list(ledger.openings(db, curve_algo, paper=True))
     return min(days) if days else None
 
 
@@ -152,7 +152,7 @@ def build_payload(db, algo_id: str | None, start: str | None, end: str | None, t
     # opening capital (Angel's opening balance of its first session) plus each
     # closed trade's net in the order they closed, so money moved in or out is
     # never a loss. Returns are on that same opening capital, stated beside them.
-    opens = ledger.openings(db, curve_algo) if curve_algo else {}
+    opens = ledger.openings(db, curve_algo, paper=not live) if curve_algo else {}
     period = core.summarise(counted, opens, start, end, rf, mode=mode)
     itd = core.summarise(reconciled, opens, None, None, rf, mode=mode)
     pnl_curve, cum = [], 0.0

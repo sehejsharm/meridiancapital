@@ -61,25 +61,31 @@ def plausible_charges(c: Decimal, turnover: float) -> bool:
     return Decimal("1.00") <= c <= Decimal(str(0.006 * turnover + 150.0))
 
 
-def openings(db, algo_id: str) -> dict[str, Decimal]:
-    """Each session's opening balance as the program read it from Angel."""
-    # Each session's first sample, found by hopping the (algo_id, session_date, id)
-    # index from one session to the next: two index seeks per session, however
-    # many samples each holds. Grouping over the index read every sample (a year
-    # of minute marks: ~10 ms a call, several calls a request, more on the VM);
-    # a subquery per row before that was quadratic.
+def openings(db, algo_id: str, paper: bool = False) -> dict[str, Decimal]:
+    """Each session's opening balance as the program read it from Angel: from its first real-money sample.
+
+    A day on paper has none. What a program calls its balance there is its own paper account as often as Angel's
+    (docs/templates starts one with Rs 2 lakh), and the difference between that and Angel's was then reported as
+    money that had moved. ``paper``: the paper account's openings, for the figures of a period that ran on paper."""
+    which = "mode = 'paper'" if paper else "mode IS NOT 'paper'"
+    # Each session's first sample, found by hopping an index from one session to
+    # the next: two index seeks per session, however many samples each holds.
+    # Grouping over the index read every sample (a year of minute marks: ~10 ms
+    # a call, several calls a request, more on the VM); a subquery per row
+    # before that was quadratic.
     with db.conn() as c:
         rows = c.execute(
-            """WITH RECURSIVE day(d) AS (
-                   SELECT MIN(session_date) FROM equity_samples WHERE algo_id = ?1
+            f"""WITH RECURSIVE day(d) AS (
+                   SELECT MIN(session_date) FROM equity_samples WHERE algo_id = ?1 AND {which}
                    UNION ALL
                    SELECT (SELECT MIN(session_date) FROM equity_samples
-                           WHERE algo_id = ?1 AND session_date > day.d)
+                           WHERE algo_id = ?1 AND session_date > day.d AND {which})
                    FROM day WHERE day.d IS NOT NULL)
                SELECT e.session_date, e.equity, e.day_pl
                FROM day JOIN equity_samples e
-                 ON e.id = (SELECT MIN(id) FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d)
-               ORDER BY e.session_date""",
+                 ON e.id = (SELECT id FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d AND {which}
+                            ORDER BY id LIMIT 1)
+               ORDER BY e.session_date""",      # noqa: S608 - one of two fixed conditions
             (algo_id,),
         ).fetchall()
     out = {}
@@ -230,14 +236,16 @@ def stats(trades: list[dict]) -> dict:
 
 
 def live_algo(db) -> str | None:
-    """The algorithm trading real money: the one with the latest real-money trade,
-    else the one that wrote the latest equity sample."""
+    """The algorithm trading real money: the one with the latest real-money trade, else the one that wrote the latest
+    real-money balance. None has yet: the one that wrote the latest balance on paper."""
     with db.conn() as c:
-        row = c.execute("SELECT algo_id FROM trades WHERE mode = 'live' ORDER BY id DESC LIMIT 1").fetchone()
-        if row and row["algo_id"]:
-            return row["algo_id"]
-        row = c.execute("SELECT algo_id FROM equity_samples ORDER BY id DESC LIMIT 1").fetchone()
-    return row["algo_id"] if row else None
+        for sql in ("SELECT algo_id FROM trades WHERE mode = 'live' ORDER BY id DESC LIMIT 1",
+                    "SELECT algo_id FROM equity_samples WHERE mode IS NOT 'paper' ORDER BY id DESC LIMIT 1",
+                    "SELECT algo_id FROM equity_samples ORDER BY id DESC LIMIT 1"):
+            row = c.execute(sql).fetchone()
+            if row and row["algo_id"]:
+                return row["algo_id"]
+    return None
 
 
 def closing_balances(db, algo_id: str, live_balance: float | None = None,
@@ -253,7 +261,7 @@ def closing_balances(db, algo_id: str, live_balance: float | None = None,
         elif live_balance is not None and (today is None or d == today):
             out.append({"session_date": d, "equity": _f(_d(live_balance)), "source": BALANCE})
         else:
-            last = nav.closing_equity(db, algo_id).get(d)      # a paper result is not money at Angel
+            last = nav.closing_equity(db, algo_id).get(d)
             if last is not None:
                 out.append({"session_date": d, "equity": _f(last), "source": RECORDED})
     return out
@@ -275,8 +283,8 @@ READ, NOT_READ, COULD_NOT_READ = "read", "not_read", "could_not_read"
 
 def _first_sample_ts(db, algo_id: str, day: str) -> str | None:
     with db.conn() as c:
-        row = c.execute("SELECT ts FROM equity_samples WHERE algo_id = ? AND session_date = ? ORDER BY id LIMIT 1",
-                        (algo_id, day)).fetchone()
+        row = c.execute("SELECT ts FROM equity_samples WHERE algo_id = ? AND session_date = ? AND mode IS NOT 'paper' "
+                        "ORDER BY id LIMIT 1", (algo_id, day)).fetchone()
     return row["ts"] if row else None
 
 

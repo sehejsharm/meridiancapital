@@ -18,6 +18,12 @@ Per fund, per calendar day, in order (docs/FUND_ACCOUNTING.md):
 
 So on every day: sum of investor capital + manager balance == NAV, exactly.
 
+Beside that balance each account keeps its ``principal``: the money the investor put in that
+is still in. A payout comes out of the profit in the account first; only what is more than
+that lowers the principal (at a loss, by the part of the account that is paid out). Taking a
+profit out therefore leaves an investor's share of the capital as it was. It decides nothing
+in the steps above: each day's P&L goes by the money in the accounts.
+
 The books are a pure function of what is stored (equity samples, flows, terms), so
 they are rebuilt on read; a cache keyed on everything they depend on keeps that cheap.
 """
@@ -49,6 +55,9 @@ class Account:
     mgmt_paid: Decimal = ZERO
     perf_paid: Decimal = ZERO
     gross_pnl: Decimal = ZERO
+    principal: Decimal = ZERO       # of what was put in, what is still in
+    from_profit: Decimal = ZERO     # of what was paid out, what was profit
+    weight: Decimal = ZERO          # its part of the last day's P&L
     growth: Decimal = ONE           # time-weighted, after fees (value net of the accrued performance fee)
     started: bool = False
 
@@ -66,6 +75,9 @@ class Books:
     algo_pnl: dict[str, dict[str, Decimal]]        # algorithm -> day -> gross P&L
     algo_flows: dict[str, dict[str, Decimal]]      # algorithm -> day -> net cash booked to its account
     session_days: set[str]
+    open_pnl: Decimal = ZERO                       # what the trades open now add to the last NAV
+    # payout -> (of it profit, of it capital, what the principal went down by: more than that at a loss)
+    payouts: dict[int, tuple[Decimal, Decimal, Decimal]] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
     # The ones among them that say money was paid out that was not there: (whose: an investor, None the manager; what).
     uncovered: list[tuple[int | None, str]] = field(default_factory=list)
@@ -199,6 +211,7 @@ def _build(db, fund_id: int, end: str, txs: list[dict] | None = None) -> Books:
     events: list[dict] = []
     problems: list[str] = []
     uncovered: list[tuple[int | None, str]] = []
+    payouts: dict[int, tuple[Decimal, Decimal, Decimal]] = {}
     manager = ZERO
     prev_nav = ZERO
     for d in span:
@@ -257,6 +270,8 @@ def _build(db, fund_id: int, end: str, txs: list[dict] | None = None) -> Books:
         # 2. gross P&L, pro rata to every balance after the flows; residual to the manager.
         weights = {iid: max(a.capital, ZERO) for iid, a in accts.items()}
         total = sum(weights.values(), ZERO) + max(manager, ZERO)
+        for iid, w in weights.items():
+            accts[iid].weight = w / total if total > 0 else ZERO
         allocated = ZERO
         if total > 0 and gross:
             for iid, w in weights.items():
@@ -301,6 +316,9 @@ def _build(db, fund_id: int, end: str, txs: list[dict] | None = None) -> Books:
                     a.hwm = a.capital
                 a.accrued = ZERO
 
+        for iid, a in accts.items():
+            _principal(a, day[iid], [t for t in day_txs if t["investor_id"] == iid], payouts)
+
         # The day's rows.
         inv_value_prev = sum((a.value_prev for a in accts.values()), ZERO)
         inv_flow = ZERO
@@ -318,6 +336,7 @@ def _build(db, fund_id: int, end: str, txs: list[dict] | None = None) -> Books:
                 a.growth *= ONE + ret
             per_inv[iid].append({
                 "date": d, "capital": a.capital, "hwm": a.hwm, "perf_fee_accrued": a.accrued, "value": value,
+                "principal": a.principal,
                 "committed": committed[iid], "called": max(called[iid], a.contributed),
                 "net_pnl": net_pnl, "return": ret, "growth": a.growth, **x,
             })
@@ -339,7 +358,40 @@ def _build(db, fund_id: int, end: str, txs: list[dict] | None = None) -> Books:
         prev_nav = nav_by_day[d]
     return Books(fund=fund, days=span, rows=rows, accounts=per_inv, totals=accts, manager=manager_series,
                  events=events, algo_equity=algo_equity, algo_pnl=algo_pnl, algo_flows=algo_flows, session_days=session_days,
-                 problems=problems, uncovered=uncovered)
+                 open_pnl=sum((nav.open_profit(db, m["algo_id"], m["since"], end) for m in members), ZERO),
+                 payouts=payouts, problems=problems, uncovered=uncovered)
+
+
+def _principal(a: Account, day: dict, txs: list[dict], payouts: dict[int, tuple[Decimal, Decimal, Decimal]]) -> None:
+    """The day's flows taken to the account's principal, with the day's P&L and fees already in ``a``.
+
+    The profit there is to take is the larger of two: what was there at the last close, and what is there with this
+    day's result. A profit made and taken out on one day is a profit, and one taken in the morning stays one when the
+    day then ends lower."""
+    was = a.principal
+    a.principal += day["contributions"]
+    out = day["redemptions"] + day["distributions"]
+    if not out:
+        return
+    profit = left = max(a.value_prev - was, a.capital - a.accrued + out - a.principal, ZERO)
+    # What the capital was worth when the money went out: less than itself at a loss, and the part of the account that
+    # goes then takes its part of the loss with it.
+    worth = was if profit else max(a.value_prev, ZERO)
+    for t in txs:
+        if t["type"] not in ("redemption", "distribution"):
+            continue
+        part = min(t["amount"], left)
+        left -= part
+        own, cut = t["amount"] - part, ZERO
+        if own:
+            old = min(own, worth)
+            cut = was if old == worth else money(was * old / worth)
+            was -= cut
+            worth -= old
+            cut = min(cut + own - old, a.principal)     # more than there was: out of the day's contributions
+            a.principal -= cut
+        payouts[t["id"]] = (part, own, cut)
+    a.from_profit += profit - left
 
 
 def state_before(db, fund_id: int, day: str) -> Books:

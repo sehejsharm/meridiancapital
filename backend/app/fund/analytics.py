@@ -183,15 +183,16 @@ def _pearson(xs: list[float], ys: list[float]) -> float | None:
 
 
 # ── scopes ───────────────────────────────────────────────────────────────────
-def _algo_inputs(db, algo_id: str, end: str) -> tuple[list[str], dict, dict, dict, set[str]]:
-    """An algorithm's own equity: from its fund's books when it is in one, else its samples alone."""
-    fid = models.fund_of_algo(db, algo_id)
+def _algo_inputs(db, algo_id: str, end: str, paper: bool = False) -> tuple[list[str], dict, dict, dict, set[str]]:
+    """An algorithm's own equity: from its fund's books when it is in one, else its samples alone.
+    ``paper``: its paper account's (one that has never traded real money), which is in no fund's books."""
+    fid = models.fund_of_algo(db, algo_id) if not paper else None
     if fid is not None:
         b = accounting.build(db, fid, end)
         if algo_id in b.algo_equity:
             sessions = {d for d in nav.closing_equity(db, algo_id) if d in set(b.days)}
             return b.days, b.algo_equity[algo_id], b.algo_pnl[algo_id], b.algo_flows.get(algo_id, {}), sessions
-    closes = nav.closing_equity(db, algo_id)
+    closes = nav.closing_equity(db, algo_id, paper=paper)
     if not closes:
         return [], {}, {}, {}, set()
     span = nav.days(min(closes), max(end, min(closes)))
@@ -203,8 +204,8 @@ def _algo_inputs(db, algo_id: str, end: str) -> tuple[list[str], dict, dict, dic
     return span, equity, pnl, {}, sessions
 
 
-def _algo_returns(db, algo_id: str, end: str) -> tuple[list[dict], list[dict], dict[str, Decimal]]:
-    span, equity, pnl, flows, sessions = _algo_inputs(db, algo_id, end)
+def _algo_returns(db, algo_id: str, end: str, paper: bool = False) -> tuple[list[dict], list[dict], dict[str, Decimal]]:
+    span, equity, pnl, flows, sessions = _algo_inputs(db, algo_id, end, paper)
     series = daily_series(span, equity, pnl, flows)
     return series, trading_days(series, sessions), pnl
 
@@ -220,6 +221,7 @@ def analyse(db, scope: str, start: str | None = None, end: str | None = None, rf
     models.ensure(db)
     today = models.today()
     upto = min(end, today) if end else today
+    paper = False           # an algorithm that has never traded real money: its paper account's figures, called that
     algos_in: list[str]
     if scope == "firm" or scope.startswith("fund:"):
         if scope == "firm":
@@ -253,13 +255,15 @@ def analyse(db, scope: str, start: str | None = None, end: str | None = None, rf
         span = sorted(value)
         series = daily_series(span, value, pnl, flows)
         tdays = trading_days(series, sessions)
-        algos_in = sorted({a for b in books for a in b.algo_equity})
+        # An account with nothing in the books (its algorithm runs on paper, no cash is booked to it) made none of this.
+        algos_in = sorted({a for b in books for a, by_day in b.algo_equity.items() if any(by_day.values())})
         algo_pnl = {a: b.algo_pnl[a] for b in books for a in b.algo_pnl}
     elif scope.startswith("algo:"):
         algo_id = scope.split(":", 1)[1]
         if not db.algo(algo_id):
             raise LookupError("no such algorithm")
-        series, tdays, p = _algo_returns(db, algo_id, upto)
+        paper = nav.on_paper_only(db, algo_id)
+        series, tdays, p = _algo_returns(db, algo_id, upto, paper)
         algos_in = [algo_id]
         algo_pnl = {algo_id: p}
         basis = "gross"
@@ -270,7 +274,7 @@ def analyse(db, scope: str, start: str | None = None, end: str | None = None, rf
     tdays = _slice(tdays, start, end)
     by_algo: dict[str, dict[str, float]] = {}
     for a in algos_in:
-        _, t, _ = _algo_returns(db, a, upto)
+        _, t, _ = _algo_returns(db, a, upto, paper)
         by_algo[a] = {x["date"]: x["return"] for x in _slice(t, start, end)}
     names = {a: (db.algo(a) or {}).get("name", a) for a in algos_in}
     total_pnl = sum((v for a in algos_in for d, v in algo_pnl.get(a, {}).items()
@@ -282,7 +286,7 @@ def analyse(db, scope: str, start: str | None = None, end: str | None = None, rf
         attribution.append({"algo_id": a, "name": names[a], "pnl": _f(p),
                             "share": _r(float(p / total_pnl)) if total_pnl else None})
     return {
-        "scope": scope, "basis": basis, "from": series[0]["date"] if series else start,
+        "scope": scope, "basis": basis, "paper": paper, "from": series[0]["date"] if series else start,
         "to": series[-1]["date"] if series else upto,
         "metrics": metrics(series, tdays, rf) if series else None,
         "daily": [{"date": t["date"], "return": _r(t["return"]), "pnl": _f(t["pnl"]), "value": _f(t["value"])}

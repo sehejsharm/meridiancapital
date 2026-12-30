@@ -4,8 +4,11 @@ An algorithm's closing equity for a session is the last equity sample the progra
 recorded that session (its Angel balance figure). Calendar days with no session
 (weekends, holidays, a day it did not run) carry the previous close forward: no P&L.
 
-A session on paper closes at the balance Angel showed that morning. The program's own
-figure is that balance plus the paper trade's result, and no money was made or lost.
+Paper money is nobody's money and never enters the books (the owner, 30 Dec 2026). A day
+that ran on paper only is a day without a session: the last real-money close is carried
+forward. An algorithm that has never traded real money has no closing equity, so an account
+that joins a fund on paper is worth the cash booked to it and nothing else. It used to be
+worth its paper balance: with no contribution behind it, all of it read as profit.
 
 Cash booked to an algorithm's account between two sessions is added to the carried
 figure from its date (flows are effective at the start of their day), so a deposit
@@ -21,40 +24,51 @@ from decimal import Decimal
 from app.fund.models import ZERO, money
 
 
-def closing_equity(db, algo_id: str) -> dict[str, Decimal]:
+def closing_equity(db, algo_id: str, paper: bool = False) -> dict[str, Decimal]:
     """{session_date: closing equity} for one algorithm: each session's last real-money sample.
 
-    On a day that ran on paper only: the opening balance, Angel's own that morning (nothing on
-    record: the day is left out and the last close is carried). An algorithm that has never
-    traded real money keeps its paper curve.
+    ``paper``: the paper account's own curve instead, for showing how an algorithm does on paper, called that
+    wherever it is shown. It is never part of a fund, of the firm's figures or of Angel's.
 
-    Hops the (algo_id, session_date, id) index from one session to the next, as
-    app/ledger.openings does for the first sample: two seeks per session."""
+    Hops an index from one session to the next, as app/ledger.openings does for the first
+    sample: two seeks per session (idx_equity_real holds the real-money samples alone)."""
+    which = "mode = 'paper'" if paper else "mode IS NOT 'paper'"
     with db.conn() as c:
         rows = c.execute(
-            """WITH RECURSIVE day(d) AS (
-                   SELECT MIN(session_date) FROM equity_samples WHERE algo_id = ?1
+            f"""WITH RECURSIVE day(d) AS (
+                   SELECT MIN(session_date) FROM equity_samples WHERE algo_id = ?1 AND {which}
                    UNION ALL
                    SELECT (SELECT MIN(session_date) FROM equity_samples
-                           WHERE algo_id = ?1 AND session_date > day.d)
+                           WHERE algo_id = ?1 AND session_date > day.d AND {which})
                    FROM day WHERE day.d IS NOT NULL)
-               SELECT e.session_date, e.equity, e.day_pl, e.mode
+               SELECT e.session_date, e.equity
                FROM day JOIN equity_samples e
-                 ON e.id = IFNULL(
-                     (SELECT MAX(id) FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d AND mode IS NOT 'paper'),
-                     (SELECT MAX(id) FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d))
-               ORDER BY e.session_date""",
+                 ON e.id = (SELECT id FROM equity_samples WHERE algo_id = ?1 AND session_date = day.d AND {which}
+                            ORDER BY id DESC LIMIT 1)
+               ORDER BY e.session_date""",      # noqa: S608 - one of two fixed conditions
             (algo_id,),
         ).fetchall()
-    real = any(r["mode"] != "paper" for r in rows)
-    out: dict[str, Decimal] = {}
-    for r in rows:
-        equity = r["equity"]
-        if real and r["mode"] == "paper":
-            equity = None if r["day_pl"] is None else Decimal(str(equity)) - Decimal(str(r["day_pl"]))
-        if equity is not None:
-            out[r["session_date"]] = money(equity)
-    return out
+    return {r["session_date"]: money(r["equity"]) for r in rows if r["equity"] is not None}
+
+
+def on_paper_only(db, algo_id: str) -> bool:
+    """Whether this algorithm has balances on record and not one of them is real money."""
+    with db.conn() as c:
+        row = c.execute(
+            """SELECT EXISTS(SELECT 1 FROM equity_samples WHERE algo_id = ?1 AND mode IS NOT 'paper') AS real,
+                      EXISTS(SELECT 1 FROM equity_samples WHERE algo_id = ?1) AS any""", (algo_id,)).fetchone()
+    return bool(row["any"]) and not row["real"]
+
+
+def open_profit(db, algo_id: str, since: str, end: str) -> Decimal:
+    """What the trade open now adds to (or takes from) the last real-money balance: the part of it that is not cash
+    yet. Read from the same sample as that balance, so that the two always fit."""
+    with db.conn() as c:
+        row = c.execute(
+            """SELECT unrealised FROM equity_samples WHERE algo_id = ? AND mode IS NOT 'paper'
+                  AND session_date BETWEEN ? AND ? ORDER BY session_date DESC, id DESC LIMIT 1""",
+            (algo_id, since, end)).fetchone()
+    return money(row["unrealised"]) if row and row["unrealised"] is not None else ZERO
 
 
 def days(start: str, end: str) -> list[str]:

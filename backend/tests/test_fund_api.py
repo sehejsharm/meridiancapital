@@ -289,6 +289,73 @@ def test_the_books_over_the_api(client, books, owner):
     assert r.status_code == 200 and r.json()["total"] > 0
 
 
+def test_paper_money_is_in_no_figure_of_the_firms(client, books, owner):
+    """An algorithm on paper is listed as that and adds to nothing: not the assets, the profit, the firm's own capital
+    or the alerts. A second fund with one in it, and one in no fund, had their whole paper balances in the figures."""
+    db, fid = _db(), books["fund"]
+    before = client.get("/api/fund/overview", headers=owner).json()
+    assert not any(a["paper"] for a in before["algos"]) and before["firm"]["paper_algos"] == 0
+    f2 = client.post("/api/fund/funds", json={"name": "Second Fund", "inception": _day(20)}, headers=owner).json()["fund"]["id"]
+    assert client.post(f"/api/fund/funds/{f2}/algos", json={"algo_id": "other"}, headers=owner).status_code == 200
+    db.upsert_algo("free", "In no fund")
+    for n in range(20, 0, -1):
+        db.add_equity_sample(_day(n), 50_000.0 + 100 * n, 0.0, 60_000.0, 0.0, algo_id="other", mode="paper")
+        db.add_equity_sample(_day(n), 9_000_000.0 - 1000 * n, 0.0, 9_000_000.0, 0.0, algo_id="free", mode="paper")
+    ov = client.get("/api/fund/overview", headers=owner).json()
+    firm, was = ov["firm"], before["firm"]
+    assert (firm["proprietary_capital"], firm["proprietary_algos"], firm["paper_algos"]) == (0.0, 0, 2)
+    assert {k: v for k, v in firm.items() if k not in ("paper_algos", "funds")} == \
+        {k: v for k, v in was.items() if k not in ("paper_algos", "funds")}, "nothing else has moved"
+    second = next(f for f in ov["funds"] if f["id"] == f2)
+    assert second["nav"] == 0 and second["paper_algos"] == ["other"] and second["partners"]["rows"] == []
+    assert next(f for f in ov["funds"] if f["id"] == fid)["paper_algos"] == []
+    on_paper = {a["algo_id"]: a["equity"] for a in ov["algos"] if a["paper"]}
+    assert on_paper == {"other": 50_100.0, "free": 8_999_000.0}, "their own figures, called paper"
+    assert not [a for a in ov["alerts"] if a.get("algo_id") in on_paper]
+    assert client.get("/api/fund/analytics?scope=algo:free", headers=owner).json()["paper"] is True
+    fund_scope = client.get(f"/api/fund/analytics?scope=fund:{f2}", headers=owner).json()
+    assert fund_scope["paper"] is False and fund_scope["attribution"] == []
+    assert client.get("/api/fund/analytics?scope=firm", headers=owner).json()["attribution"][0]["algo_id"] == "fundalgo"
+    # Its first real-money balance is the firm's own capital from then on.
+    db.add_equity_sample(_day(0), 25_000.0, 0.0, 25_000.0, 0.0, algo_id="free", mode="live")
+    firm = client.get("/api/fund/overview", headers=owner).json()["firm"]
+    assert (firm["proprietary_capital"], firm["proprietary_algos"], firm["paper_algos"]) == (25_000.0, 1, 1)
+
+
+def test_each_partners_money_is_told_the_same_way_everywhere(client, books, owner):
+    """The overview, the fund, the investor's own page and the partner's portal: one set of figures."""
+    fid, a = books["fund"], books["Investor A"]
+    r = client.post("/api/fund/transactions", json={"investor_id": a, "fund_id": fid, "type": "distribution",
+                                                    "amount": 1_000, "date": _day(5)}, headers=owner)
+    assert r.status_code == 200, r.text
+    ov = client.get("/api/fund/overview", headers=owner).json()
+    listed = next(f for f in ov["funds"] if f["id"] == fid)["partners"]
+    assert client.get(f"/api/fund/funds/{fid}", headers=owner).json()["partners"] == listed
+    assert listed["nav"] == ov["firm"]["aum"] == round(listed["total"]["current_value"] + listed["fees_in_fund"], 2)
+    line = next(r for r in listed["rows"] if r["investor_id"] == a)
+    page = client.get(f"/api/fund/investors/{a}", headers=owner).json()
+    _, secret = _activate(client, owner, a, "inv.a")
+    portal = _investor_login(client, "inv.a", secret)
+    own = client.get("/api/investor/accounts", headers=portal).json()["accounts"]
+    money = [k for k in line if k not in ("investor_id", "name", "fee_exempt")]
+    assert {"contributed", "distributed", "paid_from_profit", "paid_from_capital", "capital_in", "current_value", "profit_in",
+            "pnl", "realised", "unrealised", "share_of_capital_pct", "share_of_fund_pct"} == set(money)
+    for one in (page["accounts"][0], own[0]):
+        assert {k: one[k] for k in money} == {k: line[k] for k in money}
+    # 3, 2 and 1 lakh were put in; the 1,000 A took out was profit, so A still owns half.
+    assert (line["share_of_capital_pct"], line["capital_in"], line["paid_from_profit"]) == (50.0, 300_000.0, 1_000.0)
+    for rows in (page["transactions"], client.get(f"/api/fund/transactions?investor_id={a}", headers=owner).json()["transactions"],
+                 client.get("/api/investor/transactions", headers=portal).json()["transactions"]):
+        out = next(t for t in rows if t["type"] == "distribution")
+        assert (out["from_profit"], out["from_capital"]) == (1_000.0, 0.0)
+    assert set(own[0]) & {"name", "investor_id", "partners"} == set(), "nobody else's"
+    # What it said before it was opened, for an investor with no money in yet.
+    r = client.post("/api/fund/investors", json={"name": "New One"}, headers=owner).json()["investor"]["id"]
+    client.post(f"/api/fund/investors/{r}/commitments", json={"fund_id": fid, "amount": 5, "date": _day(1)}, headers=owner)
+    empty = client.get(f"/api/fund/investors/{r}", headers=owner).json()["accounts"][0]
+    assert {empty[k] for k in money} == {0.0} and empty["pnl_pct"] is None
+
+
 def test_statement_pdf(client, books, owner):
     from engine.clock import now_ist
 

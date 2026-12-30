@@ -223,7 +223,7 @@ def get_fund(fund_id: int, _p: Principal = Depends(READ)) -> dict:
     f = models.get_fund(db, fund_id)
     if f is None or f.get("deleted_at"):
         raise HTTPException(status_code=404, detail="no such fund")
-    return {"fund": f, "summary": views.fund_summary(db, f)}
+    return {"fund": f, "summary": views.fund_summary(db, f), "partners": views.partners(db, accounting.build(db, fund_id))}
 
 
 def _open_commitments(db, fund_id: int) -> Decimal:
@@ -395,8 +395,7 @@ def get_investor(investor_id: int, principal: Principal = Depends(READ)) -> dict
     return {"investor": _with_kyc(db, inv), "accounts": views.accounts(db, investor_id),
             "commitments": [models.commitment_view(c)
                             for c in models.commitments(db, investor_id=investor_id, include_voided=True)],
-            "transactions": [models.tx_view(t) for t in models.transactions(db, investor_id=investor_id,
-                                                                             include_voided=True)],
+            "transactions": views.tx_rows(db, models.transactions(db, investor_id=investor_id, include_voided=True)),
             "statements": statements.periods(db, investor_id),
             "portal": investors.login_status(db, investor_id),
             "kyc_overrides": governance.overrides(db, investor_id),
@@ -609,7 +608,7 @@ def list_transactions(fund_id: int | None = None, investor_id: int | None = None
                             include_voided: bool = False, _p: Principal = Depends(READ)) -> dict:
     db = _db()
     rows = models.transactions(db, fund_id=fund_id, investor_id=investor_id, include_voided=include_voided)
-    return {"transactions": [models.tx_view(t) for t in rows][::-1]}
+    return {"transactions": views.tx_rows(db, rows)[::-1]}
 
 
 def _check_transaction(db, body: TransactionBody) -> tuple[Decimal, str]:

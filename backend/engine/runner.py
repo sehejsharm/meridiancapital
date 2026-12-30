@@ -942,7 +942,7 @@ class Engine:
                         self.st.session_date, self.equity, self.st.realised_today,
                         self.st.peak_equity,
                         self.equity - self.st.start_equity if self.st.start_equity else 0.0,
-                        algo_id=self.algo_id,
+                        algo_id=self.algo_id, mode=self.mode,
                     )
 
                 if market_open and ge(t, C.FORCE_CLOSE) and not self.reported and not self.pos:

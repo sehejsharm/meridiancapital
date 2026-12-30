@@ -188,7 +188,7 @@ def test_a_balance_is_stored_with_paper_or_real_beside_it(tmp_db, tmp_path):
         sup.state.mode = mode
         assert ProgramOutput(tmp_db, fleet=None).publish_status("og", sup) is True
     with tmp_db.conn() as c:
-        assert [r["mode"] for r in c.execute("SELECT mode FROM equity_samples ORDER BY id")] == ["paper", "live"]
+        assert [tuple(r) for r in c.execute("SELECT mode, unrealised FROM equity_samples ORDER BY id")] == [("paper", None), ("live", None)]
 
 
 def test_the_last_words_never_overwrite_the_sessions_figures(tmp_db, tmp_path):

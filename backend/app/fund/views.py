@@ -117,6 +117,8 @@ def fund_summary(db, fund: dict) -> dict:
         "id": fund["id"], "name": fund["name"], "status": fund["status"], "inception": fund["inception"],
         "is_test": bool(fund.get("is_test")), "close_reason": fund.get("close_reason"),
         "terms": fund["terms"], "algos": [a["algo_id"] for a in fund["algos"]],
+        # Of these, the ones that have never traded real money: nothing of them is in the figures.
+        "paper_algos": [a["algo_id"] for a in fund["algos"] if nav.on_paper_only(db, a["algo_id"])],
         "nav": f2(last["nav"]) if last else 0.0, "as_of": last["date"] if last else None,
         "investor_capital": f2(last["investor_capital"]) if last else 0.0,
         "manager_balance": f2(last["manager_balance"]) if last else 0.0,
@@ -134,6 +136,56 @@ def investor_fund_ids(db, investor_id: int) -> list[int]:
     return sorted(ids)
 
 
+MONEY_KEYS = ("contributed", "distributed", "paid_from_profit", "paid_from_capital", "capital_in", "current_value",
+              "profit_in", "pnl", "realised", "unrealised", "share_of_capital_pct", "share_of_fund_pct")
+
+
+def money_of(b: accounting.Books, investor_id: int) -> dict:
+    """One partner's money in a fund, so that it adds up wherever it is shown:
+
+        put in + profit made - paid out  =  in the fund now  =  capital still in + profit still in
+
+    A payout is profit first (accounting.py). ``unrealised`` is this partner's part of the trade that is open now and
+    ``realised`` everything else made so far, after charges and fees. ``share_of_capital_pct`` is the partner's part of
+    the capital the partners have in, which taking profit out does not change; ``share_of_fund_pct`` its part of the
+    money in the fund today, by which each day's result is shared out."""
+    a = b.totals[investor_id]
+    value = b.accounts[investor_id][-1]["value"]
+    out = a.redeemed + a.distributed
+    pnl = value + out - a.contributed
+    open_ = models.money(b.open_pnl * a.weight)
+    principal = sum((x.principal for x in b.totals.values()), ZERO)
+    nav_today = b.rows[-1]["nav"]
+    return {
+        "contributed": f2(a.contributed), "distributed": f2(out),
+        "paid_from_profit": f2(a.from_profit), "paid_from_capital": f2(out - a.from_profit),
+        "capital_in": f2(a.principal), "current_value": f2(value), "profit_in": f2(value - a.principal),
+        "pnl": f2(pnl), "realised": f2(pnl - open_), "unrealised": f2(open_),
+        "share_of_capital_pct": pct(a.principal / principal) if principal > 0 else 0.0,
+        "share_of_fund_pct": pct(a.capital / nav_today) if nav_today > 0 else 0.0,
+    }
+
+
+def partners(db, b: accounting.Books) -> dict:
+    """Who has what in one fund: every partner's money (money_of), the fees that are still in it, and the totals, which
+    are the fund's NAV."""
+    names = {i["id"]: i for i in models.list_investors(db, include_deleted=True)}
+    rows = []
+    for iid, a in b.totals.items():
+        if b.accounts.get(iid) and (a.contributed or a.capital):
+            who = names.get(iid) or {}
+            rows.append({"investor_id": iid, "name": who.get("name") or str(iid), "fee_exempt": a.fee_exempt,
+                         **money_of(b, iid)})
+    rows.sort(key=lambda r: (-r["capital_in"], r["investor_id"]))
+    total = {k: round(sum(r[k] for r in rows), 2) for k in MONEY_KEYS if not k.endswith("_pct")}
+    last = b.rows[-1] if b.rows else None
+    return {"rows": rows, "total": total, "nav": f2(last["nav"]) if last else 0.0, "as_of": last["date"] if last else None,
+            # Fees taken from the partners and not paid out yet (accrued performance fees among them): in the fund, and
+            # no partner's.
+            "fees_in_fund": f2(last["nav"] - last["investor_value"]) if last else 0.0,
+            "open_trade": bool(b.open_pnl)}
+
+
 def account(db, investor_id: int, fund_id: int) -> dict | None:
     fund = models.get_fund(db, fund_id)
     if fund is None:
@@ -146,28 +198,43 @@ def account(db, investor_id: int, fund_id: int) -> dict | None:
                  if t["type"] == "call"), ZERO)
     if a is None or not rows:
         return {"fund_id": fund_id, "fund_name": fund["name"], "as_of": None, "committed": f2(committed),
-                "called": f2(calls), "uncalled": f2(max(committed - calls, ZERO)), "contributed": 0.0,
-                "distributed": 0.0, "redeemed": 0.0, "capital": 0.0, "current_value": 0.0, "pnl": 0.0,
+                "called": f2(calls), "uncalled": f2(max(committed - calls, ZERO)), "redeemed": 0.0, "capital": 0.0,
                 "pnl_pct": None, "fees_paid": {"management": 0.0, "performance": 0.0}, "perf_fee_accrued": 0.0,
-                "hwm": 0.0, "share_of_fund_pct": 0.0}
-    last = rows[-1]
-    nav_today = b.rows[-1]["nav"]
+                "hwm": 0.0, **dict.fromkeys(MONEY_KEYS, 0.0)}
     called = max(calls, a.contributed)
-    pnl = last["value"] + a.redeemed + a.distributed - a.contributed
     return {
-        "fund_id": fund_id, "fund_name": fund["name"], "as_of": last["date"],
+        "fund_id": fund_id, "fund_name": fund["name"], "as_of": rows[-1]["date"],
         "committed": f2(committed), "called": f2(called), "uncalled": f2(max(committed - called, ZERO)),
-        "contributed": f2(a.contributed), "distributed": f2(a.redeemed + a.distributed), "redeemed": f2(a.redeemed),
-        "capital": f2(a.capital), "current_value": f2(last["value"]),
-        "pnl": f2(pnl), "pnl_pct": pct(float(a.growth) - 1.0) if a.started else None,
+        "redeemed": f2(a.redeemed), "capital": f2(a.capital),
+        "pnl_pct": pct(float(a.growth) - 1.0) if a.started else None,
         "fees_paid": {"management": f2(a.mgmt_paid), "performance": f2(a.perf_paid)},
-        "perf_fee_accrued": f2(a.accrued), "hwm": f2(a.hwm),
-        "share_of_fund_pct": pct(a.capital / nav_today) if nav_today > 0 else 0.0,
+        "perf_fee_accrued": f2(a.accrued), "hwm": f2(a.hwm), **money_of(b, investor_id),
     }
 
 
 def accounts(db, investor_id: int) -> list[dict]:
     return [x for x in (account(db, investor_id, fid) for fid in investor_fund_ids(db, investor_id)) if x]
+
+
+def tx_rows(db, rows: list[dict]) -> list[dict]:
+    """An investor's or a fund's flows for the pages (all of them, oldest first, as models.transactions gives them). A
+    payout says how much of it was profit, and every line how much of the investor's capital was in the fund after it."""
+    split_of = {f: accounting.build(db, f).payouts for f in {t["fund_id"] for t in rows}}
+    capital: dict[tuple, Decimal] = {}
+    out = []
+    for t in rows:
+        v = models.tx_view(t)
+        who = (t["investor_id"], t["fund_id"])
+        if t["investor_id"] is not None and not t.get("voided_ts"):
+            split = split_of[t["fund_id"]].get(t["id"])
+            if split:
+                v |= {"from_profit": f2(split[0]), "from_capital": f2(split[1])}
+                capital[who] = capital.get(who, ZERO) - split[2]
+            elif t["type"] == "contribution":
+                capital[who] = capital.get(who, ZERO) + t["amount"]
+            v["capital_in"] = f2(capital.get(who, ZERO))
+        out.append(v)
+    return out
 
 
 def investor_nav(db, investor_id: int, fund_id: int, start: str | None = None, end: str | None = None) -> list[dict]:
@@ -188,11 +255,13 @@ def investor_nav(db, investor_id: int, fund_id: int, start: str | None = None, e
 
 # ── the control center's overview ────────────────────────────────────────────
 def _algo_summary(db, algo_id: str, fund_id: int | None) -> dict:
-    closes = nav.closing_equity(db, algo_id)
+    """``paper``: it has never traded real money, so the figures are its paper account's: in no total of ours."""
+    paper = nav.on_paper_only(db, algo_id)
+    closes = nav.closing_equity(db, algo_id, paper=paper)
     last = max(closes) if closes else None
-    series, _, _ = analytics._algo_returns(db, algo_id, models.today())
+    series, _, _ = analytics._algo_returns(db, algo_id, models.today(), paper=paper)
     return {"algo_id": algo_id, "name": (db.algo(algo_id) or {}).get("name", algo_id), "fund_id": fund_id,
-            "equity": f2(closes[last]) if last else None, "last_session": last,
+            "paper": paper, "equity": f2(closes[last]) if last else None, "last_session": last,
             "returns": period_returns(series)}
 
 
@@ -225,10 +294,13 @@ def alerts(db, funds: list[dict], books: dict[int, accounting.Books]) -> list[di
         for a in f["algos"]:
             closes = nav.closing_equity(db, a["algo_id"])
             last = max(closes) if closes else None
-            if expected and (last is None or last < expected):
+            # On paper with no money of ours in it: nothing of the books hangs on it.
+            idle = last is None and not any(b.algo_equity.get(a["algo_id"], {}).values())
+            if expected and not idle and (last is None or last < expected):
+                why = (f"no real-money balance since {last}, so that value is carried forward" if last else
+                       "no real-money balance yet, so it counts as the cash booked to it")
                 out.append({"level": "warn", "kind": "stale_nav", "fund_id": f["id"], "algo_id": a["algo_id"],
-                            "message": f"{a['algo_id']}: no equity recorded since {last or 'ever'} "
-                                       f"(NAV carried forward)"})
+                            "message": f"{a['algo_id']}: {why}"})
             # Balance moves the ledger cannot explain as charges, with no flow booked to explain them.
             opens = ledger.openings(db, a["algo_id"])
             sessions = sorted(opens)
@@ -283,7 +355,7 @@ def overview(db) -> dict:
     deleted records are left out of every total."""
     funds = models.list_funds(db, include_test=False)
     books = {f["id"]: accounting.build(db, f["id"]) for f in funds}
-    summaries = [fund_summary(db, f) for f in funds]
+    summaries = [fund_summary(db, f) | {"partners": partners(db, books[f["id"]])} for f in funds]
     firm_value: dict[str, Decimal] = {}
     firm_pnl: dict[str, Decimal] = {}
     firm_flows: dict[str, Decimal] = {}
@@ -318,7 +390,8 @@ def overview(db) -> dict:
     algo_rows = [_algo_summary(db, a["id"], in_fund.get(a["id"])) for a in db.algos()]
     exempt = {i["id"] for i in models.list_investors(db, include_test=False) if i["fee_exempt"]}
     house = sum((a.capital for b in books.values() for iid, a in b.totals.items() if iid in exempt), ZERO)
-    proprietary = [r for r in algo_rows if r["fund_id"] is None]
+    # Paper money is nobody's (nav.py): an algorithm on paper is listed, and adds to nothing.
+    proprietary = [r for r in algo_rows if r["fund_id"] is None and r["equity"] is not None and not r["paper"]]
     firm = {
         "aum": round(sum(s["nav"] for s in summaries), 2),
         "investor_capital": round(sum(s["investor_capital"] for s in summaries), 2),
@@ -327,6 +400,7 @@ def overview(db) -> dict:
         # Algorithms in no fund trade the firm's own money: never part of AUM.
         "proprietary_capital": round(sum(r["equity"] or 0.0 for r in proprietary), 2),
         "proprietary_algos": len(proprietary),
+        "paper_algos": sum(1 for r in algo_rows if r["paper"]),
         "committed": round(sum(s["committed"] for s in summaries), 2),
         "called": round(sum(s["called"] for s in summaries), 2),
         "uncalled": round(sum(s["uncalled"] for s in summaries), 2),
