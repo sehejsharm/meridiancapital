@@ -224,9 +224,10 @@ export function CompareView({ picks, names, from, rf, firm }: { picks: { id: str
             <tr className="border-b border-hairline">
               <th className="w-[30%] px-4 py-2.5 font-medium sm:px-5">Metric</th>
               {ids.map((id, i) => (
-                <th key={id} className="truncate px-2 py-2.5 text-right font-medium">
+                <th key={id} className="break-words px-2 py-2.5 text-right align-top font-medium">
                   <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle" style={{ background: picks[i].color }} aria-hidden="true" />
-                  {nameOf(id)}
+                  {names[id] ?? id}
+                  {data[id].paper && <span className="block text-brand">on paper</span>}
                 </th>
               ))}
             </tr>

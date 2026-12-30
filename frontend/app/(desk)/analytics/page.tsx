@@ -78,7 +78,7 @@ export default function AnalyticsPage() {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatTile label="Trading P&L, real money" value={signedMoney(net)} tone={net >= 0 ? "profit" : "loss"}
+        <StatTile label="P&L, real money" value={signedMoney(net)} tone={net >= 0 ? "profit" : "loss"}
           hint={`${trades.length} trades · ${daily.size} sessions`} />
         <StatTile label="Win rate" value={percent(wins / trades.length, 1)} hint={`${wins} won · ${trades.length - wins} lost`} />
         <StatTile label="Deepest drawdown" value={signedMoney(maxDd)} hint="Trading only, from the running peak" />
