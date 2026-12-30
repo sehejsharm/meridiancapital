@@ -147,6 +147,29 @@ def test_a_report_counts_one_account_and_draws_one_curve(tmp_db):
     assert [t["session_date"] for t in p["trades"]] == ["2026-10-12", "2026-10-09", "2026-10-08"]
 
 
+def test_a_report_never_puts_a_paper_balance_beside_real_money(tmp_db):
+    """One algorithm that ran on paper and then on real money: the balances in the report are the account's whose trades
+    it counts, and a period without a trade is the real account's, not "paper"."""
+    from app import reports
+
+    tmp_db.add_equity_sample("2026-10-08", 700000.0, 0.0, 700000.0, 0.0, algo_id=ALGO, mode="paper")
+    tmp_db.add_equity_sample("2026-10-09", 700900.0, 0.0, 700900.0, 0.0, algo_id=ALGO, mode="paper")
+    opening(tmp_db, "2026-10-09", 44013.00)
+    opening(tmp_db, "2026-10-12", 45291.21)
+    tmp_db.add_trade(trade("2026-10-08", 900.0, 60.0, mode="paper"))
+    tmp_db.add_trade(trade("2026-10-09", 1417.00, 74.0, entry=159.40, exit_=181.20))
+    report = lambda a, b: reports.build_payload(tmp_db, ALGO, a, b, "t")  # noqa: E731
+    both = report("2026-10-08", "2026-10-12")
+    assert both["summary"]["scope"] == "real money" and both["summary"]["opening_capital"] == 44013.00
+    assert [e["equity"] for e in both["equity"]] == [44013.00, 45291.21]
+    paper = report("2026-10-08", "2026-10-08")
+    assert paper["summary"]["scope"] == "paper" and paper["summary"]["opening_capital"] == 700000.0
+    assert [e["equity"] for e in paper["equity"]] == [700000.0]
+    quiet = report("2026-10-12", "2026-10-12")
+    assert quiet["summary"]["scope"] == "real money" and quiet["summary"]["trades"] == 0
+    assert [e["equity"] for e in quiet["equity"]] == [45291.21]
+
+
 def test_the_opening_balances_stay_fast_as_samples_pile_up(tmp_db):
     """A subquery per sample made this quadratic: two seconds a request after
     three weeks of minute samples, holding up the whole API. It is one indexed

@@ -160,19 +160,24 @@ def equity(
     daily: bool = True,
     algo: AlgoId | None = None,
 ) -> dict:
+    """One session's marks for the day's chart, and the real-money account's closing balances.
+
+    A day with a run on paper and one on real money has two accounts: the marks are those of the account it ended on, and
+    ``paper`` says which that was. They were one line through both, which jumped from one balance to the other."""
     c = ctx()
     today = now_ist().strftime("%Y-%m-%d")
-    day = session_date or today
-    curve = c.db.equity_curve(limit=limit, session_date=day, algo_id=algo)
-    if not curve and not session_date:
+    mark = c.db.last_equity_mark(algo, session_date or today)
+    if mark is None and not session_date:
         # Before today's first mark (or on a day off) the chart shows the last
         # session it has, labelled as such, rather than an empty box.
-        day = c.db.latest_equity_session(algo) or today
-        curve = c.db.equity_curve(limit=limit, session_date=day, algo_id=algo) if day != today else []
+        mark = c.db.last_equity_mark(algo)
+    day, paper = mark or (session_date or today, False)
+    curve = c.db.equity_curve(limit=limit, session_date=day, algo_id=algo, paper=paper) if mark else []
     return {
         "intraday": curve,
         "session_date": day,
         "recorded": day != today,
+        "paper": paper,
         # The deck shows only the day's curve and asks for this off.
         "daily": _daily_balances(c, today) if daily else [],
     }

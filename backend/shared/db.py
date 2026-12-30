@@ -1057,15 +1057,21 @@ class Database:
 
     def latest_equity_session(self, algo_id: str | None = None) -> str | None:
         """The most recent session that has equity marks."""
-        sql = "SELECT session_date FROM equity_samples"
-        args: list = []
+        return (self.last_equity_mark(algo_id) or (None, False))[0]
+
+    def last_equity_mark(self, algo_id: str | None = None, session_date: str | None = None) -> tuple[str, bool] | None:
+        """(session, whether it is a paper account's) of the newest equity mark, or of one session's newest."""
+        where, args = ["1"], []
         if algo_id:
-            sql += " WHERE algo_id = ?"
+            where.append("algo_id = ?")
             args.append(algo_id)
-        sql += " ORDER BY id DESC LIMIT 1"
+        if session_date:
+            where.append("session_date = ?")
+            args.append(session_date)
         with self.conn() as c:
-            row = c.execute(sql, args).fetchone()
-        return row[0] if row else None
+            row = c.execute(f"SELECT session_date, mode FROM equity_samples WHERE {' AND '.join(where)} "
+                            "ORDER BY id DESC LIMIT 1", args).fetchone()
+        return (row[0], row[1] == "paper") if row else None
 
     def trades(
         self,
@@ -1218,9 +1224,14 @@ class Database:
         algo_id: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        paper: bool | None = None,
     ) -> list[dict]:
+        """``paper``: only a paper account's marks (True) or only real money's (False). An algorithm that ran on both in
+        one day has two accounts, and one line through the two of them is neither."""
         sql = "SELECT ts, equity, realised_today, peak_equity, day_pl FROM equity_samples"
         where, args = [], []
+        if paper is not None:
+            where.append("mode IS 'paper'" if paper else "mode IS NOT 'paper'")
         if session_date:
             where.append("session_date = ?")
             args.append(session_date)

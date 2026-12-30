@@ -305,6 +305,29 @@ def test_equity_endpoint_returns_both_series(client, auth):
     assert "intraday" in body and "daily" in body
 
 
+def test_the_days_chart_is_one_account_even_when_the_day_had_a_paper_run(client, auth):
+    """A run on paper in the morning and one on real money after it put both balances on one line."""
+    from app.deps import ctx
+
+    db = ctx().db
+    for equity, pl, mode in ((500000.0, 0.0, "paper"), (501500.0, 1500.0, "paper"), (20000.0, 0.0, "live"), (20050.0, 50.0, "live")):
+        db.add_equity_sample("2026-12-29", equity, 0.0, equity, pl, algo_id="both", mode=mode)
+    ask = lambda **q: client.get("/api/equity", params={"algo": "both", "daily": 0, **q}, headers=auth).json()  # noqa: E731
+    out = ask()
+    assert (out["session_date"], out["recorded"], out["paper"]) == ("2026-12-29", True, False)
+    assert [p["equity"] for p in out["intraday"]] == [20000.0, 20050.0]
+    # The day ends on paper: the paper account's marks, and called that.
+    db.add_equity_sample("2026-12-29", 501500.0, 0.0, 501500.0, 1500.0, algo_id="both", mode="paper")
+    out = ask(session_date="2026-12-29")
+    assert out["paper"] is True and [p["equity"] for p in out["intraday"]] == [500000.0, 501500.0, 501500.0]
+    # Marks from before the mode was kept are real money's; a day without any is an empty chart.
+    db.add_equity_sample("2026-12-28", 19000.0, 0.0, 19000.0, 0.0, algo_id="both")
+    out = ask(session_date="2026-12-28")
+    assert out["paper"] is False and [p["equity"] for p in out["intraday"]] == [19000.0]
+    assert ask(session_date="2026-12-27") == {"intraday": [], "session_date": "2026-12-27", "recorded": True,
+                                              "paper": False, "daily": []}
+
+
 def test_events_endpoint_records_api_activity(client, auth):
     client.post("/api/control/schedule", json={"enabled": True}, headers=auth)
     messages = [e["message"] for e in client.get("/api/events", headers=auth).json()["events"]]

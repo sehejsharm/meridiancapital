@@ -133,26 +133,31 @@ def build_payload(db, algo_id: str | None, start: str | None, end: str | None, t
         t["charges"], t["net"] = t.get("charges_angel"), core.trade_net(t)
     # Newest first by when each trade was placed.
     trades.sort(key=lambda t: (t.get("entry_ts") or t.get("exit_ts") or "").replace(" ", "T"), reverse=True)
-    # The figures are one account's: real money whenever the period has any,
-    # else paper. Paper trades beside real ones are listed, never added in.
-    live = any(t.get("mode") == "live" for t in trades)
-    scope = "real money" if live else "paper"
-    mode = "live" if live else "paper"
-    counted = [t for t in trades if t.get("mode") == mode]
-    closed = core.closed(counted, mode)
     # One account's curve over the whole period: with every algorithm selected,
     # the one trading real money (several accounts on one line drew a zigzag
     # between them), and every sample in the window, not the newest 5,000.
     curve_algo = algo_id or ledger.live_algo(db)
+    opens = ledger.openings(db, curve_algo) if curve_algo else {}
+    # The figures are one account's: real money whenever the period has any,
+    # else paper. Paper trades beside real ones are listed, never added in. A
+    # period without a single trade is the real account's when there is one.
+    live = any(t.get("mode") == "live" for t in trades) or (not trades and bool(opens))
+    if not live and curve_algo:
+        opens = ledger.openings(db, curve_algo, paper=True)
+    scope = "real money" if live else "paper"
+    mode = "live" if live else "paper"
+    counted = [t for t in trades if t.get("mode") == mode]
+    closed = core.closed(counted, mode)
     # The minute-by-minute balance marks go into the CSV. The results page and the
     # tear sheet draw pnl_curve below and never read them: a year is 94,000 rows.
-    equity = db.equity_curve(limit=200_000, algo_id=curve_algo, date_from=start, date_to=end) if with_equity else []
+    # The balance is the real account's or the paper account's, as the report's trades are: never one line through both.
+    equity = db.equity_curve(limit=200_000, algo_id=curve_algo, date_from=start, date_to=end,
+                             paper=not live) if with_equity else []
 
     # Every figure is metrics_core's. Drawdown is on trading alone: the period's
     # opening capital (Angel's opening balance of its first session) plus each
     # closed trade's net in the order they closed, so money moved in or out is
     # never a loss. Returns are on that same opening capital, stated beside them.
-    opens = ledger.openings(db, curve_algo, paper=not live) if curve_algo else {}
     period = core.summarise(counted, opens, start, end, rf, mode=mode)
     itd = core.summarise(reconciled, opens, None, None, rf, mode=mode)
     pnl_curve, cum = [], 0.0
