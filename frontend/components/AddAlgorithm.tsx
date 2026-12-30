@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from "react";
 import { GateReport } from "@/components/GateReport";
 import { Badge, Button, Card } from "@/components/ui";
 import { apiPost } from "@/lib/client-api";
+import { readProgramVersion, versionName } from "@/lib/programVersion";
 import type { Algo, GateReport as Report } from "@/lib/types";
 
 /** The id the control plane gives a name — the same rule as its slugify. */
@@ -142,7 +143,7 @@ export function AddAlgorithm({
           <div className="space-y-3 border-t border-hairline pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-ink">
-                Gate result — v{result.version} of <span className="font-semibold">{result.algo_id}</span>
+                Gate result — {versionName({ ...readProgramVersion(source), ...result })} of <span className="font-semibold">{result.algo_id}</span>
               </p>
               <Badge tone={result.passed ? "good" : "critical"}>{result.passed ? "accepted" : "rejected"}</Badge>
             </div>

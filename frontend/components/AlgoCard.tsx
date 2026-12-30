@@ -8,6 +8,7 @@ import { maskMoneyText, sensitive } from "@/lib/presentation";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { accountFigures, valueLabel } from "@/lib/account";
 import { gateText } from "@/lib/gate";
+import { versionName } from "@/lib/programVersion";
 import { recordedAt } from "@/lib/recorded";
 import { staysDown, stopState } from "@/lib/stopState";
 import type { Algo, AlgoLast, AlgoLine, PositionGreeks, Snapshot } from "@/lib/types";
@@ -91,7 +92,7 @@ export function AlgoCard({
             {algo.kind === "builtin"
               ? "Built-in build"
               : algo.active
-                ? `v${algo.active.version}, uploaded ${recordedAt(algo.active.created_ts)}`
+                ? `${versionName(algo.active)}, uploaded ${recordedAt(algo.active.created_ts)}`
                 : "no code uploaded"}
             {" · "}
             {running ? `pid ${algo.runtime.pid}` : "stopped"}

@@ -28,6 +28,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app import program_version
 from engine import tuning
 
 # Keys a program's configuration is described by, with how to show each. v18's two trail settings sit
@@ -286,7 +287,7 @@ def code_config(db, algo: dict) -> dict | None:
     values = cached_fact(db, ver, "constants", parse_source_constants)
     if not values:
         return None
-    return {"version": ver.get("version"), "sha256": (ver.get("sha256") or "")[:12], "values": values}
+    return {"version": ver.get("version"), **program_version.of(db, ver), "sha256": (ver.get("sha256") or "")[:12], "values": values}
 
 
 def config_report(db, algo: dict, running_now: bool | None = None, since: str | None = None) -> dict:

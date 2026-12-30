@@ -516,7 +516,7 @@ export interface ProgramConfigReport {
   running: { logged_ts: string | null; event_id: number } | null;
   /** Is the process running now? false: "running" is what it ran at its last start, and nothing is drift. */
   running_now?: boolean | null;
-  code: { version: number | null; sha256: string } | null;
+  code: { version: number | null; sha256: string; program_version?: string | null; program_label?: string | null } | null;
   rows: ProgramConfigRow[];
   drift: string[];
   differs_from_builtin: string[];
@@ -577,6 +577,9 @@ export interface AlgoVersion {
   sha256: string;
   status: "pending" | "passed" | "failed" | "program";
   gate_report: string | null;
+  /** What the file itself says ("v24", "Config #5 v17-3L"); `version` only counts uploads. Absent on an older server. */
+  program_version?: string | null;
+  program_label?: string | null;
 }
 
 /** The gate's opinion of the active version. Advice, not a permission. */
