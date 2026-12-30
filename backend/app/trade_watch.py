@@ -29,7 +29,7 @@ import contextlib
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 from app import escalation, late, special_sessions
 from engine.clock import now_ist
@@ -113,6 +113,31 @@ def open_on_record(db, algo_id: str, now: datetime | None = None) -> dict | None
     if not isinstance(pos, dict) or _sale_booked(db, algo_id, pos):
         return None
     return {**pos, "real": (snap.get("engine") or {}).get("mode") != "paper"}
+
+
+def _expired(pos: dict, today: date) -> bool:
+    """Its contract no longer trades, so nothing of it is open. One whose date cannot be read may be."""
+    named = re.match(r"[A-Z&-]+?(\d{2}[A-Z]{3}\d{2})", str(pos.get("tsym") or "").upper())
+    for text, form in ((str(pos.get("expiry") or "")[:10], "%Y-%m-%d"), (named.group(1) if named else "", "%d%b%y")):
+        with contextlib.suppress(ValueError):
+            return datetime.strptime(text, form).date() < today
+    return False
+
+
+def may_be_open(db, algo_id: str, now: datetime | None = None) -> dict | None:
+    """A real-money trade of a stopped algorithm that may still be at Angel, whatever day it is from: the one its last
+    status showed, or one an earlier run held that no later run knew of. Not once its sale is on record or its
+    contract has expired. For what cannot be taken back (removing the algorithm); open_on_record is today's."""
+    today = (now or now_ist()).date()
+    snap = db.kv_get(snapshot_key(algo_id), None)
+    snap = snap if isinstance(snap, dict) else {}
+    pos = snap.get("position")
+    kept = (db.kv_get(K_TRADES, None) or {}).get(algo_id) or {}
+    for trade, mode in ((pos, (snap.get("engine") or {}).get("mode")),
+                        *((t, t.get("mode")) for t in (kept.get("held"), kept.get("lost")) if isinstance(t, dict))):
+        if isinstance(trade, dict) and mode != "paper" and not _sale_booked(db, algo_id, trade) and not _expired(trade, today):
+            return trade
+    return None
 
 
 def wait_for_sale(db, algo_id: str) -> dict | None:

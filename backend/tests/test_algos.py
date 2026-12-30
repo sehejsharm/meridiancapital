@@ -414,3 +414,156 @@ def test_an_upload_is_audited(client, auth):
     upload(client, auth, "Audited")
     actions = [a["action"] for a in client.get("/api/audit", headers=auth).json()["entries"]]
     assert "algo.upload" in actions
+
+
+# ── what removing one may leave behind ───────────────────────────────────────
+def _registered(name="Trend", versions=3):
+    """An uploaded program with a few versions, a trade and a balance on record."""
+    from app.deps import ctx
+
+    c = ctx()
+    c.db.upsert_algo("trend", name)
+    for n in range(versions):
+        vid = c.db.add_version("trend", f"{REFERENCE}\n# version {n}\n", f"{n}" * 64, "owner")
+    c.db.set_algo_fields("trend", active_version=vid, enabled=1)
+    c.db.add_trade({"entry_ts": "2026-12-22T10:00:00", "exit_ts": "2026-12-22T11:00:00", "session_date": "2026-12-22", "mode": "live",
+                    "tsym": "NIFTY29DEC2625500CE", "lots": 1, "qty": 65, "entry_prem": 100.0, "exit_prem": 110.0, "gross": 650.0,
+                    "charges": 50.0, "net": 600.0, "reason": "TARGET", "algo_id": "trend"})
+    return c
+
+
+def _last_status(c, day, position, mode="live"):
+    """Its last status, of that day, as the program left it."""
+    from app.program_status import program_snapshot
+    from shared.db import snapshot_key
+
+    raw = {"ts": f"{day}T14:00:00", "pid": 4242, "equity": 45000.0, "day_pnl": 0.0, "position": position}
+    snap = program_snapshot(raw, name="trend", mode=mode, pid=4242)
+    c.db.kv_set(snapshot_key("trend"), snap)
+    return snap["position"]
+
+
+def _day(ahead):
+    from datetime import timedelta
+
+    from engine.clock import now_ist
+
+    return now_ist().date() + timedelta(days=ahead)
+
+
+def _contract(expires_in):
+    day = _day(expires_in)
+    return {"tsym": f"NIFTY{day:%d%b%y}".upper() + "25500CE", "right": "CE", "strike": 25500, "qty": 65, "lots": 1, "entry": 150.0,
+            "live_premium": 160.0, "opened_ts": f"{_day(-1)}T10:41:00"}
+
+
+def _rows(db, table):
+    with db.conn() as c:
+        return c.execute(f"SELECT COUNT(*) FROM {table} WHERE algo_id = 'trend'").fetchone()[0]
+
+
+def test_removing_an_algorithm_says_what_goes_and_keeps_its_record(client, auth):
+    """Every stored version of the code is deleted with it, and nothing on the page or in the answer said so."""
+    c = _registered()
+    what = client.get("/api/algos/trend/removal", headers=auth).json()
+    assert (what["versions"], what["running"], what["blocked"], what["asks"], what["fund"]) == (3, False, None, [], None)
+    r = client.delete("/api/algos/trend", headers=auth)
+    assert r.status_code == 200 and r.json() == {"ok": True, "deleted": ["trend"], "versions": 3}
+    assert c.db.algo("trend") is None and _rows(c.db, "algo_versions") == 0 and _rows(c.db, "trades") == 1
+    assert "3 stored versions of its code deleted" in c.db.events(limit=1)[0]["message"]
+    assert client.get("/api/algos/trend/removal", headers=auth).status_code == 404
+    assert client.get("/api/algos/gk50k/removal", headers=auth).status_code == 409
+
+
+def test_one_running_on_real_money_is_not_removed(client, auth):
+    """Removing it stopped it, and stopping it sells: that is for Stop, which waits for the sale and says how it went."""
+    c = _registered()
+    assert client.post("/api/algos/trend/start", json={"mode": "live"}, headers=auth).status_code == 200
+    assert "Press Stop first" in client.get("/api/algos/trend/removal", headers=auth).json()["blocked"]
+    r = client.delete("/api/algos/trend?yes=trade&yes=fund", headers=auth)
+    assert r.status_code == 409 and "Press Stop first" in r.json()["detail"]
+    assert c.fleet.is_running("trend") and _rows(c.db, "algo_versions") == 3 and c.db.algo("trend")["enabled"] == 1
+
+
+@pytest.mark.parametrize("day, expires_in, mode, asked", [
+    (0, 3, "live", True), (-1, 3, "live", True),        # from today or an earlier day: its contract still trades
+    (0, 0, "live", True), (-1, -1, "live", False),      # expired yesterday: nothing of it can be open
+    (0, 3, "paper", False),                             # nothing of it is at Angel
+])
+def test_a_real_money_trade_with_no_sale_on_record_is_asked_about(client, auth, day, expires_in, mode, asked):
+    """It answered "deleted" with the trade still at Angel, and from then on nothing looked after it or said so."""
+    c = _registered()
+    pos = _last_status(c, _day(day), _contract(expires_in), mode)
+    asks = client.get("/api/algos/trend/removal", headers=auth).json()["asks"]
+    assert [a["key"] for a in asks] == (["trade"] if asked else [])
+    r = client.delete("/api/algos/trend?yes=fund", headers=auth)          # another question's answer is not this one's
+    if not asked:
+        assert r.status_code == 200
+        return
+    assert r.status_code == 428 and pos["tsym"] in r.json()["detail"] and "Angel One app" in r.json()["detail"]
+    assert c.db.algo("trend") and _rows(c.db, "algo_versions") == 3
+    # Its sale is booked after all: nothing is asked any more.
+    c.db.add_trade({"entry_ts": pos["opened_ts"], "exit_ts": f"{_day(day)}T14:05:00", "session_date": str(_day(day)), "mode": "live",
+                    "side": "CE", "strike": 25500, "tsym": pos["tsym"], "lots": 1, "qty": 65, "entry_prem": 150.0, "exit_prem": 160.0,
+                    "gross": 650.0, "charges": 70.0, "net": 580.0, "reason": "STOPPED", "algo_id": "trend"})
+    assert client.get("/api/algos/trend/removal", headers=auth).json()["asks"] == []
+
+
+def test_a_trade_an_earlier_run_left_is_asked_about_too_and_the_owner_can_answer(client, auth):
+    """Its last run says it is flat and never knew of the one before (trade_watch, "lost"). Sold by hand in the Angel One app,
+    a trade never gets a sale on record: having looked there is the answer."""
+    from app import trade_watch
+
+    c = _registered()
+    _last_status(c, _day(0), None)
+    lost = {"pid": 1, "mode": "live", "opened_ts": f"{_day(-1)}T10:41:00", "tsym": _contract(3)["tsym"], "qty": 65, "strike": 25500, "side": "CE"}
+    c.db.kv_set(trade_watch.K_TRADES, {"trend": {"held": None, "lost": lost}})
+    r = client.delete("/api/algos/trend", headers=auth)
+    assert r.status_code == 428 and lost["tsym"] in r.json()["detail"]
+    assert client.delete("/api/algos/trend?yes=trade", headers=auth).status_code == 200
+    assert "asked and answered: trade" in client.get("/api/audit", headers=auth).json()["entries"][0]["detail"]
+
+
+def test_an_algorithm_whose_account_a_fund_counts_is_asked_about(client, auth):
+    from app.fund import accounting
+    from app.fund import models as fm
+
+    c = _registered()
+    fm.ensure(c.db)
+    fid = fm.create_fund(c.db, "Alpha Fund", "2026-12-21", {"mgmt_fee_pct": 0, "perf_fee_pct": 0}, "owner")["id"]
+    fm.add_algo(c.db, fid, "trend", "owner")
+    a = fm.create_investor(c.db, "owner", "A")["id"]
+    fm.insert_transaction(c.db, fid, a, "contribution", accounting.Decimal(1000), "2026-12-21", "", None, "owner")
+    c.db.add_equity_sample("2026-12-22", 1100.0, 0.0, 1100.0, 100.0, algo_id="trend", mode="live")
+    before = accounting.build(c.db, fid)
+    what = client.get("/api/algos/trend/removal", headers=auth).json()
+    assert what["fund"] == "Alpha Fund" and [x["key"] for x in what["asks"]] == ["fund"]
+    assert client.delete("/api/algos/trend?yes=trade", headers=auth).status_code == 428 and c.db.algo("trend")
+    assert client.delete("/api/algos/trend?yes=fund", headers=auth).status_code == 200
+    after = accounting.build(c.db, fid)
+    assert [r["nav"] for r in after.rows] == [r["nav"] for r in before.rows], "the partners' money is where it was"
+
+
+def test_one_on_paper_leaves_its_fund_without_a_question(client, auth):
+    """Nothing of it is in the fund's books. The fund went on listing an algorithm that had gone."""
+    from app.fund import models as fm
+
+    c = _registered()
+    fm.ensure(c.db)
+    fid = fm.create_fund(c.db, "Paper Fund", "2026-12-21", None, "owner")["id"]
+    fm.add_algo(c.db, fid, "trend", "owner")
+    c.db.add_equity_sample("2026-12-22", 50_000.0, 0.0, 50_000.0, 0.0, algo_id="trend", mode="paper")
+    assert client.post("/api/algos/trend/start", json={"mode": "paper"}, headers=auth).status_code == 200
+    what = client.get("/api/algos/trend/removal", headers=auth).json()
+    assert (what["fund"], what["asks"], what["running"], what["blocked"]) == ("Paper Fund", [], True, None)
+    assert client.delete("/api/algos/trend", headers=auth).status_code == 200
+    assert fm.require_fund(c.db, fid)["algos"] == [] and not c.fleet.is_running("trend")
+
+
+def test_one_that_does_not_stop_is_not_removed(client, auth, monkeypatch):
+    c = _registered()
+    client.post("/api/algos/trend/start", json={"mode": "paper"}, headers=auth)
+    monkeypatch.setattr(c.fleet.get("trend"), "stop", lambda **_: {"ok": False, "detail": "still stopping"})
+    r = client.delete("/api/algos/trend", headers=auth)
+    assert r.status_code == 409 and "was not removed: still stopping" in r.json()["detail"]
+    assert c.db.algo("trend") and _rows(c.db, "algo_versions") == 3

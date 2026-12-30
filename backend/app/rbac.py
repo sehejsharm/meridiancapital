@@ -166,7 +166,7 @@ _P = {
         ("POST", "/api/algos"), ("GET", "/api/algos/{algo_id}/versions/{version_id}"),
         ("GET", "/api/algos/{algo_id}/diff"), ("POST", "/api/algos/{algo_id}/activate"),
         ("POST", "/api/algos/{algo_id}/mode"), ("POST", "/api/algos/{algo_id}/switch"),
-        ("DELETE", "/api/algos/{algo_id}"), ("POST", "/api/algos/{algo_id}/shadow"),
+        ("GET", "/api/algos/{algo_id}/removal"), ("DELETE", "/api/algos/{algo_id}"), ("POST", "/api/algos/{algo_id}/shadow"),
         ("POST", "/api/backtests"), ("DELETE", "/api/backtests/{backtest_id}"),
     ],
 }
