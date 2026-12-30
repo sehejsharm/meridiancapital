@@ -50,13 +50,16 @@ Average trade against v24's, and average loss against v24's, on the same trades 
 | BANKNIFTY and SENSEX | 1.25 / 0.64 | 1.65 / 0.74 | 1.38 / 1.00 | 1.77 / 1.06 |
 | Bad fills: triple slippage, stops at the worst price of their minute | 0.82 / 0.72 | 1.03 / 0.86 | 1.17 / 1.03 | 1.36 / 1.14 |
 
-- **1, then 4 is the best balance**: a larger average trade than v24 in all six sets with a smaller average loss. With bad fills its lead is gone and it hits the 30% limit more often.
+- **1, then 4 has the better average trade**: a larger average trade than v24 in all six sets with a smaller average loss. With bad fills its lead is gone and it hits the 30% limit more often.
 - **1, then 3 is the safest**: about v24's profit on all NIFTY trades, two thirds of its average loss, the fewest years at the limit in every set.
 - **2, then 4 earns most and hits the limit most.** 2, then 3 lies between, with v24's average loss.
 - **Correction to the table of packages above:** it compares v24 on all days with packages that skip quiet days. Skipping quiet days alone lifts v24's average trade by about a quarter there; the rest is the added lots.
+- **Per unit of risk, 1 then 3 and 1 then 4 are level** (yearly Sharpe 1.29 and 1.28 on all NIFTY trades, 0.60 and 0.62 never tuned on, 0.95 and 0.97 with 4 to 6 days to expiry). They differ in size: with 1.25
+  times the capital, 1 then 4 hits the 30% limit as often as 1 then 3 (within 2 points in every set checked) and earns the same percentage. So the capital decides: 1 then 3 at v24's starting capital,
+  1 then 4 from 1.25 times that. On all NIFTY trades neither beats v24's Sharpe (1.32); outside them both do, except with bad fills.
 - A second simulator, written separately, gives the same figures within its error; other random numbers move them by under 0.1 points.
 
-`plans.py` (each trade under each plan), `montecarlo.py`, `montecarlo_check.py`.
+`plans.py` (each trade under each plan), `montecarlo.py`, `montecarlo_check.py`, `risk_adjusted.py`.
 
 ## What to be careful about
 - **It depends on a few large winners.** Without its best 5 trades the added lot makes +1.8% on the days v24 was not tuned on, and -0.2% on their NIFTY part alone.
