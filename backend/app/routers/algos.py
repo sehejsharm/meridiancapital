@@ -535,7 +535,7 @@ async def start_algo(
     if mode == "live":
         res = {**res, "paper_first": _note_paper_first(db, algo, principal.subject)}
     late.event(
-        db, "critical" if mode == "live" else "info",
+        db, "info",           # the operator's own press of Start: on record, and nothing is wrong
         f"'{algo['name']}' started in {mode.upper()} by {principal.subject} — "
         f"it will now start itself at the open until stopped",
         source="api", algo_id=algo_id,

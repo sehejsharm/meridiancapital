@@ -41,6 +41,7 @@ log = logging.getLogger("meridian.trade_watch")
 UNMANAGED_SEC = 20.0      # a sale is booked within 2 or 3 s. A crash the scheduler is about to restart waits for that
 NO_PRICE_SEC = 30.0
 FROZEN_SEC = 180.0        # the same price to the paisa for this long is a dead feed, not a quiet option
+FROZEN_BOOK_SEC = 1800.0  # a book of shares is priced every few minutes, not every few seconds
 NO_STOP_SEC = 30.0        # placing a stop after a buy takes seconds; a sale cancels it first
 STEADY_SEC = 30.0         # back for this long before "back to normal": one that comes and goes is one alert
 LOGIN_SEC = 15.0          # a program that logs straight back in is no emergency
@@ -74,6 +75,15 @@ _LOGGED_IN = re.compile(r"\blogged (?:back )?in\b|\b(?:re-?)?login (?:ok|success
 def is_watch_line(message: str) -> bool:
     """A journal line this module wrote (the alert centre lists the alert itself instead)."""
     return str(message or "").startswith(tuple(f"{t} · " for t in TITLES.values()))
+
+
+_BOOK = re.compile(r"^\d+ holdings?$")
+
+
+def _is_book(pos: dict | None) -> bool:
+    """Shares kept for days (docs/PROGRAM_FORMAT.md, ``overnight``), not a trade that must be sold the same day. A
+    program written before the field existed is known by its "10 holdings" in place of a contract."""
+    return bool(pos) and (pos.get("overnight") is True or bool(_BOOK.match(str(pos.get("tsym") or ""))))
 
 
 def _seconds_old(ts, now: datetime) -> float | None:
@@ -384,7 +394,9 @@ class TradeWatch:
         for kind in ("no_price", "no_stop", "login", "api_errors"):       # said of a program that ran
             self._since.pop((algo["id"], kind), None)
             self._clear(algo, kind)
-        if self._lasting(algo["id"], "unmanaged", pos is not None, UNMANAGED_SEC):
+        # A paper book of shares stays open when its program is stopped: that is how it works, and nothing is at Angel.
+        kept_on_paper = _is_book(pos) and pos.get("mode") != "live" and algo["paper"] and lost is None
+        if self._lasting(algo["id"], "unmanaged", pos is not None and not kept_on_paper, UNMANAGED_SEC):
             if coming_back:
                 return
             seen = str(snap.get("ts") or "")[11:19]
@@ -439,14 +451,15 @@ class TradeWatch:
 
         price = (pos or {}).get("live_premium")
         seen, since = self._price.get(aid, (None, self.clock()))
-        if pos is not None and price != seen:
+        if pos is not None and (price != seen or not trading):      # before the open every price stands still
             since = self.clock()
             self._price[aid] = (price, since)
         missing = self._lasting(aid, "no_price", trading and pos is not None and price is None, NO_PRICE_SEC)
-        frozen = bool(trading and pos is not None and price is not None and self.clock() - since >= FROZEN_SEC)
+        still = FROZEN_BOOK_SEC if _is_book(pos) else FROZEN_SEC
+        frozen = bool(trading and pos is not None and price is not None and self.clock() - since >= still)
         if missing or frozen:
             what = (f"no price for {tsym} for {NO_PRICE_SEC:.0f} seconds" if missing
-                    else f"the price of {tsym} has not moved from {price} for {FROZEN_SEC / 60:.0f} minutes")
+                    else f"the price of {tsym} has not moved from {price} for {still / 60:.0f} minutes")
             do = ON_PAPER if algo["paper"] else f"{APP} and watch the trade there; sell it there if you must."
             self._raise(algo, "no_price", about, f"{what}. The program's own exits, the 15:10 one included, wait for a "
                                                  f"price. {do}", level)

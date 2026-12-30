@@ -214,6 +214,11 @@ systemctl enable --now meridian-backup-hourly.timer
 # Once a month the newest backup is restored to a scratch copy and checked.
 systemctl enable --now meridian-restore-test.timer
 
+log "Service logs: at most 200 MB of the disk"
+install -D -m 644 "$APP_DIR/backend/deploy/meridian-journald.conf" /etc/systemd/journald.conf.d/meridian.conf
+systemctl restart systemd-journald \
+    || warn "Could not set the limit now; it takes effect at the next reboot."
+
 log "Disk writes: no program may hold up the others"
 # See the file for what it prevents and the figures. Kept over a reboot; in force at once.
 install -m 644 "$APP_DIR/backend/deploy/meridian-sysctl.conf" /etc/sysctl.d/99-meridian.conf

@@ -74,6 +74,13 @@ def auth(owner):
     ("[11:20:00] price stream vs Angel's candles: closes differ by up to 4.2 pts in the last 15 min",
      "feed.divergence"),
     ("[11:20:00] Access denied because of exceeding access rate", "broker.rate_limited"),
+    ("[13:09:11] Error occurred while making a POST request to Angel (candle.data): DataException: Couldn't parse the "
+     "JSON response received from the server: b'Access denied because of exceeding access rate'", "broker.candles_refused"),
+    ("[13:09:11] Error occurred while making a POST request to Angel (order.place): DataException: Couldn't parse the "
+     "JSON response received from the server: b'Access denied because of exceeding access rate'", "broker.rate_limited"),
+    ("[11:32:00] candle feed RATE-LIMITED by Angel (Access denied) - backing off 2s", "broker.rate_limited"),
+    ("[11:32:00] NO CANDLES for 61s: rate-limited by Angel (Access denied). No new trade until they come",
+     "broker.rate_limited"),
     ("[11:20:00] candles stale for 3 min", "feed.stale"),
     ("Traceback (most recent call last):", "program.crashed"),
     ("ValueError: could not convert string to float: 'x'", "system.error"),
