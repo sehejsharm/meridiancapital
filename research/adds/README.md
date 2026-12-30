@@ -51,7 +51,7 @@ Average trade against v24's, and average loss against v24's, on the same trades 
 | Bad fills: triple slippage, stops at the worst price of their minute | 0.82 / 0.72 | 1.03 / 0.86 | 1.17 / 1.03 | 1.36 / 1.14 |
 
 - **1, then 4 has the better average trade**: a larger average trade than v24 in all six sets with a smaller average loss. With bad fills its lead is gone and it hits the 30% limit more often.
-- **1, then 3 is the safest**: about v24's profit on all NIFTY trades, two thirds of its average loss, the fewest years at the limit in every set.
+- **1, then 3 is the safest of the four** (against v24 held at 2 lots; see the correction below): about v24's profit on all NIFTY trades, two thirds of its average loss, the fewest years at the limit in every set.
 - **2, then 4 earns most and hits the limit most.** 2, then 3 lies between, with v24's average loss.
 - **Correction to the table of packages above:** it compares v24 on all days with packages that skip quiet days. Skipping quiet days alone lifts v24's average trade by about a quarter there; the rest is the added lots.
 - **Per unit of risk, 1 then 3 and 1 then 4 are level** (yearly Sharpe 1.29 and 1.28 on all NIFTY trades, 0.60 and 0.62 never tuned on, 0.95 and 0.97 with 4 to 6 days to expiry). They differ in size: with 1.25
@@ -60,6 +60,31 @@ Average trade against v24's, and average loss against v24's, on the same trades 
 - A second simulator, written separately, gives the same figures within its error; other random numbers move them by under 0.1 points.
 
 `plans.py` (each trade under each plan), `montecarlo.py`, `montecarlo_check.py`, `risk_adjusted.py`.
+
+## Lots that follow the balance, and whether the edge is real (30 December 2026)
+
+**Correction.** The table above keeps v24 at 2 lots all year. The real v24 holds one lot per lakh, so it drops to 1 lot after a first loss from its starting capital. Run that way it hits the 30% limit far less
+often. Against the real v24, the plan below is not safer on that limit; it has a smaller average loss and fewer losing years.
+
+The rule tested, in lakh of balance before each buy: under 2, 1 lot then 2 in all; from 2, 1 then 3; from 2.5, 1 then 4; from 4, 2 then 6; from 5, 2 then 8. One year, 1,000,000 runs, losing years / years at the 30% limit:
+
+| Real trades drawn from | v24 as it runs | Balance rule | Beats v24 in the same year |
+|---|---|---|---|
+| NIFTY 2017 to 2026 | 20.3% / 3.3% | 14.5% / 4.5% | 57% |
+| NIFTY, never tuned on | 48.4% / 7.5% | 36.6% / 10.9% | 64% |
+| NIFTY, 4 to 6 days to expiry | 32.4% / 0.9% | 21.9% / 1.5% | 68% |
+| BANKNIFTY and SENSEX | 40.9% / 5.1% | 26.5% / 6.1% | 68% |
+| Bad fills | 41.2% / 8.8% | 36.7% / 15.8% | 48% |
+| NIFTY since 28 May 2026 | 75.0% / 59.2% | 62.9% / 54.4% | 67% |
+
+- Without the step down under 2 lakh the limit is hit in 8.2% of years, not 4.5%, on all NIFTY trades.
+- Replayed once in the real order, each year from 2 lakh, it beats v24 in 5 of 7 years (2020 to 2026). Straight through from 2017 without withdrawals v24 ends well ahead, because its lots keep growing by one a lakh.
+- **Edge of 1 then 3** (weeks redrawn): chance that the average trade is above zero is over 99.9% on all NIFTY trades, 99.3% on all 1,094 trades it was never tuned on, 86% on their NIFTY part alone, and about even on
+  the never-tuned trades with bad fills.
+- **Higher average trade than v24 is not shown**: 42% on all NIFTY trades, 87% on the never-tuned ones, 40% on those with 4 to 6 days to expiry.
+- Triggers of +15%, +25% and +30% work about as well. Without its best 30 trades of 1,115 the profit is gone.
+
+`autosize.py`, `autosize_check.py` (second simulator, real order), `edge_check.py`.
 
 ## What to be careful about
 - **It depends on a few large winners.** Without its best 5 trades the added lot makes +1.8% on the days v24 was not tuned on, and -0.2% on their NIFTY part alone.
