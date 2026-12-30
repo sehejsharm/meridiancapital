@@ -145,7 +145,7 @@ def resolve(db, kind: str, name: str, now: datetime | None = None) -> list[str]:
     """Close the open alerts of one kind about one algorithm, by its whole name: what they warned of has ended,
     so the reminders stop. Returns the ids closed; never raises."""
     now = now or _now()
-    heads = (f"{name}:", f"{name} (real money):")
+    heads = (f"{name}:", f"{name} (real money):", f"{name} (paper):")
     try:
         with _lock:
             rows = _load(db)

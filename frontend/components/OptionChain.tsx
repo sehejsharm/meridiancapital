@@ -300,8 +300,9 @@ function ProgramPanel({ program }: { program: ProgramContract }) {
   const { snapshot } = useLiveFeed();
   const pos = snapshot?.position;
   const held = program.held;
+  const paper = program.mode === "paper";
   const h =
-    held && pos && pos.strike === held.strike && pos.side === held.side && pos.live_premium != null
+    held && pos && pos.tsym === held.tsym && pos.strike === held.strike && pos.side === held.side && pos.live_premium != null
       ? {
           ...held,
           live: pos.live_premium,
@@ -319,7 +320,7 @@ function ProgramPanel({ program }: { program: ProgramContract }) {
           <div className="text-base font-semibold text-ink">
             {h.side === "CE" ? "Call" : "Put"} {h.strike?.toLocaleString("en-IN")}
             <span className="ml-2 text-xs font-normal text-ink-muted">
-              {h.tsym} · expires {calendarDay(h.expiry)}{h.dte != null ? ` (${h.dte}d)` : ""} · {qty(h.lots)} lot ({qty(h.qty)})
+              {paper ? "on paper · " : ""}{h.tsym} · expires {calendarDay(h.expiry)}{h.dte != null ? ` (${h.dte}d)` : ""} · {qty(h.lots)} lot ({qty(h.qty)})
             </span>
           </div>
           <Badge tone={up ? "good" : "critical"}>{h.gain_pct != null ? (presenting() ? MASK : `${up ? "+" : ""}${h.gain_pct.toFixed(1)}%`) : "—"}</Badge>
@@ -329,7 +330,7 @@ function ProgramPanel({ program }: { program: ProgramContract }) {
           <Stat label="Now" value={fmt(h.live)} tone={up ? "text-good" : "text-critical"} />
           <Stat label="Open P&L" value={rupees(h.unrealised)} tone={(h.unrealised ?? 0) >= 0 ? "text-good" : "text-critical"} />
           <Stat label="Best so far" value={h.peak_pct != null ? `${h.peak_pct >= 0 ? "+" : ""}${h.peak_pct.toFixed(1)}%` : "—"} />
-          <Stat label="Stop at Angel" value={fmt(h.stop)} hint="sells if the option falls here" />
+          <Stat label={paper ? "Stop, on paper" : "Stop at Angel"} value={fmt(h.stop)} hint={paper ? "no order: Angel holds nothing of this" : "sells if the option falls here"} />
           {h.target_level != null ? (
             <Stat label="Target" value={`NIFTY ${h.target_level.toLocaleString("en-IN")}`} hint={program.spot != null ? `${Math.abs(h.target_level - program.spot).toFixed(0)} points away` : undefined} />
           ) : (

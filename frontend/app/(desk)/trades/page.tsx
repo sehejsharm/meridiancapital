@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { EquityChart, type ChartPoint } from "@/components/EquityChart";
 import { ErrorState } from "@/components/Async";
+import { OverPage } from "@/components/OverPage";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { SavedViews } from "@/components/SavedViews";
 import { TagChips, TradeReviewForm } from "@/components/TradeReview";
@@ -114,7 +115,7 @@ export default function BlotterPage() {
       {stats && (
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
-            label="Trading P&L, all real-money trades"
+            label="P&L, all real-money trades"
             value={signedMoney(stats.net)}
             delta={{ text: `${signedMoney(stats.gross)} before charges`, value: stats.gross }}
             hint={`${money(stats.charges)} in charges · ${matchLine(stats)}`}
@@ -513,31 +514,33 @@ function ReviewDialog({ trade, onClose, onSaved }: { trade: TradeRow; onClose: (
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <OverPage>
       <div
-        ref={box}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="review-title"
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-hairline bg-surface p-5 shadow-2xl outline-none"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
       >
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <h2 id="review-title" className="text-gold text-2xs font-semibold uppercase tracking-[0.2em]">
-            {trade.strike} {trade.side} · {tradeTime(trade.entry_ts)}
-          </h2>
-          <button type="button" onClick={onClose} className="text-2xs uppercase tracking-[0.12em] text-ink-muted hover:text-ink">
-            Close
-          </button>
+        <div
+          ref={box}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="review-title"
+          className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-hairline bg-surface p-5 shadow-2xl outline-none"
+        >
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <h2 id="review-title" className="text-gold text-2xs font-semibold uppercase tracking-[0.2em]">
+              {trade.strike} {trade.side} · {tradeTime(trade.entry_ts)}
+            </h2>
+            <button type="button" onClick={onClose} className="text-2xs uppercase tracking-[0.12em] text-ink-muted hover:text-ink">
+              Close
+            </button>
+          </div>
+          <TradeReviewForm tradeId={trade.id} onSaved={onSaved} />
         </div>
-        <TradeReviewForm tradeId={trade.id} onSaved={onSaved} />
       </div>
-    </div>
+    </OverPage>
   );
 }
 

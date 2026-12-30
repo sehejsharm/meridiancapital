@@ -9,11 +9,15 @@ import { pollWhileVisible } from "@/lib/pollWhileVisible";
 /**
  * Whether the program can trade today, from its own expiry window: on a day when
  * the nearest contracts are too close to or too far from expiry (7 or 8 days out,
- * say), it takes no trade, and the desk says so up front.
+ * say), it takes no trade, and the desk says so up front. ``algo``: the program of this desk; without it the one on
+ * real money.
  */
-function NoTradeNoticePanel({ always = false }: { always?: boolean }) {
+function NoTradeNoticePanel({ always = false, algo = null }: { always?: boolean; algo?: string | null }) {
   const [outlook, setOutlook] = useState<ExpiryOutlook | null>(null);
-  useEffect(() => pollWhileVisible(() => { apiGet<ExpiryOutlook>("/market/expiry-outlook").then(setOutlook).catch(() => setOutlook(null)); }, 300_000), []);
+  useEffect(() => {
+    const path = `/market/expiry-outlook${algo ? `?algo=${encodeURIComponent(algo)}` : ""}`;
+    return pollWhileVisible(() => { apiGet<ExpiryOutlook>(path).then(setOutlook).catch(() => setOutlook(null)); }, 300_000);
+  }, [algo]);
   const n = expiryNotice(outlook);
   if (!n || (n.tone === "ok" && !always)) return null;
   const blocked = n.tone === "blocked";

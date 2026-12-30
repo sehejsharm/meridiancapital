@@ -17,6 +17,9 @@ function amount(l: MoneyLine): string {
 }
 
 /** The sum itself: what came in, what was made, what went out, what is there. */
+// An empty sign column would have no text to stand on, and pull its line's amount below the label.
+const NBSP = "\u00a0";
+
 export function MoneyStatement({ m, you = false }: { m: PartnerMoney; you?: boolean }) {
   return (
     <dl data-testid="money-statement" className="tabular-nums">
@@ -30,7 +33,7 @@ export function MoneyStatement({ m, you = false }: { m: PartnerMoney; you?: bool
             }`}
           >
             <dt className={`flex min-w-0 gap-2 ${main ? "text-ink" : "text-ink-muted"}`}>
-              <span className="w-3 shrink-0 text-center text-ink-muted" aria-hidden="true">{main && l.sign !== "given" ? l.sign : ""}</span>
+              <span className="w-3 shrink-0 text-center text-ink-muted" aria-hidden="true">{main && l.sign !== "given" ? l.sign : NBSP}</span>
               <span className="min-w-0">{l.label}</span>
             </dt>
             <dd className={`shrink-0 text-right ${l.result ? result(l.value) : main ? "text-ink" : "text-ink-muted"}`}>{amount(l)}</dd>

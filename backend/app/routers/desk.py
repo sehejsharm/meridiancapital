@@ -43,20 +43,33 @@ async def market_nifty() -> dict:
     return await asyncio.to_thread(market.nifty_chart, ctx().db)
 
 
+def _real_money_first(fleet) -> list[str]:
+    """The running algorithms, those on real money before those on paper."""
+    running = [(aid, sup) for aid, sup in fleet.all().items() if sup.state.running]
+    return [aid for aid, _ in sorted(running, key=lambda r: getattr(r[1].state, "mode", None) != "live")]
+
+
 @router.get("/market/chain")
-def market_chain() -> dict:
-    """The option chain around the traded contract, with volume, OI and Greeks."""
+def market_chain(algo: AlgoId | None = None) -> dict:
+    """The option chain around the traded contract, with volume, OI and Greeks.
+
+    While programs trade it is one program's own contract instead: ``algo``'s, for that algorithm's desk; without it the
+    one on real money. It was that of whichever program had written its status last, so a trade on paper could stand on
+    the real-money desk as "the contract your program holds", with its quantity and its P&L."""
     c = ctx()
     out = market.option_chain(c.db)
-    running = [aid for aid, sup in c.fleet.all().items()
-               if sup.state.running and getattr(sup, "program_path", None) is not None]
+    fleet = c.fleet.all()
+    running = [aid for aid in _real_money_first(c.fleet) if getattr(fleet[aid], "program_path", None) is not None]
     if running and (not out.get("available") or out.get("stale")):
         # "Start an engine" is wrong advice while a program is trading, and a
         # chain fetched separately would spend the rate budget it trades on.
         # What the panel can show for free is the program's own contract.
         from shared.db import snapshot_key
 
-        snaps = [s for s in (c.db.kv_get(snapshot_key(a), None) for a in running) if s]
+        first = getattr(fleet[running[0]].state, "mode", None)
+        asked = [a for a in running if a == algo] if algo else [
+            a for a in running if getattr(fleet[a].state, "mode", None) == first]
+        snaps = [s for s in (c.db.kv_get(snapshot_key(a), None) for a in asked) if s]
         snap = max(snaps, key=lambda s: s.get("ts") or "", default=None)
         holidays = {h["day"] for h in c.db.holidays()}
         out["program"] = market.program_contract(snap, holidays, now_ist()) if snap else None
@@ -103,7 +116,7 @@ def market_expiry_outlook(algo: AlgoId | None = None) -> dict:
     from app import ledger, program_config
 
     c = ctx()
-    algo_id = algo or next((aid for aid, sup in c.fleet.all().items() if sup.state.running), None) or ledger.live_algo(c.db)
+    algo_id = algo or next(iter(_real_money_first(c.fleet)), None) or ledger.live_algo(c.db)
     row = c.db.algo(algo_id) if algo_id else None
     if not row or row.get("kind") == "builtin":
         return {"available": False, "reason": "no uploaded program to read the expiry window from"}

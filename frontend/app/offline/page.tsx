@@ -54,9 +54,9 @@ export default function OfflinePage() {
         ) : figures && now !== null ? (
           <>
             <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
-              <div><dt className="text-ink-muted">Day P&amp;L</dt><dd className={`text-base font-semibold tabular-nums ${pnlClass(figures.day_pl)}`}>{signedMoney(figures.day_pl)}</dd></div>
-              <div><dt className="text-ink-muted">Equity</dt><dd className="text-base font-semibold tabular-nums text-ink">{money(figures.equity)}</dd></div>
-              <div className="col-span-2"><dt className="text-ink-muted">Position</dt>
+              <div><dt className="text-ink-muted">Day P&amp;L{figures.paper ? ", on paper" : ""}</dt><dd className={`text-base font-semibold tabular-nums ${pnlClass(figures.day_pl)}`}>{signedMoney(figures.day_pl)}</dd></div>
+              <div><dt className="text-ink-muted">{figures.paper ? "Paper balance" : "Equity"}</dt><dd className="text-base font-semibold tabular-nums text-ink">{money(figures.equity)}</dd></div>
+              <div className="col-span-2"><dt className="text-ink-muted">{figures.paper ? "Position, on paper" : "Position"}</dt>
                 <dd className="break-words text-sm font-medium text-ink">
                   {figures.position ? `${figures.position}${figures.unrealised === null ? "" : ` (${signedMoney(figures.unrealised)} then)`}` : "none open"}
                 </dd></div>

@@ -694,6 +694,7 @@ def _linked_fund(db, algo_id: str) -> tuple[dict | None, bool]:
 def _removal(c, algo: dict) -> dict:
     """What removing it deletes, what stands in the way of it now, and what the owner is asked before it."""
     db, algo_id = c.db, algo["id"]
+    name = algo_meta.view_fields(db, algo)["display_name"]                          # as the Deck shows it
     targets = [t for t in (f"{algo_id}{SHADOW_SUFFIX}", algo_id) if db.algo(t)]     # its shadow goes with it
     running = [t for t in targets if c.fleet.is_running(t)]
     live = [t for t in running if c.fleet.get(t).state.mode == "live"]
@@ -707,10 +708,10 @@ def _removal(c, algo: dict) -> dict:
     if left:
         asks.append({"key": "trade", "text": trade_watch.left_open_text(left, True)})
     return {
-        "algo_id": algo_id, "name": algo["name"], "deletes": targets, "versions": len(db.versions(algo_id, limit=1_000_000)),
+        "algo_id": algo_id, "name": name, "deletes": targets, "versions": len(db.versions(algo_id, limit=1_000_000)),
         "running": bool(running), "fund": fund["name"] if fund else None,
-        "blocked": (f"'{algo['name']}' is running on real money. Press Stop first: it sells what it holds and ends. Then "
-                    f"remove it." if live else None),
+        "blocked": (f"{name} is running on real money. Press Stop first: it sells what it holds and ends. Then remove it."
+                    if live else None),
         "asks": asks,
     }
 
@@ -758,7 +759,7 @@ async def delete_algo(
                 late.audit(db, principal.subject, "algo.stop", f"{target} (to be removed)", ip, algo_id=target)
                 res = c.fleet.stop(target, reason=f"removed by {principal.subject}", force=True)
                 if not res.get("ok"):
-                    raise HTTPException(status_code=409, detail=f"'{algo['name']}' was not removed: {res.get('detail')}")
+                    raise HTTPException(status_code=409, detail=f"{what['name']} was not removed: {res.get('detail')}")
         what = _removal(c, algo)        # as it is now: someone may have started it on real money meanwhile
         _may_remove(what, yes)
         fund, counted = _linked_fund(db, algo_id)

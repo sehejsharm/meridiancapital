@@ -41,6 +41,19 @@ export function closedTrades(trades: TradeRow[], mode: "live" | "paper" = "live"
     .sort((a, b) => a.entry.localeCompare(b.entry));
 }
 
+/**
+ * The real-money account's balance, for the risk figures: as its program publishes it, else its last close; 0 when
+ * neither is known. The desk's headline snapshot is a paper program's while nothing trades real money, and with that
+ * practice balance (₹10 crore, say) the risk of ruin of the real-money trades came out as next to nothing.
+ */
+export function realCapital(
+  snapshot: { engine?: { mode?: string | null } | null; account?: { equity?: number | null; money?: { balance?: number | null } | null } | null } | null,
+  closes: readonly { equity: number }[],
+): number {
+  const own = snapshot?.engine?.mode === "paper" ? null : (snapshot?.account?.money?.balance ?? snapshot?.account?.equity);
+  return own ?? closes[closes.length - 1]?.equity ?? 0;
+}
+
 /** Net per session date. */
 export function dailyPnl(trades: ClosedTrade[]): Map<string, number> {
   const out = new Map<string, number>();

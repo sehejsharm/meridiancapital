@@ -518,3 +518,20 @@ Under "the desk" it says how often the service came back by itself and how it en
 `sudo journalctl -u meridian-api`. Under "the machine" it says how long the server has been up, and what uses its memory.
 
 **For lack of memory:** run one program less, or move to a larger server (docs/DEPLOYMENT.md, "Moving to a new VM").
+
+## 24. Removing an algorithm
+
+On the **Deck**, open the algorithm's desk, then **Remove** on its card (also on **Algorithms**, and on its own page).
+Owner only; the desk asks for the password again when it was last entered more than five minutes ago.
+
+| Gone for good | Kept |
+|---|---|
+| Its card, its desk and **every stored version of its code**. Keep your own copy of the file first: nothing brings it back. | Its trades, P&L, balances, journal and audit lines. Reports, Blotter and the fund's books read as before. |
+
+- **Running on paper:** it is stopped first, then removed.
+- **Running on real money:** it is not removed. Press **Stop** first: that sells what it holds and ends it.
+- **A real-money trade with no sale on record:** the desk says which one. Look in the **Angel One app**, square it off if
+  it is there, cancel any stop order left for it, and only then tick the line that says so. After the removal nothing on
+  the desk looks after that trade.
+- **A fund counts its account:** that account stays in the fund at its last value, and the value no longer moves.
+- **It had an Angel login of its own** (section 10): its four lines stay in `/etc/meridian/meridian.env`. Delete them there.

@@ -191,7 +191,10 @@ def _daily_balances(c, today: str) -> list[dict]:
         return []
     snap = c.db.kv_get(snapshot_key(algo), None) or {}
     money = ((snap.get("account") or {}).get("money") or {})
-    live_balance = money.get("balance") if (snap.get("position") is None and str(snap.get("ts") or "")[:10] == today) else None
+    # Started on paper after a real-money run today, its balance now is the paper account's.
+    real = (snap.get("engine") or {}).get("mode") != "paper"
+    live_balance = (money.get("balance")
+                    if real and snap.get("position") is None and str(snap.get("ts") or "")[:10] == today else None)
     return ledger.closing_balances(c.db, algo, live_balance=live_balance, today=today)
 
 

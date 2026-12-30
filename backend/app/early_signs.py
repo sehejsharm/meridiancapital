@@ -163,7 +163,9 @@ def build(db, fetch=None, now: datetime | None = None) -> dict:
     trades = ledger.reconcile(db, db.trades(limit=5000, algo_id=algo)) if algo else []
     trades.sort(key=lambda t: str(t.get("entry_ts") or ""))
     snap = db.kv_get(snapshot_key(algo), None) if algo else None
-    dd = ((snap or {}).get("account") or {}).get("drawdown_pct")
+    # On paper now, its fall from the best point is the paper account's.
+    on_paper = ((snap or {}).get("engine") or {}).get("mode") == "paper"
+    dd = None if on_paper else ((snap or {}).get("account") or {}).get("drawdown_pct")
     days = sorted(str(t["session_date"]) for t in trades if t.get("session_date"))
     fills = slippage.report(db, algo, days[max(0, len(days) - 3 * FILLS)], days[-1])["rows"] if days else []
     vix = desk_metrics.daily_closes("%5EINDIAVIX", fetch, ttl=desk_metrics.QUOTE_TTL * 30)

@@ -995,6 +995,8 @@ export interface ProgramContract {
   ts?: string;
   spot: number | null;
   name?: string | null;
+  /** "paper" when the contract below is a practice trade. An older server does not say. */
+  mode?: string | null;
   held: {
     tsym: string | null;
     side: "CE" | "PE" | null;

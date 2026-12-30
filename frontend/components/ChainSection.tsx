@@ -14,19 +14,25 @@ import type { ChainPayload } from "@/lib/types";
 const CHAIN_EVERY_MS = 15_000;
 const FLOW_EVERY_MS = 30_000;   // the flow moves a minute at a time
 
-/** Option flow, then liquidity and volume, then the chain: one chain request serves all three. */
-function ChainSectionPanel() {
+/**
+ * Option flow, then liquidity and volume, then the chain: one chain request serves all three. While programs trade, the
+ * chain is one program's own contract: ``algo`` asks for this desk's, so another one's trade (on paper, say) never
+ * stands here as this program's (undefined: not known yet, so nothing is read; null: there is none).
+ */
+function ChainSectionPanel({ algo }: { algo: string | null | undefined }) {
   const [chain, setChain] = useState<ChainPayload | null>(null);
   const [chainError, setChainError] = useState<string | null>(null);
   const [flow, setFlow] = useState<FlowPayload | null>(null);
   const [flowError, setFlowError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (algo === undefined) return;
     let alive = true;
+    setChain(null);
     // One request of each kind at a time (lib/singleFlight.ts): a slow answer can then never land
     // after a newer one and put an older chain back on the screen.
     const loadChain = singleFlight(() =>
-      apiGet<ChainPayload>("/market/chain")
+      apiGet<ChainPayload>(`/market/chain${algo ? `?algo=${encodeURIComponent(algo)}` : ""}`)
         .then((c) => { if (alive) { setChain(c); setChainError(null); } })
         .catch((e) => { if (alive) setChainError(e instanceof Error ? e.message : "chain unavailable"); }),
     );
@@ -42,7 +48,7 @@ function ChainSectionPanel() {
       stopChain();
       stopFlow();
     };
-  }, []);
+  }, [algo]);
 
   const noChain = chain && !chain.available ? chain : null;
   return (

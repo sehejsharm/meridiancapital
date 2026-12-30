@@ -207,11 +207,11 @@ export default function InvestorDetailPage() {
           <table className="w-full table-fixed text-left text-xs">
             <thead className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">
               <tr className="border-b border-hairline">
-                <th className="px-4 py-2.5 font-medium sm:px-5">Date</th>
-                <th className="px-3 py-2.5 font-medium">Type</th>
+                <th className="py-2.5 pl-4 pr-1 font-medium sm:px-5">Date</th>
+                <th className="px-2 py-2.5 font-medium sm:px-3">Type</th>
                 <th className="hidden px-3 py-2.5 font-medium md:table-cell">Fund</th>
                 <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Note</th>
-                <th className="px-4 py-2.5 text-right font-medium sm:px-5">Amount</th>
+                <th className="w-[34%] py-2.5 pl-1 pr-3 text-right font-medium sm:w-auto sm:px-5">Amount</th>
                 {owner && <th className="w-12 px-1 py-2.5 sm:w-20"><span className="sr-only">Void</span></th>}
               </tr>
             </thead>
@@ -220,8 +220,8 @@ export default function InvestorDetailPage() {
                 const d = txnDirection(t.type);
                 return (
                   <tr key={t.id} className={`border-b border-hairline/50 last:border-0 ${t.voided ? "opacity-60" : ""}`} data-voided={t.voided ? "1" : undefined}>
-                    <td className="px-4 py-2.5 tabular-nums text-ink-secondary sm:px-5">{dayLabel(t.date)}</td>
-                    <td className="px-3 py-2.5 text-ink">
+                    <td className="py-2.5 pl-4 pr-1 tabular-nums text-ink-secondary sm:px-5">{dayLabel(t.date)}</td>
+                    <td className="px-2 py-2.5 text-ink sm:px-3">
                       <span className={`block truncate ${t.voided ? "line-through" : ""}`}>{TXN_LABEL[t.type] ?? t.type}</span>
                       {t.voided && (
                         <span className="mt-0.5 inline-block rounded border border-critical/50 px-1 text-[0.625rem] font-semibold uppercase tracking-[0.1em] text-critical" title={t.voidReason ?? undefined}>
@@ -235,7 +235,7 @@ export default function InvestorDetailPage() {
                     </td>
                     <td className="hidden truncate px-3 py-2.5 text-ink-secondary md:table-cell">{fundName(t.fundId)}</td>
                     <td className="hidden truncate px-3 py-2.5 text-ink-muted lg:table-cell">{t.note || "—"}</td>
-                    <td className={`truncate px-4 py-2.5 text-right tabular-nums sm:px-5 ${t.voided ? "text-ink-muted line-through" : d > 0 ? "text-profit" : d < 0 ? "text-loss" : "text-ink-secondary"}`}>
+                    <td className={`truncate py-2.5 pl-1 pr-3 text-right tabular-nums sm:px-5 ${t.voided ? "text-ink-muted line-through" : d > 0 ? "text-profit" : d < 0 ? "text-loss" : "text-ink-secondary"}`}>
                       {d === 0 ? money(t.amount) : signedMoney(d * Math.abs(t.amount ?? 0))}
                     </td>
                     {owner && (

@@ -68,10 +68,11 @@ export function Readout({
   const sizes = { sm: "text-sm", md: "text-lg sm:text-xl", lg: "text-2xl sm:text-3xl" };
   return (
     <div className="min-w-0">
-      {/* A long label wraps onto a second line rather than being cut ("PERFORMANCE CRYSTALLIZ…"). */}
+      {/* A long label wraps onto a second line rather than being cut ("PERFORMANCE CRYSTALLIZ…"), and so does the line
+          under the figure ("₹375.34 profit, ₹1,62…"). */}
       <div className="break-words text-2xs uppercase tracking-[0.16em] text-ink-muted">{label}</div>
       <div className={`mt-1 truncate font-semibold tabular-nums tracking-tight ${sizes[size]} ${tone}`}>{value}</div>
-      {sub && <div className="mt-0.5 truncate text-2xs tabular-nums text-ink-muted">{sub}</div>}
+      {sub && <div className="mt-0.5 break-words text-2xs tabular-nums text-ink-muted">{sub}</div>}
     </div>
   );
 }

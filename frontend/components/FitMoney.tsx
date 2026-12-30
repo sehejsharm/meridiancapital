@@ -10,8 +10,16 @@ import { moneyLadder } from "@/lib/format";
  * no decimals). When a shorter form is shown, the exact figure stays in the title and is what a
  * screen reader reads. The server renders the exact form; the fit is measured before paint and
  * again whenever the cell changes width.
+ *
+ * ``shown`` is the figure on screen while it glides to ``value`` (components/CountUp.tsx). The form is chosen once, for
+ * the figure it lands on; a shortened one changes at once, its few digits have nothing to glide.
  */
-export function FitMoney({ value, signed = false, className = "" }: { value: number | null | undefined; signed?: boolean; className?: string }) {
+export function FitMoney({ value, shown: gliding = value, signed = false, className = "" }: {
+  value: number | null | undefined;
+  shown?: number | null;
+  signed?: boolean;
+  className?: string;
+}) {
   const ladder = moneyLadder(value, signed);
   const key = ladder.join("|");
   const box = useRef<HTMLSpanElement>(null);
@@ -40,8 +48,9 @@ export function FitMoney({ value, signed = false, className = "" }: { value: num
   }, [key]);
 
   const exact = ladder[0];
-  const shown = ladder[Math.min(index, ladder.length - 1)];
-  const short = shown !== exact;
+  const form = ladder[Math.min(index, ladder.length - 1)];
+  const short = form !== exact;
+  const shown = short || gliding === value ? form : moneyLadder(gliding, signed)[0];
   return (
     <span ref={box} className={`relative block min-w-0 whitespace-nowrap ${className}`} title={short ? exact : undefined} data-fit-money="">
       <span aria-hidden={short ? true : undefined}>{shown}</span>

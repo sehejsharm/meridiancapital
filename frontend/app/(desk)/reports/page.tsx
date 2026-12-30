@@ -170,6 +170,12 @@ export default function ReportsPage() {
 
       {s && (
         <>
+          {s.scope === "paper" && (
+            <div role="note" className="rounded-lg border border-dashed border-warning/50 bg-warning/5 px-4 py-2.5 text-xs text-ink-secondary">
+              <strong className="font-semibold text-warning">On paper.</strong>{" "}
+              There is no real-money trade in this selection: every figure below is practice money, and none of it is in the fund&apos;s books.
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatTile
               label={s.scope ? `Trading P&L, ${s.scope}` : "Trading P&L"}

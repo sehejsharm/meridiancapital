@@ -9,6 +9,8 @@ export interface LastFigures {
   ts: string;                 // when the desk last heard from the server (ISO)
   day_pl: number | null;
   equity: number | null;
+  /** A paper account's figures: the offline page says so. */
+  paper?: boolean;
   position: string | null;    // the contract held, or null when flat
   unrealised: number | null;
 }
@@ -93,7 +95,7 @@ export function parseLastFigures(raw: string | null): LastFigures | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as Partial<LastFigures>;
-    return typeof v.ts === "string" ? { ts: v.ts, day_pl: num(v.day_pl), equity: num(v.equity),
+    return typeof v.ts === "string" ? { ts: v.ts, day_pl: num(v.day_pl), equity: num(v.equity), paper: v.paper === true,
       position: typeof v.position === "string" ? v.position : null, unrealised: num(v.unrealised) } : null;
   } catch {
     return null;

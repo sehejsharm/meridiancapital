@@ -341,7 +341,7 @@ function MoneySum({ m, unit }: { m: PartnerMoney; unit: MoneyUnit }) {
         return (
           <div key={l.key} className={`flex items-baseline justify-between gap-4 ${l.sign === "=" ? "mt-2 border-t border-brand/40 pt-3 text-base" : main ? "pt-3 text-sm" : "pt-0.5 text-2xs"}`}>
             <dt className={`flex min-w-0 gap-2 ${main ? "text-ink" : "text-ink-muted"}`}>
-              <span className="w-3 shrink-0 text-center text-ink-muted" aria-hidden="true">{main && l.sign !== "given" ? l.sign : ""}</span>
+              <span className="w-3 shrink-0 text-center text-ink-muted" aria-hidden="true">{main && l.sign !== "given" ? l.sign : "\u00a0"}</span>
               <span className="min-w-0">{l.label}</span>
             </dt>
             <dd className={`shrink-0 text-right tnum ${l.result ? toneClass(l.value) : main ? "text-ink" : "text-ink-muted"}`}>{shown}</dd>

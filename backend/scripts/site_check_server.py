@@ -184,8 +184,9 @@ for hms, prem, peak, stop in (("10:30:05", 150.5, 0.3, 82.5), ("10:31:02", 158.0
     t += 40
     rec.record("check", {"ts": f"{day}T{hms}", "signal": {"spot": 25510.0}, "position": {
         "tsym": TSYM, "side": "CE", "strike": 25500, "expiry": day, "opened_ts": f"{day}T10:30:00",
-        "entry_premium": 150.0, "live_premium": prem, "peak_pct": peak, "stop_price": stop, "qty": 65}}, "paper", t)
-trade_id = db.add_trade({"entry_ts": f"{day}T10:30:00", "exit_ts": f"{day}T10:34:20", "session_date": day, "mode": "paper",
+        "entry_premium": 150.0, "live_premium": prem, "peak_pct": peak, "stop_price": stop, "qty": 65}}, "live", t)
+# On real money, like the account whose balances stand around it: a trade on paper has no place on that account's chart.
+trade_id = db.add_trade({"entry_ts": f"{day}T10:30:00", "exit_ts": f"{day}T10:34:20", "session_date": day, "mode": "live",
                          "side": "CE", "strike": 25500, "expiry": day, "tsym": TSYM, "lots": 1, "qty": 65,
                          "entry_prem": 150.0, "exit_prem": 158.0, "gross": 520.0, "charges": 70.0, "net": 450.0,
                          "reason": "TRAIL", "peak_pct": 26.7, "hold_min": 4, "algo_id": "check"})

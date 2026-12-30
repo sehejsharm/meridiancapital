@@ -32,7 +32,8 @@ def test_the_expiry_the_strategy_would_pick(today, expiry):
 
 
 def test_a_held_contract_gets_its_greeks_from_the_programs_own_prices():
-    out = program_contract(HELD, HOLIDAYS, datetime(2026, 10, 6, 13, 38))
+    out = program_contract({**HELD, "engine": {"name": "OG", "mode": "paper"}}, HOLIDAYS, datetime(2026, 10, 6, 13, 38))
+    assert (out["name"], out["mode"]) == ("OG", "paper"), "the panel says when the trade is on paper"
     h = out["held"]
     assert h["tsym"] == "NIFTY13OCT2622600CE" and h["dte"] == 7
     assert h["target_level"] == 22730.0, "a call's target is 90 points above its entry"

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import {
   byDaysToExpiry, byEntryHour, byWeekday, calendarWeeks, closedTrades, dailyPnl, kelly, monteCarlo, prng,
-  rollingWinRate, underwater,
+  realCapital, rollingWinRate, underwater,
 } from "../lib/analytics.ts";
 import type { TradeRow } from "../lib/types.ts";
 
@@ -90,4 +90,15 @@ test("results by days to expiry, fewest days first; trades without an expiry are
   assert.deepEqual(t.map((x) => x.dte), [5, null, 8, 6, 5, 4]);
   const b = byDaysToExpiry(t);
   assert.deepEqual(b.map((x) => [x.key, x.n, x.net]), [["4 days", 1, 900], ["5 days", 2, 2500], ["6 days", 1, -1300], ["8 days", 1, -700]]);
+});
+
+test("the risk figures stand on the real-money account, never on a paper balance", () => {
+  const closes = [{ equity: 50000 }, { equity: 51600.5 }];
+  const at = (mode: string | null, balance: number | null, equity: number | null = null) =>
+    ({ engine: { mode }, account: { equity, money: balance === null ? null : { balance } } });
+  assert.equal(realCapital(at("live", 51234.5), closes), 51234.5);
+  assert.equal(realCapital(at("live", null, 50999), closes), 50999);
+  assert.equal(realCapital(at("paper", 100000000), closes), 51600.5, "a paper program holds the desk: the last real close");
+  assert.equal(realCapital(null, closes), 51600.5);
+  assert.equal(realCapital(at("paper", 100000000), []), 0, "no real balance known: no figure is made up");
 });

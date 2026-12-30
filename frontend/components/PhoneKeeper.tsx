@@ -24,6 +24,7 @@ export function PhoneKeeper() {
       ts: new Date().toISOString(),
       day_pl: snapshot.account?.day_pl ?? null,
       equity: snapshot.account?.equity ?? null,
+      paper: snapshot.engine?.mode === "paper",
       position: snapshot.position?.tsym ?? null,
       unrealised: snapshot.position?.unrealised ?? null,
     };

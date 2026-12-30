@@ -481,6 +481,45 @@ def test_the_option_chain_explains_itself_while_a_program_trades(client, auth):
     assert "program" in out, "the panel shows the program's own contract instead of an empty box"
 
 
+def test_the_option_panel_shows_the_contract_of_the_desk_it_is_on(client, auth):
+    """With a program on real money and others on paper it showed whichever had written its status last: a paper
+    trade stood on the real-money desk as "the contract your program holds"."""
+    from pathlib import Path
+
+    from app.deps import ctx
+    from shared.db import snapshot_key
+    from tests.test_algos import FakeSupervisor as FS
+
+    db, sups = ctx().db, ctx().fleet._sups
+
+    def runs(algo_id, mode, strike, ts):
+        db.upsert_algo(algo_id, algo_id, kind="uploaded")
+        sup = sups[algo_id] = FS(db, algo_id)
+        sup.program_path = Path(f"/var/lib/meridian/programs/{algo_id}/{algo_id}.py")
+        sup.state.running, sup.state.mode = True, mode
+        db.kv_set(snapshot_key(algo_id), {
+            "ts": ts, "engine": {"mode": mode, "name": algo_id}, "signal": {"spot": 25510.0},
+            "position": {"tsym": f"NIFTY{strike}CE", "side": "CE", "strike": strike, "expiry": "2026-12-31", "qty": 65,
+                         "entry_premium": 180.0, "live_premium": 200.0}})
+
+    runs("practice", "paper", 25600, "2026-12-30T11:00:09")       # the newest status of all
+    runs("sketch", "paper", 25700, "2026-12-30T11:00:05")
+    runs("real", "live", 25500, "2026-12-30T11:00:01")
+
+    def panel(algo=None):
+        p = client.get("/api/market/chain", params={"algo": algo} if algo else {}, headers=auth).json()["program"]
+        return p and (p["name"], p["mode"], p["held"]["strike"])
+
+    assert panel() == ("real", "live", 25500), "real money first"
+    assert panel("real") == ("real", "live", 25500)
+    assert panel("practice") == ("practice", "paper", 25600)
+    assert panel("sketch") == ("sketch", "paper", 25700)
+    sups["sketch"].state.running = False
+    assert panel("sketch") is None, "a stopped algorithm's desk does not show another one's trade"
+    sups["real"].state.running = False
+    assert panel() == ("practice", "paper", 25600), "only paper left, and it says so"
+
+
 def test_a_period_report_says_how_it_adds_up_to_every_real_money_trade(client, auth):
     """Reports covers chosen dates; the Blotter every trade. The split makes the two meet."""
     from app.deps import ctx
@@ -543,6 +582,28 @@ def test_a_report_with_no_dates_runs_from_inception_to_today(client, auth):
     csv = client.get("/api/reports.csv", headers=auth).text
     assert "SELECTED PERIOD VS SINCE INCEPTION" in csv and "RECONCILIATION" in csv
     assert client.get("/api/reports.pdf", headers=auth).content.startswith(b"%PDF")
+
+
+def test_a_paper_balance_is_never_the_real_accounts_last_close(client, auth):
+    """An algorithm that traded real money this morning and was then started on paper: its balance now is practice money."""
+    from app.deps import ctx
+    from engine.clock import now_ist
+    from shared.db import snapshot_key
+
+    db, today = ctx().db, now_ist().strftime("%Y-%m-%d")
+    db.upsert_algo("og", "og", kind="uploaded")
+    db.add_trade({"entry_ts": f"{today}T09:30:00", "exit_ts": f"{today}T09:40:00", "session_date": today, "mode": "live",
+                  "tsym": "NIFTY", "lots": 1, "qty": 65, "entry_prem": 150.0, "exit_prem": 160.0, "gross": 650.0,
+                  "charges": 70.0, "net": 580.0, "algo_id": "og"})
+    db.add_equity_sample(today, 50_580.0, 580.0, 50_580.0, day_pl=580.0, algo_id="og", mode="live")
+
+    def last(mode):
+        db.kv_set(snapshot_key("og"), {"ts": f"{today}T10:00:00", "engine": {"mode": mode}, "position": None,
+                                       "account": {"money": {"balance": 10_00_00_000.0 if mode == "paper" else 50_575.0}}})
+        return client.get("/api/equity", headers=auth).json()["daily"][-1]["equity"]
+
+    assert last("live") == 50_575.0
+    assert last("paper") == 50_580.0
 
 
 def test_an_unchanged_answer_comes_back_as_304_with_no_body(client, auth):

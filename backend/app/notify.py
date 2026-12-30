@@ -375,8 +375,8 @@ class Notifier:
                 kind, level = hit
                 algo = names.get(e.get("algo_id"), e.get("algo_id") or "desk")
                 if self._mark(f"event:{e['id']}"):
-                    self.sender(TITLES.get(kind, kind), f"{algo} · {str(e.get('ts'))[11:19]} IST\n{e['message']}"
-                                + _what_next(kind), kind, level)
+                    self.sender(TITLES.get(kind, kind), f"{algo}{self._on_paper(e)} · {str(e.get('ts'))[11:19]} IST\n"
+                                f"{e['message']}" + _what_next(kind), kind, level)
                     sent += 1
         if events:
             self._read_to(events[-1]["id"])
@@ -384,6 +384,14 @@ class Notifier:
         sent += self._holidays()
         sent += self._no_data(names)
         return sent
+
+    def _on_paper(self, e: dict) -> str:
+        """" (paper)" when the run that printed the line was on paper. A program's line says what it bought and what it
+        made, not that none of it was money: a practice trade read on the phone like a real one."""
+        with contextlib.suppress(Exception):    # never a reason not to send
+            if e.get("algo_id") and self.db.run_mode_at(e["algo_id"], str(e.get("ts") or "")) == "paper":
+                return " (paper)"
+        return ""
 
     def _worth_saying(self, kind: str, e: dict) -> bool:
         """False for a repeat of what was just sent, and for the end of something nobody was told about."""
@@ -452,7 +460,8 @@ class Notifier:
             was = self._silent.get(algo_id, False)
             name = names.get(algo_id, algo_id)
             if silent and not was:
-                self.sender(TITLES["no_data"], f"{name}{' (real money)' if st.mode == 'live' else ''}: no status for "
+                money = " (real money)" if st.mode == "live" else " (paper)" if st.mode == "paper" else ""
+                self.sender(TITLES["no_data"], f"{name}{money}: no status for "
                                                f"{int(age)} s. It may not be managing its trade. Check the Angel One app.",
                             "no_data", "critical" if st.mode == "live" else "warn")
                 n += 1

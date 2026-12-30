@@ -93,6 +93,9 @@ def test_the_page_is_served_from_what_is_recorded(client, auth, quiet):  # noqa:
     body = client.get("/api/desk/early-signs", headers=auth).json()
     assert state(body["signs"], "drawdown") == "watch" and state(body["signs"], "average") == "waiting"
     assert body["closers"]["program"]["trades"] == 1 and body["closers"]["program"]["net"] == 1880.0
+    db.kv_set(snapshot_key("og"), {"engine": {"mode": "paper"}, "account": {"drawdown_pct": 21.5}})
+    on_paper = client.get("/api/desk/early-signs", headers=auth).json()
+    assert state(on_paper["signs"], "drawdown") != "watch", "started on paper since: a paper account's fall is no sign"
     assert client.get("/api/desk/early-signs").status_code == 401
 
 

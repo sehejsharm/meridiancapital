@@ -65,7 +65,7 @@ export function DeskMetrics() {
       action={failed ? <Badge tone="warning">not refreshed</Badge> : undefined}
     >
       <div className="space-y-5">
-        <Group title="Open position" note={pos ? `${pos.side} ${pos.strike} · ${qty(pos.qty)} qty` : "flat"}>
+        <Group title={snapshot?.engine?.mode === "paper" ? "Open position, on paper" : "Open position"} note={pos ? `${pos.side} ${pos.strike} · ${qty(pos.qty)} qty` : "flat"}>
           <Tile label="Delta" value={n(g?.delta, 3)} hint={g?.delta_position != null ? sensitive(`${n(g.delta_position, 1)} ₹ per NIFTY point`) : pos ? "not known" : "no position"} />
           <Tile label="Theta / day" value={signedMoney(g?.theta_position ?? null)} hint={g ? `${n(g.theta)} a unit` : undefined} />
           <Tile label="Gamma · Vega" value={g ? `${n(g.gamma, 4)} · ${n(g.vega)}` : "—"} hint={g ? `IV ${n(g.iv, 1)}%` : undefined} />

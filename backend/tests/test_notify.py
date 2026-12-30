@@ -86,6 +86,22 @@ def test_each_alert_goes_out_once(tmp_db, monkeypatch):
     assert n.tick() == 0, "nothing twice"
 
 
+def test_a_message_says_when_the_trade_is_on_paper(tmp_db, monkeypatch):
+    """"Trade exited ... +Rs 1,24,665" read like money made, for a program that only practises."""
+    monkeypatch.setattr(reliability, "_now", lambda: datetime(2026, 11, 6, 9, 0))
+    reliability.clear_cache()
+    for algo_id, mode in (("real", "live"), ("practice", "paper")):
+        tmp_db.upsert_algo(algo_id, algo_id.title())
+        tmp_db.start_run(100, mode, "check", algo_id=algo_id)
+    out = Outbox()
+    n = notify.Notifier(tmp_db, sender=out)
+    n.tick()
+    for algo_id in ("real", "practice"):
+        tmp_db.add_event("ok", "[13:16:40] EXIT TRAIL  CE 24500 x65  150.00->210.96", source="program", algo_id=algo_id)
+    assert n.tick() == 2
+    assert [text.split(" · ")[0] for *_, text in out.sent] == ["Real", "Practice (paper)"]
+
+
 def _say(db, *lines, algo_id="og"):
     for line in lines:
         db.add_event("info", line, source="program", algo_id=algo_id)
@@ -126,6 +142,8 @@ def test_the_end_of_a_trouble_closes_its_reminders(tmp_db):
     escalation.record("no_price", "critical", "NO PRICE", text.replace("Ganesh Kavach", "Trishul"), db=tmp_db)
     escalation.record("price_back", "info", "Price back", "Ganesh Kavach · 12:31:00 IST\nreadable again", db=tmp_db)
     assert [a["text"].split(" · ")[0] for a in escalation.open_alerts(tmp_db)] == ["Trishul"]
+    escalation.record("price_back", "info", "Price back", "Trishul (paper) · 12:32:00 IST\nreadable again", db=tmp_db)
+    assert escalation.open_alerts(tmp_db) == []
 
 
 def test_with_no_channel_nothing_is_sent_and_no_backlog_builds(tmp_db, monkeypatch):

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { OverPage } from "@/components/OverPage";
 import { Button } from "@/components/ui";
 import { ClientApiError, apiDelete, apiGet } from "@/lib/client-api";
 import { removalPath, removalWords, type AlgoToRemove, type Removal } from "@/lib/removeAlgo";
@@ -75,84 +76,86 @@ function Dialog({ algo, onClose, onRemoved }: { algo: AlgoToRemove; onClose: () 
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
-    >
+    <OverPage>
       <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="remove-algo-title"
-        tabIndex={-1}
-        className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-xl border border-hairline bg-surface p-5 shadow-2xl outline-none [overflow-wrap:anywhere]"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy) onClose();
+        }}
       >
-        <h2 id="remove-algo-title" className="text-sm font-semibold text-ink">
-          Remove {name}?
-        </h2>
+        <div
+          ref={panel}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remove-algo-title"
+          tabIndex={-1}
+          className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-xl border border-hairline bg-surface p-5 shadow-2xl outline-none [overflow-wrap:anywhere]"
+        >
+          <h2 id="remove-algo-title" className="text-sm font-semibold text-ink">
+            Remove {name}?
+          </h2>
 
-        {!asked ? (
-          <p className="mt-3 text-xs text-ink-muted" aria-busy="true">Looking at what would go…</p>
-        ) : words.blocked ? (
-          <p role="alert" className="mt-3 rounded-lg border border-critical/50 bg-critical/10 px-3 py-2.5 text-xs text-critical">
-            {words.blocked}
-          </p>
-        ) : (
-          <>
-            <dl className="mt-3 space-y-3 text-xs leading-relaxed">
-              <div>
-                <dt className="font-semibold text-critical">Gone for good</dt>
-                <dd className="text-ink-secondary">{words.gone}</dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-good">Kept</dt>
-                <dd className="text-ink-secondary">{words.kept}</dd>
-              </div>
-            </dl>
-            {words.also.length > 0 && (
-              <ul className="mt-3 space-y-1 text-xs text-ink-secondary">
-                {words.also.map((t) => (
-                  <li key={t}>{t}</li>
-                ))}
-              </ul>
-            )}
-            {words.asks.map((a) => (
-              <div key={a.key} className="mt-4 rounded-lg border border-warning/50 bg-warning/5 p-3">
-                <p className="text-xs leading-relaxed text-ink">{a.text}</p>
-                <label className="mt-2.5 flex min-h-[36px] cursor-pointer items-start gap-2.5 text-xs font-semibold text-ink">
-                  <input
-                    type="checkbox"
-                    checked={yes.includes(a.key)}
-                    disabled={busy}
-                    onChange={(e) => setYes((y) => (e.target.checked ? [...y.filter((k) => k !== a.key), a.key] : y.filter((k) => k !== a.key)))}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                  />
-                  {a.confirm}
-                </label>
-              </div>
-            ))}
-          </>
-        )}
-
-        {error && (
-          <p role="alert" className="mt-4 rounded-lg border border-critical/40 bg-critical/10 px-3 py-2 text-xs text-critical">
-            {error}
-          </p>
-        )}
-
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <Button onClick={onClose} disabled={busy}>
-            {words.blocked ? "Close" : "Keep it"}
-          </Button>
-          {asked && !words.blocked && (
-            <Button variant="danger" onClick={() => void remove()} disabled={busy || open.length > 0}>
-              {busy ? (words.also.length && (what?.running ?? algo.runtime?.running) ? "Stopping it, then removing…" : "Removing…") : words.button}
-            </Button>
+          {!asked ? (
+            <p className="mt-3 text-xs text-ink-muted" aria-busy="true">Looking at what would go…</p>
+          ) : words.blocked ? (
+            <p role="alert" className="mt-3 rounded-lg border border-critical/50 bg-critical/10 px-3 py-2.5 text-xs text-critical">
+              {words.blocked}
+            </p>
+          ) : (
+            <>
+              <dl className="mt-3 space-y-3 text-xs leading-relaxed">
+                <div>
+                  <dt className="font-semibold text-critical">Gone for good</dt>
+                  <dd className="text-ink-secondary">{words.gone}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-good">Kept</dt>
+                  <dd className="text-ink-secondary">{words.kept}</dd>
+                </div>
+              </dl>
+              {words.also.length > 0 && (
+                <ul className="mt-3 space-y-1 text-xs text-ink-secondary">
+                  {words.also.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              )}
+              {words.asks.map((a) => (
+                <div key={a.key} className="mt-4 rounded-lg border border-warning/50 bg-warning/5 p-3">
+                  <p className="text-xs leading-relaxed text-ink">{a.text}</p>
+                  <label className="mt-2.5 flex min-h-[36px] cursor-pointer items-start gap-2.5 text-xs font-semibold text-ink">
+                    <input
+                      type="checkbox"
+                      checked={yes.includes(a.key)}
+                      disabled={busy}
+                      onChange={(e) => setYes((y) => (e.target.checked ? [...y.filter((k) => k !== a.key), a.key] : y.filter((k) => k !== a.key)))}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                    />
+                    {a.confirm}
+                  </label>
+                </div>
+              ))}
+            </>
           )}
+
+          {error && (
+            <p role="alert" className="mt-4 rounded-lg border border-critical/40 bg-critical/10 px-3 py-2 text-xs text-critical">
+              {error}
+            </p>
+          )}
+
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button onClick={onClose} disabled={busy}>
+              {words.blocked ? "Close" : "Keep it"}
+            </Button>
+            {asked && !words.blocked && (
+              <Button variant="danger" onClick={() => void remove()} disabled={busy || open.length > 0}>
+                {busy ? (words.also.length && (what?.running ?? algo.runtime?.running) ? "Stopping it, then removing…" : "Removing…") : words.button}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+    </OverPage>
   );
 }

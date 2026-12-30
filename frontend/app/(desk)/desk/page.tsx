@@ -219,7 +219,7 @@ function Deck() {
       />
 
       <HolidayNotice />
-      <NoTradeNotice />
+      {scopeId && <NoTradeNotice algo={scopeId} />}
       <PreMarketSummary />
       <Link href="/today" className="block rounded-md border border-hairline bg-surface px-4 py-3 text-xs font-semibold uppercase tracking-[0.1em] text-brand sm:hidden">
         Today on one screen →
@@ -251,7 +251,7 @@ function Deck() {
       {paper && account && (
         <div role="note" className="rounded-lg border border-dashed border-warning/50 bg-warning/5 px-4 py-2.5 text-xs text-ink-secondary">
           <strong className="font-semibold text-warning">On paper.</strong>{" "}
-          {scope ? scope.display_name || scope.name : "This algorithm"} trades practice money: no figure on this desk is real, and none is in the fund&apos;s books.
+          {scope ? scope.display_name || scope.name : "This algorithm"} trades practice money. Its balance, trades and P&amp;L here are not real, and none of it is in the fund&apos;s books.
         </div>
       )}
 
@@ -357,7 +357,7 @@ function Deck() {
             {chartView === "native" ? <NiftyChart height={380} /> : <TradingViewChart height={380} />}
           </Card>
 
-          <ChainSection />
+          <ChainSection algo={algos || algosError ? scopeId : undefined} />
 
           <Card
             title={dayLabelOf(equityDay?.paper ?? false)}

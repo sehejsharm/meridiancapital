@@ -309,8 +309,9 @@ def program_contract(snap: dict, holidays: set[str], now) -> dict | None:
     sig = snap.get("signal") or {}
     spot = _f(sig.get("spot"))
     pos = snap.get("position") or None
+    engine = snap.get("engine") or {}
     out = {"ts": snap.get("ts"), "spot": spot, "held": None, "next": None,
-           "name": (snap.get("engine") or {}).get("name")}
+           "name": engine.get("name"), "mode": engine.get("mode")}
     if pos:
         side = pos.get("side")
         strike = _f(pos.get("strike"))

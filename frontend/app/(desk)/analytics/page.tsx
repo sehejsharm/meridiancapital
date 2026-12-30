@@ -8,7 +8,7 @@ import { Sparkline } from "@/components/Sparkline";
 import { Badge, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import {
   byDaysToExpiry, byEntryHour, byWeekday, calendarWeeks, closedTrades, dailyPnl, kelly, monteCarlo,
-  rollingSortino, rollingWinRate, underwater, type Bucket,
+  realCapital, rollingSortino, rollingWinRate, underwater, type Bucket,
 } from "@/lib/analytics";
 import { BacktestCard } from "@/components/BacktestCard";
 import { EarlySignsCard } from "@/components/EarlySignsCard";
@@ -18,7 +18,7 @@ import { apiGet } from "@/lib/client-api";
 import { dayLabel, money, percent, signedMoney } from "@/lib/format";
 import { useDeskSnapshot } from "@/lib/recorded";
 import { resourceView } from "@/lib/resource";
-import type { TradeRow } from "@/lib/types";
+import type { DailyEquityPoint, TradeRow } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 /**
@@ -28,12 +28,14 @@ import { useResource } from "@/lib/useResource";
  * already shows (Angel's net where reconciled), so each number can be checked.
  */
 const loadTrades = () => apiGet<{ trades: TradeRow[] }>("/trades?limit=1000").then((d) => d.trades ?? []);
+const loadCloses = () => apiGet<{ daily?: DailyEquityPoint[] }>("/equity?limit=1").then((d) => d.daily ?? []);
 
 export default function AnalyticsPage() {
   const res = useResource("analytics-trades", loadTrades);
   const rows = res.data ?? null;
   const configs = useProgramConfigs();
   const { snapshot } = useDeskSnapshot();
+  const closes = useResource("analytics-closes", loadCloses).data;
 
   const trades = useMemo(() => closedTrades(rows ?? []), [rows]);
   const daily = useMemo(() => dailyPnl(trades), [trades]);
@@ -48,7 +50,7 @@ export default function AnalyticsPage() {
     const v = r?.running_known ? r.running : r?.code;
     return typeof v === "number" ? v : fallback;
   };
-  const capital = snapshot?.account?.money?.balance ?? snapshot?.account?.equity ?? 0;
+  const capital = realCapital(snapshot, closes ?? []);
   const sim = useMemo(
     () =>
       trades.length >= 5 && capital > 0

@@ -33,7 +33,8 @@ test("stored figures are read back, and anything damaged is ignored", () => {
   assert.equal(parseLastFigures(null), null);
   assert.equal(parseLastFigures("{oops"), null);
   assert.deepEqual(parseLastFigures(JSON.stringify({ ts: "2026-11-16T09:00:00Z", day_pl: 450, equity: "x", position: null })),
-    { ts: "2026-11-16T09:00:00Z", day_pl: 450, equity: null, position: null, unrealised: null });
+    { ts: "2026-11-16T09:00:00Z", day_pl: 450, equity: null, paper: false, position: null, unrealised: null });
+  assert.equal(parseLastFigures(JSON.stringify({ ts: "2026-11-16T09:00:00Z", equity: 100000000, paper: true }))?.paper, true);
 });
 
 test("signing out on purpose takes the figures kept for the offline page along", () => {
