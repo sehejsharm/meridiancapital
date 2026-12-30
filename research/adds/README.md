@@ -1,0 +1,52 @@
+# Adding lots to a proven trade (30 December 2026)
+
+Asked by the owner: make the average trade larger and the average loss smaller, going through v24 framework by framework. Research only: no program, stop,
+size or halt was changed. Results are shares of the premium paid, ratios and chances; every price is a real one-minute price. [PLAN.md](PLAN.md) holds the rule and the marks,
+written before the new days were opened.
+
+**The rule.** Buy fewer lots at the breakout. When v24 moves its stop to the buy price (best gain +20%), buy more at the next minute's open, no later than 13:59, once a trade.
+The added lots leave with the first ones. v24's entries, stops and exits are unchanged. The +20% was not tuned: it is the level v24 already uses.
+
+| Trades | First lots, average | Added lot, average | Chance the added lot makes money |
+|---|---|---|---|
+| NIFTY, the years v24 was built on (737 trades, 294 added) | +3.8% | +3.1% | 99.8% |
+| NIFTY, Dec 2020 to May 2021 and since 28 May 2026 (141, 52) | -0.6% | +0.8% | 59.8% |
+| BANKNIFTY and SENSEX (567, 212) | +1.3% | +2.2% | 95.9% |
+| **New days, one look**: NIFTY 2017 to 2020, BANKNIFTY 2020 to May 2021 (386, 145) | +3.5% | **+4.3%** | **99.4%** (mark 80%) |
+| All days v24 was not tuned on (1,094, 409) | +1.8% | +2.8% | 99.9% (mark 95%) |
+
+**The packages**, against v24 buying two lots at once. "No quiet days" is the VIX rule of the risk register, section 11. All NIFTY trades 2017 to 2026:
+
+| | Average trade | Average loss | Worst fall | Profit factor | Won | Longest losing run |
+|---|---|---|---|---|---|---|
+| v24, 2 lots | 1 | 1 | 1 | 1.39 | 46% | 10 |
+| 1 lot, then 3, no quiet days | 1.49 times | 0.81 | 0.71 | 1.59 | 33% | 11 |
+| 2 lots, then 2, no quiet days | 1.84 times | 1.11 | 0.98 | 1.56 | 38% | 10 |
+| 2 lots, then 3, no quiet days | 2.15 times | 1.21 | 1.08 | 1.58 | 36% | 10 |
+
+The first package earns more a trade than v24, with a smaller average loss, in each of the five groups (NIFTY tuned, NIFTY unseen, NIFTY new, BANKNIFTY new, BANKNIFTY with SENSEX).
+
+## What to be careful about
+- **It depends on a few large winners.** Without its best 5 trades the added lot makes +1.8% on the days v24 was not tuned on, and -0.2% on their NIFTY part alone.
+- **Stops filled at the worst price of their minute** cut the added lot to +1.0% on the first 1,445 trades and to +0.3% outside the tuned years.
+- **It does not beat a purchase at a random later minute by a clear margin** (29% of random draws do as well; 10% outside the tuned years). The gain comes from putting less at risk while a trade can still
+  fail and more once it cannot cost the first lots anything, not from a new signal.
+- **It wins less often**: one trade in three instead of nearly one in two.
+- **The quiet-day rule did nothing on the new days** (it left out 19 of 386). Its support is the older days.
+- With 4 to 6 days to expiry, all that NIFTY offers since September 2025, the added lot has 84% outside the tuned years.
+- More lots are open once a trade is up 20%. A sudden jump then costs more than the plan.
+
+## The other frameworks
+| Framework | Tested | Result |
+|---|---|---|
+| Losing trades | How far losers had ever been up | 44% never reached +5%. No exit can save those; only a smaller first purchase does |
+| Failed breakout | Each of the three exits removed | Each is worth 0.1 to 0.3 points a trade. Kept |
+| Failed breakout | A second try after a losing exit, on a new high or low (230 trades) | -0.4% each. No |
+| Rising stop, late take-profit, 30% stop | 12 other settings with the added lots | None better in all five groups |
+| Clock | Time of entry | Later entries look better in all groups together, but not in each. Not taken |
+| Orders | Charges and slippage | 0.8% of the premium a trade, about a quarter of the gross result |
+
+## Files
+`base.py` loads the trades, `anatomy.py` the first table of where the money goes, `levels.py` and `stress.py` the added lot, `legs.py`, `frameworks.py`, `exits_after.py`, `other_entries.py` the packages and
+the other ideas, `judge.py`, `look.py`, `near.py` the new days, `final.py`, `pair.py` the totals. They need the engine of the lab, `research/validation` (branch `risk-work`) and the price files:
+Zenodo record 10899828 and Kaggle mvignesh2k19/nifty-banknifty-options-1min-2020-2024-mirror. Paths are written as `/lab/...`.
