@@ -17,4 +17,24 @@ Asked for by the owner: find what the good hand stops had in common and make an 
 - Only the deepest fall improves, by about a tenth for the pattern.
 - Not tested: order-book depth or trades by size (no history), and prices finer than a minute.
 
+## The 296 rules against adding lots and v25, since the weekly expiry moved to Tuesday (September 2025 to December 2026)
+
+Asked for by the owner. The same 191 trades in 66 weeks, 1,000,000 simulated years for every rule and plan, the same weeks for all.
+
+| | Simulated year, v24 = 1 | Simulated profit / deepest fall | Years at the 30% limit | Same contracts (4 to 6 days left) before September 2025, average trade, v24 = 1 |
+|---|---|---|---|---|
+| v24 | 1.00 | 0.91 | 24% | 1.00 |
+| 1 then 3 | 1.64 | 1.50 | 24% | 1.10 |
+| 1 then 4 | 2.39 | 1.75 | 36% | 1.38 |
+| v24 + v25, every day | 1.15 | 0.98 | 29% | 1.16 |
+| Best of the 296 here: best gain 25%+, slipped 10 points, before 11:30 | 1.57 | 1.41 | 19% | 0.88 |
+| Middle of the 296 | 0.67 | 0.65 | 22% | 0.82 |
+
+- None of the 296 earns as much as 1 then 3 or 1 then 4, or as much against its deepest fall. 35 earn more than v24; none of those 35 beat it on all earlier trades.
+- The best one acts on 15 of the 191 trades. It has a 95% chance of being real after counting all 296, **but the idea came from trades inside this period**, and before it the same rule lost against v24 on every length of contract.
+- Picked fairly, on earlier trades only, the chosen rule earns less than v24 here.
+- With bad fills 1 then 4 still earns most in the simulated year; 4 of the 296 are ahead of it on profit against fall.
+
+`era296.py` (the run), `why.py` and `before.py` (the same rules and plans on earlier trades).
+
 `panel.py` builds every minute of every trade, `rules.py`, `back.py`, `model.py` search, `mc.py` simulates, `check.py` is second code for the pattern rule and the year simulator.
