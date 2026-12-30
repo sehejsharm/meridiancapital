@@ -152,7 +152,7 @@ export default function InvestorsPage() {
                         className="cursor-pointer border-b border-hairline/50 tabular-nums transition-colors last:border-0 hover:bg-surface-raised/50"
                       >
                         <td className="px-4 py-3 sm:px-5">
-                          <Link href={`/management/investors/${encodeURIComponent(i.id)}`} className="block truncate font-semibold text-ink hover:text-brand" onClick={(e) => e.stopPropagation()}>
+                          <Link href={`/management/investors/${encodeURIComponent(i.id)}`} className="block font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand" onClick={(e) => e.stopPropagation()}>
                             {i.name}
                           </Link>
                           <span className="mt-1 flex flex-wrap items-center gap-1">

@@ -10,7 +10,7 @@ import { FundForm } from "@/components/management/forms";
 import { Blank, BooksMissing, Chip, ErrorLine, Loading, Panel, PnlPair, ReadOnlyNote } from "@/components/management/kit";
 import { FundCard } from "@/components/management/overview";
 import { dayLabel, money, pnlClass, signedPercent } from "@/lib/format";
-import { feeTermsLabel, fundPaths, readFunds } from "@/lib/fund";
+import { feeTermsLabel, fundPaths, paperOnly, readFunds } from "@/lib/fund";
 import { feeRate } from "@/lib/fundMath";
 import { useFundData } from "@/lib/management";
 
@@ -58,10 +58,11 @@ export default function FundsPage() {
                   <tr key={f.id} className="border-b border-hairline/60 last:border-0 hover:bg-surface-raised/50">
                     <td className="px-4 py-3">
                       <Link href={`/management/funds/${encodeURIComponent(f.id)}`} className="block min-w-0">
-                        <span className="block truncate font-semibold text-ink hover:text-brand">{f.name}</span>
+                        <span className="block font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand">{f.name}</span>
                         <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[0.625rem] text-ink-muted">
                           {f.isTest && <Chip tone="warning">TEST</Chip>}
                           <Chip tone={f.status === "active" ? "good" : "neutral"}>{f.status}</Chip>
+                          {paperOnly(f) && <Chip tone="warning">on paper</Chip>}
                           {f.inception && <span>since {dayLabel(f.inception)}</span>}
                         </span>
                       </Link>

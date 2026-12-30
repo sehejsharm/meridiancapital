@@ -75,8 +75,8 @@ export function MoneyPanel({ m, title, kicker, index, footer }: { m: PartnerMone
   );
 }
 
-const HEAD = "px-3 py-2.5 text-right font-medium";
-const CELL = "px-3 py-3 text-right align-top";
+const HEAD = "px-2.5 py-2.5 text-right font-medium";
+const CELL = "px-2.5 py-3 text-right align-top";
 
 /**
  * Who has what in one fund: each partner's capital, what they took out, what is there now and how much of it is over
@@ -114,13 +114,13 @@ export function PartnersPanel({ partners, title, index }: { partners: Partners; 
           <table className="hidden w-full table-fixed text-left text-xs md:table" data-testid="partners-table">
             <thead className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">
               <tr className="border-b border-hairline">
-                <th className="w-[22%] px-4 py-2.5 font-medium sm:px-5">Partner</th>
+                <th className="w-[18%] py-2.5 pl-4 pr-2.5 font-medium sm:pl-5">Partner</th>
                 <th className={HEAD}>Capital given</th>
-                <th className={HEAD}>Taken out</th>
+                <th className={`w-[16%] ${HEAD}`}>Taken out</th>
                 <th className={HEAD}>In the fund now</th>
                 <th className={HEAD}>Over the capital</th>
-                <th className={HEAD}>Profit so far</th>
-                <th className="w-[10%] px-4 py-2.5 text-right font-medium sm:px-5">Owns</th>
+                <th className={`w-[19%] ${HEAD}`}>Profit so far</th>
+                <th className="w-[11%] py-2.5 pl-1 pr-4 text-right font-medium sm:pr-5">Owns</th>
               </tr>
             </thead>
             <tbody className="tabular-nums">
@@ -152,58 +152,75 @@ function Sum({ v }: { v: number | null }) {
 
 function PartnerName({ r }: { r: PartnerRow }) {
   return (
-    <Link href={`/management/investors/${encodeURIComponent(r.investorId)}`} className="block min-w-0 truncate font-semibold text-ink hover:text-brand">
+    <Link href={`/management/investors/${encodeURIComponent(r.investorId)}`} className="block min-w-0 font-semibold text-ink [overflow-wrap:anywhere] hover:text-brand">
       {r.name}
     </Link>
   );
 }
 
-function split(m: PartnerMoney): string | null {
-  return m.realised === null || m.unrealised === null ? null : `realised ${signedMoney(m.realised)} · unrealised ${signedMoney(m.unrealised)}`;
+/** The two halves of the profit, each kept whole: an amount never breaks from its sign or its word. */
+function Split({ m, stacked = false }: { m: PartnerMoney; stacked?: boolean }) {
+  if (m.realised === null || m.unrealised === null) return null;
+  return (
+    <span className="block text-[0.625rem] leading-snug text-ink-muted">
+      <span className={`whitespace-nowrap ${stacked ? "block" : "mr-2 inline-block"}`}>realised {signedMoney(m.realised)}</span>
+      <span className={`whitespace-nowrap ${stacked ? "block" : "inline-block"}`}>unrealised {signedMoney(m.unrealised)}</span>
+    </span>
+  );
+}
+
+function Paid({ m }: { m: PartnerMoney }) {
+  const paid = payoutParts(m.takenProfit, m.takenCapital, money);
+  if (!paid) return null;
+  return (
+    <span className="block text-[0.625rem] leading-snug text-ink-muted">
+      {paid.split(", ").map((x, i, all) => (
+        <span key={x} className="mr-1 inline-block whitespace-nowrap last:mr-0">{x}{i < all.length - 1 ? "," : ""}</span>
+      ))}
+    </span>
+  );
 }
 
 function Row({ name, m, owns }: { name: ReactNode; m: PartnerMoney; owns: string }) {
-  const paid = payoutParts(m.takenProfit, m.takenCapital, money);
   return (
     <tr className="border-b border-hairline/50 last:border-0">
-      <td className="px-4 py-3 align-top sm:px-5">{name}</td>
+      <td className="py-3 pl-4 pr-2.5 align-top sm:pl-5">{name}</td>
       <td className={`${CELL} text-ink-secondary`}><FitMoney value={m.given} /></td>
       <td className={`${CELL} text-ink-secondary`}>
         <FitMoney value={m.takenOut} />
-        {paid && <span className="block text-[0.625rem] leading-snug text-ink-muted">{paid}</span>}
+        <Paid m={m} />
       </td>
       <td className={`${CELL} font-semibold text-ink`}><FitMoney value={m.now} /></td>
       <td className={`${CELL} ${result(m.over)}`}><FitMoney value={m.over} signed /></td>
       <td className={`${CELL} ${result(m.profit)}`}>
         <FitMoney value={m.profit} signed />
-        {split(m) && <span className="block text-[0.625rem] leading-snug text-ink-muted">{split(m)}</span>}
+        <Split m={m} stacked />
       </td>
-      <td className="px-4 py-3 text-right align-top font-semibold text-brand sm:px-5">{owns}</td>
+      <td className="whitespace-nowrap py-3 pl-1 pr-4 text-right align-top font-semibold text-brand sm:pr-5">{owns}</td>
     </tr>
   );
 }
 
 function PhoneFigures({ m }: { m: PartnerMoney }) {
-  const paid = payoutParts(m.takenProfit, m.takenCapital, money);
   return (
     <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
       <Small label="Capital given" value={<FitMoney value={m.given} />} />
-      <Small label="Taken out" value={<FitMoney value={m.takenOut} />} sub={paid} />
+      <Small label="Taken out" value={<FitMoney value={m.takenOut} />} sub={<Paid m={m} />} />
       <Small label="In the fund now" value={<FitMoney value={m.now} />} tone="text-ink font-semibold" />
       <Small label="Over the capital" value={<FitMoney value={m.over} signed />} tone={result(m.over)} />
       <div className="col-span-2">
-        <Small label="Profit so far" value={<FitMoney value={m.profit} signed />} tone={result(m.profit)} sub={split(m)} />
+        <Small label="Profit so far" value={<FitMoney value={m.profit} signed />} tone={result(m.profit)} sub={<Split m={m} />} />
       </div>
     </dl>
   );
 }
 
-function Small({ label, value, sub, tone = "text-ink" }: { label: string; value: ReactNode; sub?: string | null; tone?: string }) {
+function Small({ label, value, sub, tone = "text-ink" }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">{label}</dt>
       <dd className={`mt-0.5 min-w-0 text-xs tabular-nums ${tone}`}>{value}</dd>
-      {sub && <dd className="text-[0.625rem] leading-snug text-ink-muted">{sub}</dd>}
+      {sub && <dd className="tabular-nums">{sub}</dd>}
     </div>
   );
 }

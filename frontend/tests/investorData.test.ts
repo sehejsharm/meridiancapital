@@ -258,6 +258,23 @@ test("an as-built account: fees_paid, share_of_fund_pct, distributed including r
   assert.equal(readAccount({ fund_id: 1, contributed: 100, distributed: 30, redeemed: 20, current_value: 90 }).pnl, 20, "redemptions are not counted twice");
 });
 
+test("an account as a sum, and what a payout was made of", () => {
+  const a = readAccount({
+    fund_id: 3, contributed: 1000, distributed: 120, paid_from_profit: 120, paid_from_capital: 0, capital_in: 1000, current_value: 1180,
+    profit_in: 180, pnl: 300, realised: 300, unrealised: 0, share_of_capital_pct: 50, share_of_fund_pct: 48.4,
+  });
+  assert.equal(a.money.owns, 0.5);
+  assert.equal(a.money.over, 180);
+  assert.equal(a.share, 0.484, "still read, for the note beside it");
+  assert.equal(readAccount({ fund_id: 3, contributed: 1000, current_value: 1180 }).money.capitalIn, null, "an older server: the old list stays");
+  const [paid, given] = readTransactions({ transactions: [
+    { id: 1, type: "contribution", amount: 1000, date: "2026-01-01" },
+    { id: 2, type: "distribution", amount: 120, date: "2026-02-01", from_profit: 120, from_capital: 0 },
+  ] });
+  assert.deepEqual([paid.fromProfit, paid.fromCapital], [120, 0]);
+  assert.deepEqual([given.fromProfit, given.fromCapital], [null, null]);
+});
+
 test("an as-built investor NAV row: flows from contributions and redemptions, the day's return_pct", () => {
   const nav = readNav({ fund_id: 3, rows: [
     { date: "2026-11-01", value: 1000000, capital: 1000000, contributions: 1000000, redemptions: 0, return_pct: 0, itd_return_pct: 0 },

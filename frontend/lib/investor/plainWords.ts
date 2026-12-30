@@ -20,6 +20,7 @@ export const PLAIN = {
   contributed: { label: "Paid in", term: "Contributed", hint: "Money the fund has received from you." },
   uncalled: { label: "Not yet asked for", term: "Uncalled", hint: "The rest of your promise. The fund tells you before it asks for any of it." },
   distributed: { label: "Paid back to you", term: "Distributed", hint: "Money the fund has returned to you." },
+  owns: { label: "You own", term: "Share of the partners' capital", hint: "Your part of the capital all partners have in the fund. Being paid out profit does not lower it." },
   hwm: {
     label: "Fee threshold (your high point)",
     term: "High-water mark",

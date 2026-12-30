@@ -33,6 +33,7 @@ import {
 } from "@/lib/investor/data";
 import { type MoneyUnit, dateLabel, inr, pct, periodLabel, shareLabel, signedInr, signedPct, toneClass } from "@/lib/investor/format";
 import { PLAIN } from "@/lib/investor/plainWords";
+import { moneyLines, payoutParts, shareNote, type PartnerMoney } from "@/lib/partnerMoney";
 import { deviceLabel } from "@/lib/request-guard";
 
 type Load<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "missing" } | { state: "error"; message: string };
@@ -208,6 +209,9 @@ function Hero({ account, returns, points, unit }: { account: Account; returns: {
   }, [points]);
   const fmt = useCallback((v: number | null) => inr(v, unit), [unit]);
   const fmtSigned = useCallback((v: number | null) => signedInr(v, unit), [unit]);
+  // What they own of the capital; a server from before it sends their part of the money only.
+  const owns = account.money.owns;
+  const note = shareNote(account.money, shareLabel, true);
   return (
     <section id="overview" aria-label="Current value" className="inv-panel inv-hero inv-rise relative scroll-mt-28 overflow-hidden rounded-3xl border border-hairline px-5 py-7 sm:px-10 sm:py-10" style={{ animationDelay: "200ms" }}>
       <div className="inv-aurora pointer-events-none absolute -inset-1/4" aria-hidden="true" />
@@ -244,12 +248,14 @@ function Hero({ account, returns, points, unit }: { account: Account; returns: {
           <HeroStat label="Year to date" value={returns.ytd} delay={750} />
           <HeroStat label="Month to date" value={returns.mtd} delay={850} />
           <div className="min-w-0">
-            <dt className="text-[10px] uppercase tracking-[0.18em] text-ink-muted">Share of fund</dt>
+            <dt className="text-[10px] uppercase tracking-[0.18em] text-ink-muted">{owns !== null ? PLAIN.owns.label : "Share of fund"}</dt>
             <dd className="mt-1.5 text-xl font-light text-ink tnum sm:text-2xl">
-              <CountUp value={account.share} format={shareLabel} delay={950} />
+              <CountUp value={owns ?? account.share} format={shareLabel} delay={950} />
             </dd>
+            {owns !== null && <dd className="text-2xs text-ink-muted">of the partners&apos; capital</dd>}
           </div>
         </dl>
+        {note && <p className="mt-5 max-w-2xl text-2xs leading-relaxed text-ink-muted">{PLAIN.owns.hint} {note}</p>}
       </div>
     </section>
   );
@@ -271,18 +277,26 @@ function CapitalCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
   const c = account.committed ?? 0;
   const calledPct = c > 0 && account.called !== null ? Math.min(100, (account.called / c) * 100) : null;
   const contribPct = c > 0 && account.contributed !== null ? Math.min(100, (account.contributed / c) * 100) : null;
+  // The sum of the account comes first; what was paid in and paid out is in it then, and not listed a second time.
+  const summed = account.money.given !== null && account.money.capitalIn !== null;
   // Plain words first, the statement's term in brackets, and what it means underneath (lib/investor/plainWords.ts).
   const rows: [string, number | null, string?][] = [
     [`${PLAIN.committed.label} (${PLAIN.committed.term.toLowerCase()})`, account.committed, PLAIN.committed.hint],
     [`${PLAIN.called.label} (${PLAIN.called.term.toLowerCase()})`, account.called,
       calledPct !== null ? `${PLAIN.called.hint} That is ${pct(calledPct, 1)} of what you promised.` : PLAIN.called.hint],
-    [`${PLAIN.contributed.label} (${PLAIN.contributed.term.toLowerCase()})`, account.contributed, PLAIN.contributed.hint],
+    ...(summed ? [] : [[`${PLAIN.contributed.label} (${PLAIN.contributed.term.toLowerCase()})`, account.contributed, PLAIN.contributed.hint] as [string, number | null, string?]]),
     [`${PLAIN.uncalled.label} (${PLAIN.uncalled.term.toLowerCase()})`, account.uncalled, PLAIN.uncalled.hint],
-    [`${PLAIN.distributed.label} (${PLAIN.distributed.term.toLowerCase()})`, account.distributed,
-      account.redeemed ? `${PLAIN.distributed.hint} Of it, ${inr(account.redeemed, unit)} was paid out because you asked to withdraw.` : PLAIN.distributed.hint],
+    ...(summed ? [] : [[`${PLAIN.distributed.label} (${PLAIN.distributed.term.toLowerCase()})`, account.distributed,
+      account.redeemed ? `${PLAIN.distributed.hint} Of it, ${inr(account.redeemed, unit)} was paid out because you asked to withdraw.` : PLAIN.distributed.hint] as [string, number | null, string?]]),
   ];
   return (
-    <Panel eyebrow="Your money in the fund" title="What you promised, and what you have paid in">
+    <Panel eyebrow="Your money in the fund" title={summed ? "What you gave, what it made, and what is there now" : "What you promised, and what you have paid in"}>
+      {summed && (
+        <>
+          <MoneySum m={account.money} unit={unit} />
+          <p className="mb-4 mt-8 text-2xs font-semibold uppercase tracking-[0.2em] text-ink-muted">What you promised</p>
+        </>
+      )}
       {calledPct !== null && (
         <div className="mb-6">
           <div className="relative h-2.5 overflow-hidden rounded-full bg-surface-raised" aria-hidden="true">
@@ -317,6 +331,27 @@ function CapitalCard({ account, unit }: { account: Account; unit: MoneyUnit }) {
   );
 }
 
+/** The account as a sum, line by line: the same lines as the desk's own page of this partner. */
+function MoneySum({ m, unit }: { m: PartnerMoney; unit: MoneyUnit }) {
+  return (
+    <dl data-testid="money-statement">
+      {moneyLines(m, true).map((l) => {
+        const main = l.sign !== "";
+        const shown = main ? inr(Math.abs(l.value), unit) : l.result ? signedInr(l.value, unit) : inr(l.value, unit);
+        return (
+          <div key={l.key} className={`flex items-baseline justify-between gap-4 ${l.sign === "=" ? "mt-2 border-t border-brand/40 pt-3 text-base" : main ? "pt-3 text-sm" : "pt-0.5 text-2xs"}`}>
+            <dt className={`flex min-w-0 gap-2 ${main ? "text-ink" : "text-ink-muted"}`}>
+              <span className="w-3 shrink-0 text-center text-ink-muted" aria-hidden="true">{main && l.sign !== "given" ? l.sign : ""}</span>
+              <span className="min-w-0">{l.label}</span>
+            </dt>
+            <dd className={`shrink-0 text-right tnum ${l.result ? toneClass(l.value) : main ? "text-ink" : "text-ink-muted"}`}>{shown}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
 const TXN_ICON: Record<Txn["kind"], string> = { call: "◷", contribution: "↓", redemption: "↑", distribution: "↑", other: "•" };
 
 function ActivityCard({ load: state, filter, unit }: { load: Load<Txn[]>; filter: <T extends { fundId: string | null }>(rows: T[]) => T[]; unit: MoneyUnit }) {
@@ -345,6 +380,7 @@ function ActivityCard({ load: state, filter, unit }: { load: Load<Txn[]>; filter
                     </div>
                     <p className="text-2xs text-ink-muted">
                       {dateLabel(t.date)}
+                      {payoutParts(t.fromProfit, t.fromCapital, (v) => inr(v, unit)) ? ` · ${payoutParts(t.fromProfit, t.fromCapital, (v) => inr(v, unit))}` : ""}
                       {t.note ? ` · ${t.note}` : ""}
                     </p>
                   </li>

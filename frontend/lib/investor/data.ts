@@ -14,6 +14,8 @@
  * `share_of_fund` a fraction (0.125), `share_of_fund_pct` percent; dates ISO.
  */
 
+import { readPartnerMoney, type PartnerMoney } from "../partnerMoney.ts";
+
 type Raw = Record<string, unknown>;
 
 export function num(v: unknown): number | null {
@@ -75,6 +77,8 @@ export type Account = {
   perfAccrued: number | null;
   hwm: number | null;
   share: number | null;
+  /** The account as a sum: given, made, paid out, what is there. As the desk's own pages show it (lib/partnerMoney.ts). */
+  money: PartnerMoney;
   asOf: string | null;
   inception: string | null;
   terms: Terms;
@@ -136,6 +140,7 @@ export function readAccount(r: Raw, index = 0): Account {
     perfAccrued: num(first(fees, "performance_accrued", "perf_accrued")) ?? num(first(r, "perf_fee_accrued")),
     hwm: num(first(r, "hwm", "high_water_mark")),
     share: shareFraction ?? (sharePct !== null ? sharePct / 100 : null),
+    money: readPartnerMoney(r),
     asOf: isoDate(first(r, "as_of", "nav_date", "last_nav_date", "date")),
     inception: isoDate(first(r, "inception", "inception_date", "first_contribution", "since")),
     terms: readTerms(r),
@@ -285,7 +290,19 @@ export function maxDrawdown(points: NavPoint[]): number | null {
 
 // ── capital activity, statements, letters, the partner ──────────────────────
 export type TxnKind = "call" | "contribution" | "redemption" | "distribution" | "other";
-export type Txn = { id: string; fundId: string | null; fundName: string | null; kind: TxnKind; label: string; amount: number | null; date: string | null; note: string | null };
+export type Txn = {
+  id: string;
+  fundId: string | null;
+  fundName: string | null;
+  kind: TxnKind;
+  label: string;
+  amount: number | null;
+  date: string | null;
+  note: string | null;
+  /** What a payout was made of; null for any other line, and from a server that does not say. */
+  fromProfit: number | null;
+  fromCapital: number | null;
+};
 
 const TXN_LABELS: Record<TxnKind, string> = {
   call: "Payment requested (capital call)",
@@ -310,6 +327,8 @@ export function readTransactions(v: unknown): Txn[] {
         amount: amount === null ? null : Math.abs(amount),
         date: isoDate(first(r, "date", "effective_date", "ts")),
         note: str(first(r, "note", "memo")),
+        fromProfit: num(r.from_profit),
+        fromCapital: num(r.from_capital),
       };
     })
     .sort((a, b) => ((a.date ?? "") < (b.date ?? "") ? 1 : (a.date ?? "") > (b.date ?? "") ? -1 : 0));

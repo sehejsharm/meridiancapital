@@ -138,7 +138,7 @@ export function Hero({ overview, navSpark }: { overview: Overview; navSpark: (nu
               <dl className="mt-3 grid grid-cols-1 gap-2 text-2xs sm:grid-cols-2" data-testid="capital-split">
                 {f.houseCapital !== null && f.houseCapital > 0 && (
                   <div className="min-w-0 rounded-md border border-hairline px-2.5 py-1.5">
-                    <dt className="uppercase tracking-[0.14em] text-ink-muted">of which the house (fee exempt)</dt>
+                    <dt className="uppercase tracking-[0.14em] text-ink-muted">{f.aum !== null && Math.abs(f.aum - f.houseCapital) < 0.005 ? "All of it pays no fees" : "Of which pays no fees"}</dt>
                     <dd className="min-w-0 tabular-nums text-ink"><FitMoney value={f.houseCapital} /></dd>
                   </div>
                 )}
@@ -344,12 +344,13 @@ export function FundCard({ fund, i, spark }: { fund: FundSummary; i: number; spa
       </div>
       {paper && <p className="mt-2 text-2xs text-ink-muted">Its algorithm{fund.algoIds.length === 1 ? " runs" : "s run"} on paper: there is no real money in this fund.</p>}
       <div className="mt-3 flex items-end justify-between gap-3">
-        <Readout label="NAV" value={money(fund.nav)} size="md" />
-        <div className="text-right">
+        <div className="min-w-0 flex-1">
+          <Readout label="NAV" value={<FitMoney value={fund.nav} />} size="md" />
+        </div>
+        <div className="shrink-0 text-right">
           <div className="text-[0.625rem] uppercase tracking-[0.16em] text-ink-muted">Today</div>
-          <div className="text-xs font-semibold">
-            <PnlPair pnl={fund.periods.day.pnl} ret={fund.periods.day.ret} compact />
-          </div>
+          <div className="whitespace-nowrap text-xs font-semibold"><PnlPair pnl={fund.periods.day.pnl} ret={null} /></div>
+          {fund.periods.day.ret !== null && <div className="text-2xs font-semibold"><PnlPair pnl={null} ret={fund.periods.day.ret} /></div>}
         </div>
       </div>
       <div className="mt-3 h-8 text-brand">
@@ -449,9 +450,12 @@ export function AlgoTiles({ summaries, funds, index, books = true }: { summaries
     const state = algoState(a, fa?.running, fa?.mode);
     return { id, a, s, state, paper: s?.paper ?? state === "paper" };
   });
+  // One that has never run has no money of either kind.
+  const idle = (t: (typeof tiles)[number]) => !t.paper && t.state === "stopped" && (t.s?.equity ?? null) === null;
   const groups = [
-    { key: "real", tiles: tiles.filter((t) => !t.paper) },
-    { key: "paper", tiles: tiles.filter((t) => t.paper) },
+    { key: "real", label: "Real money", note: "", tiles: tiles.filter((t) => !t.paper && !idle(t)) },
+    { key: "paper", label: "On paper", note: "Practice money, not real. It is in none of the figures above.", tiles: tiles.filter((t) => t.paper) },
+    { key: "idle", label: "Not run yet", note: "", tiles: tiles.filter(idle) },
   ].filter((g) => g.tiles.length);
 
   return (
@@ -474,11 +478,11 @@ export function AlgoTiles({ summaries, funds, index, books = true }: { summaries
       ) : (
         <div className="space-y-5">
           {groups.map((g) => (
-            <section key={g.key} aria-label={g.key === "paper" ? "On paper" : "Real money"} data-money={g.key}>
+            <section key={g.key} aria-label={g.label} data-money={g.key}>
               {(groups.length > 1 || g.key === "paper") && (
                 <p className="mb-2 text-2xs text-ink-muted">
-                  <span className={`mr-2 font-semibold uppercase tracking-[0.16em] ${g.key === "paper" ? "text-warning" : "text-ink"}`}>{g.key === "paper" ? "On paper" : "Real money"}</span>
-                  {g.key === "paper" ? "Practice money, not real. It is in none of the figures above." : ""}
+                  <span className={`mr-2 font-semibold uppercase tracking-[0.16em] ${g.key === "paper" ? "text-warning" : g.key === "real" ? "text-ink" : "text-ink-muted"}`}>{g.label}</span>
+                  {g.note}
                 </p>
               )}
               <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
