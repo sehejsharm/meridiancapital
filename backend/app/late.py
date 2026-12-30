@@ -68,6 +68,7 @@ _flushing = threading.Lock()
 _refused_at: dict[str, float] = {}            # database path -> since when it has been refusing
 _refused_last: dict[str, float] = {}          # ...and the last time it did
 _damaged: set[str] = set()                    # ...because it is damaged: waiting will not help
+_busy: set[str] = set()                       # ...and the last time only because another save was holding it
 _alarmed: set[str] = set()                    # ...and that this has been said
 on_trouble: Callable[[bool, str], Any] | None = None      # (it began, what happened) -> tell the operator
 
@@ -80,8 +81,9 @@ def trying(db) -> Iterator[None]:
     try:
         with db.brief(0.0 if soon else WAIT_SEC):
             yield
-    except FAILED:
+    except FAILED as e:
         _refused_last[path] = time.monotonic()
+        (_busy.add if "locked" in str(e) else _busy.discard)(path)
         raise
 
 
@@ -113,8 +115,9 @@ def answer(db, text: str) -> str:
     if str(db.path) in _damaged:
         return (f"{text.rstrip('. ')}. This is not on record: the server's database is damaged, and a backup has to be "
                 f"put back (docs/RUNBOOK.md, section 5).")
-    return (f"{text.rstrip('. ')}. The server could not record this yet (its disk may be full) and will as soon as it "
-            f"can. If the server restarts before that, check this again.")
+    why = "its database was busy" if str(db.path) in _busy else "its disk may be full"
+    return (f"{text.rstrip('. ')}. The server could not record this yet ({why}) and will as soon as it can. If the "
+            f"server restarts before that, check this again.")
 
 
 def _put(db, record: _Record) -> bool:
@@ -182,5 +185,5 @@ def flush(db) -> int:
 def reset() -> None:
     """For tests: nothing waits, nothing was refused."""
     with _lock:
-        for memory in (_waiting, _refused_at, _refused_last, _damaged, _alarmed):
+        for memory in (_waiting, _refused_at, _refused_last, _damaged, _busy, _alarmed):
             memory.clear()

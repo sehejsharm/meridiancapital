@@ -277,7 +277,9 @@ def database_trouble(began: bool, what: str) -> dict:
     """The server cannot write to its database, or can again (app/late.py). Every other alert is read from the
     journal, which is what stands still then, so this one is sent without it."""
     if began:
-        why = RESTORE if "malformed" in what or "not a database" in what else "Most likely the server's disk is full"
+        why = (RESTORE if "malformed" in what or "not a database" in what
+               else "Something else on the server is holding it" if "locked" in what
+               else "Most likely the server's disk is full")
         return send(TITLES["cannot_save"],
                     f"Database: {what}\nThe journal, the trades and the figures on the desk stand still until it can be "
                     f"written. The program keeps running: watch its trade in the Angel One app. Stop and Emergency "

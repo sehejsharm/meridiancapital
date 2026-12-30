@@ -118,7 +118,7 @@ def test_every_stop_reaches_the_program(trading, name):
         r = client.post(path, json=body, headers=headers)
         assert r.status_code == 200, r.text
         assert (here / "sold").exists() and not ctx().fleet.is_running("kavach")
-        assert "could not record this yet" in r.json()["detail"], "the operator is told it is not on record"
+        assert "could not record this yet (its database was busy)" in r.json()["detail"], "the operator is told"
         assert client.get("/api/status", headers=headers).status_code == 200
     # Written down as soon as it can be, with when it happened.
     assert wait_for(lambda: late.waiting(db) == 0)
@@ -435,6 +435,24 @@ def test_records_are_written_in_order_with_when_they_happened(tmp_db):
     assert late.event(tmp_db, "info", "as usual") is True and tmp_db.events(1)[0]["message"] == "as usual"
 
 
+def test_the_answer_says_what_refused_it(tmp_db, monkeypatch):
+    """A save that another one held up is not a full disk. On 30 Dec 2026 a test machine's disk stalled for a second
+    during an emergency stop, and the answer to it told the operator that the disk may be full."""
+    with held(tmp_db):
+        assert late.event(tmp_db, "info", "first") is False
+        said = late.answer(tmp_db, "Stopped.")
+    assert said == ("Stopped. The server could not record this yet (its database was busy) and will as soon as it can. "
+                    "If the server restarts before that, check this again.")
+    assert late.flush(tmp_db) == 1 and late.answer(tmp_db, "Stopped.") == "Stopped."
+
+    def full(*_a, **_k):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(type(tmp_db), "add_event", full)
+    assert late.event(tmp_db, "info", "second") is False
+    assert "could not record this yet (its disk may be full)" in late.answer(tmp_db, "Stopped.")
+
+
 def test_a_stop_waits_once_not_once_a_record(tmp_db, monkeypatch):
     monkeypatch.setattr(late, "WAIT_SEC", 0.4)
     with held(tmp_db):
@@ -477,6 +495,9 @@ def test_the_operator_is_told_without_the_journal_and_when_it_is_over(tmp_db, mo
     notify.database_trouble(False, "3 records that waited for it are written.")
     assert [(s[2], s[3]) for s in sent] == [("cannot_save", "critical"), ("can_save", "info")]
     assert "Stop and Emergency stop still work" in sent[0][1] and "Angel One app" in sent[0][1]
+    assert "Most likely the server's disk is full" in sent[0][1]
+    notify.database_trouble(True, got[0][1])                    # ...which was held, and is not said to be full
+    assert "Something else on the server is holding it" in sent[2][1] and "disk is full" not in sent[2][1]
 
 
 def test_it_is_noticed_even_with_nothing_to_record(tmp_db, monkeypatch):
