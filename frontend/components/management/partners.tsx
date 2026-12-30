@@ -211,16 +211,14 @@ function PhoneFigures({ m }: { m: PartnerMoney }) {
       <Small label="Taken out" value={<FitMoney value={m.takenOut} />} sub={<Paid m={m} />} />
       <Small label="In the fund now" value={<FitMoney value={m.now} />} tone="text-ink font-semibold" />
       <Small label="Over the capital" value={<FitMoney value={m.over} signed />} tone={result(m.over)} />
-      <div className="col-span-2">
-        <Small label="Profit so far" value={<FitMoney value={m.profit} signed />} tone={result(m.profit)} sub={<Split m={m} />} />
-      </div>
+      <Small wide label="Profit so far" value={<FitMoney value={m.profit} signed />} tone={result(m.profit)} sub={<Split m={m} />} />
     </dl>
   );
 }
 
-function Small({ label, value, sub, tone = "text-ink" }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
+function Small({ label, value, sub, tone = "text-ink", wide = false }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string; wide?: boolean }) {
   return (
-    <div className="min-w-0">
+    <div className={wide ? "col-span-2 min-w-0" : "min-w-0"}>
       <dt className="text-[0.625rem] uppercase tracking-[0.12em] text-ink-muted">{label}</dt>
       <dd className={`mt-0.5 min-w-0 text-xs tabular-nums ${tone}`}>{value}</dd>
       {sub && <dd className="tabular-nums">{sub}</dd>}

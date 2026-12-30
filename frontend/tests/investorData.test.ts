@@ -167,6 +167,28 @@ test("chart periods slice from their start with a baseline day, and index from 1
   assert.deepEqual(slicePeriod([], "1M"), []);
 });
 
+test("the chart since inception says the return the figures above it say, the first day's loss included", () => {
+  const nav = readNav([
+    { date: "2026-11-02", value: "99500", net_return_pct: "-0.5", flows: "100000" },
+    { date: "2026-11-03", value: "101490", net_return_pct: "2" },
+    { date: "2026-11-04", value: "151490", net_return_pct: "0", flows: "50000" },
+  ]);
+  for (const period of ["ALL", "1Y", "YTD"] as const) {
+    const days = slicePeriod(nav, period);
+    assert.deepEqual([days.length, days[0].date, days[0].value, days[0].ret, days[0].flow], [4, "2026-11-02", 100000, null, 100000], period);
+    assert.equal(days[1].flow, 0, "the money paid in is marked once, where it came in");
+    assert.ok(Math.abs((compound(days.slice(1), null) ?? 0) * 100 - (periodReturns(nav).itd ?? 0)) < 1e-9, period);
+    const idx = growthIndex(days);
+    assert.equal(idx[0].index, 100);
+    assert.ok(Math.abs(idx[3].index - 100 * 0.995 * 1.02) < 1e-9);
+    assert.ok(Math.abs((maxDrawdown(days) ?? 0) - -0.5) < 1e-9, "a fall on the first day is a fall");
+  }
+  // A period that begins after the account did is measured from the day before it, as ever.
+  assert.equal(slicePeriod(NAV, "1M")[0].date, "2026-01-02");
+  // Days without a return of their own cannot be measured from the money paid in.
+  assert.equal(slicePeriod(readNav([{ date: "2026-03-02", value: "100000" }, { date: "2026-03-03", value: "110000" }]), "ALL").length, 2);
+});
+
 test("capital activity reads newest first with friendly labels", () => {
   const t = readTransactions({ transactions: [
     { id: 1, type: "call", amount: "1000000", date: "2026-01-05" },

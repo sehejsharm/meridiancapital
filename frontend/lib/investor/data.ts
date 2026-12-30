@@ -231,15 +231,21 @@ export function periodStart(period: ChartPeriod, last: string): string | null {
   return d.toISOString().slice(0, 10);
 }
 
-/** The days a chart period shows, with the day before it as the baseline when there is one. */
+/**
+ * The days a chart period shows, after the point they are measured from: the day before, or, where the account begins
+ * inside the period, the money paid in on its first day. Without that point the first day's own profit or loss was left
+ * out, and the chart said another return "since inception" than the figure above it.
+ */
 export function slicePeriod(points: NavPoint[], period: ChartPeriod): NavPoint[] {
   const last = points[points.length - 1]?.date;
   if (!last) return [];
   const start = periodStart(period, last);
-  if (start === null) return points;
-  const from = points.findIndex((p) => p.date >= start);
+  const from = start === null ? 0 : points.findIndex((p) => p.date >= start);
   if (from === -1) return [];
-  return points.slice(Math.max(0, from - 1));
+  if (from > 0) return points.slice(from - 1);
+  const [first, ...rest] = points;
+  if (first.ret === null) return points;
+  return [{ date: first.date, value: first.flow > 0 ? first.flow : null, ret: null, flow: first.flow }, { ...first, flow: 0 }, ...rest];
 }
 
 /** Growth of 100 over the given days: the first day is the base. */

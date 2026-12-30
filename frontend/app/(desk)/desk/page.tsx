@@ -214,9 +214,16 @@ function Deck() {
           setRemoving(null);
           setNotice(null);
           setRemoved(text);
+          window.scrollTo({ top: 0 }); // the card is gone from under the finger; the line that says so is up here
           void loadAlgos();
         }}
       />
+
+      {removed && (
+        <div role="status" className="rounded-lg border border-good/40 bg-good/10 px-4 py-3 text-xs text-good">
+          {removed}
+        </div>
+      )}
 
       <HolidayNotice />
       {scopeId && <NoTradeNotice algo={scopeId} />}
@@ -232,12 +239,6 @@ function Deck() {
       {notice && (
         <div role="alert" className="rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical">
           {notice}
-        </div>
-      )}
-
-      {removed && (
-        <div role="status" className="rounded-lg border border-good/40 bg-good/10 px-4 py-3 text-xs text-good">
-          {removed}
         </div>
       )}
 

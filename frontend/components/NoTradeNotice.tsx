@@ -14,10 +14,9 @@ import { pollWhileVisible } from "@/lib/pollWhileVisible";
  */
 function NoTradeNoticePanel({ always = false, algo = null }: { always?: boolean; algo?: string | null }) {
   const [outlook, setOutlook] = useState<ExpiryOutlook | null>(null);
-  useEffect(() => {
-    const path = `/market/expiry-outlook${algo ? `?algo=${encodeURIComponent(algo)}` : ""}`;
-    return pollWhileVisible(() => { apiGet<ExpiryOutlook>(path).then(setOutlook).catch(() => setOutlook(null)); }, 300_000);
-  }, [algo]);
+  useEffect(() => pollWhileVisible(() => {
+    apiGet<ExpiryOutlook>(`/market/expiry-outlook${algo ? `?algo=${encodeURIComponent(algo)}` : ""}`).then(setOutlook).catch(() => setOutlook(null));
+  }, 300_000), [algo]);
   const n = expiryNotice(outlook);
   if (!n || (n.tone === "ok" && !always)) return null;
   const blocked = n.tone === "blocked";

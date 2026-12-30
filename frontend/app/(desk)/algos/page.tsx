@@ -162,6 +162,7 @@ export default function AlgosPage() {
           setRemoving(null);
           setError(null);
           setRemoved(text);
+          window.scrollTo({ top: 0 });
           void load();
         }}
       />

@@ -45,6 +45,8 @@ const SAMPLES = {
   "/equity?limit=600&daily=0*": ["/equity?limit=600&daily=0", "/equity?limit=600&daily=0&algo=check"],
   "/trades?limit=80&summary=0*": ["/trades?limit=80&summary=0", "/trades?limit=80&summary=0&algo=check"],
   "/snapshot?algo=*": ["/snapshot?algo=check"],
+  "/market/chain*": ["/market/chain", "/market/chain?algo=check"],
+  "/market/expiry-outlook*": ["/market/expiry-outlook", "/market/expiry-outlook?algo=check"],
   "/views?page=*": ["/views?page=blotter"],
 };
 /** Not checked here, and why. */

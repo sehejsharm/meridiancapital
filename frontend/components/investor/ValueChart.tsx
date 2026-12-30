@@ -28,10 +28,9 @@ export function ValueChart({ points, unit }: { points: NavPoint[]; unit: MoneyUn
   const hasValues = sliced.some((p) => p.value !== null);
   const effectiveMode: Mode = hasValues ? mode : "growth";
   const series = useMemo(() => {
-    if (effectiveMode === "growth") return growthIndex(sliced).map((g) => ({ date: g.date, y: g.index }));
-    return sliced.filter((p) => p.value !== null).map((p) => ({ date: p.date, y: p.value as number }));
+    if (effectiveMode === "growth") return growthIndex(sliced).map((g) => ({ date: g.date, y: g.index, flow: 0 }));
+    return sliced.filter((p) => p.value !== null).map((p) => ({ date: p.date, y: p.value as number, flow: p.flow }));
   }, [sliced, effectiveMode]);
-  const flows = useMemo(() => new Map(sliced.filter((p) => p.flow !== 0).map((p) => [p.date, p.flow])), [sliced]);
 
   const geo = useMemo(() => {
     if (series.length < 2) return null;
@@ -56,7 +55,7 @@ export function ValueChart({ points, unit }: { points: NavPoint[]; unit: MoneyUn
     return { x, y, d, area, ticks, lo, hi };
   }, [series]);
 
-  const periodReturn = compound(sliced, sliced[0]?.date ?? null);
+  const periodReturn = compound(sliced.slice(1), null); // the first point is what the days are measured from
   const drawdown = maxDrawdown(sliced);
   const up = (series[series.length - 1]?.y ?? 0) >= (series[0]?.y ?? 0);
   const fmtY = (v: number) => (effectiveMode === "growth" ? v.toFixed(1) : inrShort(v));
@@ -153,17 +152,16 @@ export function ValueChart({ points, unit }: { points: NavPoint[]; unit: MoneyUn
               <path d={geo.d} fill="none" stroke="url(#inv-line)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
             </svg>
             {/* Contributions and withdrawals on the value line. */}
-            {effectiveMode === "value" &&
-              series.map((s, i) =>
-                flows.has(s.date) ? (
-                  <span
-                    key={s.date}
-                    className={`inv-area pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[color:var(--plane)] ${(flows.get(s.date) ?? 0) > 0 ? "bg-brand" : "bg-put"}`}
-                    style={{ left: `${(geo.x(i) / W) * 100}%`, top: `${(geo.y(s.y) / H) * 100}%` }}
-                    title={`${(flows.get(s.date) ?? 0) > 0 ? "Contribution" : "Withdrawal"} ${dateLabel(s.date)}`}
-                  />
-                ) : null,
-              )}
+            {series.map((s, i) =>
+              s.flow !== 0 ? (
+                <span
+                  key={i}
+                  className={`inv-area pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[color:var(--plane)] ${s.flow > 0 ? "bg-brand" : "bg-put"}`}
+                  style={{ left: `${(geo.x(i) / W) * 100}%`, top: `${(geo.y(s.y) / H) * 100}%` }}
+                  title={`${s.flow > 0 ? "Contribution" : "Withdrawal"} ${dateLabel(s.date)}`}
+                />
+              ) : null,
+            )}
             {geo.ticks.map((t) => (
               <span key={`l${t}`} className="pointer-events-none absolute right-0 -translate-y-1/2 rounded bg-plane/70 px-1 text-[10px] text-ink-muted tnum" style={{ top: `${(geo.y(t) / H) * 100}%` }}>
                 {fmtY(t)}
@@ -182,10 +180,10 @@ export function ValueChart({ points, unit }: { points: NavPoint[]; unit: MoneyUn
                 >
                   <span className="block text-[10px] uppercase tracking-[0.14em] text-ink-muted">{dateLabel(h.date)}</span>
                   <span className="mt-0.5 block whitespace-nowrap text-sm text-ink tnum">{effectiveMode === "growth" ? h.y.toFixed(2) : inr(h.y, unit)}</span>
-                  {flows.has(h.date) && effectiveMode === "value" && (
+                  {h.flow !== 0 && (
                     <span className="mt-0.5 block whitespace-nowrap text-[10px] text-brand tnum">
-                      {(flows.get(h.date) ?? 0) > 0 ? "Contribution " : "Withdrawal "}
-                      {inr(Math.abs(flows.get(h.date) ?? 0), unit)}
+                      {h.flow > 0 ? "Contribution " : "Withdrawal "}
+                      {inr(Math.abs(h.flow), unit)}
                     </span>
                   )}
                 </span>
