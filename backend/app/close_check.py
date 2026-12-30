@@ -161,8 +161,20 @@ def compare(trades: list[dict], fills: list[dict], positions: list[dict]) -> lis
     return findings
 
 
-def ask_angel(db, day: str) -> dict:
-    """Run the read-only Angel process and return what it wrote. Never raises."""
+def _logins(trades: list[dict]) -> list[tuple[str | None, list[dict]]]:
+    """The day's real-money trades by the Angel login they were made with: a program's own, or the server's (None)."""
+    own = sorted({a for a in (str(t.get("algo_id") or "") for t in trades) if child_env.login_of(a) in ("own", "incomplete")})
+    shared = [t for t in trades if t.get("algo_id") not in own]
+    return ([(None, shared)] if angel_configured() else []) + [(a, [t for t in trades if t.get("algo_id") == a]) for a in own]
+
+
+def ask_angel(db, day: str, algo_id: str | None = None) -> dict:
+    """Run the read-only Angel process, with this program's own login or the server's, and return what it wrote.
+    Never raises."""
+    try:
+        env = child_env.for_program(algo_id=algo_id)       # the Angel credentials, not the dashboard's secrets
+    except child_env.LoginIncomplete as e:
+        return {"ok": False, "reason": str(e)}
     data_dir = Path(db.path).parent
     work = data_dir / "research"
     try:
@@ -172,11 +184,11 @@ def ask_angel(db, day: str) -> dict:
     except OSError as e:
         return {"ok": False, "reason": f"cannot write to {work}: {type(e).__name__}"}
     backend = Path(__file__).resolve().parent.parent
-    env = child_env.for_program()       # the Angel credentials, not the dashboard's secrets
     env["PYTHONPATH"] = str(backend) + os.pathsep + env.get("PYTHONPATH", "")
     try:
         proc = subprocess.run(  # noqa: S603 - our own module, fixed arguments
-            [sys.executable, "-m", "app.angel_after_close", "--day", day, "--out", out, "--dir", str(work)],
+            [sys.executable, "-m", "app.angel_after_close", "--day", day, "--out", out, "--dir", str(work),
+             *(["--no-candles"] if algo_id else [])],      # the day's prices are kept once, with the server's login
             cwd=str(work), env=env, capture_output=True, timeout=ANGEL_TIMEOUT_SEC, check=False,
         )
         try:
@@ -205,22 +217,25 @@ def run(db, day: str, *, running: bool = False, angel=ask_angel) -> dict:
                     "trades": len(rec["trades"]), "angel": None, "fills": [], "research": None}
     if not angel_enabled():
         result["angel"] = "off (MERIDIAN_AFTER_CLOSE_ANGEL=0)"
-    elif not angel_configured():
+    elif not (logins := _logins(rec["trades"])):
         result["angel"] = "not asked: the Angel credentials are not in the server's settings"
     elif running:
         result["angel"] = "not asked: a program is still running, and a second login would log it out"
     else:
-        got = angel(db, day)
-        if got.get("ok"):
-            result["angel"] = "asked"
-            result["fills"] = got.get("fills") or []
-            result["research"] = got.get("research")
-            findings += compare(rec["trades"], result["fills"], got.get("positions") or [])
-        else:
-            result["angel"] = f"could not be asked: {got.get('reason') or 'no reason given'}"
-            findings.append({"level": "warn", "kind": "angel_unread",
-                             "text": f"Angel's books were not read ({got.get('reason') or 'unknown'}); "
-                                     f"only the desk's own records were checked"})
+        result["angel"] = "asked"
+        for own, trades in logins:
+            got = angel(db, day, own) if own else angel(db, day)
+            whose = f"{(db.algo(own) or {}).get('name') or own}'s own account: " if own else ""
+            if got.get("ok"):
+                fills = got.get("fills") or []
+                result["fills"] += fills
+                result["research"] = result["research"] or got.get("research")
+                findings += [{**f, "text": whose + f["text"]} for f in compare(trades, fills, got.get("positions") or [])]
+            else:
+                result["angel"] = f"could not be asked: {whose}{got.get('reason') or 'no reason given'}"
+                findings.append({"level": "warn", "kind": "angel_unread",
+                                 "text": f"{whose}Angel's books were not read ({got.get('reason') or 'unknown'}); "
+                                         f"only the desk's own records were checked"})
     result["findings"] = findings
     worst = "ok"
     if any(f["level"] == "critical" for f in findings):

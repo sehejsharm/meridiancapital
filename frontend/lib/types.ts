@@ -1,5 +1,6 @@
 /** Mirrors the snapshot contract published by the engine (engine/runner.py). */
 
+import type { AngelLogin } from "./angelLogin.ts";
 import type { LossExits } from "./lossExits.ts";
 import type { SlippageReport } from "./slippage.ts";
 
@@ -595,6 +596,8 @@ export interface Algo {
   display_name?: string | null;
   /** Which Angel One account it trades, as the owner labelled it. Masked while presenting. */
   angel_account_label?: string | null;
+  /** Which Angel login the server gives it. For the owner only; absent on an older server. */
+  angel_login?: AngelLogin;
   kind: "builtin" | "uploaded";
   mode: "paper" | "live";
   active_version: number | null;

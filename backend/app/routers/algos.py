@@ -19,7 +19,7 @@ from app.params import NEW_ALGO_ID
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, late, log_redact, paper_first, program_control, shadow, trade_watch
+from app import algo_meta, child_env, code_redact, late, log_redact, paper_first, program_control, shadow, trade_watch
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
@@ -179,6 +179,8 @@ def _algo_view(db, algo: dict) -> dict:
         "control_file": program_control.supported(db, algo) if algo.get("kind") != "builtin" else False,
         # Three full paper sessions before real money: the count for the active version.
         "paper_first": paper_first.status(db, algo, counts) if algo.get("kind") != "builtin" else None,
+        # Which Angel login the server gives it: its own, or the one it shares. Never the login itself.
+        "angel_login": child_env.login_of(algo["id"]),
     }
 
 
@@ -188,7 +190,7 @@ def _for(principal: Principal, view: dict) -> dict:
     not the gate's per-check detail (it is drawn from the code)."""
     if principal.has_owner_powers:
         return view
-    out = dict(view)
+    out = {k: v for k, v in view.items() if k != "angel_login"}
     out["versions"] = [{k: v for k, v in ver.items() if k != "gate_report"} for ver in view.get("versions") or []]
     if isinstance(out.get("active"), dict):
         out["active"] = {k: v for k, v in out["active"].items() if k != "gate_report"}

@@ -12,6 +12,7 @@ import { ShadowPanel } from "@/components/ShadowPanel";
 import { Badge, Button, Card, Empty, Field } from "@/components/ui";
 import { apiDelete, apiGet, apiPost } from "@/lib/client-api";
 import { fetchAlgo } from "@/lib/algos";
+import { angelLoginText } from "@/lib/angelLogin";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istDateTime } from "@/lib/format";
 import { gateText } from "@/lib/gate";
@@ -178,6 +179,9 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
               />
             )}
             <Field label="Gate" value={gateText(algo.gate.status, algo.runtime_kind)} />
+            {angelLoginText(algo.angel_login) && (
+              <Field label="Angel login" value={angelLoginText(algo.angel_login)} mono={false} />
+            )}
           </dl>
 
           {(() => {

@@ -105,12 +105,13 @@ code 3 when a trade is left open, two copies of the state file, `equity` left em
   Never carry on with an empty one: that forgets an open position.
 
 ### 2.4 One live algorithm at a time
-- All algorithms share **one Angel account** (`ANGEL_*` credentials). Angel reports positions
-  per account, so two live programs can't tell their positions apart. The dashboard **refuses**
-  to start a second algorithm on `--live` while another is live.
+- Algorithms share **one Angel account** (the server's `ANGEL_*` credentials), unless the server's settings
+  hold a login for one of them alone (section 3). Angel reports positions per account, so two live programs on
+  one can't tell their positions apart. The dashboard **refuses** to start a second algorithm on `--live` while
+  another is live, whatever account it uses.
 - Any number of algorithms can run on **paper** alongside the live one.
 - A new algorithm therefore runs on paper until the owner decides to make it the live one.
-  Running two live strategies would need a second Angel account and server change. Not supported today.
+  Two live strategies at once, each on its own account, are not supported today.
 
 ---
 
@@ -126,6 +127,9 @@ code 3 when a trade is left open, two copies of the state file, `equity` left em
 | `MERIDIAN_TRADING_MODE` | `paper` or `live` |
 | `MERIDIAN_ALGO_ID` | The algorithm's id on the desk |
 
+- **One program, one login.** A program on another Angel account has its own four values in the server's settings
+  (`docs/RUNBOOK.md`, section 10). It reads the same names as above: the server hands it its own login under them,
+  and never another program's. With one of the four missing it is not started.
 - Read with `os.environ.get(...)`. If a credential is missing in live mode, print
   `Refusing to start: <which> missing` and exit with code 2. Never fall back to a hard-coded value.
 - Never print, log or write any of them to a file. The dashboard blanks what it recognises (by name, by

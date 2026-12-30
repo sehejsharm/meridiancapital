@@ -226,6 +226,29 @@ After rotating keys at Angel, update both the program file and these settings.
 Reliability → Server shows whether they are set. A v14 program with any missing stops at start-up and names
 what is missing; it places no order. Keep the previous version until one paper session has logged in and run.
 
+### A program on another Angel account
+
+Every program is given the login above, unless the settings hold one for it alone. To give one its own, outside
+market hours (`trishul` stands for the id under the program's name on its page):
+
+```bash
+sudo /opt/meridian/backend/.venv/bin/python ~/meridiancapital/backend/scripts/set_angel_credentials.py --for trishul
+```
+
+It asks for that account's four values and saves them as `ANGEL_API_KEY__TRISHUL` and so on: the id in capitals, with
+`_` for `-`. From its next start the program is given this login and no other, and no other program is given it. Its
+page then says "Angel login: Its own", and its start line in the Journal ends in "with its own Angel login". With one
+of the four missing it is not started, because the server's login would put it on the wrong account. To undo it, delete
+the four lines and restart the API.
+
+Three things stay as they are:
+
+- **One program on real money at a time**, also with two accounts.
+- **Angel registers a server's address for one client.** Before a second account can place real orders from this server,
+  Angel has to accept the same address for its API key. Paper places no orders; its first start shows whether Angel
+  takes the login and gives prices from an address it has not been told of.
+- **Memory.** Every program takes its own; look at Reliability → Server before adding one to a 1 GB server.
+
 ## 11. Exit settings (v14 and later)
 
 Controls → Exit settings shows the seven exit figures the program starts with. They can be changed only while the

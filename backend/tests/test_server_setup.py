@@ -321,9 +321,10 @@ def test_the_look_at_the_server_gives_nothing_away_and_changes_nothing(tmp_path)
         d.mkdir(parents=True)
     kept = {"MERIDIAN_JWT_SECRET": "jwt-" + "s" * 40, "MERIDIAN_RELAY_SECRET": "short-relay", "ANGEL_API_KEY": "angel-key-77",
             "ANGEL_PASSWORD": "4711", "MERIDIAN_TELEGRAM_BOT_TOKEN": "12345:telegram-token", "MERIDIAN_MISSPELT": "typed-by-hand",
-            "MERIDIAN_OPERATOR": "the-owners-name"}
+            "MERIDIAN_OPERATOR": "the-owners-name", "ANGEL_API_KEY__SECRET_STRATEGY": "own-key-88",
+            "ANGEL_PASSWORD__SECRET_STRATEGY": "5822", "ANGEL_APIKEY__SECRET_STRATEGY": "typed-wrong-99"}
     (etc / "meridian.env").write_text("".join(f"{k}={v}\n" for k, v in kept.items()) + "MERIDIAN_TRADING_MODE=live\n")
-    (app / "config.py").write_text(" ".join(k for k in (*kept, "MERIDIAN_TRADING_MODE") if k != "MERIDIAN_MISSPELT"))
+    (app / "config.py").write_text(" ".join(k for k in (*kept, "MERIDIAN_TRADING_MODE") if k != "MERIDIAN_MISSPELT" and "__" not in k))
     (tmp_path / "etc/caddy/Caddyfile").write_text(OLDEST.replace("api.meridiancapital.example", "private-name.example.org"))
     site = app.parent / ".venv/lib/python3.12/site-packages"
     for package in ("uvicorn-0.34.0", "pyasn1_modules-0.4.1", "numpy-2.5.5", "colorama-0.4.6"):
@@ -346,7 +347,8 @@ def test_the_look_at_the_server_gives_nothing_away_and_changes_nothing(tmp_path)
         assert value not in r.stdout.replace("_SECRET", "").replace("secrets", "").replace("a secret", ""), value
     assert "ok   MERIDIAN_JWT_SECRET: there" in r.stdout and "LOOK MERIDIAN_RELAY_SECRET: there, and short" in r.stdout
     assert "BAD  MERIDIAN_DATA_KEY: missing" in r.stdout and "TRADING_MODE=live" in r.stdout
-    assert "perhaps misspelt: MERIDIAN_MISSPELT\n" in r.stdout
+    assert "perhaps misspelt: ANGEL_APIKEY__..., MERIDIAN_MISSPELT\n" in r.stdout and "STRATEGY" not in r.stdout
+    assert "BAD  programs with an Angel login of their own: 1, not complete: 1 (those are not started)" in r.stdout
     assert ("LOOK 2 of 4 Python packages are not at the tested versions: absent missing (tested: 1.0), "
             "pyasn1-modules 0.4.1 (tested: 0.4.2). On an evening:") in r.stdout
     assert "approved devices: 0" in r.stdout and "holds the secrets of signed-in devices" in r.stdout
