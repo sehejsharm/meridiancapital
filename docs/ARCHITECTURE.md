@@ -256,6 +256,7 @@ its own for every request (five of them were more than half of a small request's
   summary, retention, machine warnings), `telemetry.py` and `shared/db_watch.py` (access log, service
   levels, and the database statements each request ran: `docs/RUNBOOK.md` section 17), `late.py` (records
   the database would not take, written when it does), `room.py` (disk space held back for a full disk),
+  `last_run.py` (how the service ended the last time, said when it is back),
   `build.py`, `hub.py`, `config.py`.
 - **Built-in engine** (`engine/`, retired by default via `MERIDIAN_BUILTIN_RETIRED`):
   `runner.py`, `strategy.py`, `config.py`, `broker.py` (Angel SmartAPI, shared rate budget
@@ -303,11 +304,11 @@ Failure modes:
 
 | What fails | What happens |
 |---|---|
-| API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them and files what they printed meanwhile. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. |
+| API crashes or redeploys | Programs keep trading; systemd restarts the API (2 s after a crash), which re-adopts them and files what they printed meanwhile. Caddy holds the desk's reads until it answers, up to 8 s, so a page only updates a little late; an action fails at once and says so, because two held back together could arrive in the wrong order. An end nobody ordered, or any during a session, is on the phone, in the journal and on the Deck's health card (`last_run.py`). |
 | A program ends with an error | On the phone at once, with the reason. The scheduler starts it again after 30 s (it looks every 15 s), at most 5 times a session, then waits for a person, which is on the phone too. If it comes back without the trade it held, TRADE FORGOTTEN is raised. With `MERIDIAN_RESTART_AFTER_CRASH=0` it is not started again: it stays down, the next mornings too, until somebody looks in Angel and presses Start. An API restart forgets how it ended: during the session what is armed is then started at once. |
 | A program ends while the API is down, or after the API had been restarted | On the phone, "reason unknown", with its last output: only the API that started it learns its exit code. Its run gets its end all the same, so the uptime and the paper-session count stay true. Armed and in the session, it is started again at once. |
 | An armed program is down for any other reason (its start is refused) | On the phone within a minute of the open, once a day, with the reason. |
-| VM reboots | Programs end without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. |
+| VM reboots | Programs end without selling; an open trade is left to its stop at the exchange. systemd starts the API, which says what was open; the scheduler starts armed algorithms if inside the window. During a session "THE SERVER RESTARTED" is on the phone (`last_run.py`). |
 | Relay secret missing | API answers only `/health`; trading and the scheduler unaffected. |
 | WebSocket fails | Dashboard falls back to polling and shows it. |
 | Feed process down | Caddy serves the live feed from the API instead; systemd restarts it. |

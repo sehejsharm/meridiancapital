@@ -471,3 +471,26 @@ save again" and "The server's disk has room again" arrive by themselves.
 
 A backup needs room for two copies of the database plus 1 GB, and is not made without it ("NO ROOM FOR A BACKUP" in
 `journalctl -u meridian-backup -u meridian-backup-hourly`); a missed one is alerted the next morning.
+
+## 23. "The desk's service ended by itself", "THE SERVER RESTARTED"
+
+The desk says how it ended the last time as soon as it is back: on the phone, in the Journal (a line that begins with
+`restart:`) and in the row **Last restart** under Backend health on the Deck, which stays yellow for a day.
+
+| It says | What happened | What to do |
+|---|---|---|
+| The desk's service ended by itself, and is back | It crashed, or was ended for lack of memory, and systemd started it again. The programs are processes of their own: they traded on. | Nothing at once. After the close, find out why (below). |
+| THE SERVER RESTARTED | The whole machine went down during a session. The programs that were running ended with it, without selling; armed ones are started again. | Look at the position in the **Angel One app** first, then compare it with the desk. |
+| The desk's service was restarted during the session | An update, or a command on the server, told it to. The programs traded on. | Nothing, if that was you. |
+
+An evening update is not reported: only the row on the Deck shows it.
+
+**Why it ended**, on the server, after the close:
+
+    sudo python3 -I ~/meridiancapital/backend/deploy/server_check.py
+
+Under "the desk" it says how often the service came back by itself and how it ended each time in the last seven days:
+`killed, 9/KILL, for lack of memory`; `dumped, 11/SEGV` or `exited, 1/FAILURE` is a crash, and the lines before it are in
+`sudo journalctl -u meridian-api`. Under "the machine" it says how long the server has been up, and what uses its memory.
+
+**For lack of memory:** run one program less, or move to a larger server (docs/DEPLOYMENT.md, "Moving to a new VM").

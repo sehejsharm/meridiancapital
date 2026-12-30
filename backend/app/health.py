@@ -12,6 +12,7 @@ import os
 import shutil
 import time
 
+from app import last_run
 from app.build import build_info
 
 # Thresholds from QUICK_CHECKLIST: alert above warn, stop trading above critical.
@@ -325,8 +326,8 @@ def collect(db, fleet) -> dict:
                 "unit": "%",
                 "state": _grade(mem["swap_used_fraction"], SWAP_WARN, 0.75, higher_is_worse=True),
                 "detail": (
-                    f"{mem['swap_used_mb']:,.0f} of {mem['swap_total_mb']:,.0f} MB — "
-                    f"swapping means the loop is already running slow"
+                    f"{mem['swap_used_mb']:,.0f} of {mem['swap_total_mb']:,.0f} MB — the server is short of memory: "
+                    f"what is not in use is kept on disk, and is slower when it is needed"
                 ),
             })
 
@@ -343,6 +344,9 @@ def collect(db, fleet) -> dict:
             else "none on real money"
         ),
     })
+    restart = last_run.check()
+    if restart:
+        checks.append(restart)
 
     worst = "ok"
     for c in checks:

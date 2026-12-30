@@ -21,7 +21,7 @@ import ipaddress
 
 from app.programs import cached_fact, runtime_of_version
 from engine import config as engine_config
-from engine.broker import real_public_ip
+from engine.public_ip import real_public_ip
 
 K_SEEN = "server:address_seen"          # {"fingerprint", "day"} of the last address this server was at
 

@@ -15,6 +15,8 @@
 * **Restore-test report** — each new monthly restore-test result (pass or fail, with
   how long the restore took) goes to the alert channel within a tick of the script
   writing it (``backups.restore_report``).
+* **Restart report** — the service is back after an end nobody ordered, or during a session
+  (``last_run``): said on the phone once.
 * **Trade paths** — each closed trade's price path, stored from what was recorded
   (``trade_paths``), past trades backfilled a batch at a time.
 
@@ -31,8 +33,8 @@ import time
 import urllib.request
 from datetime import date
 
-from app import (backups, close_check, early_signs, health, journal, late, notify, retention, server_address, telemetry,
-                 weekly)
+from app import (backups, close_check, early_signs, health, journal, last_run, late, notify, retention, server_address,
+                 telemetry, weekly)
 from engine.clock import now_ist
 from shared.market_calendar import is_trading_day
 
@@ -303,6 +305,13 @@ class Upkeep:
                           + ("" if sent else " (no alert channel is set up, so it was not sent)"), source="api")
         return found
 
+    def restart_report(self, now) -> dict | None:
+        """The service came back after an end nobody ordered, or in the middle of a session (app/last_run.py)."""
+        found = last_run.to_say()
+        if found:
+            self.sender(last_run.title(found), last_run.text(found), "restarted", found["level"])
+        return found
+
     def feed_sample(self, now) -> bool | None:
         """One feed-freshness sample for the SLO section, in market hours (app/telemetry.py)."""
         return telemetry.sample_feed(self.db, self.fleet, now)
@@ -339,7 +348,8 @@ class Upkeep:
         if time.time() - self._beat_at >= HEARTBEAT_EVERY_SEC:
             self._beat_at = time.time()
             self._guard("heartbeat", lambda: self.beat(now))
-        for name, job in (("after-close check", self.after_close), ("early signs", self.early_signs),
+        for name, job in (("restart report", self.restart_report),
+                          ("after-close check", self.after_close), ("early signs", self.early_signs),
                           ("weekly summary", self.weekly_summary),
                           ("journal retention", self.journal_retention), ("machine check", self.machine_warnings),
                           ("server address", self.address_check),

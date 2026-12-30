@@ -152,6 +152,7 @@ def machine() -> None:
     free = memory["MemAvailable"] / memory["MemTotal"]
     when(free > 0.15, f"{os.cpu_count()} CPUs, load {os.getloadavg()[1]:.2f}; {memory['MemTotal'] / 1048576:.1f} GB of memory, "
                       f"{free:.0%} free; swap used {(memory['SwapTotal'] - memory['SwapFree']) / 1024:.0f} MB; up {up / 86400:.0f} days")
+    say("ok", f"what uses the memory, and how much more of it is kept on disk: {largest()}")
     restart = ROOT / "run/reboot-required"
     when(not restart.exists(), "no restart is waiting" if not restart.exists() else
          f"an update waits for a restart of the machine, since {ago(restart.stat().st_mtime)}: on an evening, not in market hours")
@@ -297,6 +298,37 @@ def files() -> None:
                                                                           else "holds the secrets of signed-in devices"))
 
 
+def largest() -> str:
+    """The programs that hold the most memory: MB in use, plus MB parked on disk."""
+    held: dict[str, list[float]] = {}
+    for p in Path("/proc").glob("[0-9]*"):
+        try:
+            text, args = (p / "status").read_text(), (p / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:                               # it has ended meanwhile
+            continue
+        size = [int(m[1]) / 1024 if (m := re.search(rf"^{k}:\s+(\d+)", text, re.M)) else 0.0 for k in ("VmRSS", "VmSwap")]
+        program = re.search(r"/programs/([\w.-]+)/", args)
+        name = ("the desk" if "app.main:app" in args else "the live feed" if "app.feed_main:app" in args else
+                f"program {program[1]}" if program else text.split("\n", 1)[0].removeprefix("Name:").strip())
+        held[name] = [a + b for a, b in zip(held.get(name, [0.0, 0.0]), size, strict=True)]
+    top = sorted(held.items(), key=lambda x: -sum(x[1]))[:7]
+    return ", ".join(f"{name} {ram:.0f} + {disk:.0f}" for name, (ram, disk) in top) + " (MB)"
+
+
+def ends(unit: str) -> list[str]:
+    """How the service ended in the last seven days when nobody told it to, in systemd's own words."""
+    said, why = [], ""
+    for line in out("journalctl", "_PID=1", "-u", unit, "--since", "-7days", "--no-pager", "-q", "-o", "short-unix", timeout=60).splitlines():
+        if "OOM killer" in line:
+            why = ", for lack of memory"
+        m = re.match(r"([\d.]+) .*Main process exited, code=(\w+), status=(\S+)", line)
+        if m and m[3] not in ("0/SUCCESS", "15/TERM"):
+            said.append(f"{unit} ended by itself on {datetime.fromtimestamp(float(m[1]), IST):%d %b at %H:%M:%S} IST: {m[2]}, {m[3]}{why}")
+        if m or "Started " in line:
+            why = ""
+    return said[-3:]
+
+
 # ── the desk ─────────────────────────────────────────────────────────────────
 @part("the desk")
 def desk() -> None:
@@ -316,6 +348,8 @@ def desk() -> None:
         when(s.get("ActiveState") == "active" and s.get("NRestarts", "0") == "0" and s.get("UnitFileState") == "enabled",
              f"{unit}: {s.get('ActiveState', '?')}, started {ago(t) if t else '?'}, came back by itself {s.get('NRestarts', '?')} times, "
              f"{mb}, {s.get('UnitFileState', '?')} at boot", "LOOK" if s.get("ActiveState") == "active" else "BAD")
+        for line in ends(unit):
+            say("LOOK", line)
     for port, what in ((8080, "the API"), (8081, "the live feed")):
         start = time.monotonic()
         try:

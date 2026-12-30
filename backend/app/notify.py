@@ -100,6 +100,7 @@ TITLES = {
     # Sent by the desk's housekeeping (app/upkeep.py), not read from the journal.
     "close_check": "After-close check", "weekly": "Week in review", "machine": "Server needs attention",
     "backups": "Backups need attention", "restore_test": "Restore test",
+    "restarted": "The desk's service restarted",
 }
 
 

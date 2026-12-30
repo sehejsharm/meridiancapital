@@ -33,6 +33,7 @@ from engine.config import (
     SCRIP_CACHE,
     SCRIP_URL,
 )
+from engine.public_ip import real_public_ip  # noqa: F401 - engine/runner.py takes it from here
 
 
 @dataclass
@@ -203,20 +204,6 @@ def _net_qty(row: dict) -> int:
         return int(float(row.get("netqty") or 0))
     except (TypeError, ValueError):
         return 0
-
-
-def real_public_ip(timeout: float = 5.0) -> str | None:
-    """The address this machine's traffic actually leaves from, or None."""
-    for url in ("https://api.ipify.org", "https://checkip.amazonaws.com"):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "meridian"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 - https pinned
-                ip = r.read().decode().strip()
-            if ip and len(ip) <= 45:
-                return ip
-        except Exception:
-            continue
-    return None
 
 
 def pin_client_ips(api, public_ip: str, local_ip: str = LOCAL_IP):

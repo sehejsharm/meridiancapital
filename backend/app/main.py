@@ -27,8 +27,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import (crypto_store, edge_limit, errors, escalation, gc_tuning, late, notify, outbox, room, telemetry, tracing,
-                 webpush, ws_compress)
+from app import (crypto_store, edge_limit, errors, escalation, gc_tuning, last_run, late, notify, outbox, room, telemetry,
+                 tracing, webpush, ws_compress)
 from app.config import settings
 from app.deps import build_context, ctx
 from app.feed import StatusPublisher
@@ -119,7 +119,11 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
             log.warning("MERIDIAN_DATA_KEY is %s: algorithm code is stored unencrypted", sealed["key"])
     except Exception:
         log.exception("encryption migration failed; data left as it was")
+    # How the run before this one ended: read before anything here writes a newer sign of life.
+    last = last_run.begin(c.db)
     late.event(c.db, "info", f"API v{API_VERSION} started ({BUILD_VERSION})", source="api")
+    if last and last["level"] != "info":
+        late.event(c.db, last["level"], f"restart: {last_run.text(last)}", source="api")
     if not settings.relay_secret:
         log.critical(relay_secret_missing_note())
         late.event(c.db, "critical", "security: " + relay_secret_missing_note(), source="api")
@@ -159,6 +163,7 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        last_run.end()
         shared_db.on_damage = None
         outbox.journal = None
         if tidying:

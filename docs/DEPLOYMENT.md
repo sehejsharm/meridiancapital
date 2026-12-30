@@ -25,7 +25,12 @@ stop and go back.
 > with "Out of host capacity", try another AD in the same region, or retry later — it
 > frees up. **Do not** fall back to an `E3`/`E4`/`E5`/`Standard3` "Flex" shape: those are
 > paid, even for an hour. The only free fallback is `VM.Standard.E2.1.Micro` (1 GB RAM;
-> add swap before installing pandas).
+> add 2 GB of swap before installing pandas).
+>
+> The desk works on it: a copy held to 951 MB of memory and 2 GB of swap, with two programs' worth of libraries
+> loaded beside it (30 Dec 2026), answered 60 open dashboards with 95% of the answers within 80 ms. But some of the
+> memory is then always on disk ("Swap in use" on the Deck), and held to the quarter of a processor that Oracle
+> guarantees there, the desk's service took 16 s to come back instead of 4. Move to the A1 when you can (below).
 
 ### Staying on Always Free
 
