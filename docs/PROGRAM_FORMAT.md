@@ -50,6 +50,10 @@ code 3 when a trade is left open, two copies of the state file, `equity` left em
 ### 2.1 Start
 - The server starts it at **09:05 IST** on trading days (holidays and special sessions come from
   the desk's calendar). It can also be started by hand from the desk.
+- Several programs start **one after another**, about 15 seconds apart, the one on real money first. Each logs in to
+  Angel as it comes up, and Angel lets an account log in about once a second. A login can still be refused
+  (`Access denied because of exceeding access rate`): wait a few seconds and try again, as the template does.
+  All programs share that one account's allowance for every other request too, so ask Angel for no more than you need.
 - Command: `python -u <folder>/<algo_id>.py --paper` (or `--live`).
 - **Working directory = its own folder** (`/var/lib/meridian/programs/<algo_id>/` on the VM).
   - Every version of the same algorithm runs from the same folder.

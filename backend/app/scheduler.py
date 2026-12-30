@@ -64,6 +64,7 @@ class Scheduler:
         self._save_lock = threading.Lock()
         self.fleet_decisions: dict[str, str] = {}
         self._down: dict[str, int] = {}
+        self._started = ""         # the program this tick has started, if any: the others wait for the next one
 
     # ── settings ─────────────────────────────────────────────────────────────
     def enabled(self) -> bool:
@@ -122,6 +123,7 @@ class Scheduler:
     def tick(self) -> None:
         now = now_ist()
         self.last_tick_ts = now.isoformat(timespec="seconds")
+        self._started = ""
         if self._off:
             self.set_enabled(False)
         self.sup.refresh()
@@ -184,6 +186,9 @@ class Scheduler:
             if not self.can_write():
                 self.last_decision = "not started: the server cannot write to its database (is its disk full?)"
                 return
+            if self._started:
+                self.last_decision = self._its_turn_is_next()
+                return
             self.last_decision = self._bring_up(self.sup, DEFAULT_ALGO, "the built-in engine", self._start_builtin)
             return
 
@@ -242,15 +247,19 @@ class Scheduler:
         Armed means the operator started it at least once and has not stopped
         it since; the registry's ``enabled`` flag carries that. The built-in is
         skipped because ``tick`` above already owns its supervisor.
+
+        One start a tick, real money first. Each program logs in to Angel as it
+        comes up, and Angel lets an account log in about once a second. All of
+        them used to be started in the same second at 09:05: on 30 December 2026
+        that was three, and the one on real money was refused and ended.
         """
+        self._started = ""
         if self.fleet is None:
             return
         self.fleet.sync()
-        for algo in self.db.algos():
+        fleet = [(algo, self.fleet.get(algo["id"])) for algo in self.db.algos() if algo["id"] != DEFAULT_ALGO]
+        for algo, sup in sorted(fleet, key=lambda x: x[1] is None or x[1].desired_mode() != "live"):
             algo_id = algo["id"]
-            if algo_id == DEFAULT_ALGO:
-                continue
-            sup = self.fleet.get(algo_id)
             if sup is None:
                 continue
             sup.refresh()
@@ -278,9 +287,17 @@ class Scheduler:
                 # Tried again at every tick.
                 self.fleet_decisions[algo_id] = "not started: the server cannot write to its database (is its disk full?)"
                 continue
+            if self._started:
+                self.fleet_decisions[algo_id] = self._its_turn_is_next()
+                continue
+            name = f"'{algo.get('name') or algo_id}'"
             self.fleet_decisions[algo_id] = self._bring_up(
-                sup, algo_id, f"'{algo.get('name') or algo_id}'",
-                functools.partial(self.fleet.start, algo_id, trigger="schedule"))
+                sup, algo_id, name, functools.partial(self.fleet.start, algo_id, trigger="schedule"))
+            if sup.state.running:
+                self._started = name
+
+    def _its_turn_is_next(self) -> str:
+        return f"starts in a moment, after {self._started}: one at a time, so that Angel takes every login"
 
     # ── an armed algorithm that is down ──────────────────────────────────────
     def _bring_up(self, sup, algo_id: str, name: str, start) -> str:
