@@ -282,6 +282,37 @@ def test_a_frozen_price_is_a_missing_price(desk):
     assert desk.out.kinds() == ["no_price"] and "has not moved" in desk.out.sent[0].text
 
 
+def test_a_price_that_stood_still_before_the_open_is_not_frozen_at_the_open(desk):
+    """30 Dec 2026: "has not moved for 3 minutes" at 09:15:04, four seconds into the session."""
+    desk.at = datetime.fromisoformat(f"{DAY}T09:05:00")
+    desk.run(600 + 170, {}, moving=False)
+    assert desk.out.sent == []
+    desk.run(30, {}, moving=False)
+    assert desk.out.kinds() == ["no_price"]
+
+
+BOOKS = [{"tsym": "10 holdings"}, {"tsym": "BOOK", "overnight": True}]
+
+
+@pytest.mark.parametrize("book", BOOKS, ids=["Trishul as it is", "the field"])
+def test_a_paper_book_of_shares_kept_overnight_is_no_trade_left_open(tmp_db, book):
+    desk = Desk(tmp_db, mode="paper")
+    desk.run(600, book, moving=False)
+    desk.stop()
+    desk.run(300, silent=True)
+    assert desk.out.sent == []
+
+
+@pytest.mark.parametrize("book", BOOKS, ids=["Trishul as it is", "the field"])
+def test_a_book_with_a_dead_feed_or_with_real_money_is_still_said(tmp_db, book):
+    desk = Desk(tmp_db)
+    desk.run(1830, book, moving=False, step=15)
+    assert "no_price" in desk.out.kinds() and "30 minutes" in desk.out.sent[-1].text
+    desk.stop()
+    desk.run(60, silent=True)
+    assert "unmanaged" in desk.out.kinds()
+
+
 @pytest.mark.parametrize("at", [f"{DAY}T15:31:00", f"{DAY}T09:05:00", "2026-12-20T11:00:00", "2026-12-25T11:00:00"],
                          ids=["after the close", "before the open", "a Sunday", "Christmas, a listed holiday"])
 def test_no_price_is_expected_while_the_market_is_shut(desk, at):

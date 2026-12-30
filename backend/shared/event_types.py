@@ -51,6 +51,7 @@ SEVERITY: dict[str, str] = {
     # the broker connection
     "broker.connected": "ok",
     "broker.rate_limited": "warn",
+    "broker.candles_refused": "info",
     "broker.retry": "warn",
     "broker.timeout": "warn",
     "broker.error": "error",
@@ -132,6 +133,10 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("broker.session", re.compile(r"\bAG800[123]\b|\bAB805[01]\b|\bAB101[01]\b|\binvalid (?:refresh )?token\b|"
                                   r"\btoken (?:has )?expired\b|\bsession (?:has )?expired\b|\bnot logged ?in\b|"
                                   r"\blogin failed\b|\blogged out by\b", re.I)),
+    # Ganesh Kavach v24 and v25 print this for each price-history request Angel is too busy for. Most are an optional
+    # cross-check; when candles are needed and missing they say so in a line of their own ("RATE-LIMITED").
+    ("broker.candles_refused", re.compile(r"^Error occurred while making a POST request to Angel \(candle\.data\).*"
+                                          r"exceed\w* access rate", re.I)),
     ("broker.rate_limited", re.compile(r"exceed\w* access rate|too many requests|\b429\b|rate[ -]?limit|throttl",
                                        re.I)),
     ("broker.timeout", re.compile(r"timed?[ -]?out\b|ReadTimeout|ConnectTimeout", re.I)),

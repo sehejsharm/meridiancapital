@@ -218,6 +218,8 @@ then keeps the last figure it had.
   give the same `opened_ts` as before.
 - `live_premium` is the price **read now**, or `null` when it cannot be read. Never repeat the last one: the desk
   alerts after 30 seconds of `null`, or 3 minutes of the same price, while a position is open.
+- `overnight`: `true` in `position` when it is shares kept for days, not a trade to be sold the same day. The same
+  price is then alerted after 30 minutes, and a paper program that is stopped raises no "TRADE LEFT OPEN".
 - `exchange_orders` (live only): what is resting at Angel for this position now, `{}` when nothing is, with Angel's
   own `status` for each order. The desk alerts when a real-money position has had no resting stop for 30 seconds.
   Leave the field out only if the program never places one.

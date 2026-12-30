@@ -487,7 +487,7 @@ To make room, on the VM:
 
     df -h /                                                              # how full
     sudo du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -15         # what is large
-    sudo journalctl --vacuum-size=200M                                   # old service logs
+    sudo journalctl --vacuum-size=200M                                   # old service logs (each update sets this limit)
     sudo ls -lhS /var/lib/meridian/backups | head                        # old backups: delete the oldest, keep the newest
 
 Never delete `meridian.db`, `meridian.db-wal` or `meridian.db-shm`. Nothing needs a restart afterwards: "The server can

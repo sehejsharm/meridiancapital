@@ -327,6 +327,7 @@ def _position(raw: dict, ts: str, mode: str = "live") -> dict | None:
         "qty": qty,
         "entry_premium": entry,
         "live_premium": live,
+        "overnight": pos.get("overnight") is True,      # shares kept for days (app/trade_watch.py)
         "gain_pct": round(100 * (live / entry - 1), 2) if live is not None and entry else None,
         "peak_pct": _num(pos.get("peak_pct")) or 0.0,
         "unrealised": round((live - entry) * qty, 2) if live is not None and entry else None,
