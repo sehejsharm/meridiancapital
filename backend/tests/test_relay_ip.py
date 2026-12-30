@@ -140,7 +140,8 @@ def test_the_secret_itself_never_opens_the_lock(client):
     assert client.get("/api/status", headers={"X-Meridian-Relay": SECRET}).status_code == 403
     stale = relay_token(SECRET, _t.time() - 301)
     assert client.get("/api/status", headers={"X-Meridian-Relay": stale}).status_code == 403
-    early = relay_token(SECRET, _t.time() + 301)
+    # Well past the 300 s: a token's time is in whole seconds, so 301 could be 300.01 and be let in a moment later.
+    early = relay_token(SECRET, _t.time() + 330)
     assert client.get("/api/status", headers={"X-Meridian-Relay": early}).status_code == 403
     other = relay_token("another-" + "s" * 40)
     assert client.get("/api/status", headers={"X-Meridian-Relay": other}).status_code == 403
