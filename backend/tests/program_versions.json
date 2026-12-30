@@ -1,0 +1,21 @@
+[
+  {"why": "the highest change note is the file's own version, whatever order they come in",
+   "source": "VERSION = \"config5-v17-3L\"\n# v7 (Config #5 v4): no fixed target.\nX = 1  # v24: a note after code\n# v9: older\n",
+   "program_version": "v24", "program_label": "Config #5 v17-3L"},
+  {"why": "a docstring opens with it",
+   "source": "def print(*a, **k):\n    \"\"\"v24: a screen that cannot be written to is not an error; v23 stopped.\"\"\"\n# v23: x\n",
+   "program_version": "v24", "program_label": null},
+  {"why": "a point version, and 23.10 is above 23.9",
+   "source": "# v23.9: a\n# v23.10: b\n# v23 c\n", "program_version": "v23.10", "program_label": null},
+  {"why": "the config's own number is not the program's",
+   "source": "\"\"\"GANESH KAVACH 50K - Config #5 v18 - live trader\"\"\"\nBANNER = \"Config #5 v18\"\n# v17-3L is the config\n# v99's ledger\n",
+   "program_version": null, "program_label": null},
+  {"why": "a mention inside a sentence is not a note",
+   "source": "# as v31 will do\n# see v30\n# v22 adds the guard\n", "program_version": "v22", "program_label": null},
+  {"why": "no notes: its VERSION line", "source": "VERSION = 'MyAlgo v1'\n",
+   "program_version": null, "program_label": "MyAlgo v1"},
+  {"why": "Windows line ends", "source": "# v24\r\nVERSION = \"config6-v1\"\r\n",
+   "program_version": "v24", "program_label": "Config #6 v1"},
+  {"why": "nothing to read", "source": "print('hi')\n", "program_version": null, "program_label": null},
+  {"why": "an empty file", "source": "", "program_version": null, "program_label": null}
+]

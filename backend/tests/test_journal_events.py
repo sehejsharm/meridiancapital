@@ -29,6 +29,10 @@ def auth(owner):
     ("[09:05:21]   failed brk : v19: sell when NIFTY closes back past the channel's far edge, or 1 x IV-sigma",
      "config.loaded"),
     ("[09:06:41]   daily kill : stop the day at Rs 12,000 realised loss", "config.loaded"),
+    ("[09:05:11] daily kill : 6% of the book · weekly kill : 10%", "config.loaded"),        # not indented: red until now
+    ("[09:05:11] Weekly kill: Rs 18,000", "config.loaded"),
+    ("[11:02:00] daily kill: 6.2% lost today, no new trades", "risk.kill_switch"),            # this one did happen
+    ("[11:02:00] DAILY KILL: 12,400", "risk.kill_switch"),
     ("[09:06:41] DAY / WEEK KILL SWITCHES (money terms):", "config.loaded"),
     ("[09:06:41] PROFIT LADDER (per trade):", "config.loaded"),
     ("[09:06:41] entries 10:15–14:00, flat by 15:10. Ctrl-C to stop.", "config.loaded"),

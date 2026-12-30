@@ -34,10 +34,11 @@ class FakeSupervisor:
     # What happens after a crash is the real thing: a stand-in without the wait hid that no program ever came back (F31).
     note_crash, new_session, restart_due = Supervisor.note_crash, Supervisor.new_session, Supervisor.restart_due
 
-    def __init__(self):
+    def __init__(self, mode="paper", refuses=False):
         self.state = SupervisorState()
         self.starts = 0
         self.stops = 0
+        self.mode, self.refuses = mode, refuses
 
     stopping = None
 
@@ -47,7 +48,12 @@ class FakeSupervisor:
     def refresh(self):
         pass
 
+    def desired_mode(self):
+        return self.mode
+
     def start(self, trigger="manual"):
+        if self.refuses:
+            return {"ok": False, "detail": "this algorithm has no active version"}
         if time.time() < self.state.blocked_until:
             return {"ok": False, "detail": "restart backoff active"}
         self.starts += 1
@@ -169,6 +175,57 @@ def test_a_running_algo_is_not_started_twice(tmp_db):
     for _ in range(4):
         sched.tick_fleet(want=_window(AFTER_WARMUP))
     assert sup.starts == 1
+
+
+# ── one at a time ──
+# Three programs came up in one second on 30 December 2026. Angel lets an account log in about once a second: it
+# refused the one on real money, which ended and was started again 30 seconds later.
+def _starts(sups):
+    return [k for k, s in sups.items() if s.starts]
+
+
+def test_programs_start_one_a_tick_and_real_money_first(tmp_db):
+    sups = {"paper-a": FakeSupervisor(), "paper-b": FakeSupervisor(), "real": FakeSupervisor("live")}
+    sched = _sched(tmp_db, [{"id": k, "armed": True} for k in sups], sups)
+
+    sched.tick_fleet(want=True)
+    assert _starts(sups) == ["real"], "real money waits for nobody"
+    assert all("one at a time" in sched.fleet_decisions[k] and "'real'" in sched.fleet_decisions[k]
+               for k in ("paper-a", "paper-b"))
+    sched.tick_fleet(want=True)
+    assert len(_starts(sups)) == 2
+    sched.tick_fleet(want=True)
+    assert len(_starts(sups)) == 3 and all(s.starts == 1 for s in sups.values())
+    assert not any("NOT RUNNING" in e["message"] for e in tmp_db.events(20)), "waiting for its turn is no fault"
+
+
+def test_a_start_that_is_refused_does_not_take_the_turn(tmp_db):
+    sups = {"real": FakeSupervisor("live", refuses=True), "paper": FakeSupervisor()}
+    sched = _sched(tmp_db, [{"id": k, "armed": True} for k in sups], sups)
+    sched.tick_fleet(want=True)
+    assert _starts(sups) == ["paper"]
+
+
+def test_a_crashed_real_money_program_comes_back_before_a_paper_one_starts(tmp_db):
+    sups = {"paper": FakeSupervisor(), "real": FakeSupervisor("live")}
+    sups["real"].state.last_exit_code = 1
+    sched = _sched(tmp_db, [{"id": k, "armed": True} for k in sups], sups)
+    sched.tick_fleet(want=True)
+    assert _starts(sups) == ["paper"], "its wait keeps nobody else down"
+
+    sups["paper"].state.running, sups["paper"].starts = False, 0
+    sups["real"].state.blocked_until = time.time() - 1.0
+    sched.tick_fleet(want=True)
+    assert _starts(sups) == ["real"]
+
+
+def test_all_of_them_stop_together_at_the_close(tmp_db):
+    sups = {"paper": FakeSupervisor(), "real": FakeSupervisor("live")}
+    sched = _sched(tmp_db, [{"id": k, "armed": True} for k in sups], sups)
+    sched.tick_fleet(want=True)
+    sched.tick_fleet(want=True)
+    sched.tick_fleet(want=False)
+    assert [s.stops for s in sups.values()] == [1, 1]
 
 
 def test_the_builtin_is_left_to_the_other_half_of_the_tick(tmp_db):

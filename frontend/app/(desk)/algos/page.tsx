@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ModeBadge } from "@/components/AlgoCard";
 import { GateReport } from "@/components/GateReport";
@@ -12,6 +12,7 @@ import { gateText, gateTone } from "@/lib/gate";
 import { fetchAlgos } from "@/lib/algos";
 import { pickedAlgo } from "@/lib/algoSelection";
 import { istDateTime } from "@/lib/format";
+import { describeFile, readProgramVersion, versionAndUpload, versionName } from "@/lib/programVersion";
 import type { Algo, AlgoList, GateCheck, GateReport as Report } from "@/lib/types";
 
 /** The id the control plane gives a name — the same rule as its slugify. */
@@ -20,7 +21,8 @@ function slugOf(name: string): string {
   return slug.slice(0, 40) || "algo";
 }
 
-function nextVersion(algo: Algo): number {
+/** The count of the next upload. What the file calls itself is read from the file (lib/programVersion). */
+function nextUpload(algo: Algo): number {
   return Math.max(0, ...algo.versions.map((v) => v.version), algo.active?.version ?? 0) + 1;
 }
 
@@ -31,6 +33,8 @@ interface UploadResult {
   ok: boolean;
   algo_id: string;
   version: number;
+  program_version?: string | null;
+  program_label?: string | null;
   passed: boolean;
   report: Report;
   mode: "paper" | "live";
@@ -96,6 +100,11 @@ export default function AlgosPage() {
   }, [updating, updatable]);
   const sameName = !updating && name.trim() ? updatable.find((a) => a.id === slugOf(name)) ?? null : null;
 
+  const fileVersion = useMemo(() => {
+    const v = readProgramVersion(source);
+    return v.program_version ?? v.program_label;
+  }, [source]);
+
   const submit = useCallback(async () => {
     if ((!updating && !name.trim()) || !source.trim()) return;
     setBusy(true);
@@ -106,7 +115,7 @@ export default function AlgosPage() {
         "/algos",
         updating ? { name: updating.name, algo_id: updating.id, source } : { name, source },
       );
-      setResult(out);
+      setResult({ ...readProgramVersion(source), ...out });
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "upload failed");
@@ -183,7 +192,7 @@ export default function AlgosPage() {
                   <Link href={`/algos/${a.id}`} className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]"><Breakable text={a.name} /></span>
                     <span className="mt-0.5 block text-2xs text-ink-muted">
-                      {a.kind} · {a.active ? `v${a.active.version}` : "no version"} ·{" "}
+                      {a.kind} · {a.active ? versionName(a.active) : "no version"} ·{" "}
                       {istDateTime(a.created_ts)}
                     </span>
                   </Link>
@@ -251,7 +260,7 @@ export default function AlgosPage() {
                       <ModeBadge algo={a} />
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums text-ink-secondary">
-                      {a.active ? `v${a.active.version}` : "—"}
+                      {a.active ? versionName(a.active) : "—"}
                     </td>
                     <td className="py-2.5 pr-3">
                       <Badge
@@ -314,7 +323,7 @@ export default function AlgosPage() {
           title={updating ? `Update ${updating.name}` : "Upload an algorithm"}
           subtitle={
             updating
-              ? `Now v${updating.active?.version ?? "—"} — the file you choose becomes v${nextVersion(updating)}`
+              ? `On the desk now: ${updating.active ? versionAndUpload(updating.active) : "no code"}`
               : "Paste a strategy module, or choose a .py file"
           }
         >
@@ -328,7 +337,7 @@ export default function AlgosPage() {
               >
                 {updatable.map((a) => (
                   <option key={a.id} value={a.id}>
-                    A new version of {a.name} (becomes v{nextVersion(a)})
+                    A new version of {a.name}
                   </option>
                 ))}
               </select>
@@ -344,11 +353,11 @@ export default function AlgosPage() {
             )}
             <p className="text-2xs leading-relaxed text-ink-muted">
               {updating
-                ? `Replaces ${updating.name}'s code with this file as v${nextVersion(updating)}. Its trades, reports, journal and the program's saved state are all kept. Uploading switches off its automatic start, so press Start afterwards${
+                ? `Replaces ${updating.name}'s code with this file. Its trades, reports, journal and the program's saved state are all kept. Uploading switches off its automatic start, so press Start afterwards${
                     updating.runtime.running ? " — it is running now, and keeps running its current code until you stop it and start it again" : ""
                   }.`
                 : sameName
-                  ? `An algorithm called ${sameName.name} already exists: this upload becomes its v${nextVersion(sameName)} and keeps its history.`
+                  ? `An algorithm called ${sameName.name} already exists: this upload becomes its upload ${nextUpload(sameName)} and keeps its history.`
                   : "Creates a new algorithm with its own, empty history."}
             </p>
             <div className="flex flex-wrap items-center gap-3">
@@ -377,6 +386,12 @@ export default function AlgosPage() {
             />
 
 
+            {updating && source.trim() && (
+              <p role="status" className="text-xs text-ink">
+                {describeFile(source, nextUpload(updating), updating.active)}
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-2xs text-ink-muted">
                 {new Blob([source]).size.toLocaleString()} bytes
@@ -385,7 +400,7 @@ export default function AlgosPage() {
                 {busy
                   ? "Uploading…"
                   : updating
-                    ? `Upload as v${nextVersion(updating)} of ${updating.name}`
+                    ? `Upload ${fileVersion ?? "this file"} to ${updating.name}`
                     : "Upload and run the gate"}
               </Button>
             </div>
@@ -416,7 +431,7 @@ export default function AlgosPage() {
       {result && (
         <div ref={resultCard} className="scroll-mt-20">
         <Card
-          title={`Gate result — v${result.version}`}
+          title={`Gate result — ${versionAndUpload(result)}`}
           subtitle={result.next}
           action={<Badge tone={result.passed ? "good" : "critical"}>{result.passed ? "accepted" : "rejected"}</Badge>}
         >

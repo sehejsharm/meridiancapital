@@ -19,7 +19,7 @@ from app.params import NEW_ALGO_ID
 from app.program_status import compact_snapshot
 from app.programs import mode_arguments, runtime_of, runtime_of_version
 from app.deps import ctx
-from app import algo_meta, code_redact, late, log_redact, paper_first, program_control, shadow, trade_watch
+from app import algo_meta, code_redact, late, log_redact, paper_first, program_control, program_version, shadow, trade_watch
 from app.config import settings
 from app.security import Principal, client_ip, require_auth, require_owner, require_owner_step_up, step_up
 from engine import versions
@@ -164,8 +164,8 @@ def _algo_view(db, algo: dict) -> dict:
         **algo,
         **algo_meta.view_fields(db, algo),
         "enabled": bool(algo.get("enabled")),
-        "versions": [{**_safe_version(v), "changes": changes.get(v["id"])} for v in history],
-        "active": {k: v for k, v in (active or {}).items() if k != "source"} or None,
+        "versions": [{**_safe_version(v), **program_version.of(db, v), "changes": changes.get(v["id"])} for v in history],
+        "active": {**{k: v for k, v in active.items() if k != "source"}, **program_version.of(db, active)} if active else None,
         "gate": versions.summary(active),
         "runtime_kind": (
             "builtin" if algo.get("kind") == "builtin"
@@ -267,6 +267,7 @@ async def upload_algo(
             changes = ["The change summary could not be worked out for this upload"]
         algo_meta.store_changes(db, version_id, algo_id, changes)
 
+    named = program_version.name(db, version)
     kind = runtime_of(body.source)
     if kind == "program":
         # The gate tests strategy modules; a complete program is run as it is,
@@ -293,18 +294,18 @@ async def upload_algo(
 
     _audit(
         request, principal, "algo.upload",
-        f"{algo_id} v{version['version']} sha={version['sha256'][:12]} gate={'pass' if passed else 'fail'}",
+        f"{algo_id} {named} sha={version['sha256'][:12]} gate={'pass' if passed else 'fail'}",
         algo_id=algo_id,
     )
     if previous:
         _audit(request, principal, "algo.updated",
-               f"{algo_id} v{previous['version']} → v{version['version']}: " + " • ".join(changes), algo_id=algo_id)
+               f"{algo_id} {program_version.name(db, previous)} → {named}: " + " • ".join(changes), algo_id=algo_id)
     else:
-        _audit(request, principal, "algo.added", f"{algo_id} v{version['version']} '{body.name.strip()}'",
+        _audit(request, principal, "algo.added", f"{algo_id} {named} '{body.name.strip()}'",
                algo_id=algo_id)
     db.add_event(
         "warn" if not passed else "info",
-        f"algorithm '{body.name}' v{version['version']} uploaded by {principal.subject} — "
+        f"algorithm '{body.name}' {named} uploaded by {principal.subject} — "
         + ("standalone program, runs as written (no gate)" if kind == "program"
            else f"acceptance gate {'PASSED' if passed else 'FAILED'}"),
         source="api", algo_id=algo_id,
@@ -320,6 +321,7 @@ async def upload_algo(
         "algo_id": algo_id,
         "version_id": version_id,
         "version": version["version"],
+        **program_version.of(db, version),
         "passed": passed,
         "report": code_redact.scrub_strings(report),
         "mode": mode,
@@ -363,7 +365,7 @@ def get_version(algo_id: str, version_id: int, _owner: Principal = Depends(requi
     v = db.version_meta(version_id)
     if not v or v["algo_id"] != algo_id:
         raise HTTPException(status_code=404, detail="no such version")
-    return {**_safe_version(v), "changes": algo_meta.changes_for(db, [version_id]).get(version_id)}
+    return {**_safe_version(v), **program_version.of(db, v), "changes": algo_meta.changes_for(db, [version_id]).get(version_id)}
 
 
 @router.patch("/{algo_id}")
@@ -407,7 +409,7 @@ async def diff_versions(algo_id: str, request: Request, a: int, b: int,
     bad = [v["version"] for v in (va, vb) if v.get("source_unreadable")]
     if bad:
         raise HTTPException(status_code=409, detail=(
-            f"the stored code of v{', v'.join(str(x) for x in bad)} cannot be decrypted on this server — "
+            f"the stored code of upload {', '.join(str(x) for x in bad)} cannot be decrypted on this server — "
             f"MERIDIAN_DATA_KEY does not match the key it was encrypted with"))
     out = await asyncio.to_thread(code_redact.diff, va.get("source") or "", vb.get("source") or "",
                                   min(context, MAX_DIFF_CONTEXT))
@@ -423,9 +425,10 @@ async def diff_versions(algo_id: str, request: Request, a: int, b: int,
         budget -= len(h["lines"])
         kept.append(h)
     out["hunks"] = kept
-    _audit(request, principal, "algo.diff", f"{algo_id} v{va['version']} -> v{vb['version']}")
+    _audit(request, principal, "algo.diff", f"{algo_id} {program_version.name(db, va)} -> {program_version.name(db, vb)}")
     meta = ("id", "version", "created_ts", "uploaded_by", "sha256", "status")
-    return {"algo_id": algo_id, "a": {k: va.get(k) for k in meta}, "b": {k: vb.get(k) for k in meta}, **out}
+    return {"algo_id": algo_id, "a": {**{k: va.get(k) for k in meta}, **program_version.of(db, va)},
+            "b": {**{k: vb.get(k) for k in meta}, **program_version.of(db, vb)}, **out}
 
 
 @router.post("/{algo_id}/activate")
@@ -444,7 +447,7 @@ async def activate_version(
         )
 
     db.set_algo_fields(algo_id, active_version=body.version_id)
-    _audit(request, principal, "algo.activate", f"{algo_id} -> v{v['version']}")
+    _audit(request, principal, "algo.activate", f"{algo_id} -> {program_version.name(db, v)}")
     return _algo_view(db, db.algo(algo_id))
 
 

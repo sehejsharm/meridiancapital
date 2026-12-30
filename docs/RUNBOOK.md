@@ -174,7 +174,8 @@ Start is pressed once. After uploading, on **Algorithms**:
    server stops it again within about 15 seconds, and it stays armed. That is normal.
 2. The badge must read **Armed · real money at 09:05**. "Off" means it will not start; "Armed ·
    automation off" means the switch on the Controls page is off.
-3. Under **Versions**, the active version's code (12 characters) must match the first 12
+3. The desk names a program by the version written in its file ("v24"), read before it is sent: the upload
+   button must name the version you mean. "Upload 27" beside it only counts uploads. Under **Versions**, the active version's code (12 characters) must match the first 12
    characters of the delivered file's SHA-256.
 4. There must be one card per program. A second card with the same name means the file went in as
    a new algorithm: it has none of the old one's state, and the old one may still be armed.

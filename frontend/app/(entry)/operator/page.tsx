@@ -13,6 +13,7 @@ import { fetchAlgos } from "@/lib/algos";
 import type { Me } from "@/lib/audit";
 import { apiPatch } from "@/lib/client-api";
 import { sensitive } from "@/lib/presentation";
+import { versionName } from "@/lib/programVersion";
 import type { Algo } from "@/lib/types";
 
 /**
@@ -190,7 +191,7 @@ function AlgoChoice({
         <dl className="mt-5 grid grid-cols-2 gap-3 text-xs">
           <div>
             <dt className="text-2xs uppercase tracking-[0.12em] text-ink-muted">Version</dt>
-            <dd className="mt-0.5 tabular-nums text-ink">{algo.active ? `v${algo.active.version}` : "—"}</dd>
+            <dd className="mt-0.5 tabular-nums text-ink">{algo.active ? versionName(algo.active) : "—"}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-2xs uppercase tracking-[0.12em] text-ink-muted">Angel account</dt>

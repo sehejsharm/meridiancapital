@@ -15,6 +15,7 @@ import { fetchAlgo } from "@/lib/algos";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { istDateTime } from "@/lib/format";
 import { gateText } from "@/lib/gate";
+import { versionAndUpload, versionName } from "@/lib/programVersion";
 import { noSale, staysDown, stopState } from "@/lib/stopState";
 import { switchPlan } from "@/lib/switchLive";
 import type { Algo, GateReport as Report } from "@/lib/types";
@@ -170,7 +171,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
               }
               mono={false}
             />
-            <Field label="Active version" value={algo.active ? `v${algo.active.version}` : "none"} />
+            <Field label="Active version" value={algo.active ? versionAndUpload(algo.active) : "none"} />
             {algo.paper_first && (
               <Field
                 label="Full paper sessions, this version"
@@ -360,12 +361,14 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-ink">
-                      v{v.version}
+                      {versionName(v)}
                       {algo.active_version === v.id && (
                         <span className="ml-2 text-2xs uppercase tracking-[0.1em] text-brand">active</span>
                       )}
                     </p>
                     <p className="mt-0.5 text-2xs text-ink-muted">
+                      {v.program_version && v.program_label ? `${v.program_label} · ` : ""}
+                      {v.program_version || v.program_label ? `upload ${v.version} · ` : ""}
                       {istDateTime(v.created_ts)} · {v.uploaded_by ?? "unknown"} ·{" "}
                       <span className="font-mono">{v.sha256.slice(0, 12)}</span>
                     </p>
@@ -389,7 +392,7 @@ export default function AlgoDetailPage({ params }: { params: Promise<{ id: strin
                         onClick={() =>
                           act(
                             () => apiPost(`/algos/${id}/activate`, { version_id: v.id }),
-                            `Activated v${v.version}.`,
+                            `Activated ${versionName(v)}.`,
                           )
                         }
                       >

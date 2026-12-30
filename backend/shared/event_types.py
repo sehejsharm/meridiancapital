@@ -94,6 +94,9 @@ _CONFIG_LINES = (
     re.compile(r"^entries \d{2}:\d{2}\s*[–-]\s*\d{2}:\d{2}, flat by \d{2}:\d{2}"),
     re.compile(r"^drawdown halt -?\d"),
     re.compile(r"^EXIT SETTINGS\b"),               # which exit settings are in use, not an exit
+    # "daily kill : 6% of the book · weekly kill : 10%", without the indent: the limits, not a limit that was hit.
+    re.compile(r"^(?:[Dd]aily|[Ww]eekly) kill\s*[:=]\s*(?:Rs\.?\s*|₹\s*)?\d"
+               r"(?!.*\b(?:lost|hit|reached|breached|tripped|triggered|halted|stopped|done|today|realised|realized)\b)"),
     re.compile(r"^(?:config|settings|parameters)\b.*\b(?:loaded|read)\b", re.I),
 )
 
