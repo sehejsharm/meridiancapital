@@ -11,7 +11,7 @@ from datetime import date, datetime
 import pytest
 
 from app import angel_after_close, close_check, health, retention, upkeep, weekly
-from shared.db import snapshot_key
+from shared.db import K_SEARCHES, snapshot_key
 from tests.test_desk import auth, client  # noqa: F401 - the API fixtures
 
 TUE = "2026-11-10"          # a trading Tuesday
@@ -117,6 +117,17 @@ def test_a_second_run_appends_to_the_same_month_file(tmp_db, tmp_path):
     _event_at(tmp_db, "2025-09-02T10:00:00", "second")
     retention.run(tmp_db, date(2026, 11, 11), folder=tmp_path)
     assert [r["message"] for r in retention.read_archive(tmp_path / "journal-2025-09.jsonl.gz")] == ["first", "second"]
+
+
+def test_how_far_the_journal_has_been_searched_is_kept_once_a_day(tmp_db):
+    """So that a service that is killed, and cannot keep it at its end, has a day to read again and not a year."""
+    tmp_db.add_event("info", "spot 24000", source="program", algo_id="og")
+    assert tmp_db.newest_event_containing("og", "END OF DAY") is None
+    u = upkeep.Upkeep(tmp_db)
+    u.journal_retention(datetime(2026, 11, 11, 15, 59))
+    assert tmp_db.kv_get(K_SEARCHES, None) is None
+    u.journal_retention(datetime(2026, 11, 11, 16, 0))
+    assert tmp_db.kv_get(K_SEARCHES, None)["newest"] == {"og": {"END OF DAY": [1, None]}}
 
 
 def test_a_mistyped_retention_setting_cannot_empty_the_journal(tmp_db, tmp_path, monkeypatch):

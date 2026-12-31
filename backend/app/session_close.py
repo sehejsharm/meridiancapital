@@ -261,6 +261,11 @@ def repair_snapshot(db, algo_id: str, report: dict) -> bool:
 
 
 def latest_header(db, algo_id: str) -> dict | None:
+    """The first line of the newest end-of-day block. Only a line that merely mentions one needs a longer look: for a
+    program that never prints any, looking for five went through the whole journal, at every start of the desk."""
+    newest = db.newest_event_containing(algo_id, "END OF DAY")
+    if newest is None or EOD_HEADER.search(newest.get("message") or ""):
+        return newest
     hits = db.find_events(algo_id, "END OF DAY", limit=5)
     return next((e for e in hits if EOD_HEADER.search(e.get("message") or "")), None)
 
@@ -268,8 +273,8 @@ def latest_header(db, algo_id: str) -> dict | None:
 def refresh(db, algo_id: str, *, force: bool = False) -> dict | None:
     """Rebuild the program's last end-of-day record if its journal has a newer one.
 
-    Returns the record when one was (re)stored, else None. Cheap to call: one
-    indexed lookup when nothing is new.
+    Returns the record when one was (re)stored, else None. Cheap to call: it reads
+    the journal's lines since the last call.
     """
     header = latest_header(db, algo_id)
     if header is None:

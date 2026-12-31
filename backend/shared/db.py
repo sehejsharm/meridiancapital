@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS devices (
 # Everything written before multi-algo belongs to the built-in build.
 DEFAULT_ALGO = "gk50k"
 K_BUILTIN_RETIRED = "builtin:retired"
+K_SEARCHES = "journal:searches"               # Database.keep_searches()
 # Events that belong to the desk rather than to one algorithm: the API starting,
 # the scheduler, an emergency stop. They used to default to the built-in's id,
 # which filed every one of them in its journal.
@@ -488,6 +489,7 @@ class Database:
         # (None: too many to remember).
         self._containing: dict[tuple[str, ...], tuple[int, list[array] | None]] = {}
         self._containing_lock = threading.Lock()
+        self._kept: dict | None = None               # what the process before this one had read: keep_searches()
         self.init()
 
     def _slot(self) -> _Slot:
@@ -913,6 +915,36 @@ class Database:
             ).fetchall()
         return [_event_row(r) for r in rows]
 
+    def keep_searches(self) -> None:
+        """How far the two searches below have read, kept for the next process (app/upkeep.py daily, app/main.py at
+        its end). Each new one began with the whole journal, once per program and text: a third of what the service
+        needs before it answers, and seconds more on the first page (a year of journal: 0.3 s of processor a search,
+        four times that on the server's share of one; 31 Dec 2026)."""
+        kept = self._kept_searches()
+        newest = {a: dict(t) for a, t in kept["newest"].items()}
+        with self._newest_lock:
+            for (algo_id, contains), (seen, hit) in self._newest.items():
+                newest.setdefault(algo_id, {})[contains] = [seen, hit]
+        containing = {texts: (seen, ids) for texts, seen, ids in kept["containing"]}
+        with self._containing_lock:
+            containing.update(self._containing)
+        self.kv_set(K_SEARCHES, {"newest": newest, "containing": [
+            [texts, seen, [x.tolist() for x in ids]] for texts, (seen, ids) in containing.items() if ids is not None]})
+
+    def _kept_searches(self) -> dict:
+        """What the last process kept, read once. Anything unreadable counts as nothing: the journal is read again."""
+        if self._kept is None:
+            try:
+                raw = self.kv_get(K_SEARCHES, None) or {}
+                self._kept = {
+                    "newest": {str(a): {str(t): (int(seen), None if hit is None else int(hit))
+                                        for t, (seen, hit) in texts.items()} for a, texts in raw["newest"].items()},
+                    "containing": [(tuple(map(str, texts)), int(seen), [array("q", x) for x in ids])
+                                   for texts, seen, ids in raw["containing"] if len(texts) == len(ids)]}
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                self._kept = {"newest": {}, "containing": []}
+        return self._kept
+
     def newest_event_containing(self, algo_id: str, contains: str) -> dict | None:
         """One algorithm's newest journal line containing ``contains``: ``find_events(algo_id, contains)[0]``,
         reading only what was written since the last call.
@@ -921,11 +953,12 @@ class Database:
         For a text the journal does not hold (a program that never prints it), that was every line the
         algorithm ever wrote, on every call: about 130 ms a year in (measured 20 Dec 2026), asked by the Desk
         every minute and by the status path while a position is open. Line ids only grow (AUTOINCREMENT), so
-        what was read once is not read again: each call reads the lines after the last one it saw."""
+        what was read once is not read again, by this process or the next: each call reads the lines after the
+        last one it saw."""
         key = (algo_id, contains)
         like = f"%{contains}%"
         with self._newest_lock:
-            seen, hit = self._newest.get(key, (0, None))
+            seen, hit = self._newest.get(key) or self._kept_searches()["newest"].get(algo_id, {}).get(contains, (0, None))
             with self.conn() as c:
                 top = int(c.execute("SELECT IFNULL(MAX(id), 0) FROM events").fetchone()[0])
                 if top < seen:                       # the database was replaced (a restore): read it all again
@@ -956,7 +989,9 @@ class Database:
         texts = tuple(texts)
         likes = ["%" + _like_escape(t) + "%" for t in texts]
         with self._containing_lock:
-            seen, ids = self._containing.get(texts, (0, [array("q") for _ in texts]))
+            seen, ids = self._containing.get(texts) or next(
+                ((seen, ids) for t, seen, ids in self._kept_searches()["containing"] if t == texts),
+                (0, [array("q") for _ in texts]))
             if ids is not None:
                 with self.conn() as c:
                     # Two subqueries: MIN and MAX together in one would read the whole table.

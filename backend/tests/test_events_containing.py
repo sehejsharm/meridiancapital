@@ -153,3 +153,26 @@ def test_the_slippage_report_is_unchanged(tmp_db):
         got = slippage.report(tmp_db, algo, lo, hi, trades)
         assert got["rows"] == before and got["rows"], (algo, lo, hi)
         assert got["summary"] == slippage.summarise(before)
+
+
+def test_the_next_process_reads_only_what_is_new(tmp_db):
+    """Every restart of the desk's service searched the whole journal again for the first page that asks."""
+    _fill_days(tmp_db, 0, 3)
+    tmp_db.events_containing(TEXTS, limit=20000)
+    top = max(e["id"] for e in tmp_db.events(limit=20000))
+    tmp_db.keep_searches()
+
+    second = dbmod.Database(tmp_db.path)
+    got, sql = _traced(second)
+    assert got == _plain(tmp_db, 200) and not [q for q in sql if "LIKE" in q]
+    _fill_days(second, 3, 5)
+    got, sql = _traced(second)
+    searches = [q for q in sql if "LIKE" in q]
+    assert got == _plain(tmp_db, 200) and len(searches) == 1 and f"id > {top} " in searches[0]
+    for kw in QUERIES:
+        assert second.events_containing(TEXTS, limit=20000, **kw) == _plain(tmp_db, 20000, **kw), kw
+
+    third = dbmod.Database(tmp_db.path)                 # one that never asks does not lose it for the next
+    third.newest_event_containing("og", "spot")
+    third.keep_searches()
+    assert not [q for q in _traced(dbmod.Database(tmp_db.path))[1] if "LIKE" in q and f"id > {top} " not in q]

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from app import program_config
+from shared.db import K_SEARCHES, Database
 
 
 def _line(db, algo, message):
@@ -87,3 +88,54 @@ def test_the_startup_block_is_still_read_and_a_new_run_replaces_it(tmp_db):
     later = program_config.running_config(tmp_db, "og")
     assert later["event_id"] > first["event_id"]
     assert program_config.running_config(tmp_db, "og", since="2999-01-01T00:00:00") is None
+
+
+def _searched(db, *asks):
+    """What each of ``asks`` gives, and the text searches it took."""
+    sql: list[str] = []
+    with db.conn() as c:
+        c.set_trace_callback(sql.append)
+    try:
+        got = [db.newest_event_containing(*a) for a in asks]
+    finally:
+        with db.conn() as c:
+            c.set_trace_callback(None)
+    return got, [q for q in sql if "LIKE" in q]
+
+
+def test_the_next_process_goes_on_where_the_last_one_stopped(tmp_db):
+    """Every restart of the desk's service read the whole journal again, once per program and text."""
+    _line(tmp_db, "og", "PROFIT LADDER (per trade): first run")
+    for k in range(30):
+        _line(tmp_db, "og", f"spot {24000 + k}")
+    asks = [("og", "PROFIT LADDER"), ("og", "END OF DAY"), ("check", "PROFIT LADDER")]
+    ladder, *rest = _searched(tmp_db, *asks)[0]
+    assert ladder["message"].startswith("PROFIT LADDER") and rest == [None, None]
+    top = max(e["id"] for e in tmp_db.events(limit=100))
+    tmp_db.keep_searches()
+
+    second = Database(tmp_db.path)
+    assert _searched(second, *asks[1:]) == ([None, None], []), "nothing new was written, so nothing is searched"
+    new = _line(second, "check", "PROFIT LADDER (per trade): another program")
+    only_new = re.compile(rf"id > {top} AND id <= {new}\b")
+    (none, other), searches = _searched(second, *asks[1:])
+    assert none is None and other["id"] == new and len(searches) == 2 and all(map(only_new.search, searches)), searches
+    second.keep_searches()
+
+    third = Database(tmp_db.path)                       # the second never asked for the first: it is kept all the same
+    got, searches = _searched(third, *asks)
+    assert got == [ladder, None, other] and len(searches) == 1 and only_new.search(searches[0]), searches
+    for a in asks:
+        assert third.newest_event_containing(*a) == _newest_by_full_search(third, *a)
+
+
+def test_what_was_kept_and_cannot_be_read_counts_as_nothing(tmp_db):
+    hit = _line(tmp_db, "og", "PROFIT LADDER (per trade): first run")
+    for bad in ("text", 7, [], {"newest": 3}, {"newest": {"og": [1]}, "containing": []},
+                {"newest": {"og": {"PROFIT LADDER": ["x", None]}}, "containing": []},
+                {"newest": {"og": {"PROFIT LADDER": [99999, None]}}, "containing": []},       # beyond the last line
+                {"newest": {}, "containing": [["a", 1]]}, {"newest": {}, "containing": [[["a"], 1, [["b"]]]]}):
+        tmp_db.kv_set(K_SEARCHES, bad)
+        fresh = Database(tmp_db.path)
+        assert fresh.newest_event_containing("og", "PROFIT LADDER")["id"] == hit, bad
+        assert [e["id"] for e in fresh.events_containing(("PROFIT",))[0]] == [hit], bad

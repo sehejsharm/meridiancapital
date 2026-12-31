@@ -180,6 +180,8 @@ async def _desk(_app: FastAPI) -> AsyncIterator[None]:
         await c.hub.stop()
         late.event(c.db, "info", "API shutting down (engine left running)", source="api")
         late.flush(c.db)
+        with contextlib.suppress(*late.FAILED), late.trying(c.db):
+            c.db.keep_searches()
 
 
 app = FastAPI(

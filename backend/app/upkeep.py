@@ -215,6 +215,7 @@ class Upkeep:
             self.db.add_event("info", f"journal retention: {out['archived']:,} lines older than "
                                       f"{out['keep_days']} days archived to {', '.join(out['files'])} and removed",
                               source="api")
+        self.db.keep_searches()
         return out
 
     def machine_warnings(self, now) -> list[dict]:

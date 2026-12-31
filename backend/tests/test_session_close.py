@@ -21,7 +21,7 @@ from __future__ import annotations
 from app import session_close
 from app.program_output import ProgramOutput
 from app.program_status import has_figures, program_snapshot
-from shared.db import snapshot_key
+from shared.db import Database, snapshot_key
 
 DAY = "2026-11-06"
 
@@ -232,3 +232,34 @@ def test_a_good_snapshot_is_left_alone(tmp_db):
     session_close.refresh(tmp_db, "og")
     acct = tmp_db.kv_get(snapshot_key("og"), None)["account"]
     assert acct["money"]["balance"] == 45874.92, "Angel's figures stay as they were"
+
+
+def test_the_newest_report_is_the_same_as_by_searching_for_five(tmp_db):
+    """Also behind lines that only mention one. It used to look for the five newest lines every time, which for a
+    program that never prints a report is the whole journal."""
+    def before(algo):
+        hits = tmp_db.find_events(algo, "END OF DAY", limit=5)
+        return next((e for e in hits if session_close.EOD_HEADER.search(e.get("message") or "")), None)
+
+    say = ["spot 24000", EOD_LINES[0], "Trades  1", "waiting for END OF DAY", EOD_LINES[0].replace(DAY, "2026-11-09"),
+           "END OF DAY is at 15:25", "end of day soon", "spot 24010", "END OF DAY 1", "END OF DAY 2", "END OF DAY 3",
+           EOD_LINES[0].replace(DAY, "2026-11-10")]
+    found = []
+    for line in say:
+        tmp_db.add_event("info", line, source="program", algo_id="og")
+        for algo in ("og", "check"):
+            assert session_close.latest_header(tmp_db, algo) == before(algo), (line, algo)
+        found.append((session_close.latest_header(tmp_db, "og") or {}).get("message", "")[-10:])
+    assert found[0] == "" and found[1] == DAY and found[7] == "2026-11-09" and found[-1] == "2026-11-10"
+
+
+def test_a_restart_does_not_search_the_journal_for_a_report_that_was_never_printed(tmp_db):
+    for k in range(40):
+        tmp_db.add_event("info", f"spot {24000 + k}", source="program", algo_id="og")
+    assert session_close.latest_header(tmp_db, "og") is None
+    tmp_db.keep_searches()
+    fresh, sql = Database(tmp_db.path), []
+    with fresh.conn() as c:
+        c.set_trace_callback(sql.append)
+    assert session_close.latest_header(fresh, "og") is None
+    assert sql and not [q for q in sql if "LIKE" in q], sql

@@ -196,6 +196,32 @@ def test_the_whole_way_through_the_service(client, auth, monkeypatch):  # noqa: 
         assert row["state"] == "warning" and isinstance(row["value"], int)
 
 
+def test_the_service_starts_without_searching_the_whole_journal_again(client, auth, monkeypatch):  # noqa: F811
+    """At its end it keeps how far its searches have read (Database.keep_searches), so the next start reads only the
+    lines since. A database that will not take it then delays the end by nothing and breaks nothing."""
+    from app import late
+    from app.config import settings
+    from app.main import app
+    from shared.db import K_SEARCHES, Database
+
+    db = Database(settings.db_path)
+    for k in range(20):
+        db.add_event("info", f"spot {24000 + k}", source="program", algo_id="searched")
+    with TestClient(app):
+        from app.deps import ctx
+        assert ctx().db.newest_event_containing("searched", "PROFIT LADDER") is None
+        read = db.events(limit=1)[0]["id"]
+    kept = db.kv_get(K_SEARCHES, None)
+    assert kept["newest"]["searched"]["PROFIT LADDER"][0] >= read
+
+    def refuse(*a, **kw):
+        raise late.FAILED[0]("database is locked")
+    monkeypatch.setattr(Database, "keep_searches", refuse)
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200
+    assert "API shutting down" in db.events(limit=1)[0]["message"]
+
+
 def test_the_health_card_says_what_swap_means(tmp_db, monkeypatch):
     class Fleet:
         def overview(self):
