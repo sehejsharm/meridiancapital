@@ -62,8 +62,8 @@ def certificates(folder: Path) -> dict[str, str]:
 
 class Gateway:
     """`plan(connection, nth, path)` says what happens to a request, the nth on its connection:
-    answer | then close | close | reset | cut | stall | a status code | 0.002: an answer, and closed 2 ms later, about
-    when the next request comes. `seen` holds every request that arrived whole."""
+    answer | page (for a browser) | then close | close | reset | cut | stall | a status code | 0.002: an answer, and
+    closed 2 ms later, about when the next request comes. `seen` holds every request that arrived whole."""
 
     def __init__(self, certificate: str, plan=None, headers: str = ""):
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -119,7 +119,8 @@ class Gateway:
         said = json.dumps({"status": True, "message": "SUCCESS", "errorcode": "", "data": {
             "path": path, "asked": body.decode(), "conn": number}}).encode()
         code = what if isinstance(what, int) else 200
-        reply = (f"HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {len(said)}\r\n{self.headers}\r\n"
+        kind = "text/html" if what == "page" else "application/json"
+        reply = (f"HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {len(said)}\r\n{self.headers}\r\n"
                  ).encode() + said
         if what == "stall":
             self._over.wait(10)
@@ -130,4 +131,4 @@ class Gateway:
         line.sendall(reply[:-20] if what == "cut" else reply)
         if isinstance(what, float):
             time.sleep(what)
-        return what == "answer" or isinstance(what, int)
+        return what in ("answer", "page") or isinstance(what, int)

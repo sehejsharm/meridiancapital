@@ -3,7 +3,8 @@
 smartapi-python opens a new connection for each request and reads the whole list of trusted certificates again to check
 it: three trips to Angel and about 15 ms of processor time before a single byte of the request is sent, several times
 that on a small server. The desk loads this file into the programs it starts (app/child_env.py, sitecustomize.py). They
-need no change and see nothing of it: same requests, same answers, same errors, same time limits.
+need no change and see nothing of it: same requests, same answers, same errors, same time limits (a read sent without
+any gets one: LIMIT_SEC).
 
 Two kinds of request, told apart by their address:
 
@@ -29,7 +30,10 @@ import urllib3
 from requests.adapters import BaseAdapter, HTTPAdapter
 from requests.certs import where
 from requests.utils import select_proxy
-from urllib3.util.ssl_ import create_urllib3_context
+from urllib3.util.ssl_ import ALPN_PROTOCOLS, create_urllib3_context
+
+if int(urllib3.__version__.split(".")[0]) < 2:
+    raise ImportError("needs urllib3 2: version 1 takes an answer that was cut off for a whole one")
 
 ANGEL = "https://apiconnect.angelone.in/"
 
@@ -37,7 +41,9 @@ IDLE_SEC = 30.0         # a connection unused for longer is not used again: fron
 AGE_SEC = 60.0          # and none lives longer, so that a program is never tied to one sick machine at Angel
 KEEP = 4                # unused ones held at the same time
 DEAD_MS = 1500          # nothing of a request arrived at the other end in this time: the connection is dead, not slow
-REST_SEC = 600.0        # after a read without an answer on an open connection: only new ones for this long
+TROUBLE = 2             # reads in a row that went wrong on open connections, and went right on none in between
+REST_SEC = 600.0        # after that, or after one without an answer: only new connections for this long
+LIMIT_SEC = 7.0         # for a read without a time limit: the library sends one such, for a single order's details
 
 _SECURE = "/rest/secure/angelbroking/"
 READS = frozenset(_SECURE + p for p in (
@@ -63,6 +69,31 @@ def _slow(e: BaseException | None) -> bool:
         slow = slow or isinstance(e, (TimeoutError, requests.Timeout, urllib3.exceptions.TimeoutError))
         e = e.__cause__ or e.__context__
     return slow
+
+
+def _good(answer) -> bool:
+    """Angel itself answered. Its gateway says no with an error status, or with a page made for a browser."""
+    return answer.status_code == 200 and "html" not in answer.headers.get("Content-Type", "").lower()
+
+
+class _Shared:
+    """The certificate list in memory, for all of a program's connections and threads at once. Python allows that only
+    while nobody changes it, and urllib3 sets the same two values again for every connection: here they stop. A value
+    that differs is refused, so nothing can switch the checking off."""
+
+    def __init__(self, context):
+        context.set_alpn_protocols(ALPN_PROTOCOLS)
+        vars(self)["context"] = context
+
+    def __getattr__(self, name):
+        return getattr(self.context, name)
+
+    def __setattr__(self, name, value):
+        if getattr(self.context, name) != value:
+            raise ValueError(f"{name} is fixed for every connection to Angel")
+
+    def set_alpn_protocols(self, protocols):
+        """Done once, above."""
 
 
 class _Checked(HTTPAdapter):
@@ -119,7 +150,7 @@ class Angel(BaseAdapter):
         self._lock = threading.Lock()
         self._contexts: dict = {}
         self._lines: list[_Line] = []
-        self._rest_until = 0.0
+        self._rest_until, self._trouble = 0.0, 0
 
     close = forget
 
@@ -130,7 +161,7 @@ class Angel(BaseAdapter):
             if place not in self._contexts:
                 context = create_urllib3_context()       # certificate required, name checked
                 context.load_verify_locations(**{"capath" if os.path.isdir(place) else "cafile": place})
-                self._contexts[place] = context
+                self._contexts[place] = _Shared(context)
             return self._contexts[place]
 
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
@@ -154,19 +185,27 @@ class Angel(BaseAdapter):
             adapter.close()
 
     def _read(self, request, timeout, context):
+        timeout = LIMIT_SEC if timeout is None else timeout
         line = self._take(context)
         if line is not None:
+            answer = None
             try:
                 answer = line.ask(request, timeout)
-                if answer.status_code != 408:        # 408: "you were silent too long", sent just before it closes
-                    return self._keep(line, answer)
-                line.adapter.close()
             except requests.RequestException as e:
                 if _slow(e):                         # asking again would not help, and would double the wait
-                    self._rest_until = time.monotonic() + REST_SEC
+                    self._rest()
                     raise
+            self._trouble = 0 if answer is not None and _good(answer) else self._trouble + 1
+            if self._trouble >= TROUBLE:             # perhaps Angel, or something on the way, minds open connections
+                self._rest()
+            if answer is not None and answer.status_code != 408:
+                return self._keep(line, answer)
+            line.adapter.close()                     # 408: "you were silent too long", sent just before it closes
         line = _Line(context)
         return self._keep(line, line.ask(request, timeout))
+
+    def _rest(self) -> None:
+        self._rest_until, self._trouble = time.monotonic() + REST_SEC, 0
 
     def _take(self, context) -> _Line | None:
         """An open connection that is young enough and was used lately, now this request's alone."""
@@ -183,7 +222,7 @@ class Angel(BaseAdapter):
     def _keep(self, line: _Line, answer):
         """The answer; its connection stays open for the next read, unless Angel had trouble answering: the trouble may
         be that one machine's, and a new connection can find another."""
-        if answer.status_code == 200:
+        if _good(answer):
             with self._lock:
                 if len(self._lines) < KEEP:
                     self._lines.append(line)

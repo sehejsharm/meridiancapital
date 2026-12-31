@@ -8,6 +8,7 @@ import errno
 import json
 import random
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -178,11 +179,15 @@ def test_the_first_read_on_a_new_connection_fails_as_it_always_did(gateway, quic
     assert len(angel.seen) == 1
 
 
+@pytest.mark.skipif(not hasattr(socket, "TCP_USER_TIMEOUT"), reason="Linux only")
 def test_a_connection_nothing_arrives_on_is_given_up_at_once_and_the_read_goes_again(gateway, quick, monkeypatch):
     """The system's own notice (TCP_USER_TIMEOUT) comes as a timeout with a number; a slow answer has none."""
     angel = gateway()
     ask()
     line = quick._lines[0]
+    (pool,) = [line.adapter.poolmanager.pools[k] for k in line.adapter.poolmanager.pools.keys()]
+    sock = next(c.sock for c in pool.pool.queue if c)
+    assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == 1500, "or it would take the full time limit"
     monkeypatch.setattr(line.adapter, "send", lambda *a, **k: _raise_dead())
     assert ask().json()["data"]["conn"] == 2 and len(angel.seen) == 2
 
@@ -199,6 +204,54 @@ def test_trouble_at_one_machine_does_not_stay(gateway, quick):
     answers = [ask() for _ in range(3)]
     assert [a.status_code for a in answers] == [200, 503, 200], "the program is told, as before"
     assert answers[2].json()["data"]["conn"] == 2
+
+
+@pytest.mark.parametrize("no", [403, "page"])
+def test_a_gateway_that_minds_a_second_request_gets_only_new_connections(gateway, quick, no):
+    """Otherwise every second read would fail, all day."""
+    gateway(lambda conn, nth, path: no if nth > 1 else "answer")
+    good = [a.status_code == 200 and "html" not in a.headers["Content-Type"] for a in (ask() for _ in range(12))]
+    assert good == [True, False, True, False] + [True] * 8
+
+
+def test_connections_that_die_every_time_are_given_up(gateway, quick):
+    """Each of them would cost the read a second try, or 1.5 s when it died without a word."""
+    angel = gateway(lambda conn, nth, path: "reset" if nth > 1 else "answer")
+    assert all(ask().ok for _ in range(12))
+    assert len(angel.seen) == 14, "two reads were asked twice, then every one had a new connection"
+
+
+def test_a_read_that_was_given_up_leaves_nothing_open(gateway, quick):
+    """Its answer may still come, and must not be there for the next one. The program may hold on to the error."""
+    gateway(lambda conn, nth, path: "stall" if nth > 1 else "answer")
+    ask()
+    line = quick._lines[0]
+    with pytest.raises(requests.ReadTimeout) as held:
+        ask(timeout=0.2)
+    assert held and not quick._lines and len(line.adapter.poolmanager.pools) == 0
+
+
+def test_an_order_without_a_time_limit_is_left_without_one(gateway, quick, monkeypatch):
+    """How long a program waits for its order is the program's own decision."""
+    monkeypatch.setattr(meridian_angel, "LIMIT_SEC", 0.1)
+    angel = gateway(lambda *_: time.sleep(0.4) or "answer")
+    assert ask(ORDER, timeout=None).ok and len(angel.orders()) == 1
+
+
+def test_a_refusal_now_and_then_changes_nothing(gateway, quick):
+    """Angel refuses a request that comes too soon, on whatever connection."""
+    gateway(lambda conn, nth, path: 403 if nth == 5 else "answer")
+    assert [ask().json()["data"]["conn"] for _ in range(20)] == [1] * 5 + [2] * 5 + [3] * 5 + [4] * 5
+
+
+def test_a_request_without_a_time_limit_gets_one(gateway, quick, monkeypatch):
+    """The library asks for a single order's details without any: a program could wait for that answer for ever."""
+    monkeypatch.setattr(meridian_angel, "LIMIT_SEC", 0.3)
+    gateway(lambda *_: "stall")
+    began = time.monotonic()
+    with pytest.raises(requests.ReadTimeout):
+        ask(SECURE + "order/v1/details/u-1", timeout=None)
+    assert time.monotonic() - began < 1
 
 
 def test_an_idle_or_old_connection_is_not_used(gateway, quick, monkeypatch):
@@ -245,6 +298,33 @@ def test_a_false_certificate_is_refused_and_nothing_is_sent(gateway, quick, cert
     assert angel.seen == []
 
 
+def test_what_all_threads_share_is_never_changed_after_its_first_use(gateway, quick, monkeypatch):
+    """OpenSSL frees and replaces a value that another thread may be reading at that moment: at worst the program ends.
+    urllib3 sets it for each connection, so with one certificate list for all of them it must not get through."""
+    gateway()
+    ask()
+    changed = []
+
+    class Watched(ssl.SSLContext):
+        def __setattr__(self, name, value):
+            changed.append(name)
+
+        def __getattribute__(self, name):
+            if name.startswith(("set_", "load_")):
+                changed.append(name)
+            return super().__getattribute__(name)
+
+    (shared,) = quick._contexts.values()
+    shared.context.__class__ = Watched
+    for url in (ORDER, READ, ORDER):
+        assert ask(url).ok
+    quick._lines.clear()
+    assert ask().ok and changed == []
+    for name, value in (("verify_mode", ssl.CERT_NONE), ("check_hostname", False)):
+        with pytest.raises(ValueError, match="fixed"):
+            setattr(shared, name, value)
+
+
 def test_without_a_list_of_certificates_the_error_is_the_usual_one(gateway, way, monkeypatch):
     gateway()
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/no/such/list.pem")
@@ -284,9 +364,10 @@ def test_a_proxy_is_used_as_before(gateway, quick, monkeypatch):
 
 
 # ── many at once ────────────────────────────────────────────────────────────
-def test_threads_never_get_each_others_answers_and_no_order_goes_twice(gateway, quick):
+def test_threads_never_get_each_others_answers_and_no_order_goes_twice(gateway, quick, monkeypatch):
     """Eight threads, reads and orders mixed, on a gateway that closes, cuts and resets at random moments, and now and
-    then just as the next request is on its way."""
+    then just as the next request is on its way. The rests are short here, or the trouble would end the sharing."""
+    monkeypatch.setattr(meridian_angel, "REST_SEC", 0.002)
     chance = random.Random(7)
 
     def plan(conn, nth, path):
@@ -403,6 +484,12 @@ def test_a_program_starts_and_trades_the_usual_way_when_the_file_is_broken(tmp_d
     assert used == APART and "broken" not in printed, "and says nothing: its first line means it hears a Stop"
 
 
+def test_old_packages_that_do_not_notice_a_cut_answer_are_left_alone():
+    code = f"import sys; sys.path.insert(0, {str(FOLDER)!r}); import urllib3; urllib3.__version__ = '1.26.20'; import meridian_angel"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert r.returncode and "needs urllib3 2" in r.stderr
+
+
 @pytest.mark.parametrize(("value", "meant"), [("", "paper"), ("on", "on"), ("ON ", "on"), ("1", "on"), ("off", "off"),
                                               ("0", "off"), ("paper", "paper"), ("anything", "paper")])
 def test_the_setting_means_paper_unless_it_says_otherwise(monkeypatch, value, meant):
@@ -422,6 +509,7 @@ def test_the_gate_and_the_path_a_program_had_are_left_alone():
 @pytest.mark.parametrize(("plan", "headers", "says"), [
     ("answer", "", "Angel keeps a connection open: yes; still open after 0 s unused: yes"),
     ("then close", "", "Angel keeps a connection open: NO\n"),
+    ("minds a second", "", "NOT THE SAME ANSWERS: [200] on new connections, [200, 403] on an open one"),
     ("then close", "Connection: close\r\n", "Angel keeps a connection open: NO\n")])
 def test_the_speed_check_times_the_three_ways_without_a_login(gateway, monkeypatch, capsys, plan, headers, says):
     import importlib.util
@@ -430,8 +518,8 @@ def test_the_speed_check_times_the_three_ways_without_a_login(gateway, monkeypat
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)
     monkeypatch.setattr(check, "WAIT", 0.0)
-    monkeypatch.setattr(check.time, "sleep", lambda _: None if plan == "answer" else threading.Event().wait(0.02))
-    angel = gateway(lambda *_: plan, headers=headers)
+    monkeypatch.setattr(check.time, "sleep", lambda _: None if plan != "then close" else threading.Event().wait(0.02))
+    angel = gateway(lambda conn, nth, path: plan if plan != "minds a second" else 403 if nth > 1 else "answer", headers=headers)
     assert check.main() == 0
     said = capsys.readouterr().out
     assert says in said and said.count(" ms, of which") == 3

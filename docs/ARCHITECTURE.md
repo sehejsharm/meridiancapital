@@ -231,15 +231,16 @@ its own for every request (five of them were more than half of a small request's
 - **The programs' line to Angel** (`angel_line/`, loaded into a program by its own Python because `child_env.py` puts the
   folder on its path): `sitecustomize.py`, `meridian_angel.py`. It changes one thing, the transport the `requests`
   package picks for Angel's address. Reads share a connection (unused for 30 s or 60 s old: replaced; closed by Angel
-  under a read: the read goes once more on a new one; dead: given up after 1.5 s, not 7). Everything else, orders and
-  logins first, has a new connection each and is sent once. Timed at a stand-in for Angel 2 ms away, with the
-  template's order handling and no time for Angel's own thinking (31 December 2026):
+  under a read: the read goes once more on a new one; dead: given up after 1.5 s, not 7; two reads in a row gone wrong
+  on open ones, or one without an answer: only new ones for ten minutes). Everything else, orders and logins first, has
+  a new connection each and is sent once. Timed at a stand-in for Angel 2 ms away, with the template's order handling
+  and no time for Angel's own thinking (31 December 2026):
 
   | From … until … reaches Angel | As the library does it | With it |
   |---|---|---|
-  | the last price read, the BUY | 24 ms; at a quarter of a processor 85 ms | 10 ms; 11 ms |
-  | the BUY, its stop order | 58 ms; 115 ms | 17 ms; 16 ms |
-  | the first request of a sale, the SELL | about 120 ms; 973 ms | about 50 ms; 272 ms |
+  | the last price read, the BUY | 25 ms; at a quarter of a processor 85 ms | 11 ms; 11 ms |
+  | the BUY, its stop order | 50 ms; 115 ms | 15 ms; 16 ms |
+  | the first request of a sale, the SELL | 341 ms; 973 ms | 130 ms; 272 ms |
 - **Reading programs**: `program_output.py` (output → journal), `program_status.py`
   (status file → snapshot), `program_trades.py` (trade log → blotter), `program_config.py`
   and `exit_rules.py`/`exit_settings.py` (what the program actually runs),

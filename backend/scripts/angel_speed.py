@@ -20,16 +20,16 @@ import requests  # noqa: E402
 WAIT = line.IDLE_SEC - 2
 
 
-def timed(ask, times: int = 4) -> tuple[float, float]:
-    """(milliseconds, of which this machine's own work), typical of `times` after a first one that warms up."""
-    walls, works = [], []
+def timed(ask, times: int = 4) -> tuple[float, float, set[int]]:
+    """(milliseconds, of which this machine's own work, how Angel answered), typical of `times` after one to warm up."""
+    walls, works, said = [], [], set()
     for _ in range(times + 1):
         time.sleep(0.25)
         wall, work = time.perf_counter(), time.process_time()
-        ask()
+        said.add(ask().status_code)
         walls.append((time.perf_counter() - wall) * 1000)
         works.append((time.process_time() - work) * 1000)
-    return statistics.median(walls[1:]), statistics.median(works[1:])
+    return statistics.median(walls[1:]), statistics.median(works[1:]), said
 
 
 def used_by(kept, page) -> int | None:
@@ -51,8 +51,10 @@ def main() -> int:
                 ("an order, the quicker way", timed(lambda: angel._once(page, 7, angel._context(trusted))))]
         kept = line._Line(angel._context(trusted))
         ways.append(("a price or a list, the quicker way", timed(lambda: kept.ask(page, 7))))
-        for name, (wall, work) in ways:
+        for name, (wall, work, _) in ways:
             print(f"  {name:36s}{wall:7.1f} ms, of which this server's own work {work:5.1f} ms")
+        if ways[0][1][2] != ways[2][1][2]:
+            print(f"  NOT THE SAME ANSWERS: {sorted(ways[0][1][2])} on new connections, {sorted(ways[2][1][2])} on an open one")
         first, second = used_by(kept, page), used_by(kept, page)
         if first is None or first != second:
             print("  Angel keeps a connection open: NO")
