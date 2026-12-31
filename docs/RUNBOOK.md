@@ -540,21 +540,24 @@ Owner only; the desk asks for the password again when it was last entered more t
 ## 25. The quicker line to Angel
 
 Angel's library opens a new connection for every request and reads the list of trusted certificates again each time.
-For the programs named in `/etc/meridian/meridian.env` the desk spares them that (`backend/angel_line/`): prices and
-lists share one connection that stays open; an order still has a new connection of its own and is sent once, and saves
-only the reading of the list. The program itself is not changed.
+The desk spares the programs it starts that (`backend/angel_line/`): prices and lists share one connection that stays
+open; an order still has a new connection of its own and is sent once, and saves only the reading of the list. The
+program itself is not changed. Its start line in the Journal says "quick line to Angel".
 
-| `MERIDIAN_ANGEL_LINE` | Used by |
+It gives way by itself. When the first second request on an open connection goes wrong, that program works as it always
+did until its next start. Later, two reads in a row gone wrong, or one without an answer, mean ten minutes without open
+connections, then twenty, then forty. Each such moment is a line in `angel_line.log` in the program's folder.
+
+| `MERIDIAN_ANGEL_LINE` in `/etc/meridian/meridian.env` | Used by |
 |---|---|
-| `paper`, or no such line | programs on paper |
-| `on` | the program on real money too |
-| `off` | none |
+| `on`, or no such line | every program, the one on real money too |
+| `paper` | programs on paper |
+| `off`, or any other word | none: exactly as it was before |
 
-To change it (`on` here), outside market hours. It is in force from a program's next start, whose line in the Journal
-then says "quick line to Angel":
+To switch it off, outside market hours. It is in force from a program's next start:
 
 ```bash
-sudo sed -i -e '$a MERIDIAN_ANGEL_LINE=on' -e '/^MERIDIAN_ANGEL_LINE=/d' /etc/meridian/meridian.env && sudo systemctl restart meridian-api
+sudo sed -i -e '$a MERIDIAN_ANGEL_LINE=off' -e '/^MERIDIAN_ANGEL_LINE=/d' /etc/meridian/meridian.env && sudo systemctl restart meridian-api
 ```
 
 What a request costs on this server, and whether Angel keeps a connection open (no login, half a minute):
@@ -563,4 +566,8 @@ What a request costs on this server, and whether Angel keeps a connection open (
 sudo -u meridian /opt/meridian/backend/.venv/bin/python /opt/meridian/backend/scripts/angel_speed.py
 ```
 
-If a program gets no answers from Angel and you suspect this, set `off` the same way: that is exactly how it was before.
+What each program's line has met:
+
+```bash
+sudo find /var/lib/meridian -name angel_line.log -exec tail -n 6 {} +
+```

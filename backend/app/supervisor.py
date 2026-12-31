@@ -435,7 +435,7 @@ class Supervisor:
             # A complete program, run as it would be by hand, told its mode.
             cmd = [python, "-u", str(self.program_path), *self.program_args.get(mode, [])]
             if quick := child_env.on_angel_line(mode, settings.angel_line):
-                env = child_env.with_angel_line(env)
+                env = child_env.with_angel_line(env, self.program_path.parent)
             known_secrets.of_program(self.program_path)    # before its first line can reach the journal or a phone
             cwd = str(self.program_path.parent)
         else:

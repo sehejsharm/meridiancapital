@@ -4,6 +4,7 @@ It answers, or it closes, cuts, resets or stalls at the moment a test chooses, a
 from __future__ import annotations
 
 import contextlib
+import gzip
 import datetime as dt
 import json
 import re
@@ -62,8 +63,9 @@ def certificates(folder: Path) -> dict[str, str]:
 
 class Gateway:
     """`plan(connection, nth, path)` says what happens to a request, the nth on its connection:
-    answer | page (for a browser) | then close | close | reset | cut | stall | a status code | 0.002: an answer, and
-    closed 2 ms later, about when the next request comes. `seen` holds every request that arrived whole."""
+    answer | chunked | gzip | too long (a few bytes more than announced) | old (HTTP/1.0, closed) | page (for a browser)
+    | then close | close | reset | cut | stall | a status code | 0.002: an answer, and closed 2 ms later, about when the
+    next request comes. `seen` holds every request that arrived whole."""
 
     def __init__(self, certificate: str, plan=None, headers: str = ""):
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -122,6 +124,16 @@ class Gateway:
         kind = "text/html" if what == "page" else "application/json"
         reply = (f"HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {len(said)}\r\n{self.headers}\r\n"
                  ).encode() + said
+        if what in ("chunked", "gzip"):
+            body = gzip.compress(said) if what == "gzip" else said
+            parts = (body[:40], body[40:90], body[90:])
+            reply = (b"HTTP/1.1 200 X\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n"
+                     + (b"Content-Encoding: gzip\r\n" if what == "gzip" else b"") + b"\r\n"
+                     + b"".join(b"%x\r\n%b\r\n" % (len(p), p) for p in parts if p) + b"0\r\n\r\n")
+        if what == "old":
+            reply = b"HTTP/1.0 200 X\r\nContent-Type: application/json\r\n\r\n" + said
+        if what == "too long":
+            reply += b"\r\nstray"
         if what == "stall":
             self._over.wait(10)
         if what == "reset":                             # the connection is torn down, not closed
@@ -131,4 +143,4 @@ class Gateway:
         line.sendall(reply[:-20] if what == "cut" else reply)
         if isinstance(what, float):
             time.sleep(what)
-        return what in ("answer", "page") or isinstance(what, int)
+        return what in ("answer", "chunked", "gzip", "too long", "page") or isinstance(what, int)

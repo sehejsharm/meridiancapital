@@ -101,9 +101,11 @@ def on_angel_line(mode: str, setting: str) -> bool:
     return setting == "on" or (setting == "paper" and mode == "paper")
 
 
-def with_angel_line(env: Mapping[str, str]) -> dict[str, str]:
-    """The same environment for a program whose Python loads angel_line/ as it starts. The program needs no change."""
-    return {**env, "PYTHONPATH": os.pathsep.join(filter(None, (str(ANGEL_LINE), env.get("PYTHONPATH"))))}
+def with_angel_line(env: Mapping[str, str], folder: Path) -> dict[str, str]:
+    """The same environment for a program whose Python loads angel_line/ as it starts. The program needs no change.
+    Whether Angel took to it is noted in the program's folder."""
+    path = os.pathsep.join(filter(None, (str(ANGEL_LINE), env.get("PYTHONPATH"))))
+    return {**env, "PYTHONPATH": path, "MERIDIAN_ANGEL_NOTES": str(folder / "angel_line.log")}
 
 
 def for_gate(base: Mapping[str, str] | None = None) -> dict[str, str]:

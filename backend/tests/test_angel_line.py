@@ -87,6 +87,17 @@ def quick(way):
     ours.close()
 
 
+@pytest.fixture
+def notes(tmp_path, monkeypatch):
+    path = tmp_path / "angel_line.log"
+    monkeypatch.setenv("MERIDIAN_ANGEL_NOTES", str(path))
+    return lambda: path.read_text().splitlines() if path.exists() else []
+
+
+def well(answer) -> bool:
+    return answer.status_code == 200 and "html" not in answer.headers["Content-Type"]
+
+
 def ask(url=READ, what="x", timeout=5.0):
     """As Angel's library asks."""
     return requests.request("POST", url, data=json.dumps({"n": what}), headers={"X-PrivateKey": "k"}, verify=True,
@@ -206,19 +217,52 @@ def test_trouble_at_one_machine_does_not_stay(gateway, quick):
     assert answers[2].json()["data"]["conn"] == 2
 
 
-@pytest.mark.parametrize("no", [403, "page"])
-def test_a_gateway_that_minds_a_second_request_gets_only_new_connections(gateway, quick, no):
-    """Otherwise every second read would fail, all day."""
-    gateway(lambda conn, nth, path: no if nth > 1 else "answer")
-    good = [a.status_code == 200 and "html" not in a.headers["Content-Type"] for a in (ask() for _ in range(12))]
-    assert good == [True, False, True, False] + [True] * 8
+@pytest.mark.parametrize(("no", "seen_by_the_program"), [(403, False), (503, False), ("page", False), ("reset", True),
+                                                         ("close", True), (408, True)])
+def test_when_the_first_second_request_goes_wrong_the_rest_of_the_run_is_as_before(gateway, quick, monkeypatch, notes, no,
+                                                                                   seen_by_the_program):
+    """Whether the real Angel takes to open connections is found out by one read, at the program's start."""
+    now = [1000.0]
+    monkeypatch.setattr(meridian_angel.time, "monotonic", lambda: now[0])
+    angel = gateway(lambda conn, nth, path: no if nth > 1 else "answer")
+    assert [well(ask()), well(ask())] == [True, seen_by_the_program]
+    now[0] += 86400
+    assert all(well(ask()) for _ in range(6)) and [r["nth"] for r in angel.seen[-6:]] == [1] * 6 and not quick._lines
+    assert len(notes()) == 1 and "only new connections until the next start: " in notes()[0]
 
 
-def test_connections_that_die_every_time_are_given_up(gateway, quick):
-    """Each of them would cost the read a second try, or 1.5 s when it died without a word."""
-    angel = gateway(lambda conn, nth, path: "reset" if nth > 1 else "answer")
-    assert all(ask().ok for _ in range(12))
-    assert len(angel.seen) == 14, "two reads were asked twice, then every one had a new connection"
+@pytest.mark.parametrize("no", [503, "reset"])
+def test_trouble_later_on_gives_open_connections_a_rest_and_each_time_a_longer_one(gateway, quick, monkeypatch, notes, no):
+    now, bad = [1000.0], [False]
+    monkeypatch.setattr(meridian_angel.time, "monotonic", lambda: now[0])
+    angel = gateway(lambda conn, nth, path: no if bad[0] and nth > 1 else "answer")
+    assert ask().ok and ask().ok and len(notes()) == 1 and "share one from here on" in notes()[0]
+    for minutes in (10, 20, 40):
+        bad[0] = False
+        ask()
+        bad[0] = True
+        assert [well(ask()) for _ in range(3)] == [no == "reset", True, no == "reset"], "two of them on open connections"
+        for wait in (0, 5, minutes * 60 - 10):
+            now[0] += wait
+            assert all(well(ask()) for _ in range(3)) and [r["nth"] for r in angel.seen[-3:]] == [1] * 3
+        assert f"only new connections for {minutes} minutes: " in notes()[-1]
+        now[0] += 6
+    assert len(notes()) == 4
+
+
+def test_a_connection_angel_closes_after_each_answer_says_nothing_about_open_ones(gateway, quick, notes):
+    gateway(lambda *_: "then close")
+    for _ in range(4):
+        assert ask().ok
+        time.sleep(0.02)
+    assert not quick._proved and notes() == []
+
+
+@pytest.mark.parametrize(("form", "connections"), [("chunked", 1), ("gzip", 1), ("old", 6), ("too long", None)])
+def test_an_answer_in_any_form_is_read_whole_and_so_is_the_next_one(gateway, quick, form, connections):
+    angel = gateway(lambda *_: form)
+    said = [ask(what=str(i)).json()["data"] for i in range(6)]
+    assert [json.loads(d["asked"])["n"] for d in said] == list("012345") and connections in (None, angel.opened)
 
 
 def test_a_read_that_was_given_up_leaves_nothing_open(gateway, quick):
@@ -287,6 +331,41 @@ def test_the_library_sends_the_same_bytes_and_gives_the_program_the_same_answers
     (sent, said, opened), (sent_before, said_before, opened_before) = session(True), session(False)
     assert sent == sent_before and said == said_before
     assert (opened, opened_before) == (4, 11), "one for the reads, one for each of the three orders"
+
+
+def greeting(way, monkeypatch, quick: bool, url: str) -> list:
+    """What the first message of a new connection says, but for what is drawn at random each time."""
+    way(quick)
+    door, said = socket.create_server(("127.0.0.1", 0)), b""
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_, **__: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", door.getsockname())])
+    caller = threading.Thread(target=lambda: pytest.raises(requests.RequestException, ask, url))
+    caller.start()
+    door.settimeout(10)
+    line, _ = door.accept()
+    line.settimeout(10)
+    while len(said) < 5 or len(said) < 5 + int.from_bytes(said[3:5]):
+        said += line.recv(65536)
+    line.close()
+    caller.join()
+    door.close()
+    at, parts = 5 + 4 + 2 + 32, [said[:3], said[5:6], said[9:11]]       # record, kind, version; 32 random bytes left out
+    for size, keep in ((1, False), (2, True), (1, True)):               # session number, ciphers, compression
+        n = int.from_bytes(said[at:at + size])
+        parts.append(said[at + size:at + size + n] if keep else n)
+        at += size + n
+    at += 2
+    while at < len(said):                                               # extensions, in their order
+        kind, n = int.from_bytes(said[at:at + 2]), int.from_bytes(said[at + 2:at + 4])
+        parts.append((kind, n if kind == 51 else said[at + 4:at + 4 + n]))      # 51: a key, new each time
+        at += 4 + n
+    return parts
+
+
+@pytest.mark.parametrize("url", [READ, ORDER])
+def test_a_new_connection_introduces_itself_as_the_library_does(gateway, way, monkeypatch, url):
+    """A gateway may turn away a caller by how it greets: Angel must see the one it has always seen."""
+    before, now = greeting(way, monkeypatch, False, url), greeting(way, monkeypatch, True, url)
+    assert now == before and HOST.encode() in dict(p for p in now if isinstance(p, tuple))[0]
 
 
 @pytest.mark.parametrize("url", [READ, ORDER])
@@ -367,7 +446,8 @@ def test_a_proxy_is_used_as_before(gateway, quick, monkeypatch):
 def test_threads_never_get_each_others_answers_and_no_order_goes_twice(gateway, quick, monkeypatch):
     """Eight threads, reads and orders mixed, on a gateway that closes, cuts and resets at random moments, and now and
     then just as the next request is on its way. The rests are short here, or the trouble would end the sharing."""
-    monkeypatch.setattr(meridian_angel, "REST_SEC", 0.002)
+    monkeypatch.setattr(meridian_angel, "GROWS", 1)
+    quick._proved, quick._pause = True, 0.002
     chance = random.Random(7)
 
     def plan(conn, nth, path):
@@ -469,7 +549,7 @@ def on_the_desk(db, folder, monkeypatch, angel, mode, setting):
 def test_the_desk_gives_it_to_the_programs_the_setting_names(tmp_db, tmp_path, monkeypatch, gateway, setting, mode, conns):
     """The program is as its author wrote it: Angel's own library, and nothing about connections."""
     used, line, _ = on_the_desk(tmp_db, tmp_path, monkeypatch, gateway(), mode, setting)
-    assert used == conns and ("quick line to Angel" in line) is (conns is SHARED)
+    assert used == conns and ("quick line to Angel" in line) is (conns is SHARED) is (tmp_path / "angel_line.log").exists()
 
 
 def test_a_program_starts_and_trades_the_usual_way_when_the_file_is_broken(tmp_db, tmp_path, monkeypatch, gateway):
@@ -490,9 +570,9 @@ def test_old_packages_that_do_not_notice_a_cut_answer_are_left_alone():
     assert r.returncode and "needs urllib3 2" in r.stderr
 
 
-@pytest.mark.parametrize(("value", "meant"), [("", "paper"), ("on", "on"), ("ON ", "on"), ("1", "on"), ("off", "off"),
-                                              ("0", "off"), ("paper", "paper"), ("anything", "paper")])
-def test_the_setting_means_paper_unless_it_says_otherwise(monkeypatch, value, meant):
+@pytest.mark.parametrize(("value", "meant"), [("", "on"), ("on", "on"), ("ON ", "on"), ("1", "on"), ("off", "off"),
+                                              ("0", "off"), ("paper", "paper"), (" Paper", "paper"), ("of", "off")])
+def test_every_program_has_it_unless_the_setting_says_otherwise(monkeypatch, value, meant):
     from app.config import Settings
 
     monkeypatch.setenv("MERIDIAN_ANGEL_LINE", value)
@@ -503,7 +583,7 @@ def test_the_gate_and_the_path_a_program_had_are_left_alone():
     from app import child_env
 
     assert "PYTHONPATH" not in child_env.for_gate({"PATH": "/bin"})
-    assert child_env.with_angel_line({"PYTHONPATH": "/x"})["PYTHONPATH"].split(":") == [str(FOLDER), "/x"]
+    assert child_env.with_angel_line({"PYTHONPATH": "/x"}, Path("/p"))["PYTHONPATH"].split(":") == [str(FOLDER), "/x"]
 
 
 @pytest.mark.parametrize(("plan", "headers", "says"), [

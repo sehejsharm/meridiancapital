@@ -231,9 +231,10 @@ its own for every request (five of them were more than half of a small request's
 - **The programs' line to Angel** (`angel_line/`, loaded into a program by its own Python because `child_env.py` puts the
   folder on its path): `sitecustomize.py`, `meridian_angel.py`. It changes one thing, the transport the `requests`
   package picks for Angel's address. Reads share a connection (unused for 30 s or 60 s old: replaced; closed by Angel
-  under a read: the read goes once more on a new one; dead: given up after 1.5 s, not 7; two reads in a row gone wrong
-  on open ones, or one without an answer: only new ones for ten minutes). Everything else, orders and logins first, has
-  a new connection each and is sent once. Timed at a stand-in for Angel 2 ms away, with the template's order handling
+  under a read: the read goes once more on a new one; dead: given up after 1.5 s, not 7). When the first second request
+  on one goes wrong, every read has a new one until the program's next start; later, two in a row gone wrong or one
+  without an answer mean ten minutes of that, then twenty, then forty. Everything else, orders and logins first, has a
+  new connection each and is sent once. Timed at a stand-in for Angel 2 ms away, with the template's order handling
   and no time for Angel's own thinking (31 December 2026):
 
   | From … until … reaches Angel | As the library does it | With it |

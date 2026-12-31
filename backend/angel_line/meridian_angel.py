@@ -14,11 +14,15 @@ Two kinds of request, told apart by their address:
   once, never again, and what goes wrong with it reaches the program as before. An order on a connection that Angel has
   just closed would be an order whose answer never came. All it saves is reading the certificate list again.
 
+Whether Angel takes to open connections is found out, not assumed: when the very first second request on one goes wrong,
+every read has a new connection for the rest of the run, as it always did.
+
 Nothing here runs by itself: no thread, no timer, no request the program did not make.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import socket
@@ -42,7 +46,8 @@ AGE_SEC = 60.0          # and none lives longer, so that a program is never tied
 KEEP = 4                # unused ones held at the same time
 DEAD_MS = 1500          # nothing of a request arrived at the other end in this time: the connection is dead, not slow
 TROUBLE = 2             # reads in a row that went wrong on open connections, and went right on none in between
-REST_SEC = 600.0        # after that, or after one without an answer: only new connections for this long
+REST_SEC = 600.0        # after that, or after one without an answer: only new connections for this long,
+GROWS = 2               # and each time for twice as long as the last: never the same trouble all day
 LIMIT_SEC = 7.0         # for a read without a time limit: the library sends one such, for a single order's details
 
 _SECURE = "/rest/secure/angelbroking/"
@@ -126,6 +131,12 @@ class _Line:
     def fresh(self, now: float) -> bool:
         return now - self.last < IDLE_SEC and now - self.opened < AGE_SEC
 
+    def socket(self):
+        """The open connection itself, or None: another one in its place is a new connection."""
+        with contextlib.suppress(Exception):
+            pools = self.adapter.poolmanager.pools
+            return next((c.sock for k in pools.keys() for c in pools[k].pool.queue if c), None)
+
     def ask(self, request, timeout):
         """The answer, read to its end. Whatever stops that closes the connection: a late answer must never be taken
         for the next request's."""
@@ -150,7 +161,8 @@ class Angel(BaseAdapter):
         self._lock = threading.Lock()
         self._contexts: dict = {}
         self._lines: list[_Line] = []
-        self._rest_until, self._trouble = 0.0, 0
+        self._proved = False                        # Angel has answered a second request on an open connection
+        self._trouble, self._rest_until, self._pause = 0, 0.0, REST_SEC
 
     close = forget
 
@@ -188,24 +200,39 @@ class Angel(BaseAdapter):
         timeout = LIMIT_SEC if timeout is None else timeout
         line = self._take(context)
         if line is not None:
-            answer = None
+            answer, before = None, None if self._proved else line.socket()
             try:
                 answer = line.ask(request, timeout)
             except requests.RequestException as e:
+                why = type(e).__name__
                 if _slow(e):                         # asking again would not help, and would double the wait
-                    self._rest()
+                    self._rest(why)
                     raise
-            self._trouble = 0 if answer is not None and _good(answer) else self._trouble + 1
-            if self._trouble >= TROUBLE:             # perhaps Angel, or something on the way, minds open connections
-                self._rest()
+            if answer is not None and _good(answer):
+                self._trouble = 0
+                if before is not None and line.socket() is before:
+                    self._proved = True
+                    self._note("Angel answers on an open connection: prices and lists share one from here on")
+            else:
+                self._trouble += 1
+                if self._trouble >= TROUBLE or not self._proved:
+                    self._rest(why if answer is None else f"refused, status {answer.status_code}")
             if answer is not None and answer.status_code != 408:
                 return self._keep(line, answer)
             line.adapter.close()                     # 408: "you were silent too long", sent just before it closes
         line = _Line(context)
         return self._keep(line, line.ask(request, timeout))
 
-    def _rest(self) -> None:
-        self._rest_until, self._trouble = time.monotonic() + REST_SEC, 0
+    def _rest(self, why: str) -> None:
+        """Only new connections from here on: for a while, or for good when no open one has ever worked."""
+        pause = self._pause if self._proved else float("inf")
+        self._note(f"only new connections {f'for {pause / 60:.0f} minutes' if self._proved else 'until the next start'}: {why}")
+        self._trouble, self._rest_until, self._pause = 0, time.monotonic() + pause, self._pause * GROWS
+
+    def _note(self, said: str) -> None:
+        """For a person, in the program's folder: a line or two a day, never while an order is on its way."""
+        with contextlib.suppress(Exception), open(os.environ["MERIDIAN_ANGEL_NOTES"], "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S IST  ", time.gmtime(time.time() + 19800)) + said + "\n")
 
     def _take(self, context) -> _Line | None:
         """An open connection that is young enough and was used lately, now this request's alone."""
@@ -222,7 +249,7 @@ class Angel(BaseAdapter):
     def _keep(self, line: _Line, answer):
         """The answer; its connection stays open for the next read, unless Angel had trouble answering: the trouble may
         be that one machine's, and a new connection can find another."""
-        if _good(answer):
+        if _good(answer) and time.monotonic() >= self._rest_until:
             with self._lock:
                 if len(self._lines) < KEEP:
                     self._lines.append(line)
