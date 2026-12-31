@@ -554,7 +554,7 @@ To change it (`on` here), outside market hours. It is in force from a program's 
 then says "quick line to Angel":
 
 ```bash
-sudo sed -i '/^MERIDIAN_ANGEL_LINE=/d' /etc/meridian/meridian.env && echo 'MERIDIAN_ANGEL_LINE=on' | sudo tee -a /etc/meridian/meridian.env && sudo systemctl restart meridian-api
+sudo sed -i -e '$a MERIDIAN_ANGEL_LINE=on' -e '/^MERIDIAN_ANGEL_LINE=/d' /etc/meridian/meridian.env && sudo systemctl restart meridian-api
 ```
 
 What a request costs on this server, and whether Angel keeps a connection open (no login, half a minute):
