@@ -217,9 +217,10 @@ def test_the_service_starts_without_searching_the_whole_journal_again(client, au
     def refuse(*a, **kw):
         raise late.FAILED[0]("database is locked")
     monkeypatch.setattr(Database, "keep_searches", refuse)
+    before = db.events(limit=1)[0]["id"]
     with TestClient(app) as c:
         assert c.get("/health").status_code == 200
-    assert "API shutting down" in db.events(limit=1)[0]["message"]
+    assert [e for e in db.events_after(before, 500) if e["message"].startswith("API shutting down")]
 
 
 def test_the_health_card_says_what_swap_means(tmp_db, monkeypatch):
