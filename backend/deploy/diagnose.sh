@@ -139,6 +139,15 @@ done
 ping -c 5 -q apiconnect.angelone.in 2>/dev/null | tail -1 | sed 's/^/  ping apiconnect: /' || true
 
 echo
+echo "== what one request to Angel costs from here (no login; half a minute; docs/RUNBOOK.md, section 25)"
+sudo -u meridian "${APP_DIR}/backend/.venv/bin/python" "${APP_DIR}/backend/scripts/angel_speed.py" 2>/dev/null \
+    || echo "  could not measure"
+find "$DATA_DIR" -name angel_line.log -type f 2>/dev/null | while IFS= read -r f; do    # what each program's line has met
+    echo "  $(basename "$(dirname "$f")"):"
+    tail -n 6 "$f" | sed 's/^/    /'
+done
+
+echo
 echo "== slow requests the API logged in the last 2 hours"
 journalctl -u meridian-api --since "2 hours ago" --no-pager 2>/dev/null | grep "slow request" | tail -20 | sed 's/^/  /' \
     || true

@@ -17,6 +17,12 @@ def _csv_env(name: str, default: str = "") -> list[str]:
     return [x.strip() for x in raw.split(",") if x.strip()]
 
 
+def _angel_line(value: str) -> str:
+    """A word it does not know was meant to change something: then the way it always was, not the quicker one."""
+    value = value.strip().lower()
+    return "on" if value in ("", "on", "1", "true", "yes") else "paper" if value == "paper" else "off"
+
+
 @dataclass
 class Settings:
     # auth
@@ -61,6 +67,9 @@ class Settings:
     staging: bool = field(
         default_factory=lambda: os.environ.get("MERIDIAN_STAGING", "0").strip().lower() in ("1", "true", "yes")
     )
+    # Which programs' requests to Angel go the quicker way (angel_line/): "on" for all of them, "paper" for those on
+    # paper, "off" for none. Read at a program's start.
+    angel_line: str = field(default_factory=lambda: _angel_line(os.environ.get("MERIDIAN_ANGEL_LINE", "")))
     # Whether an armed program that ended with an error is started again by itself: restart_backoff_sec after each
     # such end, max_restarts_per_session times a day at most. 0: it stays down, the next mornings too, until somebody
     # presses Start.

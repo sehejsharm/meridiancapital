@@ -156,7 +156,7 @@ chown -R "$APP_USER:$APP_USER" "$APP_DIR/backend/.venv" "$APP_DIR/.cache"
 # (a quarter of the time a start takes). Checked by content: an old copy is never run in place of a changed file.
 # With the system's Python, which the service's is made from: this only reads the code and runs none of it.
 (umask 022 && cd "$APP_DIR/backend" && python3 -I -m compileall -q \
-    --invalidation-mode checked-hash app engine oms sandbox scripts shared) \
+    --invalidation-mode checked-hash angel_line app engine oms sandbox scripts shared) \
     || warn "Could not compile the code beforehand: it works the same and starts a little later."
 
 log "Environment file"
@@ -194,6 +194,10 @@ if ! grep -qE '^MERIDIAN_RELAY_SECRET=.+' "$ENV_FILE"; then
 fi
 chown root:"$APP_USER" "$ENV_FILE"
 chmod 640 "$ENV_FILE"
+
+# A program whose Python cannot load this trades the usual way and says nothing, so it is tried here.
+sudo -u "$APP_USER" "$VENV/bin/python" -c "import sys; sys.path.insert(0, '$APP_DIR/backend/angel_line'); import meridian_angel" 2>/dev/null \
+    || warn "The quicker line to Angel does not load on this server: programs trade the usual way (docs/RUNBOOK.md, 25)."
 
 log "systemd unit"
 install -m 644 "$APP_DIR/backend/deploy/meridian-api.service" /etc/systemd/system/

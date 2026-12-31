@@ -267,6 +267,22 @@ def test_code_that_does_not_compile_does_not_stop_the_update(vm, tmp_path):
     assert "[!] Could not compile the code beforehand" in r.stdout
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_an_update_says_when_the_quicker_line_to_angel_does_not_load(vm, tmp_path, broken):
+    """A program then trades the usual way without a word (tests/test_angel_line.py), so this is where it shows."""
+    vm.tool("sudo", 'shift 2; exec "$@"')
+    line = tmp_path / "backend" / "angel_line"
+    shutil.copytree(DEPLOY.parent / "angel_line", line, ignore=shutil.ignore_patterns("__pycache__"))
+    if broken:
+        (line / "meridian_angel.py").write_text("import a_package_that_is_not_there\n")
+    (tmp_path / "venv" / "bin").mkdir(parents=True)
+    (tmp_path / "venv" / "bin" / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    (tmp_path / "venv" / "bin" / "python").chmod(0o755)
+    r = vm(f'APP_DIR="{tmp_path}"\nAPP_USER=someone\nVENV="{tmp_path / "venv"}"\n'
+           + step("# A program whose Python cannot load this", 'log "systemd unit"'))
+    assert ("[!] The quicker line to Angel does not load" in r.stdout) is broken
+
+
 def test_what_works_as_a_key_is_not_in_caddys_log():
     """Caddy leaves out Authorization and cookies by itself; the desk's own headers it does not know."""
     fields = said(TEMPLATE)

@@ -65,6 +65,12 @@ code 3 when a trade is left open, two copies of the state file, `equity` left em
   values (section 3) and the desk's alert settings (`MERIDIAN_TELEGRAM_*`, the alert webhooks, the
   heartbeat address). None of the dashboard's own keys.
 - stdout and stderr are captured and shown in the **Journal** (section 6).
+- **Requests to Angel**: use Angel's library as it is. On the desk Python loads `backend/angel_line/` before your first
+  line. Reads (prices, lists, funds, candles) then share a connection that stays open, and every order and login has a
+  new one of its own and is sent once, as the library always did. Same answers, errors and time limits. When open
+  connections cause trouble it stops using them, and says so in `angel_line.log` beside your program; the owner can
+  switch it off (`docs/RUNBOOK.md`, section 25). Bring no open connection of your own for orders: one that Angel has
+  just closed leaves an order without an answer. (F41)
 
 ### 2.2 Stop
 - The server stops it at **15:25 IST** (and the desk can stop it any time) by sending **SIGINT**

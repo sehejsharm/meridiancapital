@@ -19,6 +19,9 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from pathlib import Path
+
+ANGEL_LINE = Path(__file__).resolve().parent.parent / "angel_line"
 
 # Read only by the API itself.
 API_ONLY = frozenset({
@@ -91,6 +94,18 @@ def for_program(base: Mapping[str, str] | None = None, algo_id: str | None = Non
         if name in API_ONLY or _OWN_LOGIN.fullmatch(name):
             del env[name]
     return {**env, **own}
+
+
+def on_angel_line(mode: str, setting: str) -> bool:
+    """Whether a program started in this mode sends its requests to Angel the quicker way (angel_line/)."""
+    return setting == "on" or (setting == "paper" and mode == "paper")
+
+
+def with_angel_line(env: Mapping[str, str], folder: Path) -> dict[str, str]:
+    """The same environment for a program whose Python loads angel_line/ as it starts. The program needs no change.
+    Whether Angel took to it is noted in the program's folder."""
+    path = os.pathsep.join(filter(None, (str(ANGEL_LINE), env.get("PYTHONPATH"))))
+    return {**env, "PYTHONPATH": path, "MERIDIAN_ANGEL_NOTES": str(folder / "angel_line.log")}
 
 
 def for_gate(base: Mapping[str, str] | None = None) -> dict[str, str]:
