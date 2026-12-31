@@ -430,9 +430,12 @@ class Supervisor:
         env["PYTHONUNBUFFERED"] = "1"
         python = settings.python_bin or sys.executable
         cwd = str(settings.backend_dir)
+        quick = False
         if self.program_path is not None:
             # A complete program, run as it would be by hand, told its mode.
             cmd = [python, "-u", str(self.program_path), *self.program_args.get(mode, [])]
+            if quick := child_env.on_angel_line(mode, settings.angel_line):
+                env = child_env.with_angel_line(env)
             known_secrets.of_program(self.program_path)    # before its first line can reach the journal or a phone
             cwd = str(self.program_path.parent)
         else:
@@ -503,7 +506,8 @@ class Supervisor:
             self.state.run_id = self.db.start_run(proc.pid, mode, trigger, algo_id=self.algo_id,
                                                   version_id=getattr(self, "version_id", None))
         late.event(
-            self.db, "ok", f"engine started in {mode.upper()} mode (pid {proc.pid}, trigger {trigger})"
+            self.db, "ok", f"engine started in {mode.upper()} mode (pid {proc.pid}, trigger {trigger}"
+                           + (", quick line to Angel)" if quick else ")")
                            + (" with its own Angel login" if child_env.login_of(self.algo_id) == "own" else ""),
             source="supervisor", algo_id=self.algo_id,
         )

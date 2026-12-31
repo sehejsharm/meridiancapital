@@ -536,3 +536,31 @@ Owner only; the desk asks for the password again when it was last entered more t
   the desk looks after that trade.
 - **A fund counts its account:** that account stays in the fund at its last value, and the value no longer moves.
 - **It had an Angel login of its own** (section 10): its four lines stay in `/etc/meridian/meridian.env`. Delete them there.
+
+## 25. The quicker line to Angel
+
+Angel's library opens a new connection for every request and reads the list of trusted certificates again each time.
+For the programs named in `/etc/meridian/meridian.env` the desk spares them that (`backend/angel_line/`): prices and
+lists share one connection that stays open; an order still has a new connection of its own and is sent once, and saves
+only the reading of the list. The program itself is not changed.
+
+| `MERIDIAN_ANGEL_LINE` | Used by |
+|---|---|
+| `paper`, or no such line | programs on paper |
+| `on` | the program on real money too |
+| `off` | none |
+
+To change it (`on` here), outside market hours. It is in force from a program's next start, whose line in the Journal
+then says "quick line to Angel":
+
+```bash
+sudo sed -i '/^MERIDIAN_ANGEL_LINE=/d' /etc/meridian/meridian.env && echo 'MERIDIAN_ANGEL_LINE=on' | sudo tee -a /etc/meridian/meridian.env && sudo systemctl restart meridian-api
+```
+
+What a request costs on this server, and whether Angel keeps a connection open (no login, half a minute):
+
+```bash
+sudo -u meridian /opt/meridian/backend/.venv/bin/python /opt/meridian/backend/scripts/angel_speed.py
+```
+
+If a program gets no answers from Angel and you suspect this, set `off` the same way: that is exactly how it was before.

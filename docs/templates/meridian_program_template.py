@@ -440,7 +440,8 @@ def new_tag(side: str) -> str:
 
 def angel_login():
     """A new session: (connection, Angel's answer). Angel's library prints and files every failed request with the login
-    token in it, so its log is switched off."""
+    token in it, so its log is switched off. Keep no connection open here: on the desk the reads share one already, and
+    an order needs a new one of its own (docs/PROGRAM_FORMAT.md, section 2.1)."""
     import logzero
     import pyotp
     from SmartApi import SmartConnect
