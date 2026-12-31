@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AuthCard, CodeField, GoldButton, Notice, PasswordField, TextField } from "@/components/investor/AuthParts";
 import { HONEYPOT_FIELD } from "@/lib/honeypot";
@@ -10,6 +10,7 @@ import { sessionPost } from "@/lib/investor/client";
 import { markInvestorSignedIn } from "@/lib/investor/guard";
 import { INVESTOR_RETURN_PATH, allowedReturn } from "@/lib/returnPath";
 import { normalizeRecoveryCode, normalizeUsername, validTotp, validUsername } from "@/lib/investor/validate";
+import { wakeDoor } from "@/lib/wakeDoor";
 
 const ARRIVALS: Record<string, string> = {
   expired: "For your security your session has ended. Please sign in again.",
@@ -22,6 +23,7 @@ const ARRIVALS: Record<string, string> = {
 export function LoginForm() {
   const params = useSearchParams();
   const arrival = Object.keys(ARRIVALS).find((k) => params.get(k) === "1");
+  useEffect(() => wakeDoor("/investor/portal"), []);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");

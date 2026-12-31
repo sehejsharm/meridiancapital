@@ -13,6 +13,7 @@ import { RELAY_MISMATCH_MESSAGE, signInDetail } from "@/lib/relayError";
 import { allowedReturn } from "@/lib/returnPath";
 import { signInDoor } from "@/lib/signInDoor";
 import { playSplash } from "@/lib/splash";
+import { wakeDoor } from "@/lib/wakeDoor";
 import {
   describeWebAuthnError,
   getAssertion,
@@ -52,6 +53,8 @@ function LoginForm() {
   const [now, setNow] = useState(() => Date.now());
   const attempted = useRef(false);
   const trap = useRef("");
+
+  useEffect(() => wakeDoor(AFTER_SIGN_IN), []);
 
   // Remember how this operator signs in. Per-browser convenience only — wrapped
   // because storage throws in a private window.
