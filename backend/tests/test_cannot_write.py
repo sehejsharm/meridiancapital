@@ -23,6 +23,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from app import late
+from shared import db as shared_db
 from tests.auth_helpers import approve, device_headers, owner_name
 from tests.test_programs import fleet, register, wait_for  # noqa: F401  (fleet is a fixture)
 from tests.test_stop_once import SELLER
@@ -36,12 +37,18 @@ READER = SELLER.replace("HERE = os.path.dirname(os.path.abspath(__file__))",
 
 @contextlib.contextmanager
 def held(db):
-    """Nothing can be written to this database inside the block."""
-    other = sqlite3.connect(str(db.path), isolation_level=None)
+    """Nothing can be written to this database inside the block, and a save gives up sooner than in life.
+
+    Only inside it. For a whole test, the sign-in it begins with gave up after 0.2 s as well, and failed on a test
+    machine whose disk paused for that long (31 Dec 2026)."""
+    usual = late.WAIT_SEC, shared_db.LOOP_BUSY_MS
+    other = sqlite3.connect(str(db.path), isolation_level=None, timeout=30)
     other.execute("BEGIN IMMEDIATE")
+    late.WAIT_SEC, shared_db.LOOP_BUSY_MS = 0.1, 200
     try:
         yield
     finally:
+        late.WAIT_SEC, shared_db.LOOP_BUSY_MS = usual
         with contextlib.suppress(sqlite3.Error):
             other.execute("ROLLBACK")
         other.close()
@@ -49,12 +56,6 @@ def held(db):
 
 def written_late(db) -> list[str]:
     return [e["message"] for e in db.events(100) if "could not be written then" in e["message"]]
-
-
-@pytest.fixture(autouse=True)
-def quick(monkeypatch):
-    monkeypatch.setattr(late, "WAIT_SEC", 0.1)
-    monkeypatch.setattr("shared.db.LOOP_BUSY_MS", 200, raising=False)
 
 
 @pytest.fixture
@@ -453,15 +454,21 @@ def test_the_answer_says_what_refused_it(tmp_db, monkeypatch):
     assert "could not record this yet (its disk may be full)" in late.answer(tmp_db, "Stopped.")
 
 
-def test_a_stop_waits_once_not_once_a_record(tmp_db, monkeypatch):
-    monkeypatch.setattr(late, "WAIT_SEC", 0.4)
+def test_a_stop_waits_once_not_once_a_record(tmp_db):
+    def patience():
+        with late.trying(tmp_db), tmp_db.conn() as c:
+            return c.execute("PRAGMA busy_timeout").fetchone()[0]
+
+    assert patience() == 1000 * late.WAIT_SEC
     with held(tmp_db):
+        late.WAIT_SEC = 0.4                         # held() puts it back
         began = time.monotonic()
         for i in range(8):
             late.event(tmp_db, "info", f"line {i}")
         with pytest.raises(sqlite3.OperationalError), late.trying(tmp_db):
             tmp_db.kv_set("k", 1)
         assert time.monotonic() - began < 1.2
+        assert patience() == 0, "refused a moment ago: the next save of the same stop does not wait for it again"
 
 
 def test_our_own_mistakes_are_not_taken_for_a_full_disk(tmp_db):

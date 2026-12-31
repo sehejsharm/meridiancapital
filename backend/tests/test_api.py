@@ -8,6 +8,7 @@ fake that records what it was asked to do.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,6 +30,7 @@ class FakeSupervisor:
         self.mode_provider = mode_provider
         self.strategy_path = strategy_path
         self.state = SupervisorState()
+        self.program_path, self.outfile = None, Path(db.path).parent / f"{algo_id}.out"      # as the real one
         self.calls: list[tuple] = []
 
     def desired_mode(self):
@@ -44,6 +46,9 @@ class FakeSupervisor:
 
     def refresh(self):
         pass
+
+    def is_program(self, pid=None):
+        return False
 
     def start(self, trigger="manual"):
         self.calls.append(("start", trigger))

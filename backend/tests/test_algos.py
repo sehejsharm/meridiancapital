@@ -38,6 +38,9 @@ class FakeSupervisor:
         self.mode_provider = mode_provider
         self.strategy_path = strategy_path
         self.state = SupervisorState()
+        # Asked for by the output follower, every 2 s. Without them it filed a warning, now and then as the newest
+        # line just when a test read that.
+        self.program_path, self.outfile = None, Path(db.path).parent / f"{algo_id}.out"
 
     def desired_mode(self):
         if self.mode_provider:
@@ -473,7 +476,7 @@ def test_removing_an_algorithm_says_what_goes_and_keeps_its_record(client, auth)
     r = client.delete("/api/algos/trend", headers=auth)
     assert r.status_code == 200 and r.json() == {"ok": True, "deleted": ["trend"], "versions": 3}
     assert c.db.algo("trend") is None and _rows(c.db, "algo_versions") == 0 and _rows(c.db, "trades") == 1
-    assert "3 stored versions of its code deleted" in c.db.events(limit=1)[0]["message"]
+    assert any("3 stored versions of its code deleted" in e["message"] for e in c.db.events(limit=5))
     assert client.get("/api/algos/trend/removal", headers=auth).status_code == 404
     assert client.get("/api/algos/gk50k/removal", headers=auth).status_code == 409
 

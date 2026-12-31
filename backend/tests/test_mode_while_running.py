@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from app.supervisor import Supervisor
-from tests.test_cannot_write import READER, desk, quick  # noqa: F401  (desk and quick are fixtures)
+from tests.test_cannot_write import READER, desk  # noqa: F401  (desk is a fixture)
 from tests.test_programs import register
 
 LIVE = {"mode": "live"}
