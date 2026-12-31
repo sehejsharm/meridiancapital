@@ -26,7 +26,8 @@ const FADE_MS = 250;
  * lights and pulses twice, the name tracks in and a gleam crosses it, and a
  * hairline fills beneath. The whole sequence is CSS, so on a page load it
  * starts with the first paint rather than waiting for the app's JavaScript,
- * and it leaves by itself even if that JavaScript is slow.
+ * and it leaves by itself even if that JavaScript is slow. A tap anywhere on it
+ * ends it at once.
  */
 export function Splash() {
   // Every play remounts the overlay under a new key, which restarts its CSS.
@@ -69,7 +70,9 @@ export function Splash() {
   if (!shown) return null;
 
   return (
-    <div key={run} className="splash" aria-hidden="true" data-testid="splash" data-boot={run === 1 ? "" : undefined}>
+    // A tap ends it: the page behind has usually been ready for two seconds by then. A click, not the press, so
+    // that nothing under it is pressed instead.
+    <div key={run} className="splash" aria-hidden="true" data-testid="splash" data-boot={run === 1 ? "" : undefined} onClick={() => setShown(false)}>
       <div className="pointer-events-none absolute inset-0 plane-grid" />
       <div className="relative flex flex-col items-center">
         <div className="splash-glow" />

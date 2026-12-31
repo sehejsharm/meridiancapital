@@ -111,7 +111,8 @@ def test_what_the_desk_reads_waits_out_an_api_restart_and_an_action_never_waits(
     assert pause + 5 < 8 < 30
 
 
-@pytest.mark.parametrize("already", ["nothing yet", "the live feed's address", "both of the feed's steps", "all but the log"])
+@pytest.mark.parametrize("already", ["nothing yet", "the live feed's address", "both of the feed's steps", "all but the log",
+                                     "all but the kept connection"])
 def test_an_existing_caddyfile_ends_up_saying_what_a_new_one_says(vm, tmp_path, already):
     """An update leaves the VM's Caddyfile in place, so what a new one has is added to it, once."""
     vm.tool("caddy")
@@ -120,16 +121,20 @@ def test_an_existing_caddyfile_ends_up_saying_what_a_new_one_says(vm, tmp_path, 
     path.write_text(OLDEST)
     own = CADDY_STEPS.index("# What the desk reads waits out")
     keys = CADDY_STEPS.index("# What works as a key stays out")
+    kept = CADDY_STEPS.index("# The dashboard's server keeps its connection")
     if already == "the live feed's address":
         vm(CADDY_STEPS[:CADDY_STEPS.index("# The live feed's own process")], caddyfile=str(path))
     elif already == "both of the feed's steps":
         vm(CADDY_STEPS[:own], caddyfile=str(path))
     elif already == "all but the log":
         vm(CADDY_STEPS[:keys], caddyfile=str(path))
+    elif already == "all but the kept connection":
+        vm(CADDY_STEPS[:kept], caddyfile=str(path))
     r = vm(CADDY_STEPS, caddyfile=str(path))
     assert said(path.read_text()) == said(TEMPLATE)
-    assert ("what the desk reads waits" in r.stdout) is (already != "all but the log")
-    assert "device secrets and signatures are left out" in r.stdout and vm.calls()[-1] == "systemctl reload caddy"
+    assert ("what the desk reads waits" in r.stdout) is (not already.startswith("all but"))
+    assert ("device secrets and signatures are left out" in r.stdout) is (already != "all but the kept connection")
+    assert "kept between clicks" in r.stdout and vm.calls()[-1] == "systemctl reload caddy"
     after = path.read_text()
     vm(CADDY_STEPS, caddyfile=str(path))
     assert path.read_text() == after and vm.calls() == [], "a second update changes nothing and reloads nothing"
@@ -175,8 +180,18 @@ def test_caddy_closes_an_idle_connection_before_the_api_does():
     unit = (DEPLOY / "meridian-api.service").read_text().replace("\\\n", " ")          # one command over several lines
     start = re.search(r"^ExecStart=(.+)$", unit, re.M)[1]
     kept_by_caddy = 120                                              # its default; the Caddyfile sets no other
-    assert "keepalive" not in TEMPLATE
+    assert "keepalive" not in "\n".join(said(TEMPLATE))
     assert int(re.search(r"--timeout-keep-alive (\d+) ", start)[1]) > kept_by_caddy
+
+
+def test_the_dashboards_server_keeps_its_connection_and_lets_go_of_it_first():
+    """Node closes an unused connection after 4 s, so a click after a look at the page opened a new one. An action sent
+    on a connection that Caddy is just closing would fail: the time it is told is well below the one Caddy waits."""
+    assert block(TEMPLATE, "@relay {") == ["protocol http/1.1", "not path /ws/*"], "HTTP/2 forbids the header; the feed's is an upgrade"
+    said_so = re.search(r'^header @relay Keep-Alive "timeout=(\d+)"$', "\n".join(said(TEMPLATE)), re.M)
+    idle_in_caddy = 300                                              # its default; the Caddyfile sets no other
+    assert "idle" not in TEMPLATE and "timeouts" not in TEMPLATE
+    assert 60 <= int(said_so[1]) <= idle_in_caddy / 2
 
 
 def test_no_program_may_pile_up_unwritten_data():

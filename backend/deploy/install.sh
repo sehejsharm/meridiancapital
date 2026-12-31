@@ -392,6 +392,34 @@ if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q 'X-Meridian-Device delete' /etc/ca
     fi
 fi
 
+# The dashboard's server keeps its connection between clicks (the Caddyfile says why): an existing Caddyfile gets
+# that once too. Validated before use; restored if it fails, and a click then opens a new one exactly as before.
+if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q 'Keep-Alive' /etc/caddy/Caddyfile \
+        && grep -qE '^[[:space:]]*encode[[:space:]]' /etc/caddy/Caddyfile; then
+    cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-keep
+    awk '
+        { print }
+        !done && /^[[:space:]]*encode[[:space:]]/ {
+            match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH)
+            print ""
+            print ind "# The server of the dashboard keeps its connection for 2 minutes instead of 4 s."
+            print ind "@relay {"
+            print ind "\tprotocol http/1.1"
+            print ind "\tnot path /ws/*"
+            print ind "}"
+            print ind "header @relay Keep-Alive \"timeout=120\""
+            done = 1
+        }
+    ' /etc/caddy/Caddyfile.bak-keep > /etc/caddy/Caddyfile
+    if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+        systemctl reload caddy || systemctl restart caddy || true
+        echo "    Dashboard: its connection to this server is kept between clicks"
+    else
+        cp -p /etc/caddy/Caddyfile.bak-keep /etc/caddy/Caddyfile
+        warn "Could not let the dashboard keep its connection; left the Caddyfile as it was."
+    fi
+fi
+
 log "Firewall"
 # Oracle's Ubuntu image ships an iptables chain that drops everything except SSH,
 # and it is NOT managed by ufw. The rules must sit above that catch-all REJECT.

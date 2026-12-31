@@ -71,3 +71,9 @@ test("route changes show a page skeleton, not the splash", () => {
     assert.match(readFileSync(`${d}/loading.tsx`, "utf8"), /<PageSkeleton \/>/, d);
   }
 });
+
+test("a tap ends it, and presses nothing underneath", () => {
+  const src = readFileSync(new URL("../components/Splash.tsx", import.meta.url), "utf8");
+  assert.match(src, /className="splash"[^>]*onClick=\{\(\) => setShown\(false\)\}/);
+  assert.ok(!/onPointerDown|onMouseDown|onTouchStart/.test(src), "a press would let the click fall through to the page");
+});

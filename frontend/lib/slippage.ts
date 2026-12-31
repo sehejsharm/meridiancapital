@@ -54,7 +54,9 @@ export interface SlipSummary {
 }
 
 export interface SlippageReport {
+  /** On the Reports page the newest 100; `rows_total` is how many there are. */
   rows: SlipRow[];
+  rows_total?: number;
   summary: SlipSummary;
 }
 

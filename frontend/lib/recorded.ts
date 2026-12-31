@@ -51,17 +51,18 @@ export function useAlgoSnapshot(
     const stop = pollWhileVisible(() => {
       apiGet<{ snapshot: Snapshot | null }>(`/snapshot?algo=${encodeURIComponent(algoId)}`)
         .then((r) => {
-          // A server older than ?algo= answers with the headline algorithm's
-          // snapshot: while this one runs, anything not from its process is dropped.
-          const snap = r.snapshot ?? null;
-          const mine = !running || pid == null || snap?.engine?.pid === pid;
-          if (!gone) setOwn({ id: algoId, snap: mine ? snap : null });
+          if (!gone) setOwn({ id: algoId, snap: r.snapshot ?? null });
         })
         .catch(() => undefined);
     }, 5_000);
     return () => { gone = true; stop(); };
   }, [algoId, fromSocket, pid, running]);
-  const snapshot = fromSocket ? pushed : own && own.id === algoId ? own.snap : null;
+  // While this one runs, anything not from its process is dropped: the snapshot of the run before it, or the
+  // headline algorithm's (a server older than ?algo=). Checked here, not when the answer comes: the Deck asks
+  // before it knows which process that is.
+  const answered = own && own.id === algoId ? own.snap : null;
+  const mine = !running || pid == null || answered?.engine?.pid === pid;
+  const snapshot = fromSocket ? pushed : mine ? answered : null;
   const live = running && pid != null && snapshot?.engine?.pid === pid;
   return { snapshot: snapshot ?? null, live };
 }

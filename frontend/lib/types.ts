@@ -815,7 +815,7 @@ export interface ReportPayload {
   /** Cumulative trading P&L after each closed trade; ends at the period's net. */
   pnl_curve?: EquityPoint[];
   events: EventRow[];
-  /** How many events the period has; `events` is the newest few the page lists. */
+  /** How many log lines the period has. The page links to the Journal, so `events` comes empty. */
   events_total?: number;
   /** Every real fill against the price the program acted on (backend/app/slippage.py); absent on an older server. */
   slippage?: SlippageReport | null;

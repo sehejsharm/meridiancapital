@@ -95,11 +95,12 @@ test("proxy.ts sends the investor zone to the investor cookie and the partner si
   assert.ok(src.indexOf("isInvestorZone(pathname)") < src.indexOf("openSession(held)"));
 });
 
+// And for the public pages themselves: tests/proxyMatcher.test.ts.
 test("the door is skipped only for files at the root, the icons and Next's own", () => {
   const src = readFileSync("proxy.ts", "utf8");
   const pattern = JSON.parse(/matcher: \[\s*("(?:[^"\\]|\\.)*"),?\s*\]/.exec(src)![1]) as string;
   const guarded = (p: string) => new RegExp(`^${pattern}$`).test(p);
-  for (const p of ["/", "/desk", "/algos/x.txt", "/management/investors/7.png", "/investor/portal.svg", "/api/proxy/fund/x.txt", "/iconsx/a"]) {
+  for (const p of ["/desk", "/algos/x.txt", "/management/investors/7.png", "/investor/portal.svg", "/api/proxy/fund/x.txt", "/iconsx/a"]) {
     assert.equal(guarded(p), true, p);
   }
   for (const p of ["/favicon.ico", "/icon.svg", "/apple-touch-icon.png", "/manifest.webmanifest", "/robots.txt", "/icons/icon-192.png", "/_next/static/chunks/a.js"]) {

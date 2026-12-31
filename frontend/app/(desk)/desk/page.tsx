@@ -37,7 +37,7 @@ import { sensitive } from "@/lib/presentation";
 import { useLinkView } from "@/lib/link";
 import { useLiveFeed } from "@/lib/LiveContext";
 import { noSale } from "@/lib/stopState";
-import { homeAlgo } from "@/lib/deskScope";
+import { deskToAskFor, homeAlgo, rememberDesk } from "@/lib/deskScope";
 import { recordedAt, useAlgoSnapshot } from "@/lib/recorded";
 import type { Algo, AlgoList, EquityPoint, TradeRow } from "@/lib/types";
 import { pollWhileVisible } from "@/lib/pollWhileVisible";
@@ -53,6 +53,18 @@ import { usePushedTick } from "@/lib/usePushedTick";
  * algorithm's desk, where nothing of the others' appears: its own snapshot,
  * equity curve, trades and card. The switcher names the other desks only.
  */
+
+/** One desk's day: its marks, whose account they are, and its trades. Kept with the desk's id, so an answer
+ *  for another desk is never drawn on this one. */
+interface DeskDay {
+  id: string;
+  equity: EquityPoint[];
+  day: { date: string; recorded: boolean; paper: boolean | null } | null;
+  trades: TradeRow[];
+}
+const NO_MARKS: EquityPoint[] = [];
+const NO_TRADES: TradeRow[] = [];
+const NOT_READ: ReturnType<typeof useAlgoSnapshot> = { snapshot: null, live: false };
 
 /** How the headline figure is made up, in the desk's three words: the rule
  *  opening + trading + in/out = balance holds to the paisa. */
@@ -85,12 +97,23 @@ function Deck() {
   const list = algos?.algos ?? [];
   const scope = list.find((a) => a.id === asked) ?? homeAlgo(list);
   const scopeId = scope?.id ?? null;
+  // Until the list is here the reads go out for the desk it will most likely name (lib/deskScope.ts); what they
+  // answer is drawn only once it has.
+  const likely = useMemo(() => deskToAskFor(asked), [asked]);
+  const askId = algos ? scopeId : likely;
+  useEffect(() => {
+    if (scopeId && !asked) rememberDesk(scopeId);
+  }, [scopeId, asked]);
   // This desk's algorithm only: its own snapshot, never the headline one's.
-  const own = useAlgoSnapshot(scopeId, scope?.runtime.pid ?? null, Boolean(scope?.runtime.running));
+  const read = useAlgoSnapshot(askId, scope?.runtime.pid ?? null, Boolean(scope?.runtime.running));
+  const own = scopeId ? read : NOT_READ;
   const { snapshot, live } = own;
-  const [equity, setEquity] = useState<EquityPoint[]>([]);
-  const [equityDay, setEquityDay] = useState<{ date: string; recorded: boolean; paper: boolean | null } | null>(null);
-  const [trades, setTrades] = useState<TradeRow[]>([]);
+  const [day, setDay] = useState<DeskDay | null>(null);
+  const shown = day && day.id === scopeId ? day : null;
+  const equity = shown?.equity ?? NO_MARKS;
+  const equityDay = shown?.day ?? null;
+  const trades = shown?.trades ?? NO_TRADES;
+  const chartRead = shown !== null;
   const [busy, setBusy] = useState<string | null>(null);
   // TradingView's free widget does not reliably carry NSE's NIFTY, so the
   // chart drawn from Angel's own candles is the default.
@@ -100,8 +123,8 @@ function Deck() {
   // A failed read used to leave the fleet's skeleton up for good (and the chart's "no samples yet" stood in for
   // an answer it never got): each now shows the failure with a Retry (lib/resource.ts).
   const [algosError, setAlgosError] = useState<string | null>(null);
-  const [chartError, setChartError] = useState<string | null>(null);
-  const [chartRead, setChartRead] = useState(false);
+  const [chartFailed, setChartFailed] = useState<{ id: string; text: string } | null>(null);
+  const chartError = chartFailed && chartFailed.id === scopeId ? chartFailed.text : null;
   const loadAlgos = useCallback(async () => {
     try {
       setAlgos(await fetchAlgos());
@@ -121,11 +144,9 @@ function Deck() {
   // And when the socket pushes a trade line (an entry, an exit, a fill): the list changes then, not on a clock.
   const tradePush = usePushedTick(newestId(events, isTradeEvent), 1000);
   useEffect(() => {
-    if (!scopeId) return;
-    const q = `&algo=${encodeURIComponent(scopeId)}`;
-    setEquity([]);
-    setTrades([]);
-    setChartRead(false);
+    if (!askId) return;
+    const q = `&algo=${encodeURIComponent(askId)}`;
+    let gone = false;
     const load = async () => {
       try {
         const [e, t] = await Promise.all([
@@ -137,18 +158,25 @@ function Deck() {
           // The rows only: the headline figures and reconciliation (summary) are the Trades page's.
           apiGet<{ trades: TradeRow[] }>(`/trades?limit=80&summary=0${q}`),
         ]);
-        setEquity(e.intraday ?? []);
-        setEquityDay(e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded), paper: e.paper ?? null } : null);
-        // The marks are one account's, and so are the buys and sells drawn on them (a server that does not say: all).
-        setTrades((t.trades ?? []).filter((x) => e.paper === undefined || (x.mode === "paper") === e.paper));
-        setChartRead(true);
-        setChartError(null);
+        if (gone) return;       // another desk has been opened since: a late answer used to put this one's curve on it
+        setDay({
+          id: askId,
+          equity: e.intraday ?? [],
+          day: e.session_date ? { date: e.session_date, recorded: Boolean(e.recorded), paper: e.paper ?? null } : null,
+          // The marks are one account's, and so are the buys and sells drawn on them (a server that does not say: all).
+          trades: (t.trades ?? []).filter((x) => e.paper === undefined || (x.mode === "paper") === e.paper),
+        });
+        setChartFailed(null);
       } catch (e) {
-        setChartError(errorText(e));
+        if (!gone) setChartFailed({ id: askId, text: errorText(e) });
       }
     };
-    return pollWhileVisible(() => void load(), 30_000);
-  }, [positionKey, chartTick, tradePush, scopeId]);
+    const stop = pollWhileVisible(() => void load(), 30_000);
+    return () => {
+      gone = true;
+      stop();
+    };
+  }, [positionKey, chartTick, tradePush, askId]);
 
   const control = useCallback(
     async (algoId: string, action: "start" | "stop", mode?: "paper" | "live") => {

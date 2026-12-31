@@ -1,18 +1,27 @@
 "use client";
 
+import { useMemo } from "react";
+
+import { MoreRows, useGrowing } from "@/components/GrowingList";
 import { Badge, Card, Empty } from "@/components/ui";
 import { dateTimeLabel, pnlClass, signedMoney } from "@/lib/format";
+import { FROM_MD, useMediaQuery } from "@/lib/useMediaQuery";
 import { SLIP_GROUPS, SLIP_LABEL, ageText, contractName, groupLine, perUnit, type SlippageReport } from "@/lib/slippage";
 
-// The page lists the newest fills; the CSV and PDF carry every one.
+// The page lists the newest fills (the server sends as many, and how many there are); the CSV and PDF carry every one.
 const SHOWN = 100;
+const NO_FILLS: SlippageReport["rows"] = [];
 
 /** Every real fill against the price the program acted on, from its own SLIPPAGE lines. */
 export function SlippageCard({ slip }: { slip?: SlippageReport | null }) {
+  const wide = useMediaQuery(FROM_MD);
+  const newest = useMemo(() => (slip?.rows ?? NO_FILLS).slice(0, SHOWN), [slip]);
+  const list = useGrowing(newest, wide);
   if (!slip) return null; // a server from before the slippage report
   const s = slip.summary;
   const limit = `₹${s.limit_per_unit.toFixed(2)}`;
-  const rows = slip.rows.slice(0, SHOWN);
+  const rows = list.rows;
+  const fills = slip.rows_total ?? slip.rows.length;
   return (
     <Card
       title="Slippage on real fills"
@@ -53,7 +62,8 @@ export function SlippageCard({ slip }: { slip?: SlippageReport | null }) {
           </dl>
 
           {/* A phone gets one card per fill: the table is wider than the screen. */}
-          <ul className="mt-4 space-y-2 md:hidden">
+          {!wide && (
+          <ul className="mt-4 space-y-2">
             {rows.map((r, i) => (
               <li key={`${r.ts}-${i}`} className="rounded-lg border border-hairline bg-surface-raised p-3 text-xs">
                 <div className="flex items-center justify-between gap-3">
@@ -77,8 +87,9 @@ export function SlippageCard({ slip }: { slip?: SlippageReport | null }) {
               </li>
             ))}
           </ul>
-          <div className="mt-4 hidden md:block">
-            <table className="w-full text-xs">
+          )}
+          {wide && (
+            <table className="mt-4 w-full text-xs">
               <thead>
                 <tr className="border-b border-hairline text-left text-2xs uppercase tracking-[0.12em] text-ink-muted">
                   <th className="py-2 pr-3 font-medium">Time</th>
@@ -117,9 +128,10 @@ export function SlippageCard({ slip }: { slip?: SlippageReport | null }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          )}
+          <MoreRows list={list} />
           <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
-            {slip.rows.length > SHOWN ? `The newest ${SHOWN} of ${slip.rows.length} fills; ` : ""}
+            {fills > SHOWN ? `The newest ${SHOWN} of ${fills} fills; ` : ""}
             The CSV and PDF downloads above carry every fill in a SLIPPAGE section.
             {s.from_entry_lines > 0 &&
               ` ${s.from_entry_lines} entr${s.from_entry_lines === 1 ? "y was" : "ies were"} read from the entry line of a program before v22, which logged no exit prices.`}

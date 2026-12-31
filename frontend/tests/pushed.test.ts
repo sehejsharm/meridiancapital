@@ -45,7 +45,7 @@ test("the first line of a burst waits for the rest of it", () => {
 test("the deck re-reads trades on a pushed trade line, and the journal on any pushed line", () => {
   const deck = readFileSync(new URL("../app/(desk)/desk/page.tsx", import.meta.url), "utf8");
   assert.match(deck, /usePushedTick\(newestId\(events, isTradeEvent\), 1000\)/);
-  assert.match(deck, /\[positionKey, chartTick, tradePush, scopeId\]/);
+  assert.match(deck, /\[positionKey, chartTick, tradePush, askId\]/);
   const journal = readFileSync(new URL("../components/JournalList.tsx", import.meta.url), "utf8");
   assert.match(journal, /usePushedTick\(newestId\(pushed\), 2000\)/);
   assert.match(journal, /backstopMs\(socketLive \? "live" : "polling", 30_000\)/);

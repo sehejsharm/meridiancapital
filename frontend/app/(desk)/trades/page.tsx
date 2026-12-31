@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { EquityChart, type ChartPoint } from "@/components/EquityChart";
 import { ErrorState } from "@/components/Async";
+import { MoreRows, useGrowing } from "@/components/GrowingList";
 import { OverPage } from "@/components/OverPage";
 import { ReconciliationStatus } from "@/components/ReconciliationStatus";
 import { SavedViews } from "@/components/SavedViews";
@@ -19,6 +20,7 @@ import { blotterScope } from "@/lib/reportContext";
 import { dayLabel, minutes, money, percent, qty, signedMoney, signedPercent, tradeTime } from "@/lib/format";
 import type { DailyEquityPoint, TradeRow, TradeStats } from "@/lib/types";
 import { resourceView } from "@/lib/resource";
+import { FROM_LG, useMediaQuery } from "@/lib/useMediaQuery";
 import { useResource } from "@/lib/useResource";
 
 /**
@@ -91,6 +93,10 @@ export default function BlotterPage() {
   // The list on screen; the headline above stays over every trade (the server's figures).
   const shown = useMemo(() => filterTrades(trades, reviews, filters), [trades, reviews, filters]);
   const filtered = activeCount(filters) > 0;
+  // One of the two shapes, and only as many trades as are near the screen: a year of them drawn twice, as cards
+  // and as a hidden table, held a phone for 1.6 seconds before the first one showed.
+  const wide = useMediaQuery(FROM_LG);
+  const list = useGrowing(shown, wide);
 
   const dailyPoints: ChartPoint[] = daily.map((d) => ({
     label: d.session_date,
@@ -215,8 +221,9 @@ export default function BlotterPage() {
               the eye lands, the mechanics underneath. Twelve columns sideways is
               two and a half screens of scrolling to find out whether you won. */}
           {filtered && shown.length === 0 && <Empty>No trade matches these filters.</Empty>}
-          <ul className="space-y-2.5 lg:hidden">
-            {shown.map((t) => {
+          {!wide && (
+          <ul className="space-y-2.5">
+            {list.rows.map((t) => {
               const open = !t.exit_ts;
               const net = t.net_angel ?? t.net;
               const won = (net ?? 0) > 0;
@@ -284,8 +291,9 @@ export default function BlotterPage() {
               );
             })}
           </ul>
+          )}
 
-          <div className="hidden lg:block">
+          {wide && (
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="border-b border-hairline text-left text-2xs uppercase tracking-[0.12em] text-ink-muted">
@@ -306,7 +314,7 @@ export default function BlotterPage() {
                 </tr>
               </thead>
               <tbody className="tnum">
-                {shown.map((t) => {
+                {list.rows.map((t) => {
                   const open = !t.exit_ts;
                   const net = t.net_angel ?? t.net;
                   const charges = t.charges_angel ?? t.charges;
@@ -396,7 +404,8 @@ export default function BlotterPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          )}
+            <MoreRows list={list} />
             <p className="mt-3 text-2xs leading-relaxed text-ink-muted">
               P&amp;L before charges is Angel&apos;s position book. Charges and net are Angel&apos;s own:{" "}
               <span className="text-good">✓ Angel ledger · day</span> is matched per session: the change in your Angel balance from that

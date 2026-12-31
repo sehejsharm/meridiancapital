@@ -99,8 +99,13 @@ function redirectToLogin(request: NextRequest, pathname: string) {
 // /apple-touch-icon-precomposed.png at the root on its own, whatever the page
 // declares, so any image, manifest or text file at the root is let through too.
 // Only there: a page further down whose last part ends that way is a page.
+//
+// The public pages and the sign-in routes (lib/publicPaths.ts) are left out as well: all this function did for them
+// was wave them through, but after a quiet spell it has to start first, about a second, and the welcome and sign-in
+// pages are ready on the network's edge without it. Each is named whole: anything below or beside them comes through
+// here (tests/proxyMatcher.test.ts holds this pattern against isPublicPath).
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|icons/|[^/]*\\.(?:png|ico|svg|webmanifest|txt)$).*)",
+    "/((?!_next/static|_next/image|icons/|[^/]*\\.(?:png|ico|svg|webmanifest|txt)$|(?:login|investor|investor/login|investor/activate|offline|status)?(?:\\.rsc|\\.segments/.+\\.segment\\.rsc)?$|sw\\.js$|api/(?:session|session/passkey|session/claim|investor/session|public-status)$).*)",
   ],
 };

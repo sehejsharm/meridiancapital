@@ -9,15 +9,19 @@ import { SlippageCard } from "@/components/SlippageCard";
 import { TaxPnl } from "@/components/TaxPnl";
 import { TearSheetCard } from "@/components/TearSheetCard";
 import { ErrorState } from "@/components/Async";
+import { MoreRows, useGrowing } from "@/components/GrowingList";
 import { Badge, Button, Card, Empty, Skeleton, StatTile } from "@/components/ui";
 import { apiGet } from "@/lib/client-api";
 import { basisNote, metricCell, spanLabel } from "@/lib/metricsTable";
 import { contextNote, contextRows } from "@/lib/reportContext";
 import { fetchAlgos } from "@/lib/algos";
+import { FROM_MD, useMediaQuery } from "@/lib/useMediaQuery";
 import { dayLabel, istDateTime, money, pnlClass, qty, signedMoney } from "@/lib/format";
 import { journalHref } from "@/lib/journal";
 import { sensitive } from "@/lib/presentation";
 import type { AlgoList, ReportPayload } from "@/lib/types";
+
+const NO_TRADES: ReportPayload["trades"] = [];
 
 /**
  * Results.
@@ -81,6 +85,8 @@ export default function ReportsPage() {
   }, [applied, run]);
 
   const s = report?.summary;
+  const wide = useMediaQuery(FROM_MD);
+  const trades = useGrowing(report?.trades ?? NO_TRADES, wide);
 
   return (
     <div className="space-y-5">
@@ -280,8 +286,9 @@ export default function ReportsPage() {
             ) : (
               <>
                 {/* A phone gets one card per trade: the table is wider than the screen. */}
-                <ul className="space-y-2 md:hidden">
-                  {report.trades.map((t) => (
+                {!wide && (
+                <ul className="space-y-2">
+                  {trades.rows.map((t) => (
                     <li key={t.id} className="rounded-lg border border-hairline bg-surface-raised p-3 text-xs">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -305,7 +312,8 @@ export default function ReportsPage() {
                     </li>
                   ))}
                 </ul>
-                <div className="hidden md:block">
+                )}
+                {wide && (
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-hairline text-left text-2xs uppercase tracking-[0.12em] text-ink-muted">
@@ -322,7 +330,7 @@ export default function ReportsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-hairline">
-                      {report.trades.map((t) => (
+                      {trades.rows.map((t) => (
                         <tr key={t.id}>
                           <td className="whitespace-nowrap py-2 pr-3 text-ink-secondary">{dayLabel(t.session_date)}</td>
                           <td className="py-2 pr-3">
@@ -349,7 +357,8 @@ export default function ReportsPage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                )}
+                <MoreRows list={trades} />
               </>
             )}
           </Card>
