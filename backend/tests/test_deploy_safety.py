@@ -221,6 +221,21 @@ def test_with_a_passphrase_the_copy_kept_on_the_vm_is_encrypted_and_restores(box
     assert r.returncode == 1 and "could not be decrypted" in r.stderr
 
 
+def test_a_wrong_passphrase_that_openssl_takes_for_the_right_one_is_still_called_wrong(box, tmp_path):
+    """Once in about 256 times it does, and hands out rubbish. The report then blamed the backup file."""
+    box["env_file"].write_text("MERIDIAN_BACKUP_PASSPHRASE=correct horse battery\n")
+    assert run("backup.sh", box).returncode == 0
+    taken_in = tmp_path / "bin" / "openssl"
+    taken_in.parent.mkdir()
+    taken_in.write_text('#!/bin/bash\nwhile (( $# )); do [[ "$1" == -out ]] && echo rubbish > "$2"; shift; done\n')
+    taken_in.chmod(0o755)
+    box["env"]["PATH"] = f"{taken_in.parent}:{box['env'].get('PATH', os.environ['PATH'])}"
+    r = run("restore-test.sh", box)
+    assert r.returncode == 1 and "could not be decrypted" in r.stderr
+    said = json.loads((box["data"] / "backups" / "last-restore-test.json").read_text())
+    assert said["ok"] is False and "MERIDIAN_BACKUP_PASSPHRASE does not open it" in json.dumps(said)
+
+
 def test_links_planted_in_the_backup_folder_are_never_written_through(box, tmp_path):
     folder = box["data"] / "backups"
     folder.mkdir(parents=True)

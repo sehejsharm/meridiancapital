@@ -101,6 +101,13 @@ name="${name%.enc}"          # meridian-<stamp>.db.gz, the name the off-machine 
 source_kind="local copy"
 candidate="$work/restore.db.gz"
 fetched=0
+# Openssl looks at the last bytes only, so it takes a wrong passphrase for the right one about once in 256 times. What
+# comes out is then no gzip file: that is looked at too, or the report would blame the file.
+decrypt() {
+    MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE" openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$1" -out "$candidate" \
+        -pass env:MERIDIAN_BACKUP_PASSPHRASE 2>/dev/null \
+        && [[ "$(head -c 2 -- "$candidate" | od -An -tx1 | tr -d ' \n')" == 1f8b ]]
+}
 if [[ $LOCAL_ONLY -eq 0 && ( -n "$URL" || -n "$REMOTE" ) ]]; then
     remote_name="$name"
     [[ -n "$PASSPHRASE" ]] && remote_name="$name.enc"
@@ -111,9 +118,7 @@ if [[ $LOCAL_ONLY -eq 0 && ( -n "$URL" || -n "$REMOTE" ) ]]; then
     fi
     if [[ $fetched -eq 1 ]]; then
         if [[ -n "$PASSPHRASE" ]]; then
-            export MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE"
-            if openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
-                    -in "$work/fetched" -out "$candidate" -pass env:MERIDIAN_BACKUP_PASSPHRASE 2>/dev/null; then
+            if decrypt "$work/fetched"; then
                 source_kind="off-machine copy"
             else
                 report false "$name" "off-machine copy" "the off-machine copy could not be decrypted with MERIDIAN_BACKUP_PASSPHRASE"
@@ -128,8 +133,7 @@ if [[ $LOCAL_ONLY -eq 0 && ( -n "$URL" || -n "$REMOTE" ) ]]; then
 fi
 if [[ "$source_kind" == "local copy" ]]; then
     if [[ "$newest" == *.enc ]]; then
-        if [[ -z "$PASSPHRASE" ]] || ! MERIDIAN_BACKUP_PASSPHRASE="$PASSPHRASE" openssl enc -d -aes-256-cbc -pbkdf2 \
-                -iter 200000 -in "$newest" -out "$candidate" -pass env:MERIDIAN_BACKUP_PASSPHRASE 2>/dev/null; then
+        if [[ -z "$PASSPHRASE" ]] || ! decrypt "$newest"; then
             report false "$name" "local copy" "the local backup is encrypted and MERIDIAN_BACKUP_PASSPHRASE does not open it"
             echo "RESTORE TEST FAILED: the local backup could not be decrypted" >&2
             exit 1
