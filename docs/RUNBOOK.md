@@ -518,7 +518,9 @@ Under "the desk" it says how often the service came back by itself and how it en
 `killed, 9/KILL, for lack of memory`; `dumped, 11/SEGV` or `exited, 1/FAILURE` is a crash, and the lines before it are in
 `sudo journalctl -u meridian-api`. Under "the machine" it says how long the server has been up, and what uses its memory.
 
-**For lack of memory:** run one program less, or move to a larger server (docs/DEPLOYMENT.md, "Moving to a new VM").
+**For lack of memory:** update the server first: before the version of 31 December 2026, opening Analytics alone took up to
+370 MB with 35 days of kept one-minute prices, and more with every day (it takes 35 MB now). Then run one program less, or
+move to a larger server (docs/DEPLOYMENT.md, "Moving to a new VM").
 
 ## 24. Removing an algorithm
 
