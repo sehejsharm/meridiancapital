@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app import build
 from tests.test_api import auth, client  # noqa: F401  (fixtures)
 
@@ -55,6 +57,17 @@ def test_the_fingerprint_follows_the_code_and_nothing_else(tmp_path):
     assert build.code_fingerprint(root) != first, "a code change changes it"
 
 
+@pytest.mark.parametrize("folder", ["angel_line", "app", "engine", "shared"])
+def test_the_fingerprint_covers_all_that_runs_on_the_server(tmp_path, folder):
+    """Without one of them the deck says "up to date" while the server still runs the older version of it."""
+    assert list((build.ROOT / "backend" / folder).rglob("*.py"))
+    root = _tree(tmp_path / "backend")
+    first = build.code_fingerprint(root)
+    (root / folder).mkdir(exist_ok=True)
+    (root / folder / "one_more.py").write_text("Y = 1\n")
+    assert build.code_fingerprint(root) != first
+
+
 def test_python_and_the_dashboard_build_agree():
     """frontend/backend-fingerprint.mjs must compute the very same value."""
     import shutil
@@ -62,8 +75,6 @@ def test_python_and_the_dashboard_build_agree():
 
     node = shutil.which("node")
     if node is None:
-        import pytest
-
         pytest.skip("node is not installed here")
     script = (build.ROOT / "frontend" / "backend-fingerprint.mjs").as_uri()
     out = subprocess.run(

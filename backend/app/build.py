@@ -31,8 +31,8 @@ def _git(*args: str) -> str | None:
     return out or None
 
 
-# What counts as the server's code: every module it runs, and its pins.
-CODE_DIRS = ("app", "engine", "shared")
+# What counts as the server's code: every module it runs or loads into a program, and its pins.
+CODE_DIRS = ("angel_line", "app", "engine", "shared")
 CODE_FILES = ("requirements.lock", "requirements.txt")
 
 

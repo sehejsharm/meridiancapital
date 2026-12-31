@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-const CODE_DIRS = ["app", "engine", "shared"];
+const CODE_DIRS = ["angel_line", "app", "engine", "shared"];
 const CODE_FILES = ["requirements.lock", "requirements.txt"];
 
 function pyFiles(backend, dir) {
