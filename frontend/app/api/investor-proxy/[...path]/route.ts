@@ -18,6 +18,7 @@ import { NO_STORE, clearInvestorCookie, foreign, investorToken } from "@/lib/inv
 import { sameOrigin } from "@/lib/request-guard";
 import { REQUEST_ID_HEADER, failureReason, newRequestId, relayFailure } from "@/lib/requestId";
 import { ConfigError, apiBase, clientIpHeaders } from "@/lib/server-api";
+import { steadyFetch } from "@/lib/steadyFetch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,7 +46,7 @@ async function relay(request: NextRequest, segments: string[]) {
     return NextResponse.json({ detail }, { status, headers: { ...NO_STORE, [REQUEST_ID_HEADER]: id } });
   };
   try {
-    const upstream = await fetch(`${apiBase()}${decision.path}`, {
+    const upstream = await steadyFetch(`${apiBase()}${decision.path}`, {
       method: "GET",
       headers: { ...clientIpHeaders(request), [REQUEST_ID_HEADER]: id, Authorization: `Bearer ${token}`, Accept: pdf ? "application/pdf" : "application/json" },
       cache: "no-store",

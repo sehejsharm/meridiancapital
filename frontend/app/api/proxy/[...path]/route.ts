@@ -15,6 +15,7 @@ import { deskRelayRefuses } from "@/lib/investor/relayPolicy";
 import { sameOrigin } from "@/lib/request-guard";
 import { REQUEST_ID_HEADER, failureReason, newRequestId, relayFailure } from "@/lib/requestId";
 import { ApiError, ConfigError, apiBase, clearSessionCookie, clientIpHeaders, sessionToken } from "@/lib/server-api";
+import { steadyFetch } from "@/lib/steadyFetch";
 import { relayLimitMs } from "@/lib/timeLimits";
 
 export const runtime = "nodejs";
@@ -85,7 +86,7 @@ async function relay(request: NextRequest, segments: string[]) {
     return NextResponse.json({ detail }, { status, headers: { [REQUEST_ID_HEADER]: id } });
   };
   try {
-    const upstream = await fetch(target, {
+    const upstream = await steadyFetch(target, {
       method: request.method,
       headers: {
         // The relay secret (the control plane answers nothing without it) and the

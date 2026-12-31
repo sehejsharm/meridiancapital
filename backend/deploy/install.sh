@@ -402,12 +402,12 @@ if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q 'Keep-Alive' /etc/caddy/Caddyfile 
         !done && /^[[:space:]]*encode[[:space:]]/ {
             match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH)
             print ""
-            print ind "# The server of the dashboard keeps its connection for 2 minutes instead of 4 s."
+            print ind "# The server of the dashboard keeps its connection for a minute instead of 4 s."
             print ind "@relay {"
             print ind "\tprotocol http/1.1"
             print ind "\tnot path /ws/*"
             print ind "}"
-            print ind "header @relay Keep-Alive \"timeout=120\""
+            print ind "header @relay Keep-Alive \"timeout=60\""
             done = 1
         }
     ' /etc/caddy/Caddyfile.bak-keep > /etc/caddy/Caddyfile

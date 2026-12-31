@@ -27,6 +27,7 @@ import {
   staleSessionCookieNames,
   validDeviceSecret,
 } from "./session-cookie";
+import { steadyFetch } from "./steadyFetch";
 
 /**
  * Raised when the deployment is misconfigured, as opposed to the control plane
@@ -150,7 +151,7 @@ export const CONTROL_PLANE_TIMEOUT_MS = 30_000;
 
 /** A raw call to the control plane with the relay secret attached. */
 export async function controlPlane(path: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(`${apiBase()}${path}`, {
+  return steadyFetch(`${apiBase()}${path}`, {
     ...init,
     headers: { ...relayHeaders(), ...((init.headers as Record<string, string> | undefined) ?? {}) },
     cache: "no-store",

@@ -8,14 +8,15 @@ api.meridiancapital.example {
 	encode zstd gzip
 
 	# The dashboard's server calls over HTTP/1.1, and Node closes a connection it has not used for 4 s unless it is
-	# told how long to keep it: a click after a look at the page paid for a new connection first (25-60 ms from Vercel
-	# to the VM, at times 175-225 ms; 31 Dec 2026), and a page's 12 calls opened 12. Far less than the 5 minutes Caddy
-	# keeps an unused one, so nothing is sent on a connection that is just being closed. HTTP/2 allows no such header.
+	# told how long to keep it: after a look at the page its 12 calls opened 12 new ones (110-137 ms until all were
+	# answered, 80 on kept ones; a copy with a 3 ms trip, 31 Dec 2026). Far less than the 5 minutes Caddy keeps an
+	# unused one, so nothing is sent on a connection that is just being closed; one that dies all the same is dealt
+	# with in frontend/lib/steadyFetch.ts. HTTP/2 allows no such header.
 	@relay {
 		protocol http/1.1
 		not path /ws/*
 	}
-	header @relay Keep-Alive "timeout=120"
+	header @relay Keep-Alive "timeout=60"
 
 	# Only the dashboard origin may call the API from a browser. The API also
 	# sets its own CORS headers; this is the outer fence.
