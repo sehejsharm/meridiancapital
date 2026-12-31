@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import threading
+import time
 
 import pytest
 
@@ -104,6 +106,94 @@ def test_daily_closes_are_cached_and_survive_an_unreachable_feed():
     m = dm.market(None, {"analytics": {"pcr_oi": 0.86, "atm_iv": 12.4, "max_pain": 25350}}, fetch)
     assert m["nifty_change_pct"] == 1.0 and m["pcr_oi"] == 0.86 and m["max_pain"] == 25350
     dm._cache.clear()
+
+
+def _yahoo(*closes):
+    return json.dumps({"chart": {"result": [{"timestamp": [1763337600 + 86400 * k for k in range(len(closes))],
+                                             "indicators": {"quote": [{"close": list(closes)}]}}]}}).encode()
+
+
+class SlowYahoo:
+    """Answers when it is let go, and notes who asked."""
+
+    def __init__(self, answer):
+        self.answer, self.go, self.asked = answer, threading.Event(), []
+
+    def __call__(self, url):
+        self.asked.append(url.split("/chart/")[1].split("?")[0])
+        assert self.go.wait(10)
+        return self.answer
+
+
+def _until(ready):
+    end = time.monotonic() + 5
+    while not ready() and time.monotonic() < end:
+        time.sleep(0.005)
+    assert ready()
+
+
+def test_a_page_does_not_wait_for_a_yahoo_that_does_not_answer(client, auth, monkeypatch):  # noqa: F811
+    """Metrics waited 8 s for NIFTY and then 8 s for VIX, and the early signs behind them. Now: a second at most, the
+    last figures until then, and one question to Yahoo however many are waiting."""
+    monkeypatch.setattr(dm, "PAGE_WAIT_SEC", 0.05)
+    monkeypatch.setattr(dm, "_fetch", lambda url: _yahoo(25000.0, 25250.0))
+    first = client.get("/api/desk/metrics", headers=auth).json()["market"]
+    assert first["nifty_close"] == 25250.0 and first["nifty_change_pct"] == 1.0
+
+    for kept in dm._cache.values():
+        kept["at"] = 0                                        # hours later
+    slow = SlowYahoo(_yahoo(25000.0, 25500.0))
+    monkeypatch.setattr(dm, "_fetch", slow)
+    began = time.monotonic()
+    for _ in range(3):
+        assert client.get("/api/desk/metrics", headers=auth).json()["market"] == first
+        assert client.get("/api/desk/early-signs", headers=auth).status_code == 200
+    assert time.monotonic() - began < 4
+    assert sorted(slow.asked) == ["%5EINDIAVIX", "%5ENSEI"], "once for everyone"
+    slow.go.set()
+    _until(lambda: all(kept["at"] for kept in dm._cache.values()))
+    assert client.get("/api/desk/metrics", headers=auth).json()["market"]["nifty_change_pct"] == 2.0
+    assert len(slow.asked) == 2
+
+
+def test_the_first_page_after_a_start_waits_a_little_longer_as_there_is_nothing_to_show_yet():
+    slow = SlowYahoo(_yahoo(25000.0, 25250.0))
+    threading.Timer(0.7, slow.go.set).start()
+    assert dm.market(None, None, slow, wait=0.5)["nifty_close"] == 25250.0
+    silent = SlowYahoo(b"")
+    dm._cache.clear()
+    began = time.monotonic()
+    assert dm.market(None, None, silent, wait=0.05)["nifty_close"] is None and time.monotonic() - began < 2
+    silent.go.set()
+
+
+def test_nifty_and_vix_are_asked_for_at_the_same_time():
+    both = threading.Barrier(2, timeout=5)                    # asked one after the other, the first never gets past it
+
+    def fetch(url):
+        both.wait()
+        return _yahoo(25000.0, 25250.0)
+    m = dm.market(None, None, fetch)
+    assert m["nifty_close"] == 25250.0 and m["vix"] == 25250.0
+
+
+def test_the_daily_look_for_early_signs_waits_for_the_real_figure(tmp_db):
+    """It sends the warning to the phone: it must not go by an old figure because Yahoo is slow."""
+    from app import early_signs
+
+    slow = SlowYahoo(_yahoo(14.0, 9.5))
+    threading.Timer(0.3, slow.go.set).start()
+    quiet = next(s for s in early_signs.build(tmp_db, fetch=slow)["signs"] if s["key"] == "quiet")
+    assert quiet["state"] == "watch" and quiet["value"] == 9.5
+
+
+def test_a_question_that_failed_is_asked_again_later():
+    """A thread that ended, however it ended, never stands in the way of the next question."""
+    dm.daily_closes("%5ENSEI", lambda url: b"not json")
+    kept = dm._cache["%5ENSEI"]
+    assert kept["v"] == {} and not kept["asking"].is_alive()
+    kept["at"] -= dm.RETRY_SEC + 1
+    assert list(dm.daily_closes("%5ENSEI", lambda url: _yahoo(25000.0)).values()) == [25000.0]
 
 
 def test_the_routes(client, auth, monkeypatch):  # noqa: F811

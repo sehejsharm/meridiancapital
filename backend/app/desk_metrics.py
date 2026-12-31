@@ -28,6 +28,7 @@ DAILY_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval=1d
 DAILY_TTL = 6 * 3600.0
 QUOTE_TTL = 60.0
 RETRY_SEC = 300.0          # after a failed fetch, try again this soon (keeping the last good figures)
+PAGE_WAIT_SEC = 1.0        # how long a page waits for Yahoo's new figures before it shows the last ones
 MIN_DAYS = 20
 MAX_BYTES = 5_000_000      # of one answer; two years of days are about 60 KB
 _cache: dict[str, dict] = {}
@@ -40,27 +41,39 @@ def _fetch(url: str) -> bytes:
         return r.read(MAX_BYTES)
 
 
-def daily_closes(sym: str = "%5ENSEI", fetch=None, ttl: float = DAILY_TTL) -> dict[str, float]:
-    """{YYYY-MM-DD: close} from Yahoo's daily chart, cached. Empty when unreachable."""
+def daily_closes(sym: str = "%5ENSEI", fetch=None, ttl: float = DAILY_TTL, wait: float | None = None) -> dict[str, float]:
+    """{YYYY-MM-DD: close} from Yahoo's daily chart, cached. Empty when unreachable.
+
+    ``wait``: how long to wait for new figures; after that the last ones are given, and the new ones are there for
+    whoever asks next. None waits as long as it takes: for a job that acts on them (the daily look for early signs).
+    A page used to wait like that too, for NIFTY and then for VIX: 16 s with a Yahoo that does not answer."""
     with _lock:
-        hit = _cache.get(sym)
-        if hit and time.time() - hit["at"] < ttl:
-            return hit["v"]
-        try:
-            res = json.loads((fetch or _fetch)(DAILY_URL.format(sym=sym)))["chart"]["result"][0]
-            closes = res["indicators"]["quote"][0]["close"]
-            out = {}
-            for ts, c in zip(res["timestamp"], closes):
-                if c is not None:
-                    out[time.strftime("%Y-%m-%d", time.gmtime(int(ts) + 19_800))] = float(c)
-        except Exception:
-            # Unreachable: keep showing the last good figures, and try again in a few minutes rather
-            # than after the full six hours (a single failed fetch used to blank the market for that long).
-            out = hit["v"] if hit else {}
-            _cache[sym] = {"at": time.time() - ttl + min(RETRY_SEC, ttl), "v": out}
-            return out
-        _cache[sym] = {"at": time.time(), "v": out}
-        return out
+        kept = _cache.setdefault(sym, {"at": 0.0, "v": {}})
+        if time.time() - kept["at"] < ttl:
+            return kept["v"]
+        asking = kept.get("asking")
+        if asking is None or not asking.is_alive():       # once for everyone who is waiting
+            asking = threading.Thread(target=_ask, args=(kept, sym, fetch or _fetch, ttl), name="yahoo-closes", daemon=True)
+            asking.start()
+            kept["asking"] = asking
+    asking.join(wait if kept["v"] or not wait else 3 * wait)      # with nothing to show yet, a little longer
+    return kept["v"]
+
+
+def _ask(kept: dict, sym: str, fetch, ttl: float) -> None:
+    try:
+        res = json.loads(fetch(DAILY_URL.format(sym=sym)))["chart"]["result"][0]
+        out = {time.strftime("%Y-%m-%d", time.gmtime(int(ts) + 19_800)): float(c)
+               for ts, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]) if c is not None}
+        kept.update(at=time.time(), v=out)
+    except Exception:
+        # Unreachable: keep showing the last good figures, and try again in a few minutes rather
+        # than after the full six hours (a single failed fetch used to blank the market for that long).
+        kept["at"] = time.time() - ttl + min(RETRY_SEC, ttl)
+
+
+def vix_closes(fetch=None, wait: float | None = None) -> dict[str, float]:
+    return daily_closes("%5EINDIAVIX", fetch, ttl=QUOTE_TTL * 30, wait=wait)
 
 
 def _f(v):
@@ -141,9 +154,11 @@ def against_market(trades: list[dict], openings: dict, closes: dict[str, float])
     }
 
 
-def market(db, chain: dict | None, fetch=None) -> dict:
-    nifty = daily_closes("%5ENSEI", fetch)
-    vix = daily_closes("%5EINDIAVIX", fetch, ttl=QUOTE_TTL * 30)
+def market(db, chain: dict | None, fetch=None, wait: float | None = None) -> dict:
+    until = time.monotonic() + (wait or 0)
+    vix_closes(fetch, wait=0)                  # asked for now, while NIFTY's are waited for
+    nifty = daily_closes("%5ENSEI", fetch, wait=wait)
+    vix = vix_closes(fetch, wait and max(0.0, until - time.monotonic()))
     days = sorted(nifty)
     a = (chain or {}).get("analytics") or {}
     out = {
@@ -157,13 +172,13 @@ def market(db, chain: dict | None, fetch=None) -> dict:
     return out
 
 
-def build(db, fetch=None) -> dict:
+def build(db, fetch=None, wait: float | None = None) -> dict:
     from app import market as mk
 
     algo = ledger.live_algo(db)
     rows = ledger.reconcile(db, db.trades(limit=5000, algo_id=algo)) if algo else []
     opens = ledger.openings(db, algo) if algo else {}
     chain = mk.option_chain(db)
-    closes = daily_closes("%5ENSEI", fetch)
-    return {"performance": performance(rows, opens), "vs_nifty": against_market(rows, opens, closes),
-            "market": market(db, chain if chain.get("available") else None, fetch)}
+    of_market = market(db, chain if chain.get("available") else None, fetch, wait)
+    return {"performance": performance(rows, opens),
+            "vs_nifty": against_market(rows, opens, daily_closes("%5ENSEI", fetch, wait=0)), "market": of_market}

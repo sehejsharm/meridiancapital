@@ -88,15 +88,15 @@ async def desk_metrics() -> dict:
     """The Deck's metrics panel: performance, the strategy against NIFTY, the market."""
     from app import desk_metrics as dm
 
-    return await asyncio.to_thread(dm.build, ctx().db)
+    return await asyncio.to_thread(dm.build, ctx().db, wait=dm.PAGE_WAIT_SEC)
 
 
 @router.get("/desk/early-signs")
 async def desk_early_signs() -> dict:
     """The early signs that the strategy is going wrong, and who closed each real-money trade."""
-    from app import early_signs
+    from app import desk_metrics, early_signs
 
-    return await asyncio.to_thread(early_signs.build, ctx().db)
+    return await asyncio.to_thread(early_signs.build, ctx().db, wait=desk_metrics.PAGE_WAIT_SEC)
 
 
 @router.get("/market/flow")

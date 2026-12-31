@@ -59,7 +59,7 @@ def test_drawdown_quiet_market_and_slippage(dd, vix, per_unit, wanted):
 def quiet(monkeypatch):
     """India VIX as Yahoo would give it, without asking Yahoo."""
     vix = {"2026-11-10": 11.4}
-    monkeypatch.setattr(desk_metrics, "daily_closes", lambda sym="", fetch=None, ttl=0: dict(vix))
+    monkeypatch.setattr(desk_metrics, "daily_closes", lambda sym="", fetch=None, ttl=0, wait=None: dict(vix))
     return vix
 
 

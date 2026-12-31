@@ -157,7 +157,8 @@ def running_sign(db, algo: str | None, now: datetime) -> dict:
                  f"It has not run in market hours in the last {DAYS} days.")
 
 
-def build(db, fetch=None, now: datetime | None = None) -> dict:
+def build(db, fetch=None, now: datetime | None = None, wait: float | None = None) -> dict:
+    """``wait``: how long to wait for India VIX (desk_metrics.daily_closes)."""
     now = (now or now_ist()).replace(tzinfo=None)
     algo = ledger.live_algo(db)
     trades = ledger.reconcile(db, db.trades(limit=5000, algo_id=algo)) if algo else []
@@ -168,7 +169,7 @@ def build(db, fetch=None, now: datetime | None = None) -> dict:
     dd = None if on_paper else ((snap or {}).get("account") or {}).get("drawdown_pct")
     days = sorted(str(t["session_date"]) for t in trades if t.get("session_date"))
     fills = slippage.report(db, algo, days[max(0, len(days) - 3 * FILLS)], days[-1])["rows"] if days else []
-    vix = desk_metrics.daily_closes("%5EINDIAVIX", fetch, ttl=desk_metrics.QUOTE_TTL * 30)
+    vix = desk_metrics.vix_closes(fetch, wait)
     lines = reliability.journal_since(db, (now.date() - timedelta(days=DAYS - 1)).isoformat(), algo) if algo else []
     who = closers(trades)
     return {"signs": signs(trades, dd, vix[max(vix)] if vix else None, fills)
