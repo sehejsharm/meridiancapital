@@ -209,8 +209,8 @@ def test_the_service_starts_without_searching_the_whole_journal_again(client, au
         db.add_event("info", f"spot {24000 + k}", source="program", algo_id="searched")
     with TestClient(app):
         from app.deps import ctx
+        read = db.events(limit=1)[0]["id"]                      # before the search: the service writes lines of its own
         assert ctx().db.newest_event_containing("searched", "PROFIT LADDER") is None
-        read = db.events(limit=1)[0]["id"]
     kept = db.kv_get(K_SEARCHES, None)
     assert kept["newest"]["searched"]["PROFIT LADDER"][0] >= read
 
