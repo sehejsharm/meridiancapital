@@ -217,6 +217,26 @@ def test_reports_go_one_at_a_time_and_leave_the_other_slots_free():
     asyncio.run(go())
 
 
+def test_the_two_trade_reports_of_analytics_run_one_after_the_other():
+    """The page asks for both at once. Side by side they worked out the same trades twice, for four times the
+    processor time; the second one finds what the first has read."""
+    async def go():
+        reads = _Reads()
+        tasks = [reads.ask("execution", "/api/research/execution"), reads.ask("rules", "/api/research/rules"),
+                 reads.ask("summary", "/api/research")]
+        await asyncio.sleep(0.02)
+        assert reads.running == ["execution", "summary"], "the page's other reads do not wait for them"
+        reads.finish("execution")
+        await asyncio.sleep(0.02)
+        assert reads.running == ["summary", "rules"]
+        reads.finish("rules")
+        reads.finish("summary")
+        await asyncio.gather(*tasks)
+        assert set(reads.answers.values()) == {200} and len(reads.answers) == 3
+
+    asyncio.run(go())
+
+
 def test_a_report_that_waited_too_long_or_whose_reader_left_takes_nothing_with_it(monkeypatch):
     async def go():
         monkeypatch.setattr(main, "READ_WAIT_SEC", 0.05)

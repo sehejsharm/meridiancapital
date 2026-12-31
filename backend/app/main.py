@@ -260,8 +260,12 @@ WORKERS = 32
 MAX_CONCURRENT_READS = max(1, int(os.environ.get("MERIDIAN_MAX_CONCURRENT_READS", "4") or 4))
 READ_WAIT_SEC = 15.0
 # The reads that take most of a second on a year of data go one at a time: four people with a report open
-# took all the slots, and every dashboard's figures waited up to 1.7 s for one (measured 22 Dec 2026).
-LONG_READS = frozenset({"/api/reports", "/api/reports.csv", "/api/reports.pdf"})
+# took all the slots, and every dashboard's figures waited up to 1.7 s for one (measured 22 Dec 2026). So do the two
+# that Analytics asks for together: at the same time they took four times the processor time of one after the other
+# (1,170 ms against 280, a year of trades, the first time after a start), because Python's lock changes hands with
+# every row the database gives, and both worked out the same trades. The page is whole in 2.2 s instead of 4.9.
+LONG_READS = frozenset({"/api/reports", "/api/reports.csv", "/api/reports.pdf",
+                        "/api/research/execution", "/api/research/rules"})
 # Reads that spend their time waiting on outside sites (the news feeds, the public index chart and
 # market series), not on this machine's CPU: holding a slot while they wait would slow everything
 # else and protect nothing, so they skip the queue.
