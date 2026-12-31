@@ -134,3 +134,67 @@ def test_each_minute_keeps_the_symbol_and_nifty_and_the_flow_ignores_them(tmp_pa
     chain_flow.record(db, c2)
     out = chain_flow.for_day(db, "2026-11-13")
     assert out["available"] and all(s["strike"] for s in out["strikes"])
+
+
+def test_a_minute_added_to_the_day_gives_what_the_whole_day_would(tmp_path):
+    """The day is read once and added to. Whatever is added or replaced, and in whatever order, the answer is the one
+    worked out from the whole day."""
+    import random
+
+    rnd = random.Random(11)
+    db = Database(tmp_path / "f.db")
+    day, now = "2026-11-18", {}
+
+    def put(hhmm):
+        for tok in ("c1", "p1", "c2", "p2"):
+            if rnd.random() < 0.9:                                                 # a contract may be missing for a minute
+                old = now.get(tok, [100.0, 1000, 5000])
+                now[tok] = [round(max(0.5, old[0] + rnd.uniform(-5, 5)), 2), max(0, old[1] + rnd.randrange(-50, 900)),
+                            old[2] + rnd.randrange(-90, 90)]
+        db.chain_minute_put(day, hhmm, {"_spot": [25300.0], **{t: [*v, 25300 if t[1] == "1" else 25350, "CE" if t[0] == "c" else "PE", t]
+                                                               for t, v in now.items()}})
+
+    def whole():
+        with chain_flow._day_lock:
+            chain_flow._days.clear()
+            return chain_flow.flow(chain_flow._day_data(db, day, db.chain_minutes_version(day)))
+
+    minutes = [f"{9 + (15 + i) // 60:02d}:{(15 + i) % 60:02d}" for i in range(80)]
+    for i, m in enumerate(minutes):
+        if i % 13 == 5:
+            continue                                                               # a minute without a reading
+        put(m)
+        if i % 3 == 0:
+            put(m)                                                                 # the same minute, a later reading
+        if i in (30, 31, 55):
+            put(minutes[i - 7])                                                    # an earlier minute is written again
+        if i % 17 == 4:
+            put(minutes[max(0, i - 2)])
+        got = chain_flow.for_day(db, day)
+        kept = dict(chain_flow._days)
+        assert got == whole(), m
+        chain_flow._days.clear()
+        chain_flow._days.update(kept)                                              # go on from what for_day had kept
+    assert len(got["timeline"]) > 60
+
+
+def test_a_new_minute_costs_one_row_not_the_day(tmp_path, monkeypatch):
+    db = Database(tmp_path / "f.db")
+    for i in range(30):
+        chain_flow.record(db, chain(f"2026-11-18T09:{30 + i}:05", (100 + i, 1000 * (i + 1), 5000), (90, 2000 * (i + 1), 8000)))
+    chain_flow.for_day(db, "2026-11-18")
+    read = []
+    real = db.chain_minutes
+    monkeypatch.setattr(db, "chain_minutes", lambda day, since=0.0: read.append(real(day, since=since)) or read[-1])
+    chain_flow.record(db, chain("2026-11-18T10:00:05", (140, 50_000, 5000), (80, 90_000, 8000)))
+    f = chain_flow.for_day(db, "2026-11-18")
+    assert len(f["timeline"]) == 30 and f["to"] == "10:00"
+    assert len(read) == 1 and len(read[0]) <= 2, "the last one known and the new one"
+    # Minutes gone from the table (a restored backup): the day is read in full again.
+    with db.conn() as c:
+        c.execute("DELETE FROM chain_minutes WHERE hhmm < '09:40'")
+    assert chain_flow.for_day(db, "2026-11-18")["since"] == "09:40"
+    # Another day, and back.
+    chain_flow.record(db, chain("2026-11-19T09:30:05", (1, 1, 1), (1, 1, 1)))
+    assert chain_flow.for_day(db, "2026-11-19")["available"] is False and len(chain_flow._days) == 1
+    assert chain_flow.for_day(db, "2026-11-18")["since"] == "09:40"

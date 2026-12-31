@@ -556,6 +556,18 @@ class Supervisor:
             return self.db.kv_get(self._asked_key, None) or {}
         return {}
 
+    def _gone_by(self, deadline: float) -> bool:
+        """Waits for the program to end, and says so the moment it has. Only looks: what it was told, and how long it
+        has, are the caller's. Every 20 ms at first, for one without a trade is gone within that; it used to be every
+        half second, so "stopped" came up to half a second after the end."""
+        often = time.time() + 5.0
+        while (now := time.time()) < deadline:
+            time.sleep(0.02 if now < often else 0.5)
+            self.refresh()
+            if not self.state.running:
+                return True
+        return False
+
     def _stop_process(self, stop: _Stop, reason: str, trigger: str) -> dict:
         pid = stop.pid
         live = self.state.mode == "live"
@@ -593,12 +605,8 @@ class Supervisor:
         else:
             force = stop.force
             self.db.enqueue_command("stop", {"reason": reason, "force": force}, issued_by=trigger)
-        deadline = time.time() + grace
-        while time.time() < deadline:
-            time.sleep(0.5)
-            self.refresh()
-            if not self.state.running:
-                return {"ok": True, "detail": "engine stopped gracefully"}
+        if self._gone_by(time.time() + grace):
+            return {"ok": True, "detail": "engine stopped gracefully"}
 
         if not (self._asked.get("pid") == pid and self._asked.get("term")):
             late.event(
@@ -613,12 +621,8 @@ class Supervisor:
             now = time.time()
             self._asked = {"pid": pid, "ts": self._asked.get("ts") if self._asked.get("pid") == pid else now, "term": now}
             self._save("asked")
-            deadline = now + TERM_GRACE_SEC
-            while time.time() < deadline:
-                time.sleep(0.5)
-                self.refresh()
-                if not self.state.running:
-                    return self._cut_off(pid, live, "engine stopped after SIGTERM")
+            if self._gone_by(now + TERM_GRACE_SEC):
+                return self._cut_off(pid, live, "engine stopped after SIGTERM")
 
         if stop.force:
             late.event(self.db, "error", f"engine unresponsive — SIGKILL pid {pid}", source="supervisor", algo_id=self.algo_id)

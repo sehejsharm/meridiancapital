@@ -288,3 +288,12 @@ def test_the_card_can_say_a_stop_is_under_way(fleet, tmp_db):  # noqa: F811
     assert now["running"] is True and now["stopping"]["reason"] == "manual:op"
     first.join(30)
     assert fleet.snapshot("og")["stopping"] is None
+
+
+def test_a_program_that_has_gone_is_shown_stopped_at_once(fleet, tmp_db):  # noqa: F811
+    """The end used to be looked for every half second, so "stopped" came up to that long after it."""
+    here = _start(fleet, tmp_db, SELLER.replace("SELL_SECONDS = 2.0", "SELL_SECONDS = 0.55"))
+    assert fleet.stop("og", reason="manual:op")["ok"] is True
+    late = time.time() - (here / "sold").stat().st_mtime
+    assert not fleet.get("og").state.running
+    assert late < 0.35, f"shown stopped {late:.2f} s after its last act"       # 0.45 with a look at 0.5 s and at 1.0 s

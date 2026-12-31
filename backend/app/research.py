@@ -23,9 +23,14 @@ from __future__ import annotations
 
 import csv
 import gzip
+import hashlib
 import io
 import json
+import os
+import sys
 import threading
+import zlib
+from array import array
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +40,7 @@ from app.params import csv_row
 
 TICK_GAP_SEC = 15.0
 LAST_BAR = "15:09"
+Closes = tuple[tuple[str, ...], array]     # a contract's minutes ("HH:MM") and, one for one, their closing prices
 
 
 def folder(db) -> Path:
@@ -94,15 +100,113 @@ def minute_closes(ticks: list[dict]) -> list[tuple[str, float]]:
     return sorted(out.items())
 
 
-def candles(db, day: str) -> dict | None:
-    """The day's kept one-minute prices (after-close job), or None."""
-    path = folder(db) / f"candles-{day}.json.gz"
+def _day_text(db, day: str) -> str | None:
+    """The day's kept one-minute prices (after-close job) as they were written, some 600 KB. None without a readable file."""
     try:
-        with gzip.open(path, "rt", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError, EOFError):
+        with gzip.open(folder(db) / f"candles-{day}.json.gz", "rt", encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, ValueError, EOFError, zlib.error):
+        return None
+
+
+def _parsed(text: str | None) -> dict | None:
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
         return None
     return data if isinstance(data, dict) else None
+
+
+def candles(db, day: str) -> dict | None:
+    """The day's kept one-minute prices, or None. All of them: some 36 contracts, 5 MB of memory. For one contract or
+    the index there are contract_day(), closes() and index_day(), which read only that."""
+    return _parsed(_day_text(db, day))
+
+
+def _value(text: str, *starts: tuple[str, str]) -> Any:
+    """One JSON value out of a longer text, read on its own: the one that begins with ``start`` right behind
+    ``before``. None when it is not there in any of the given ways."""
+    for before, start in starts:
+        at = text.find(before + start)
+        if at >= 0:
+            try:
+                return json.JSONDecoder().raw_decode(text, at + len(before))[0]
+            except ValueError:
+                return None
+    return None
+
+
+def contract_day(db, day: str, tsym: str | None) -> list[list] | None:
+    """One contract's [HH:MM, open, high, low, close, volume] of a day, taken out of the day's text: reading all of
+    them took 32 ms a day instead of 5, and the Analytics page asks for every day a trade was made on."""
+    text = _day_text(db, day) if day and tsym else None
+    if not text:
+        return None
+    name = json.dumps(str(tsym).upper())
+    found = _value(text, ("", f'{{"tsym":{name}'), ("", f'{{"tsym": {name}'))
+    if isinstance(found, dict):
+        return found.get("bars") or None
+    # Written in some other way: read in full, unless the name is not in it at all.
+    return contract_bars(_parsed(text), tsym) if name in text.upper() else None
+
+
+_CLOSES: dict[tuple[str, str], tuple[tuple[int, int], Closes | None]] = {}
+_INDEX: dict[str, tuple[tuple[int, int], list[list]]] = {}
+_FILES_LOCK = threading.Lock()     # both Analytics reports start together: the second finds what the first has read
+CLOSES_KEPT = 1200                 # contracts' days, about 3 KB each
+INDEX_KEPT = 8                     # days, about 80 KB each
+
+
+def _day_file(db, day: str) -> tuple[str, tuple[int, int]] | None:
+    """The day's file and what tells one version of it from the next. None without one."""
+    path = os.path.join(os.path.dirname(str(db.path)), "research", f"candles-{day}.json.gz")
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return path, (st.st_mtime_ns, st.st_size)
+
+
+def closes(db, day: str, tsym: str | None) -> Closes | None:
+    """One contract's minutes and closing prices of a day; None when none were kept. Remembered until the file changes.
+
+    The two Analytics reports used to read every day in full on each visit and to hold them all at once: with 35 days
+    kept 2 s of processor and 185 MB, with a year of them 13 s and over 1.2 GB, more than the server has."""
+    file = _day_file(db, day) if day and tsym else None
+    if file is None:
+        return None
+    key, stamp = (file[0], str(tsym).upper()), file[1]
+    kept = _CLOSES.get(key)
+    if kept is None or kept[0] != stamp:
+        with _FILES_LOCK:
+            kept = _CLOSES.get(key)
+            if kept is None or kept[0] != stamp:
+                bars = [b for b in contract_day(db, day, tsym) or [] if b[4] is not None]
+                got = (tuple(sys.intern(str(b[0])) for b in bars), array("d", [float(b[4]) for b in bars])) if bars else None
+                while len(_CLOSES) >= CLOSES_KEPT:
+                    _CLOSES.pop(next(iter(_CLOSES)))
+                kept = _CLOSES[key] = (stamp, got)
+    return kept[1]
+
+
+def index_day(db, day: str) -> list[list]:
+    """NIFTY's [HH:MM, open, high, low, close] of a day from the same file; empty without one."""
+    file = _day_file(db, day) if day else None
+    if file is None:
+        return []
+    kept = _INDEX.get(file[0])
+    if kept is None or kept[0] != file[1]:
+        with _FILES_LOCK:
+            kept = _INDEX.get(file[0])
+            if kept is None or kept[0] != file[1]:
+                text = _day_text(db, day) or ""
+                found = _value(text, ('"index":', "["), ('"index": ', "["))
+                if not isinstance(found, list):
+                    found = (_parsed(text) or {}).get("index") or []
+                while len(_INDEX) >= INDEX_KEPT:
+                    _INDEX.pop(next(iter(_INDEX)))
+                kept = _INDEX[file[0]] = (file[1], found)
+    return kept[1]
 
 
 def candle_days(db) -> list[str]:
@@ -112,14 +216,12 @@ def candle_days(db) -> list[str]:
         return []
 
 
-# "Look the day's candles up": distinct from None, which a caller passes for a day it already
-# looked up and found nothing for (most days). With None as the default as well, every trade on
-# such a day tried to open its missing file a second time.
+# "Look the day's prices up": distinct from None, which a caller passes when it knows there are none.
 _LOOKUP: Any = object()
 
 
-def _day_candles(db, trade: dict, given: Any) -> dict | None:
-    return candles(db, str(trade.get("session_date") or "")) if given is _LOOKUP else given
+def _closes_of(db, trade: dict, given: Any) -> Closes | None:
+    return closes(db, str(trade.get("session_date") or ""), trade.get("tsym")) if given is _LOOKUP else given
 
 
 def contract_bars(day_candles: dict | None, tsym: str | None) -> list[list] | None:
@@ -209,7 +311,7 @@ def lean_ticks(db, trade: dict, index: dict | LazyOpened | None = None) -> list[
     return [{"ts": ts, "premium": prem, "stop_price": stop} for ts, prem, stop in rows]
 
 
-def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | None = _LOOKUP,
+def path(db, trade: dict, ticks: list[dict] | None = None, day: Closes | None = _LOOKUP,
          index: dict | LazyOpened | None = None) -> dict:
     """A trade's minute-by-minute path after its entry minute.
 
@@ -217,9 +319,9 @@ def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | N
     live exit), else from the recorded ticks (which stop at the live exit).
     """
     entry_min = _minute(trade.get("entry_ts"))
-    bars = contract_bars(_day_candles(db, trade, day_candles), trade.get("tsym"))
-    if bars:
-        after = [(b[0], float(b[4])) for b in bars if entry_min < b[0] <= LAST_BAR]
+    day = _closes_of(db, trade, day)
+    if day:
+        after = [(m, p) for m, p in zip(*day, strict=True) if entry_min < m <= LAST_BAR]
         if after:
             return {"source": "Angel one-minute candles", "complete": True, "bars": after}
     # The path stored when the trade closed (app/trade_paths.py): from the option chain the program
@@ -242,7 +344,7 @@ def path(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | N
 
 # ── execution quality ────────────────────────────────────────────────────────
 
-def execution(db, trade: dict, ticks: list[dict] | None = None, day_candles: dict | None = _LOOKUP) -> dict | None:
+def execution(db, trade: dict, ticks: list[dict] | None = None, day: Closes | None = _LOOKUP) -> dict | None:
     """The exit fill against the last price the program saw and against that minute's close.
 
     Negative is worse than the reference (sold lower). None when nothing was
@@ -256,9 +358,9 @@ def execution(db, trade: dict, ticks: list[dict] | None = None, day_candles: dic
     exit_ts = str(trade["exit_ts"]).replace(" ", "T")[:19]
     before = [t for t in ticks if str(t["ts"]) <= exit_ts] or ticks
     last = before[-1] if before else None
-    bars = contract_bars(_day_candles(db, trade, day_candles), trade.get("tsym"))
+    day = _closes_of(db, trade, day)
     exit_min, entry_min = _minute(exit_ts), _minute(trade.get("entry_ts"))
-    by_min = {b[0]: float(b[4]) for b in bars} if bars else {}
+    by_min = dict(zip(*day, strict=True)) if day else {}
     minute_close = by_min.get(exit_min)
     entry_close = by_min.get(entry_min)
     if last is None and minute_close is None:
@@ -289,13 +391,9 @@ def execution(db, trade: dict, ticks: list[dict] | None = None, day_candles: dic
 
 def execution_report(db, trades: list[dict]) -> dict:
     rows = []
-    cache: dict[str, dict | None] = {}
     index = LazyOpened(db)
     for t in trades:
-        day = str(t.get("session_date") or "")
-        if day not in cache:
-            cache[day] = candles(db, day)
-        e = execution(db, t, ticks=lean_ticks(db, t, index), day_candles=cache[day])
+        e = execution(db, t, ticks=lean_ticks(db, t, index))
         if e:
             rows.append(e)
 
@@ -326,9 +424,30 @@ def execution_report(db, trades: list[dict]) -> dict:
 LOSS_EXITS_TRADES = 280
 
 
-def rules_on_trade(db, trade: dict, rulesets=(*exit_rules.STANDARD, exit_rules.V18), day_candles: dict | None = _LOOKUP,
+_REPLAYS: dict[tuple, tuple[dict | None, ...]] = {}
+_REPLAYS_LOCK = threading.Lock()
+
+
+def _replays(rulesets: tuple, entry: float, entry_time: str, bars: list[tuple[str, float]]) -> tuple[dict | None, ...]:
+    """exit_rules.replay() of each rule set, remembered by everything it is given: the rules' own values, the entry and
+    every price of the path (as a digest, not kept). A closed trade's path stays as it is, so the Analytics page no
+    longer replays a year of trades on each visit; a path that does change, by one price, is replayed."""
+    given = hashlib.blake2b("".join(m for m, _ in bars).encode(), digest_size=16)
+    given.update(array("d", [p for _, p in bars]).tobytes())
+    key = (rulesets, entry, entry_time, len(bars), given.digest())
+    kept = _REPLAYS.get(key)
+    if kept is None:
+        kept = tuple(exit_rules.replay(rs, entry, entry_time, bars) for rs in rulesets)
+        with _REPLAYS_LOCK:
+            while len(_REPLAYS) >= DIGEST_CACHE_TRADES:
+                _REPLAYS.pop(next(iter(_REPLAYS)))
+            _REPLAYS[key] = kept
+    return kept
+
+
+def rules_on_trade(db, trade: dict, rulesets=(*exit_rules.STANDARD, exit_rules.V18), day: Closes | None = _LOOKUP,
                    index: dict | LazyOpened | None = None) -> dict:
-    p = path(db, trade, day_candles=day_candles, index=index)
+    p = path(db, trade, day=day, index=index)
     entry = float(trade.get("entry_prem") or 0.0)
     qty = int(trade.get("qty") or exit_rules.LOT) or exit_rules.LOT
     out = {"trade_id": trade.get("id"), "session_date": trade.get("session_date"), "tsym": trade.get("tsym"),
@@ -340,10 +459,10 @@ def rules_on_trade(db, trade: dict, rulesets=(*exit_rules.STANDARD, exit_rules.V
     if not p["bars"] or entry <= 0:
         return out
     last_min = p["bars"][-1][0]
-    for rs in rulesets:
-        r = exit_rules.replay(rs, entry, out["entry_time"], p["bars"])
+    for rs, r in zip(rulesets, _replays(rulesets, entry, out["entry_time"], p["bars"]), strict=True):
         if r is None:
             continue
+        r = dict(r)
         if qty != exit_rules.LOT:
             gross = (r["exit"] - entry) * qty
             ch = exit_rules.charges(entry, r["exit"], qty)
@@ -398,16 +517,8 @@ def rules_report(db, trades: list[dict], rulesets=exit_rules.STANDARD) -> dict:
     could be decided on, so the rule sets are compared on the same trades. v18 is not one of
     them: it is held against today's exits on its own (``loss_exits``), so it cannot change
     which trades the others are counted on."""
-    cache: dict[str, dict | None] = {}
-    rows = []
     index = LazyOpened(db)
-    for t in trades:
-        if not t.get("exit_ts"):
-            continue
-        day = str(t.get("session_date") or "")
-        if day not in cache:
-            cache[day] = candles(db, day)
-        rows.append(rules_on_trade(db, t, (*rulesets, exit_rules.V18), cache[day], index))
+    rows = [rules_on_trade(db, t, (*rulesets, exit_rules.V18), index=index) for t in trades if t.get("exit_ts")]
     names = [rs.name for rs in rulesets]
     comparable = [r for r in rows if all(n in r["rules"] and r["rules"][n]["decided"] for n in names)]
     totals = {n: {"net": round(sum(r["rules"][n]["net"] for r in comparable), 2),
@@ -504,9 +615,8 @@ def trade_detail(db, trade_id: int) -> dict | None:
         return None
     trade = ledger.reconcile(db, [raw])[0]
     day = str(trade.get("session_date") or "")
-    day_candles = candles(db, day)
     ticks = trade_ticks(db, trade)
-    bars = contract_bars(day_candles, trade.get("tsym"))
+    bars = contract_day(db, day, trade.get("tsym"))
     events = []
     try:
         lo = datetime.fromisoformat(str(trade["entry_ts"]).replace(" ", "T")[:19]) - timedelta(minutes=JOURNAL_PAD_MIN)
@@ -544,6 +654,6 @@ def trade_detail(db, trade_id: int) -> dict | None:
         "events": events[-400:],
         "fills": fills,
         "fills_checked": db.kv_get(f"closecheck:{day}", None) is not None,
-        "execution": execution(db, trade, ticks=ticks, day_candles=day_candles),
-        "rules": rules_on_trade(db, trade, day_candles=day_candles) if trade.get("exit_ts") else None,
+        "execution": execution(db, trade, ticks=ticks),
+        "rules": rules_on_trade(db, trade) if trade.get("exit_ts") else None,
     }

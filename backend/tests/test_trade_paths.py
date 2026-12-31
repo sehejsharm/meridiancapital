@@ -81,9 +81,9 @@ def test_a_past_trade_without_readings_is_backfilled_from_the_chain_and_runs_pas
     assert p["minutes_complete"] and p["minutes"][-1][0] == "15:09"
     assert p["spot"][0] == ["11:20", 25305.0]
     # The exit-rule replay reads it: the whole path, decided past the live exit.
-    path = research.path(tmp_db, tmp_db.trade_by_id(tid), day_candles=None)
+    path = research.path(tmp_db, tmp_db.trade_by_id(tid), day=None)
     assert path["complete"] and path["bars"][0] == ("11:21", 106.0)
-    assert research.rules_on_trade(tmp_db, tmp_db.trade_by_id(tid), day_candles=None)["rules"]
+    assert research.rules_on_trade(tmp_db, tmp_db.trade_by_id(tid), day=None)["rules"]
 
 
 def test_older_chain_minutes_without_the_symbol_match_by_strike_and_say_so(tmp_db):

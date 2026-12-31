@@ -50,6 +50,10 @@ _lock = threading.Lock()
 # costs no write; and the last answer per day with the table version it was worked out from.
 _last: dict[str, tuple[str, str, dict | None]] = {}
 _answers: dict[tuple[str, str], tuple[tuple, dict]] = {}
+# The day being watched, as read so far (some 4 MB by the close): a new minute is added to it. The whole day used to be
+# read and worked out again each time the chain had moved, twice a minute for as long as a deck was open.
+_days: dict[tuple[str, str], dict] = {}
+_day_lock = threading.Lock()
 
 
 def _key(day: str) -> str:
@@ -122,26 +126,37 @@ def _num(v):
     return f if f == f else None
 
 
+def _traded(before: dict, now: dict, meta: dict) -> tuple[float, float]:
+    """Rupees of premium traded in calls and in puts between two minutes of the chain."""
+    ce = pe = 0.0
+    for tok, (ltp, vol, _oi) in now.items():
+        prev = before.get(tok)
+        v1, v0, px = _num(vol), _num(prev[1]) if prev else None, _num(ltp)
+        if v1 is None or v0 is None or px is None or v1 < v0:
+            continue
+        rupees = (v1 - v0) * px
+        if (meta.get(tok) or [None, ""])[1] == "CE":
+            ce += rupees
+        else:
+            pe += rupees
+    return ce, pe
+
+
 def flow(data: dict | None, window: int = WINDOW_MIN) -> dict:
-    """The day's money flow and the last ``window`` minutes' positioning by strike."""
+    """The day's money flow and the last ``window`` minutes' positioning by strike. ``data["traded"]`` keeps each
+    minute's rupees once worked out (_day_data drops those of a minute that has changed)."""
     if not data or len(data.get("minutes") or []) < 2:
         return {"available": False, "minutes": len((data or {}).get("minutes") or []),
                 "reason": "Option flow needs two minutes of the chain. It builds up through the session."}
     minutes, meta = data["minutes"], data.get("meta") or {}
-    timeline = []
-    for (t0, a), (t1, b) in zip(minutes, minutes[1:]):
-        ce = pe = 0.0
-        for tok, (ltp, vol, _oi) in b.items():
-            prev = a.get(tok)
-            v1, v0, px = _num(vol), _num(prev[1]) if prev else None, _num(ltp)
-            if v1 is None or v0 is None or px is None or v1 < v0:
-                continue
-            rupees = (v1 - v0) * px
-            if (meta.get(tok) or [None, ""])[1] == "CE":
-                ce += rupees
-            else:
-                pe += rupees
-        timeline.append({"t": t1, "ce": round(ce, 2), "pe": round(pe, 2)})
+    timeline, known = [], data.get("traded")
+    for (_t0, a), (t1, b) in zip(minutes, minutes[1:]):
+        rupees = known.get(t1) if known is not None else None
+        if rupees is None:
+            rupees = _traded(a, b, meta)
+            if known is not None:
+                known[t1] = rupees
+        timeline.append({"t": t1, "ce": round(rupees[0], 2), "pe": round(rupees[1], 2)})
 
     last_t, last = minutes[-1]
     # The snapshot `window` minutes back, or the first one kept.
@@ -181,20 +196,44 @@ def flow(data: dict | None, window: int = WINDOW_MIN) -> dict:
     }
 
 
-def _day_data(db, day: str) -> dict | None:
-    rows = db.chain_minutes(day)
-    if not rows:
-        return db.kv_get(_key(day), None)      # a day kept before the table
-    minutes, meta = [], {}
-    for hhmm, snap in rows[-MAX_MINUTES:]:
+def _add(data: dict, rows: list[tuple[str, dict]]) -> None:
+    """Puts minutes into the day, in order; one that is there already is replaced."""
+    minutes, meta = data["minutes"], data["meta"]
+    for hhmm, snap in rows:
         m = {}
         for tok, v in snap.items():
             if tok.startswith("_"):            # the minute's own fields (NIFTY's level), not a contract
                 continue
             m[tok] = v[:3]
             meta[tok] = v[3:5]
-        minutes.append([hhmm, m])
-    return {"minutes": minutes, "meta": meta}
+        at = len(minutes)
+        while at and minutes[at - 1][0] >= hhmm:
+            at -= 1
+        there = at < len(minutes) and minutes[at][0] == hhmm
+        minutes[at:at + there] = [[hhmm, m]]
+        for changed in minutes[at:at + 2]:     # what was traded in this minute, and in the one after it
+            data["traded"].pop(changed[0], None)
+    if len(minutes) > MAX_MINUTES:
+        del minutes[:-MAX_MINUTES]
+
+
+def _day_data(db, day: str, version: tuple[int, float]) -> dict | None:
+    """The day's minutes, as ``version`` (chain_minutes_version) has them. The caller holds ``_day_lock``."""
+    k = (_db_key(db), day)
+    data = _days.get(k)
+    if data is not None:
+        _add(data, db.chain_minutes(day, since=data["version"][1]))
+        if len(data["minutes"]) == min(version[0], MAX_MINUTES):
+            data["version"] = version
+            return data
+    rows = db.chain_minutes(day)               # the first time, or minutes have gone: in full
+    if not rows:
+        return db.kv_get(_key(day), None)      # a day kept before the table
+    data = {"minutes": [], "meta": {}, "traded": {}, "version": version}
+    _add(data, rows)
+    _days.clear()                              # one day at a time: the one on the deck
+    _days[k] = data
+    return data
 
 
 def for_day(db, day: str) -> dict:
@@ -205,8 +244,12 @@ def for_day(db, day: str) -> dict:
     hit = _answers.get(k)
     if hit is not None and version[0] and hit[0] == version:
         return hit[1]
-    out = flow(_day_data(db, day))
-    with _lock:
+    with _day_lock:
+        version = db.chain_minutes_version(day)
+        hit = _answers.get(k)
+        if hit is not None and version[0] and hit[0] == version:
+            return hit[1]                      # another viewer asked at the same moment
+        out = flow(_day_data(db, day, version))
         if len(_answers) > 16:
             _answers.clear()
         _answers[k] = (version, out)

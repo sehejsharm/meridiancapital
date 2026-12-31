@@ -1146,9 +1146,11 @@ class Database:
                           (day,)).fetchone()
         return (r["hhmm"], json.loads(r["snap"])) if r else None
 
-    def chain_minutes(self, day: str) -> list[tuple[str, dict]]:
+    def chain_minutes(self, day: str, since: float = 0.0) -> list[tuple[str, dict]]:
+        """The day's minutes in order; with ``since``, those added or replaced at or after that write."""
         with self.conn() as c:
-            rows = c.execute("SELECT hhmm, snap FROM chain_minutes WHERE day = ? ORDER BY hhmm", (day,)).fetchall()
+            rows = c.execute("SELECT hhmm, snap FROM chain_minutes WHERE day = ? AND updated >= ? ORDER BY hhmm",
+                             (day, since)).fetchall()
         return [(r["hhmm"], json.loads(r["snap"])) for r in rows]
 
     def chain_minutes_version(self, day: str) -> tuple[int, float]:

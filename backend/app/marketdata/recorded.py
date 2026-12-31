@@ -59,8 +59,7 @@ class RecordedBars(MarketDataProvider):
 
         now = now_ist()
         today = now.date().isoformat()
-        candles = research.candles(db, day)
-        index = (candles or {}).get("index") or []
+        index = research.index_day(db, day)
         if index:
             bars = [{"t": chart_bar_time(day, b[0]), "o": float(b[1]), "h": float(b[2]), "l": float(b[3]),
                      "c": float(b[4])} for b in index if len(b) >= 5]
@@ -83,9 +82,9 @@ class RecordedBars(MarketDataProvider):
         from app import research
 
         lo, hi = start[:5], end[:5]
-        bars = research.contract_bars(research.candles(db, day), contract.tsym)
-        if bars:
-            pts = [(b[0], float(b[4])) for b in bars if lo <= b[0] <= hi and b[4] is not None]
+        kept = research.closes(db, day, contract.tsym)
+        if kept:
+            pts = [(m, p) for m, p in zip(*kept, strict=True) if lo <= m <= hi]
             if pts:
                 return Series(self.key, CANDLES_LABEL, pts)
         return self._from_chain(db, contract, day, lo, hi)

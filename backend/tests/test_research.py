@@ -452,3 +452,83 @@ def test_the_recorded_paths_summary_is_kept_until_a_tick_arrives(tmp_db):
     with tmp_db.conn() as c:
         c.execute("DELETE FROM position_ticks WHERE id = (SELECT MIN(id) FROM position_ticks)")
     assert {r["opened_ts"]: r["ticks"] for r in tmp_db.tick_trades(limit=4000)}["2026-11-25T10:19:05"] == 2
+
+
+def _day(db, contracts, separators=(",", ":"), index=None):
+    folder = research.folder(db)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"candles-{DAY}.json.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        json.dump({"day": DAY, "index": index or [["10:30", 25500, 25520, 25490, 25510]],
+                   "contracts": [{"tsym": t, "token": "1", "traded": t == TSYM, "bars": b} for t, b in contracts]},
+                  fh, separators=separators)
+    return path
+
+
+@pytest.mark.parametrize("separators", [(",", ":"), (", ", ": "), (",", " : ")])
+def test_one_contract_is_taken_out_of_a_kept_day_exactly_as_the_whole_day_has_it(tmp_db, separators):
+    """Written by the after-close job, by a plain json.dump, or in a way nobody has thought of (then read in full)."""
+    bars = [["10:30", 150.0, 152.0, 149.0, 151.0, 650], ["10:31", 151.0, 158.5, 150.5, 158.0, 1300]]
+    near = [["10:30", 1.0, 1.0, 1.0, 1.0, 65]]
+    _day(tmp_db, [(TSYM[:-2] + "PE", near), (TSYM + "X", near), (TSYM, bars), ("EMPTY", [])], separators)
+    whole = research.candles(tmp_db, DAY)
+    for name in (TSYM, TSYM.lower(), TSYM + "X", TSYM[:-2] + "PE", "EMPTY", "NOT THERE", 'odd"name', None):
+        assert research.contract_day(tmp_db, DAY, name) == research.contract_bars(whole, name), name
+        kept = research.closes(tmp_db, DAY, name)
+        full = research.contract_bars(whole, name)
+        assert (list(zip(*kept, strict=True)) if kept else None) == ([(b[0], b[4]) for b in full] if full else None), name
+    assert research.index_day(tmp_db, DAY) == whole["index"]
+    assert research.closes(tmp_db, "2026-01-01", TSYM) is None and research.index_day(tmp_db, "2026-01-01") == []
+
+
+def test_a_kept_day_is_read_once_and_again_only_when_its_file_changes(tmp_db, monkeypatch):
+    _day(tmp_db, [(TSYM, [["10:31", 1, 1, 1, 158.0, 65]])])
+    read = []
+    real = research._day_text
+    monkeypatch.setattr(research, "_day_text", lambda db, day: read.append(day) or real(db, day))
+    for _ in range(3):
+        assert list(research.closes(tmp_db, DAY, TSYM)[1]) == [158.0]
+        assert research.index_day(tmp_db, DAY)[0][4] == 25510
+        assert research.closes(tmp_db, DAY, "NOT THERE") is None
+    assert len(read) == 3, "one read for the contract, one for the index, one to see that the third is not in it"
+    _day(tmp_db, [(TSYM, [["10:31", 1, 1, 1, 158.0, 65], ["10:32", 1, 1, 1, 160.5, 65]])], index=[["10:30", 1, 1, 1, 2]])
+    assert list(research.closes(tmp_db, DAY, TSYM)[1]) == [158.0, 160.5] and research.index_day(tmp_db, DAY)[0][4] == 2
+
+
+def test_a_damaged_file_of_a_day_is_no_file(tmp_db):
+    path = _day(tmp_db, [(TSYM, [["10:31", 1, 1, 1, 158.0 + i, 65] for i in range(400)])])
+    good = path.read_bytes()
+    for n, bad in enumerate((good[:-20], good[:60] + bytes(40) + good[100:], b"", b"not gzip", gzip.compress(b'{"contracts": [{"tsym"'),
+                             gzip.compress(b"[1, 2]"), gzip.compress(b"\xff\xfe"))):
+        path.write_bytes(bad)
+        assert research.candles(tmp_db, DAY) is None, n
+        assert research.contract_day(tmp_db, DAY, TSYM) is None and research.closes(tmp_db, DAY, TSYM) is None, n
+        assert research.index_day(tmp_db, DAY) == [], n
+
+
+def test_a_report_on_many_days_never_holds_a_whole_day_and_replays_a_trade_once(tmp_db, monkeypatch):
+    """Every kept day used to be read in full by both Analytics reports and held until they were done: 185 MB for 35
+    days, over 1.2 GB for a year, on a server with 1 GB."""
+    add_trade(tmp_db)
+    mins = [f"{h:02d}:{m:02d}" for h in range(9, 16) for m in range(60) if "09:15" <= f"{h:02d}:{m:02d}" <= "15:29"]
+    _day(tmp_db, [(TSYM, [[m, 1, 1, 1, 150.0 + (i % 40), 65] for i, m in enumerate(mins)])])
+    monkeypatch.setattr(research, "candles", lambda *_: pytest.fail("read a day in full"))
+    replayed = []
+    real = exit_rules.replay
+    monkeypatch.setattr(exit_rules, "replay", lambda rs, *a: replayed.append(rs.name) or real(rs, *a))
+    trades = tmp_db.trades()
+    first = research.rules_report(tmp_db, trades)
+    once = len(replayed)
+    first["rows"][0]["rules"][first["rules"][0]]["net"] = -1.0          # a caller's change does not reach the next one
+    again = research.rules_report(tmp_db, trades)
+    assert once == len(exit_rules.STANDARD) + 1 and len(replayed) == once
+    assert again["rows"][0]["rules"][again["rules"][0]]["net"] != -1.0
+    assert research.execution_report(tmp_db, trades)["rows"][0]["minute_close"] is not None
+    # One price of the path is another: every rule is played again on it.
+    bars = [[m, 1, 1, 1, 150.0 + (i % 40), 65] for i, m in enumerate(mins)]
+    bars[77][4] = 400.0                                                  # 10:32, while every rule still holds
+    _day(tmp_db, [(TSYM, bars)])
+    changed = research.rules_report(tmp_db, trades)
+    assert len(replayed) == 2 * once and changed["rows"] != again["rows"]
+    for r in changed["rows"][0]["rules"].values():
+        assert set(r) >= {"rule", "exit", "exit_time", "reason", "net", "decided"}

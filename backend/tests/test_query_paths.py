@@ -15,6 +15,8 @@ import json
 import random
 from decimal import Decimal
 
+import pytest
+
 from app import hub as hub_mod
 from app import ledger, research, trade_greeks
 
@@ -133,24 +135,17 @@ def test_the_greeks_are_solved_once_per_contract_moment_and_handed_out_as_copies
     assert trade_greeks.at([1], 25_480.0, 25_450, "2026-11-22", "CE", when, 65) is None, "an odd argument still answers"
 
 
-def test_a_day_without_candles_is_looked_up_once_for_all_its_trades(tmp_db, monkeypatch):
+def test_no_report_opens_a_file_for_a_day_that_has_none_or_reads_a_day_in_full(tmp_db, monkeypatch):
     for i in range(4):
         tmp_db.add_trade({"entry_ts": f"2026-11-17T10:3{i}:00", "exit_ts": f"2026-11-17T11:0{i}:00", "session_date": "2026-11-17",
                           "mode": "live", "side": "CE", "strike": 25450, "tsym": "NIFTY", "qty": 65, "entry_prem": 100.0,
                           "exit_prem": 110.0, "gross": 650.0, "charges": 70.0, "net": 580.0, "algo_id": "og"})
-    looked = []
-    real = research.candles
-    monkeypatch.setattr(research, "candles", lambda db, day: looked.append(day) or real(db, day))
+    monkeypatch.setattr(research, "_day_text", lambda *_: pytest.fail("opened a file that is not there"))
+    monkeypatch.setattr(research, "candles", lambda *_: pytest.fail("read a day in full"))
     trades = tmp_db.trades()
-    research.rules_report(tmp_db, trades)
-    assert looked == ["2026-11-17"]
-    looked.clear()
-    research.execution_report(tmp_db, trades)
-    assert looked == ["2026-11-17"]
-    looked.clear()
-    research.path(tmp_db, trades[0])                     # asked alone, it still looks the day up itself
-    research.execution(tmp_db, trades[0])
-    assert looked == ["2026-11-17", "2026-11-17"]
+    assert len(research.rules_report(tmp_db, trades)["rows"]) == 4
+    assert research.execution_report(tmp_db, trades)["trades_without_a_path"] == 4
+    assert research.path(tmp_db, trades[0])["bars"] == [] and research.execution(tmp_db, trades[0]) is None
 
 
 class _Socket:
