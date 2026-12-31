@@ -152,3 +152,21 @@ def test_the_csv_and_pdf_carry_a_slippage_section(client, auth, journal):  # noq
                                                         "2026-12-01", "2026-12-19", "t"))
     i = lines.index("SLIPPAGE (negative is worse than the reference price)")
     assert any("Program's sell" in x and "STOPPED" in x and "-0.62" in x for x in lines[i:i + 12])
+
+
+def test_a_year_of_fills_is_not_compared_with_a_year_of_trades(monkeypatch):
+    """Every line used to be held against every trade ever made: 606,000 comparisons on one Reports page after a year."""
+    from app import slippage
+
+    days = [f"2026-{m:02d}-{d:02d}" for m in range(1, 11) for d in range(1, 21)]
+    trades = [{"id": i, "session_date": day, "algo_id": "og", "mode": "live", "side": "CE", "strike": 24000,
+               "tsym": "NIFTY10NOV2624000CE", "entry_prem": 100.0 + i % 7, "exit_prem": 120.0 + i % 7} for i, day in enumerate(days)]
+    events = [{"ts": f"{t['session_date']}T10:00:00", "algo_id": "og", "source": "program",
+               "message": f"SLIPPAGE exit EOD NIFTY10NOV2624000CE: decision LTP 121.00, fill {t['exit_prem']:.2f}, better by Rs 0.10 a unit"}
+              for t in trades]
+    looked = []
+    real = slippage._mode_of
+    monkeypatch.setattr(slippage, "_mode_of", lambda row, day: looked.append(len(day)) or real(row, day))
+    rows = slippage.rows_from(events, trades)
+    assert sorted(r["trade_id"] for r in rows) == list(range(len(days))), "each fill still finds its own trade"
+    assert sum(looked) == len(days), "and looks at its own day's trades only"

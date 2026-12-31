@@ -181,3 +181,66 @@ def test_one_seconds_reads_happen_in_one_trip(tmp_db):
     assert status["engine"]["uptime_sec"] == 3 and "uptime_sec" not in encoded, "compared without its clocks"
     h._last_rev = rev
     assert h._read_tick()[1] is None, "an unchanged snapshot is not read again"
+
+
+def test_the_level_near_a_trade_is_the_closest_sample_and_is_looked_up_once(tmp_db):
+    """The blotter asks for every trade's entry and exit every 30 s: a past moment's level is remembered, a recent one
+    (samples may still come) and a missing one are asked again."""
+    from datetime import datetime, timedelta
+
+    from engine.clock import now_ist
+
+    trade_greeks._SPOTS.clear()
+
+    def sample(ts: str, spot: float | None, algo: str = "og") -> None:
+        tmp_db.add_equity_sample(ts[:10], 45_000.0, 0.0, 45_000.0, 0.0, algo_id=algo, spot=spot)
+        with tmp_db.conn() as c:
+            c.execute("UPDATE equity_samples SET ts=? WHERE id=(SELECT MAX(id) FROM equity_samples)", (ts,))
+
+    when = datetime(2026, 11, 6, 10, 30, 0)
+    sample("2026-11-06T10:24:59", 1.0)             # outside the five minutes
+    sample("2026-11-06T10:28:00", 25_400.0)
+    sample("2026-11-06T10:29:30", 25_410.0)        # as close as the next: the earlier one, as always
+    sample("2026-11-06T10:30:30", 25_420.0)
+    sample("2026-11-06T10:30:05", None)            # closest, but it carries no level
+    sample("2026-11-06T10:30:01", 99_999.0, "other")
+    assert trade_greeks.spot_near(tmp_db, "og", when) == 25_410.0
+    asked = []
+    real = tmp_db.conn
+    tmp_db.conn = lambda: asked.append(1) or real()
+    try:
+        assert trade_greeks.spot_near(tmp_db, "og", when) == 25_410.0 and not asked, "asked of the database once"
+        assert trade_greeks.spot_near(tmp_db, "og", datetime(2026, 11, 6, 14, 0)) is None and len(asked) == 1
+        assert trade_greeks.spot_near(tmp_db, "og", datetime(2026, 11, 6, 14, 0)) is None and len(asked) == 2, "a missing level is asked again"
+        now = now_ist().replace(microsecond=0)
+        sample((now - timedelta(minutes=2)).isoformat(), 25_500.0)
+        assert trade_greeks.spot_near(tmp_db, "og", now - timedelta(minutes=1)) == 25_500.0
+        sample((now - timedelta(minutes=1)).isoformat(), 25_555.0)
+        assert trade_greeks.spot_near(tmp_db, "og", now - timedelta(minutes=1)) == 25_555.0, "a closer sample came in"
+    finally:
+        tmp_db.conn = real
+    assert trade_greeks.spot_near(tmp_db, None, when) is None and trade_greeks.spot_near(tmp_db, "og", None) is None
+
+
+def test_the_level_near_a_trade_is_found_by_time_not_by_walking_the_day(tmp_db):
+    with tmp_db.conn() as c:
+        seen = []
+        c.set_trace_callback(seen.append)
+        trade_greeks._SPOTS.clear()
+        from datetime import datetime
+
+        real = tmp_db.conn
+        from contextlib import contextmanager
+
+        @contextmanager
+        def same():
+            yield c
+
+        tmp_db.conn = same
+        try:
+            trade_greeks.spot_near(tmp_db, "og", datetime(2026, 11, 6, 10, 30))
+        finally:
+            tmp_db.conn = real
+            c.set_trace_callback(None)
+        plan = " ".join(str(tuple(r)) for r in c.execute("EXPLAIN QUERY PLAN " + next(q for q in seen if "equity_samples" in q)))
+    assert "idx_equity_ts" in plan, plan

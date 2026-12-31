@@ -123,7 +123,7 @@ def test_redaction_of_the_same_source_is_not_repeated(monkeypatch):
     assert "Zq8LmT3x" not in "\n".join(code_redact.redact(src)[0])
 
 
-def test_the_results_page_gets_the_newest_300_lines_and_the_count(client, auth):  # noqa: F811
+def test_the_results_page_gets_the_count_of_the_log_and_the_download_every_line(client, auth):  # noqa: F811
     from app.deps import ctx
 
     db = ctx().db
@@ -131,7 +131,24 @@ def test_the_results_page_gets_the_newest_300_lines_and_the_count(client, auth):
         _event(db, f"2026-11-06T{9 + i // 60:02d}:{i % 60:02d}:00", f"line {i}")
     q = {"start": "2026-11-06", "end": "2026-11-06"}
     r = client.get("/api/reports", params=q, headers=auth).json()
-    assert len(r["events"]) == 300 and r["events_total"] >= 450 and r["equity"] == []
-    assert r["events"][0]["message"] == "line 449", "newest first"
+    # The page links to the Journal and shows the count: 300 blanked lines went out with it that nobody saw.
+    assert r["events"] == [] and r["events_total"] >= 450 and r["equity"] == []
     csv = client.get("/api/reports.csv", params=q, headers=auth).text
     assert csv.count("line ") >= 450, "the download keeps every line"
+    assert csv.index("line 449") < csv.index("line 448"), "newest first"
+
+
+def test_the_results_page_gets_the_newest_fills_and_their_count(client, auth):  # noqa: F811
+    from app.deps import ctx
+
+    db = ctx().db
+    for i in range(130):
+        _event(db, f"2026-11-06T{9 + i // 60:02d}:{i % 60:02d}:00",
+               f"SLIPPAGE exit EOD NIFTY10NOV2624000CE: decision LTP {100 + i}.00, fill {99 + i}.00, "
+               f"worse by Rs 1.00 a unit (Rs 65.00 on 65 qty), 1.0s after that price was read")
+    q = {"start": "2026-11-06", "end": "2026-11-06"}
+    slip = client.get("/api/reports", params=q, headers=auth).json()["slippage"]
+    assert len(slip["rows"]) == 100 and slip["rows_total"] == 130 and slip["summary"]["all"]["fills"] == 130
+    assert slip["rows"][0]["fill"] == 228.0, "newest first"
+    csv = client.get("/api/reports.csv", params=q, headers=auth).text
+    assert csv.count(",og,bot,EOD,") == 130, "the download keeps every fill"

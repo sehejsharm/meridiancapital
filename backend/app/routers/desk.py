@@ -198,24 +198,33 @@ TICKER_FRESH_SEC = 90.0
 
 # Points of the equity curve sent to the results page's chart.
 REPORT_CHART_POINTS = 3000
-# Log lines sent to the results page (it shows this many; the downloads carry all).
-REPORT_PAGE_EVENTS = 300
+# Fills sent to the results page (it lists this many, SlippageCard; the downloads carry all).
+REPORT_PAGE_FILLS = 100
 
 
 async def _payload(algo_id: str | None, start: str | None, end: str | None, title: str,
-                   max_points: int | None = None, with_equity: bool = True, rf: float = 0.0) -> dict:
+                   max_points: int | None = None, with_equity: bool = True, rf: float = 0.0,
+                   for_page: bool = False) -> dict:
     # No start: from inception (the first trade or balance on record); no end: to today.
     if start and end and start > end:
         raise HTTPException(status_code=400, detail="start date must not be after end date")
-    # Off the event loop: a long period reads every sample in it, and the live
-    # feed and every other request would wait for it.
-    payload = await asyncio.to_thread(
-        reports.build_payload, ctx().db, algo_id, start, end, title, max_points, with_equity, rf
-    )
-    # Every account can read a report: its log lines are blanked like the journal on
-    # screen (app/log_redact.py). The unredacted log is /api/logs.csv, the owner's.
-    payload["events"] = redact_events(payload.get("events") or [])
-    return payload
+    db = ctx().db
+
+    def build() -> dict:
+        payload = reports.build_payload(db, algo_id, start, end, title, max_points, with_equity, rf)
+        events, fills = payload["events"], payload["slippage"]["rows"]
+        payload["events_total"], payload["slippage"]["rows_total"] = len(events), len(fills)
+        if for_page:
+            events, payload["slippage"]["rows"] = [], fills[:REPORT_PAGE_FILLS]
+        # Every account can read a report: its log lines are blanked like the journal on
+        # screen (app/log_redact.py). The unredacted log is /api/logs.csv, the owner's.
+        payload["events"] = redact_events(events)
+        return payload
+
+    # All of it off the event loop: a long period reads every sample in it, and blanking its 2,000
+    # log lines takes 60 ms (four times that on the server). Every other request, a Stop included,
+    # used to wait for that.
+    return await asyncio.to_thread(build)
 
 
 @router.get("/reports")
@@ -226,13 +235,11 @@ async def report_json(
 ) -> dict:
     """The same payload the CSV and PDF are rendered from, for the results page,
     with the curve thinned to what a chart can show."""
-    # No balance marks: the page draws pnl_curve. They stay in the CSV download.
-    payload = await _payload(algo_id, start, end, title, REPORT_CHART_POINTS, with_equity=False, rf=rf)
-    # The page lists the newest REPORT_PAGE_EVENTS log lines and says how many there
-    # are; the full log is in the CSV and PDF. 2,000 lines were 300 KB a visit.
-    payload["events_total"] = len(payload["events"])
-    payload["events"] = payload["events"][:REPORT_PAGE_EVENTS]
-    return payload
+    # No balance marks: the page draws pnl_curve. They stay in the CSV download. No log lines
+    # either, only how many there are (the page links to the Journal), and the newest fills with
+    # their count: a year's report was 624 KB, 250 KB of it never on the page, and blanking log
+    # lines nobody saw was a third of its time.
+    return await _payload(algo_id, start, end, title, REPORT_CHART_POINTS, with_equity=False, rf=rf, for_page=True)
 
 
 @router.get("/reports.csv", response_class=PlainTextResponse)

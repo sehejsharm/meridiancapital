@@ -21,8 +21,13 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 
 from engine import greeks as G
+from engine.clock import now_ist
 
 SPOT_WINDOW_MIN = 5      # a status sample this close to entry or exit stands in for a missing NIFTY level
+# The levels already found, by (database, algorithm, moment): what a program reported around a past moment does not
+# change, and the Blotter asks for every trade's entry and exit again every 30 seconds.
+_SPOTS: dict[tuple, float] = {}
+_SPOTS_KEPT = 8192
 
 
 def _num(v):
@@ -75,19 +80,31 @@ def spot_near(db, algo_id: str | None, when: datetime | None) -> float | None:
     """The NIFTY level a program reported closest to ``when`` (within a few minutes)."""
     if when is None or not algo_id:
         return None
+    key = (str(getattr(db, "path", id(db))), algo_id, when)
+    known = _SPOTS.get(key)
+    if known is not None:
+        return known
     lo = (when - timedelta(minutes=SPOT_WINDOW_MIN)).isoformat(timespec="seconds")
     hi = (when + timedelta(minutes=SPOT_WINDOW_MIN)).isoformat(timespec="seconds")
     try:
-        # session_date first: it puts the (algo_id, session_date) index on one day's samples. Without
-        # it each lookup walked every sample the program ever wrote (a second per few dozen trades).
+        # The two + keep SQLite on the index by time, which holds a few minutes' samples. Given the choice it takes
+        # the one by algorithm and day and walks that whole day for each lookup: 40 ms against 6 ms for the 1,000
+        # lookups of 500 trades (a year of samples).
         with db.conn() as c:
-            rows = c.execute("SELECT ts, spot FROM equity_samples WHERE algo_id = ? AND session_date = ? "
-                             "AND ts BETWEEN ? AND ? AND spot IS NOT NULL",
-                             (algo_id, when.date().isoformat(), lo, hi)).fetchall()
+            rows = c.execute("SELECT ts, spot FROM equity_samples WHERE ts BETWEEN ? AND ? AND +algo_id = ? "
+                             "AND +session_date = ? AND spot IS NOT NULL ORDER BY id",
+                             (lo, hi, algo_id, when.date().isoformat())).fetchall()
     except Exception:
         return None
     best = min(rows, key=lambda r: abs((_ts(r["ts"]) or when) - when), default=None)
-    return float(best["spot"]) if best else None
+    if best is None:
+        return None
+    spot = float(best["spot"])
+    if when < now_ist() - timedelta(minutes=2 * SPOT_WINDOW_MIN):   # every sample near it is in
+        if len(_SPOTS) >= _SPOTS_KEPT:
+            _SPOTS.clear()
+        _SPOTS[key] = spot
+    return spot
 
 
 def for_trade(db, t: dict) -> dict:

@@ -110,7 +110,11 @@ def _mode_of(row: dict, trades: list[dict]) -> tuple[str | None, int | None]:
 
 def rows_from(events: list[dict], trades: list[dict] | None = None) -> list[dict]:
     """The fills in journal rows (newest first), each matched to its trade where one fits."""
-    trades = trades or []
+    # A fill is matched to a trade of its own day only: looking through every trade for every line made
+    # 600,000 comparisons a page after a year (70 ms), and four times that after two.
+    by_day: dict[str, list[dict]] = {}
+    for t in trades or []:
+        by_day.setdefault((t.get("session_date") or "")[:10], []).append(t)
     out = []
     for e in events:
         if (e.get("source") or "program") != "program":
@@ -120,7 +124,7 @@ def rows_from(events: list[dict], trades: list[dict] | None = None) -> list[dict
             continue
         r["ts"] = str(e.get("ts") or "").replace(" ", "T")[:19]
         r["algo_id"] = e.get("algo_id")
-        r["mode"], r["trade_id"] = _mode_of(r, trades)
+        r["mode"], r["trade_id"] = _mode_of(r, by_day.get(r["ts"][:10], []))
         out.append(r)
     # An entry a v22+ program logged on both lines is counted once, from its SLIPPAGE line.
     slip_entries = {(r["algo_id"], r["ts"][:10], _strike_of(r["tsym"]), r["side"], r["fill"])
