@@ -14,8 +14,8 @@ Two kinds of request, told apart by their address:
   once, never again, and what goes wrong with it reaches the program as before. An order on a connection that Angel has
   just closed would be an order whose answer never came. All it saves is reading the certificate list again.
 
-Whether Angel takes to open connections is found out, not assumed: when the very first second request on one goes wrong,
-every read has a new connection for the rest of the run, as it always did.
+Whether Angel takes to open connections is found out, not assumed: when one is used a second time for the first time in a
+run, and that goes wrong, every read has a new connection until the program's next start, as it always did.
 
 Nothing here runs by itself: no thread, no timer, no request the program did not make.
 """

@@ -544,9 +544,9 @@ The desk spares the programs it starts that (`backend/angel_line/`): prices and 
 open; an order still has a new connection of its own and is sent once, and saves only the reading of the list. The
 program itself is not changed. Its start line in the Journal says "quick line to Angel".
 
-It gives way by itself. When the first second request on an open connection goes wrong, that program works as it always
-did until its next start. Later, two reads in a row gone wrong, or one without an answer, mean ten minutes without open
-connections, then twenty, then forty. Each such moment is a line in `angel_line.log` in the program's folder.
+It gives way by itself. A program tries it out with its second read of the run: if that goes wrong, the program works
+as it always did until its next start. Later, two reads in a row gone wrong, or one without an answer, mean ten minutes
+without open connections, then twenty, then forty. Each such moment is a line in `angel_line.log` in the program's folder.
 
 | `MERIDIAN_ANGEL_LINE` in `/etc/meridian/meridian.env` | Used by |
 |---|---|
