@@ -136,6 +136,23 @@ Asked for by the owner. `earlier/PLAN.md` was written first. 8,624 combinations 
 
 **Not proven.** With weeks redrawn it has the better profit against fall in 85% of histories (99% on the never-tuned years), but 6,093 were tried: counting them all, the chance that a best one this good is luck is 21% to 26% on the never-tuned years and 43% to 75% on all trades. The single best pick of one half does not hold up in the other half. +17% is clearly weaker than +18%, so the exact level matters more than it should. In the one real order from January 2020 the new rule reaches the 30% limit in 2024, where today's does not; from September 2025 both reach it in 2026.
 
+### Ulcer index and Sharpe
+
+The ulcer index is the root mean square of the percentage below the last high, session by session: lower is calmer. Each cell is ulcer index / Sharpe. History since 2020 with lots for a fixed balance; simulated years 1,000,000, lots following the balance, brakes on.
+
+| | History since 2020 | Simulated year, all trades | Simulated year, since September 2025 |
+|---|---|---|---|
+| v24 | 6.5% / 1.25 | 8.2% / 1.00 | 12.4% / 0.29 |
+| v24 + v25 | 5.7% / 1.36 | 8.5% / 1.13 | 13.1% / 0.34 |
+| 1 then 3 | 5.5% / 1.20 | 8.0% / 1.00 | 12.5% / 0.34 |
+| 1 then 4, as first planned | 6.0% / 1.20 | 10.3% / 0.89 | 15.3% / 0.25 |
+| 1 then 4, add +20%, stop half way | 5.0% / 1.23 | 9.1% / 0.97 | 14.2% / 0.26 |
+| 1 then 4, add +18%, stop half way | 5.2% / 1.30 | 8.8% / 1.05 | 12.6% / 0.57 |
+| 1 then 4, add +20%, stop at the average | 8.4% / 0.83 | 7.7% / 0.65 | 10.8% / 0.30 |
+| 1 then 4, add +20%, two stops | 6.9% / 1.00 | 7.4% / 0.86 | 11.1% / 0.41 |
+
+`ulcer.py`; `ucheck.py` counts it again in plain Python, `same.py` compares the two on identical weeks. The first check left out trades on four weekend sessions and read 1 then 3 and 1 then 4 too low; the simulator was right.
+
 `earlier/`: `ex.py` and `ex2.py` (the trade with the new settings; with today's settings it gives today's 1,120 exits exactly), `scan.py`, `many.py` and `sim.py` (simulators, equal to the one in `billion/`), `near.py`, `near2.py` (settings around the best, the later step to full break-even), `luck.py`, `roll.py`, `finals.py`, `second.py` and `second2.py` (the exits written again in plain Python: seven settings, every trade equal).
 
 ## What to be careful about
