@@ -86,6 +86,33 @@ The rule tested, in lakh of balance before each buy: under 2, 1 lot then 2 in al
 
 `autosize.py`, `autosize_check.py` (second simulator, real order), `edge_check.py`.
 
+## 1 then 3 against 1 then 4, all metrics, 1,000,000,000 simulated years (1 January 2027)
+
+Asked for by the owner. Every NIFTY day with option prices from 2 January 2017 to 29 December 2026: 2,442 days, 1,120 trades (the last two weeks of December are new). History on a balance held at 2 lakh, all costs off; the simulated years draw 50 real weeks, lots follow the balance, v24's brakes on. v24 is simulated on 50,000,000 years, the last three rows on 20,000,000.
+
+| | 1 then 3 | 1 then 4 | v24 |
+|---|---|---|---|
+| Profit over ten years, v24 = 1 | 0.96 | 1.20 | 1.00 |
+| Average loss, v24 = 1 | 0.68 | 0.80 | 1.00 |
+| Deepest fall, v24 = 1 | 0.80 | 0.89 | 1.00 |
+| Trades won | 33% | 33% | 46% |
+| Profit factor | 1.44 | 1.45 | 1.37 |
+| Sharpe / Sortino since 2020, daily | 1.20 / 3.31 | 1.20 / 3.34 | 1.25 / 2.41 |
+| Simulated year, v24 = 1 | 1.08 | 1.44 | 1.00 |
+| Simulated profit / deepest fall | 1.95 | 1.95 | 1.77 |
+| Losing years / years at the 30% limit | 16% / 5% | 18% / 14% | 21% / 3% |
+| Only weeks since September 2025: year, profit / fall, years at the limit | 1.37, 1.23, 27% | 1.90, 1.37, 43% | 1.00, 0.91, 23% |
+| Only years never tuned on: year, profit / fall, years at the limit | 1.42, 0.76, 12% | 2.03, 0.87, 24% | 1.00, 0.56, 7% |
+| Bad fills (0.90 a side, worst price of the minute): year, profit / fall, years at the limit | 0.95, 0.62, 17% | 1.18, 0.61, 36% | 1.00, 0.69, 9% |
+
+- **1 then 4 earns more; 1 then 3 earns the same for each rupee of fall and reaches the 30% limit a third as often.** Neither has a better Sharpe than v24 on the history; both have a better Sortino, because their losses are smaller.
+- **Two more weeks moved the figures for today's contracts a lot.** Of the 5 trades after 15 December, 4 reached +20%, got their added lots, and 3 then came back to the buy price. Counting them takes the simulated year since September 2025 down by 17% for 1 then 3 and 21% for 1 then 4, and by under 1% for v24. That reversal is exactly what adding lots pays for.
+- **Started in September 2025 in the real order, all three reach the 30% limit in 2026**: v24 in July, 1 then 4 in August, 1 then 3 in September. Started in 2017 or 2020 none does.
+- With bad fills none of the three is above zero on the 383 trades from years never tuned on.
+- A billion years give the same figures as a million. What limits the answer is the 1,120 real trades, 737 of them from the years v24 was tuned on.
+
+`billion/`: `core.py` (trades), `history.py`, `mc.py` (the simulator; its fast form and the exact sums agree to the rupee over 4,000,000 years), `check.py` (a second count of the history and a second simulator in plain Python), `december.py` (the last two weeks).
+
 ## What to be careful about
 - **It depends on a few large winners.** Without its best 5 trades the added lot makes +1.8% on the days v24 was not tuned on, and -0.2% on their NIFTY part alone.
 - **Stops filled at the worst price of their minute** cut the added lot to +1.0% on the first 1,445 trades and to +0.3% outside the tuned years.
