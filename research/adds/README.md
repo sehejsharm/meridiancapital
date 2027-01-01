@@ -113,6 +113,30 @@ Asked for by the owner. Every NIFTY day with option prices from 2 January 2017 t
 
 `billion/`: `core.py` (trades), `history.py`, `mc.py` (the simulator; its fast form and the exact sums agree to the rupee over 4,000,000 years), `check.py` (a second count of the history and a second simulator in plain Python), `december.py` (the last two weeks).
 
+## 1 then 4 with the added lots bought earlier and the stop at break-even (1 January 2027)
+
+Asked for by the owner. `earlier/PLAN.md` was written first. 8,624 combinations (6,093 different ones): the added lots at +10% to +20%, the first buy-price stop at +10% to +30%, and the stop for all four lots raised 0, 25, 50, 75 or 100% of the way from the first buy price to the average price, or to break-even after costs, at once or at a later gain. Every one on the same 1,120 trades and the same 100,000 simulated years in five views; the table on 10,000,000. Today's 1 then 4 = 1.
+
+| | Simulated year | Deepest fall | Profit / fall | Years at the 30% limit | Never tuned on: profit / fall | Since September 2025: profit / fall | Bad fills: profit / fall |
+|---|---|---|---|---|---|---|---|
+| Today's 1 then 4: add at +20%, stop at the first buy price | 1.00 | 1.00 | 1.95 | 14% | 0.87 | 1.37 | 0.61 |
+| **Add at +18%, stop half way to break-even at once, full break-even at +40%** | 1.09 | 0.89 | 2.39 | 7% | 1.65 | 1.97 | 0.75 |
+| Add at +19%, stop half way at once | 1.10 | 0.89 | 2.40 | 7% | 1.49 | 1.46 | 0.82 |
+| Add at +20%, full break-even at once | 0.48 | 0.64 | 1.46 | 4% | 0.62 | 1.13 | -0.04 |
+| Add at +18%, full break-even at once | 0.42 | 0.67 | 1.22 | 6% | 0.47 | 1.31 | -0.20 |
+| Add at +15%, full break-even at once | 0.39 | 0.67 | 1.15 | 5% | 0.66 | 0.63 | -0.33 |
+| Add at +15%, stop at the first buy price | 0.86 | 1.10 | 1.52 | 22% | 0.93 | 1.38 | 0.26 |
+
+- **Full break-even the moment four lots are held costs half the profit at every level.** The stop then sits about 4% under the price just paid. Three trades in four with added lots end there, and only half of the money of today's 37 biggest winners is kept.
+- **Half way keeps 95% of that money** and cuts the average loss on a trade with added lots by a third. Full break-even can follow at +40% at no cost (it changes 4 trades); at +30% it costs a fifth of the year.
+- **Buying earlier than +17% is worse** on profit against fall at every stop level on all trades: more trades reach the trigger and come back.
+- 46 of the 6,093 beat today's on profit against fall and on years at the limit in all four views. All of them add at +18% or +19% and raise the stop half way.
+- In real stretches of 50 trading weeks, in order and not redrawn: same profit as today's, a fifth less fall.
+
+**Not proven.** With weeks redrawn it has the better profit against fall in 85% of histories (99% on the never-tuned years), but after counting all 6,093 the chance that the best one is luck is 21% to 75%, depending on the measure. The single best pick of one half does not hold up in the other half. +17% is clearly weaker than +18%, so the exact level matters more than it should. In the one real order from January 2020 the new rule reaches the 30% limit in 2024, where today's does not; from September 2025 both reach it in 2026.
+
+`earlier/`: `ex.py` and `ex2.py` (the trade with the new settings; with today's settings it gives today's 1,120 exits exactly), `scan.py`, `many.py` and `sim.py` (simulators, equal to the one in `billion/`), `near.py`, `near2.py` (settings around the best, the later step to full break-even), `luck.py`, `roll.py`, `finals.py`, `second.py` and `second2.py` (the exits written again in plain Python: seven settings, every trade equal).
+
 ## What to be careful about
 - **It depends on a few large winners.** Without its best 5 trades the added lot makes +1.8% on the days v24 was not tuned on, and -0.2% on their NIFTY part alone.
 - **Stops filled at the worst price of their minute** cut the added lot to +1.0% on the first 1,445 trades and to +0.3% outside the tuned years.
