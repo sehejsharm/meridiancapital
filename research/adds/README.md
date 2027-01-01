@@ -127,13 +127,13 @@ Asked for by the owner. `earlier/PLAN.md` was written first. 8,624 combinations 
 | Add at +15%, full break-even at once | 0.39 | 0.67 | 1.15 | 5% | 0.66 | 0.63 | -0.33 |
 | Add at +15%, stop at the first buy price | 0.86 | 1.10 | 1.52 | 22% | 0.93 | 1.38 | 0.26 |
 
-- **Full break-even the moment four lots are held costs half the profit at every level.** The stop then sits about 4% under the price just paid. Three trades in four with added lots end there, and only half of the money of today's 37 biggest winners is kept.
+- **Full break-even the moment four lots are held costs half the profit or more at every level.** The stop then sits about 4% under the price just paid. Three trades in four with added lots end there, and only half of the money of today's 37 biggest winners is kept.
 - **Half way keeps 95% of that money** and cuts the average loss on a trade with added lots by a third. Full break-even can follow at +40% at no cost (it changes 4 trades); at +30% it costs a fifth of the year.
-- **Buying earlier than +17% is worse** on profit against fall at every stop level on all trades: more trades reach the trigger and come back.
-- 46 of the 6,093 beat today's on profit against fall and on years at the limit in all four views. All of them add at +18% or +19% and raise the stop half way.
+- **Buying at +10% to +16% does not lower the risk.** The best of those on profit against fall gets 1.98 against today's 1.95, with twice the years at the limit: more trades reach the trigger and come back.
+- 46 of the 6,093 beat today's on profit against fall and on years at the limit in all four views. 42 of them add at +18% or +19%, the other 4 at +20%; 44 raise the stop a quarter or half way.
 - In real stretches of 50 trading weeks, in order and not redrawn: same profit as today's, a fifth less fall.
 
-**Not proven.** With weeks redrawn it has the better profit against fall in 85% of histories (99% on the never-tuned years), but after counting all 6,093 the chance that the best one is luck is 21% to 75%, depending on the measure. The single best pick of one half does not hold up in the other half. +17% is clearly weaker than +18%, so the exact level matters more than it should. In the one real order from January 2020 the new rule reaches the 30% limit in 2024, where today's does not; from September 2025 both reach it in 2026.
+**Not proven.** With weeks redrawn it has the better profit against fall in 85% of histories (99% on the never-tuned years), but 6,093 were tried: counting them all, the chance that a best one this good is luck is 21% to 26% on the never-tuned years and 43% to 75% on all trades. The single best pick of one half does not hold up in the other half. +17% is clearly weaker than +18%, so the exact level matters more than it should. In the one real order from January 2020 the new rule reaches the 30% limit in 2024, where today's does not; from September 2025 both reach it in 2026.
 
 `earlier/`: `ex.py` and `ex2.py` (the trade with the new settings; with today's settings it gives today's 1,120 exits exactly), `scan.py`, `many.py` and `sim.py` (simulators, equal to the one in `billion/`), `near.py`, `near2.py` (settings around the best, the later step to full break-even), `luck.py`, `roll.py`, `finals.py`, `second.py` and `second2.py` (the exits written again in plain Python: seven settings, every trade equal).
 
