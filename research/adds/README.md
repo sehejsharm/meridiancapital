@@ -136,6 +136,8 @@ Asked for by the owner. `earlier/PLAN.md` was written first. 8,624 combinations 
 
 **Not proven.** With weeks redrawn it has the better profit against fall in 85% of histories (99% on the never-tuned years), but 6,093 were tried: counting them all, the chance that a best one this good is luck is 21% to 26% on the never-tuned years and 43% to 75% on all trades. The single best pick of one half does not hold up in the other half. +17% is clearly weaker than +18%, so the exact level matters more than it should. In the one real order from January 2020 the new rule reaches the 30% limit in 2024, where today's does not; from September 2025 both reach it in 2026.
 
+Full size from the start with the loss cut: `fullsize/README.md`.
+
 ### Ulcer index and Sharpe
 
 The ulcer index is the root mean square of the percentage below the last high, session by session: lower is calmer. Each cell is ulcer index / Sharpe. History since 2020 with lots for a fixed balance; simulated years 1,000,000, lots following the balance, brakes on.
