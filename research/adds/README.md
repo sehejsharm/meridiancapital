@@ -134,6 +134,9 @@ Asked for by the owner. `earlier/PLAN.md` was written first. 8,624 combinations 
 - **Two stops, the first lot at its own buy price and the added lots at the higher level, are no better** (`split.py`, 1,000,000 years): at +18% half way 2.29 on profit against fall, with one stop for all four 2.37. With the added lots at the full average they help (1.79 against 1.46 at +20%) but still earn 0.59 of today's year.
 - In real stretches of 50 trading weeks, in order and not redrawn: same profit as today's, a fifth less fall.
 
+- **When the added lots are bought** (`when.py`), add at +18%, stop half way, a year on the starting balance: 50% at the next minute's open, as tested; 49% at the touch; 47% one minute later; 45% two minutes later.
+- **Lots with the balance** (`ladder.py`), 300,000 simulated years. Two lots for every 1,00,000 in total, a quarter of them first: 64% a year, 8% of years at the 30% limit. One and three from 2,00,000 to 4,00,000: 54%, 7%. One and three also under 2,00,000: 56%, 11%. The first is the one all figures here stand for.
+
 **Not proven.** With weeks redrawn it has the better profit against fall in 85% of histories (99% on the never-tuned years), but 6,093 were tried: counting them all, the chance that a best one this good is luck is 21% to 26% on the never-tuned years and 43% to 75% on all trades. The single best pick of one half does not hold up in the other half. +17% is clearly weaker than +18%, so the exact level matters more than it should. In the one real order from January 2020 the new rule reaches the 30% limit in 2024, where today's does not; from September 2025 both reach it in 2026.
 
 Full size from the start with the loss cut: `fullsize/README.md`.
