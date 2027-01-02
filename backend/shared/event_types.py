@@ -124,7 +124,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("order.filled", re.compile(r"(?<!\bnot )\bFILLED\b(?! 0 of\b)|\bcomplete(?:d)? @", re.I)),
     ("order.cancelled", re.compile(r"\bcancell?ed\b|\bcancell?ing\b", re.I)),
     ("order.placed", re.compile(r"\border placed\b|\bplacing (?:a |an )?(?:buy|sell|order)\b|\border id\b", re.I)),
-    ("trade.entry", re.compile(r"^ENTER\b")),
+    ("trade.entry", re.compile(r"^ENTER\b|^ADDED \d+ lots?\b")),      # more lots of the open trade (v25)
     ("trade.exit", re.compile(r"^EXIT\b")),
     ("trade.recorded", re.compile(r"\btrades? recorded from\b")),
     ("session.eod", re.compile(r"\bEND OF DAY\b|\bend-of-day report filed\b")),
@@ -148,7 +148,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("feed.stale", re.compile(r"\bstale\b|\bNO DATA\b|\bno ticks?\b|\bfeed (?:lost|down|dropped)\b", re.I)),
     ("broker.connected", re.compile(r"\blogged in\b|\blogin (?:ok|successful)\b|\bsession (?:ok|ready)\b|"
                                     r"\bconnected\b", re.I)),
-    ("signal.skipped", re.compile(r"^signal\b.*\b(?:but|skip)|\bskip(?:ped|ping)?\b.*\b(?:trade|signal|entry)|"
+    ("signal.skipped", re.compile(r"^signal\b.*\b(?:but|skip)|\bskip(?:ped|ping)?\b.*\b(?:trade|signal|entry)|^NO MORE LOTS of\b|"
                                   r"\bno (?:ITM |OTM |ATM )?contract\b|\bno entry\b", re.I)),
     ("signal.waiting", re.compile(r"^waiting\b|\bwaiting for\b", re.I)),
     # A line that says it is an error, structurally: a level marker, or a Python exception line.

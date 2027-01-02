@@ -43,6 +43,7 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
   const t = d.trade;
   const net = t.net_angel ?? t.net;
   const gain = t.exit_prem != null && t.entry_prem ? t.exit_prem / t.entry_prem - 1 : null;
+  const first = d.rules?.first_price ?? null;      // lots were added later: what the first ones cost
   return (
     <div className="space-y-5">
       <p className="text-xs text-ink-muted">
@@ -62,7 +63,8 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
             <div className={`mt-1 text-sm tabular-nums ${pnlClass(gain)}`}>{gain != null ? `${signedPercent(gain)} on premium` : "—"}</div>
           </div>
           <dl className="divide-y divide-hairline">
-            <Field label="Bought at" value={money(t.entry_prem, true)} />
+            <Field label={first != null ? "Bought at, on average" : "Bought at"} value={money(t.entry_prem, true)} />
+            {first != null && <Field label="First lots at" value={money(first, true)} />}
             <Field label="Sold at" value={t.exit_prem != null ? money(t.exit_prem, true) : "—"} />
             <Field label="Size" value={`${qty(t.lots)} lot · ${qty(t.qty)} qty`} />
             <Field label="Best gain" value={t.peak_pct != null ? signedPercent(t.peak_pct / 100, 1) : "—"} />
@@ -100,7 +102,11 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         <Card title="What each exit rule set would have done" subtitle="The same entry, replayed minute by minute over this trade's own prices">
           {!d.rules || !Object.keys(d.rules.rules).length ? (
-            <Empty>No price path is on record for this trade, so the rule sets cannot be replayed.</Empty>
+            <Empty>
+              {first != null
+                ? "Lots were added during this trade. The rule sets know one buy at one price, so they are not replayed on it."
+                : "No price path is on record for this trade, so the rule sets cannot be replayed."}
+            </Empty>
           ) : (
             <>
               <ul className="divide-y divide-hairline text-xs">
@@ -148,7 +154,7 @@ export default function TradePage({ params }: { params: Promise<{ id: string }> 
               />
               <Field
                 label="Entry against that minute's close"
-                value={d.execution.entry_vs_minute_close_rs != null ? signedMoney(d.execution.entry_vs_minute_close_rs) : "not kept"}
+                value={d.execution.entry_vs_minute_close_rs != null ? signedMoney(d.execution.entry_vs_minute_close_rs) : first != null ? "not compared: lots were added later" : "not kept"}
               />
             </dl>
           )}

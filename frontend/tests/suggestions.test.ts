@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { describePlan } from "../lib/exitPlan.ts";
+import { describeAdded, describePlan } from "../lib/exitPlan.ts";
 import { serverLines } from "../lib/server.ts";
 import { minuteOfDay, polyline, range } from "../lib/tradePath.ts";
 import type { ExitPlan, HostReport } from "../lib/types.ts";
@@ -126,4 +126,32 @@ test("a tradeable day says how far the contract is from expiry; nothing known sa
   assert.equal(expiryNotice(ok)!.title, "Today's contract is 6 days from expiry");
   assert.equal(expiryNotice({ available: false }), null);
   assert.equal(expiryNotice(null), null);
+});
+
+// Ganesh Kavach v25: 1 lot at 200, 3 more at 236, 227 on average. The rules count from 200, the result from 227.
+const two: ExitPlan = { ...plan, stage: "stop for all lots", stop_gain: -0.0595, stop_price: 213.5, peak_gain: 0.0485, first_price: 200,
+  next: { key: "trail", label: "Trail starts", at_gain: 0.2, at_price: 240, reached: false, effect: "the stop follows" } };
+
+test("with lots bought at two prices the plan says which price each figure counts from", () => {
+  const v = describePlan(two, 230, 213.5, true);
+  assert.equal(v.stop, "₹213.50");
+  assert.equal(v.stopNote, "-5.9% from the average price paid");     // a small loss, never "+6.8%" on the first lot
+  assert.equal(v.next, "Trail starts at ₹240.00 (+20% from the first price): the stop follows");
+  assert.match(v.late!, /₹280.00 \(\+40% from the first price\) or better/);
+  assert.equal(describePlan({ ...two, stop_gain: 0 }, 230, 213.5).stopNote, "at the average price paid");
+});
+
+test("the added lots: waiting, due, sent, bought, or not bought and why", () => {
+  const a = { state: "waiting" as const, planned: 3, lots: 0, at_price: 236, price: null, stop: null, until: "14:00", why: null };
+  assert.deepEqual(describeAdded(a, 230), { text: "Buys up to 3 more lots at ₹236.00, if it gets there before 14:00", note: "₹6.00 away (+2.6%)" });
+  assert.equal(describeAdded(a, null)?.note, null);                  // no live price: no distance
+  assert.match(describeAdded({ ...a, state: "due" }, 237)!.text, /as soon as this minute has closed/);
+  assert.match(describeAdded({ ...a, state: "sent" }, 237)!.note!, /Not confirmed/);
+  assert.deepEqual(describeAdded({ ...a, state: "bought", lots: 3, price: 236, stop: 213.5 }, 240),
+    { text: "3 more lots bought at ₹236.00", note: "One stop for all the lots from here on, never under ₹213.50." });
+  assert.deepEqual(describeAdded({ ...a, state: "none", why: "Angel refused the order three times" }, 240),
+    { text: "No more lots in this trade", note: "Angel refused the order three times" });
+  assert.equal(describeAdded({ ...a, planned: 1 }, 230)?.text.startsWith("Buys up to 1 more lot at"), true);
+  assert.equal(describeAdded(null, 230), null);                       // a program that buys once, or an older server
+  assert.equal(describeAdded(undefined, 230), null);
 });

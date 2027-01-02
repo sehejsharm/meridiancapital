@@ -17,6 +17,7 @@ that writes one odd figure has a bug, and its open position is what the desk mus
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
@@ -288,6 +289,21 @@ def _stop_resting(leg) -> bool:
     return not any(word in status for word in _ORDER_GONE)
 
 
+_ADD_STATES = ("waiting", "due", "sent", "bought", "none")
+
+
+def _added(a) -> dict | None:
+    """The lots a program buys later in the same trade, if it goes its way (Ganesh Kavach v25: 1 lot, then 3 more at
+    +18%). None for a program, or a trade, without such a plan."""
+    a = _dict(a)
+    planned, lots, until = max(0, _int(a.get("planned"))), max(0, _int(a.get("lots"))), _text(a.get("by"), 5)
+    if a.get("state") not in _ADD_STATES or not (planned or lots):
+        return None
+    return {"state": a["state"], "planned": planned, "lots": lots, "at_price": _num(a.get("at")) or None,
+            "price": _num(a.get("px")) or None, "stop": _num(a.get("stop")) or None,
+            "until": until if re.fullmatch(r"\d\d:\d\d", until) else None, "why": redact(_text(a.get("why"), 160)) or None}
+
+
 def _position(raw: dict, ts: str, mode: str = "live") -> dict | None:
     pos = raw.get("position")
     if not isinstance(pos, dict):
@@ -299,6 +315,9 @@ def _position(raw: dict, ts: str, mode: str = "live") -> dict | None:
     qty = _int(pos.get("qty"))
     entry = _num(pos.get("entry")) or _num(pos.get("entry_premium")) or 0.0
     live = _num(pos.get("live_premium"))
+    # Lots bought later at another price: `entry` is the average paid, and the program's rules go by the first price.
+    first = _num(pos.get("rule_entry"))
+    first = first if first and first > 0 and entry and abs(first - entry) >= 0.01 else None
     legs = pos.get("exchange_orders")
     sl = legs.get("sl") if isinstance(legs, dict) else None
     # True or False when the program says what it has at the exchange; None when it does not, and on paper,
@@ -330,6 +349,10 @@ def _position(raw: dict, ts: str, mode: str = "live") -> dict | None:
         "overnight": pos.get("overnight") is True,      # shares kept for days (app/trade_watch.py)
         "gain_pct": round(100 * (live / entry - 1), 2) if live is not None and entry else None,
         "peak_pct": _num(pos.get("peak_pct")) or 0.0,
+        # Only when lots were added at another price: what the exit rules count from (entry_premium is the average).
+        "rule_entry": first,
+        "rule_peak_pct": (_num(pos.get("rule_peak_pct")) or 0.0) if first else None,
+        "added": _added(pos.get("added")),
         "unrealised": round((live - entry) * qty, 2) if live is not None and entry else None,
         "notional": round(entry * qty, 2),
         "stop_price": stop,

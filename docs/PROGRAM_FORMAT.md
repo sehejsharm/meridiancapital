@@ -229,6 +229,13 @@ then keeps the last figure it had.
 - `exchange_orders` (live only): what is resting at Angel for this position now, `{}` when nothing is, with Angel's
   own `status` for each order. The desk alerts when a real-money position has had no resting stop for 30 seconds.
   Leave the field out only if the program never places one.
+- **A trade whose lots are bought at two prices** (Ganesh Kavach v25: 1 lot, 3 more when it is up 18%) stays one
+  position with one `opened_ts`. `entry` is then the **average** paid and `lots`, `qty` are all of them, so that the open
+  P&L is right. If your exit rules go on counting from the first price, give it as `rule_entry`, with the best gain on it
+  as `rule_peak_pct`: the exit card and the NIFTY exits are worked out from these. What is planned or done goes in `added`:
+  `{"state": "waiting", "planned": 3, "at": 236.00, "by": "14:00", "lots": 0, "px": null, "stop": null, "why": null}`.
+  `state` is one of `waiting`, `due` (bought as soon as this minute has closed), `sent` (not confirmed yet), `bought`
+  (then `lots`, `px` and `stop`, the price the one stop for all the lots never goes under) and `none` (`why` says why).
 - A value that is not what this section says (text for a number, `NaN`, a time that cannot be true)
   counts as not given: that box stays empty and the rest is shown. An `equity` that is not a number
   is not recorded for that minute.
@@ -294,6 +301,9 @@ reason is one of the first three, and only those trades are held against the bac
 | any other code | the program's own rules |
 
 A trade sold in several parts is **one row**, at the average price of the parts, written when the last one is sold.
+So is a trade bought in several parts: `entry_prem` is the average of all lots, `entry_ts` the time of the first buy. The
+desk knows the first price from the status file, and leaves such a trade out of what assumes one buy at one price (the exit
+rule sets replayed on it, the entry against that minute's close, the split of the result by Greeks).
 
 ---
 
@@ -305,6 +315,8 @@ typed by pattern, so use these forms:
 | Print this | Filed as |
 |---|---|
 | `[HH:MM:SS] ENTER CE 24400 x2 lots @ 182.50 ...` | trade entry |
+| `[HH:MM:SS] ADDED 3 lots (195 qty) to <tsym> @ 236.00 ...` | trade entry (phone message "More lots bought") |
+| `[HH:MM:SS] NO MORE LOTS of <tsym>: <why>` | skipped signal |
 | `[HH:MM:SS] EXIT TRAIL CE 24400 @ 221.40 net +3,500.00` | trade exit |
 | `... order placed ... order id 2512...` | order placed |
 | `... FILLED 130 @ 182.50` | order filled |
@@ -347,6 +359,8 @@ typed by pattern, so use these forms:
   - `SLIPPAGE entry NIFTY08DEC2625700PE: LTP before the order 204.05, fill 204.10, worse by Rs 0.05 a unit (Rs 3.25 on 65 qty), 1.1s after that price was read`
   - `SLIPPAGE exit EOD NIFTY08DEC2625700PE: decision LTP 228.90, fill 228.70, worse by Rs 0.20 a unit (Rs 13.00 on 65 qty), 2.4s after that price was read`
   - `SLIPPAGE exit SL@EXCH NIFTY08DEC2625700PE: stop trigger 150.00, fill 150.00, same`
+  - `SLIPPAGE entry ADD NIFTY08DEC2625700PE: LTP before the order 235.70, fill 236.00, worse by Rs 0.30 a unit (Rs 58.50 on 195 qty)`
+    for lots added to an open trade
 
   The amounts in brackets and the age are optional. The sign is read from the two prices, not the words.
 - **Don't print** a full status board every few seconds. The status file is for that. Print events.

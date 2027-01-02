@@ -83,12 +83,22 @@ def _strike_of(tsym: str | None) -> int | None:
     return int(m.group(2)) if m else None
 
 
+def _part_of(row: dict, t: dict) -> bool:
+    """Whether a fill is a part of this trade: fewer lots than it held, bought or sold while it was open. Its price is
+    then not the trade's, which is the average of the parts (v25 buys 1 lot, and 3 more at +18%)."""
+    if not (row.get("qty") and t.get("qty") and row["qty"] < float(t["qty"])):
+        return False
+    start, end = (str(t.get(k) or "").replace(" ", "T")[:16] for k in ("entry_ts", "exit_ts"))
+    return bool(start and end) and start <= row["ts"][:16] <= end
+
+
 def _mode_of(row: dict, trades: list[dict]) -> tuple[str | None, int | None]:
-    """The trade a fill belongs to, by day, contract and price: (its mode, its id)."""
+    """The trade a fill belongs to, by day, contract and price: (its mode, its id). A fill at no trade's price belongs
+    to the trade it was a part of."""
     day = row["ts"][:10]
     strike = row.get("strike") or _strike_of(row.get("tsym"))
     price_key = "entry_prem" if row["kind"] == "entry" else "exit_prem"
-    best = None
+    best, part = None, None
     for t in trades:
         if (t.get("session_date") or "")[:10] != day or (t.get("algo_id") and row.get("algo_id")
                                                          and t["algo_id"] != row["algo_id"]):
@@ -103,9 +113,10 @@ def _mode_of(row: dict, trades: list[dict]) -> tuple[str | None, int | None]:
         gap = abs(float(p) - row["fill"]) if p is not None else 9e9
         if best is None or gap < best[0]:
             best = (gap, t)
-    if best is None or best[0] > 0.05:
-        return None, None
-    return best[1].get("mode"), best[1].get("id")
+        if part is None and _part_of(row, t):
+            part = t
+    found = best[1] if best is not None and best[0] <= 0.05 else part
+    return (found.get("mode"), found.get("id")) if found else (None, None)
 
 
 def rows_from(events: list[dict], trades: list[dict] | None = None) -> list[dict]:

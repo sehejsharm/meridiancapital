@@ -53,6 +53,7 @@ RULES: list[tuple[str, str, re.Pattern]] = [
     # An exit by a stop (the program's own or the resting order at the exchange) before any other exit.
     ("stop_hit", "warn", re.compile(r"\bEXIT (STOP|SL|SL@EXCH)\s+(CE|PE)\b")),
     ("entry", "info", re.compile(r"\bENTER BUY\b|\bENTER\b.*\b(CE|PE)\b")),
+    ("added", "info", re.compile(r"\bADDED \d+ lots?\b.*\bto \S+")),      # more lots of the open trade (v25)
     ("exit", "info", re.compile(r"\bEXIT (?!ORDER|ORDERS|COULD)\S+\s+(CE|PE)\b")),
     ("kill_daily", "critical", re.compile(r"\bDAILY KILL\b")),
     ("kill_weekly", "critical", re.compile(r"\bWEEKLY KILL\b")),
@@ -83,7 +84,7 @@ ENDS = {"price_back": "no_price", "login_back": "login_lost"}
 CRASH = re.compile(r"^engine stopped \(pid \d+, exit (-?\d+|unknown)\)")
 AUTOMATION = re.compile(r"^auto start/stop (ARMED|DISARMED) by")
 TITLES = {
-    "entry": "Trade entered", "exit": "Trade exited", "kill_daily": "Daily kill switch",
+    "entry": "Trade entered", "added": "More lots bought", "exit": "Trade exited", "kill_daily": "Daily kill switch",
     "kill_weekly": "Weekly kill switch", "kill_streak": "Losing-streak halt",
     "kill_drawdown": "Drawdown halt", "profit_lock": "Profit lock", "exit_failed": "EXIT FAILED", "stop_hit": "Stop hit",
     "unprotected": "OPEN TRADE WITHOUT A WATCH", "no_price": "NO PRICE for the open trade", "price_back": "Price back",
@@ -156,7 +157,7 @@ def _post(url: str, payload: dict, headers: dict | None = None) -> None:
 def _telegram(title: str, text: str, kind: str, level: str) -> None:
     token = os.environ.get("MERIDIAN_TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.environ.get("MERIDIAN_TELEGRAM_CHAT_ID", "").strip()
-    icon = {"critical": "🔴", "warn": "🟠"}.get(level, "🟢" if kind in ("entry", "exit", "profit_lock") else "ℹ️")
+    icon = {"critical": "🔴", "warn": "🟠"}.get(level, "🟢" if kind in ("entry", "added", "exit", "profit_lock") else "ℹ️")
     _post(f"https://api.telegram.org/bot{token}/sendMessage",
           {"chat_id": chat, "text": f"{icon} {title}\n{text}"[:4000], "disable_web_page_preview": True})
 

@@ -347,6 +347,8 @@ def phase(s: State, now: datetime, halted: bool) -> str:
     return "SCANNING"
 
 
+# A strategy that buys more lots later at another price also reports rule_entry, rule_peak_pct and added (PROGRAM_FORMAT.md,
+# section 4): `entry` is then the average paid. This template buys once.
 SHOWN = ("right", "strike", "expiry", "tsym", "lots", "qty", "entry", "stop_price", "peak_pct", "spot", "opened_ts")
 
 

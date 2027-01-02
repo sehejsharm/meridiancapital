@@ -108,16 +108,23 @@ def spot_near(db, algo_id: str | None, when: datetime | None) -> float | None:
 
 
 def for_trade(db, t: dict) -> dict:
-    """Greeks at entry and exit, and the split of the result. Missing pieces are None, never guessed."""
+    """Greeks at entry and exit, and the split of the result. Missing pieces are None, never guessed.
+
+    Lots added later at another price (v25): the entry is the first lots' price, and there is no split, because the
+    added ones did not go through the whole move."""
+    from app.research import first_price
+
     entry_ts, exit_ts = _ts(t.get("entry_ts")), _ts(t.get("exit_ts"))
     spot_in = _num(t.get("spot_entry")) or spot_near(db, t.get("algo_id"), entry_ts)
     spot_out = _num(t.get("spot_exit")) or (spot_near(db, t.get("algo_id"), exit_ts) if exit_ts else None)
     qty = t.get("qty") or ((t.get("lots") or 0) * 65)
     side = t.get("side")
-    g_in = at(t.get("entry_prem"), spot_in, t.get("strike"), t.get("expiry"), side, entry_ts, qty)
+    first = first_price(db, t)
+    g_in = at(first or t.get("entry_prem"), spot_in, t.get("strike"), t.get("expiry"), side, entry_ts,
+              None if first else qty)
     g_out = at(t.get("exit_prem"), spot_out, t.get("strike"), t.get("expiry"), side, exit_ts, qty) if exit_ts else None
     split = None
-    if g_in and g_out and qty:
+    if g_in and g_out and qty and not first:
         avg = lambda k: (g_in[k] + g_out[k]) / 2  # noqa: E731
         held_days = max(0.0, (exit_ts - entry_ts).total_seconds() / 86400)
         move = round(avg("delta") * qty * (spot_out - spot_in), 2)

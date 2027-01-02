@@ -676,9 +676,13 @@ class ProgramOutput:
             rs = self._rule_set(algo, pid)
             if rs is None:
                 return
-            pos["exit_plan"] = exit_rules.plan(rs, float(pos["entry_premium"]),
-                                               float(pos.get("peak_pct") or 0.0) / 100.0,
-                                               float(pos.get("hold_min") or 0.0))
+            # With lots bought at two prices the rules go by the first one; the average is what was paid.
+            first = pos.get("rule_entry")
+            pos["exit_plan"] = exit_rules.plan(rs, float(first or pos["entry_premium"]),
+                                               float(pos.get("rule_peak_pct" if first else "peak_pct") or 0.0) / 100.0,
+                                               float(pos.get("hold_min") or 0.0),
+                                               paid=float(pos["entry_premium"]) if first else None,
+                                               floor=(pos.get("added") or {}).get("stop") if first else None)
         except Exception:  # the card going without is better than a status not published
             pos.pop("exit_plan", None)
             return
@@ -725,7 +729,7 @@ class ProgramOutput:
             from datetime import date, datetime
 
             from engine import greeks as G
-            g = G.greeks(float(pos["entry_premium"]), spot_entry, float(pos["strike"]),
+            g = G.greeks(float(pos.get("rule_entry") or pos["entry_premium"]), spot_entry, float(pos["strike"]),
                          G.years_to_expiry(datetime.fromisoformat(str(pos["opened_ts"])),
                                            date.fromisoformat(str(pos["expiry"])[:10])), side)
             iv = g.iv if g is not None else None

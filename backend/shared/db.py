@@ -1168,6 +1168,18 @@ class Database:
                 "SELECT ts, premium, stop_price FROM position_ticks WHERE algo_id = ? AND opened_ts = ? ORDER BY id",
                 (algo_id, opened_ts)).fetchall()]
 
+    def first_tick_entry(self, algo_id: str, opened_ts: str) -> float | None:
+        """The entry price on the first reading of the trade opened in this minute: what its first lots cost, before
+        any were added. The trade log and the status file may write that minute's seconds differently."""
+        with self.conn() as c:
+            for sep in "T ":
+                minute = f"{opened_ts[:10]}{sep}{opened_ts[11:16]}"
+                r = c.execute("SELECT entry FROM position_ticks WHERE algo_id = ? AND opened_ts >= ? AND opened_ts < ? "
+                              "AND entry > 0 ORDER BY opened_ts, id LIMIT 1", (algo_id, minute, minute + "~")).fetchone()
+                if r:
+                    return float(r["entry"])
+        return None
+
     # ── the option chain, one row a minute (option-flow view) ────────────────
     def chain_minute_put(self, day: str, hhmm: str, snap: dict) -> None:
         with self.conn() as c:

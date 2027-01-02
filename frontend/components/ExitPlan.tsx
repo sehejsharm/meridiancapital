@@ -1,5 +1,5 @@
 import { Badge, Card } from "@/components/ui";
-import { describeNifty, describePlan } from "@/lib/exitPlan";
+import { describeAdded, describeNifty, describePlan } from "@/lib/exitPlan";
 import { money, signedPercent } from "@/lib/format";
 import type { Position } from "@/lib/types";
 
@@ -13,6 +13,7 @@ export function ExitPlanCard({ position }: { position: Position | null }) {
   if (!position || !plan) return null;
   const v = describePlan(plan, position.live_premium, position.stop_price || null, position.exchange_stop);
   const nifty = describeNifty(plan.nifty);
+  const added = describeAdded(position.added, position.live_premium);
   return (
     <Card
       title="What the exit will do next"
@@ -31,6 +32,13 @@ export function ExitPlanCard({ position }: { position: Position | null }) {
           <dd className="mt-0.5 text-ink">{v.next ?? "Every step has been reached: the stop follows the best price from here."}</dd>
           {v.nextDistance && <dd className="tabular-nums text-ink-secondary">{v.nextDistance}</dd>}
         </div>
+        {added && (
+          <div>
+            <dt className="text-2xs uppercase tracking-[0.14em] text-ink-muted">More lots</dt>
+            <dd className="mt-0.5 text-ink">{added.text}</dd>
+            {added.note && <dd className="tabular-nums text-ink-secondary">{added.note}</dd>}
+          </div>
+        )}
         {v.late && (
           <div>
             <dt className="text-2xs uppercase tracking-[0.14em] text-ink-muted">Late take-profit</dt>
@@ -68,7 +76,11 @@ export function ExitPlanCard({ position }: { position: Position | null }) {
           </div>
         ) : null}
         <div className="border-t border-hairline pt-2 text-2xs text-ink-muted">
-          Best so far {signedPercent(plan.peak_gain)} · entry {money(position.entry_premium, true)} · {v.close}
+          Best so far {signedPercent(plan.peak_gain)} ·{" "}
+          {plan.first_price != null
+            ? <>average paid {money(position.entry_premium, true)}, first lot {money(plan.first_price, true)}</>
+            : <>entry {money(position.entry_premium, true)}</>}{" "}
+          · {v.close}
         </div>
       </dl>
     </Card>

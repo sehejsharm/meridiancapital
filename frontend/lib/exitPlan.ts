@@ -1,4 +1,4 @@
-import type { ExitPlan, NiftyExits } from "./types";
+import type { AddedLots, ExitPlan, NiftyExits } from "./types";
 
 /** "₹1,234.50" without importing the formatter (this file is imported by tests). */
 function rupees(v: number): string {
@@ -32,17 +32,20 @@ export function describePlan(plan: ExitPlan, live: number | null, currentStop: n
   const useCurrent = currentStop != null && currentStop > 0 && Math.abs(currentStop - plan.stop_price) > 0.05;
   const stopPrice = useCurrent ? (currentStop as number) : plan.stop_price;
   const where = onExchange === true || onExchange === undefined ? "resting at Angel" : "held by the program";
+  // Lots bought at two prices: the rules count from the first, what the trade makes is counted from the average.
+  const two = plan.first_price != null;
+  const from = two ? " from the first price" : "";
   const stopNote = useCurrent
     ? `${where}; the rules put it at ${rupees(plan.stop_price)}`
     : plan.stop_gain > 0
       ? `locks in ${pct(plan.locked_in)}`
       : plan.stop_gain === 0
-        ? "at the entry price"
-        : `${pct(plan.stop_gain)} from entry`;
+        ? two ? "at the average price paid" : "at the entry price"
+        : `${pct(plan.stop_gain)} from ${two ? "the average price paid" : "entry"}`;
   let next: string | null = null;
   let nextDistance: string | null = null;
   if (plan.next) {
-    next = `${plan.next.label} at ${rupees(plan.next.at_price)} (${pct(plan.next.at_gain)}): ${plan.next.effect}`;
+    next = `${plan.next.label} at ${rupees(plan.next.at_price)} (${pct(plan.next.at_gain)}${from}): ${plan.next.effect}`;
     if (live != null && live > 0) {
       const away = plan.next.at_price - live;
       nextDistance = away > 0 ? `${rupees(away)} away (${pct(away / live)})` : "reached";
@@ -52,8 +55,8 @@ export function describePlan(plan: ExitPlan, live: number | null, currentStop: n
   if (plan.late_tp) {
     const t = plan.late_tp;
     late = t.on
-      ? `Late take-profit is on: sells at ${rupees(t.at_price)} (${pct(t.at_gain)}) or better`
-      : `Late take-profit switches on in ${Math.round(t.minutes_left)} min: then sells at ${rupees(t.at_price)} (${pct(t.at_gain)}) or better`;
+      ? `Late take-profit is on: sells at ${rupees(t.at_price)} (${pct(t.at_gain)}${from}) or better`
+      : `Late take-profit switches on in ${Math.round(t.minutes_left)} min: then sells at ${rupees(t.at_price)} (${pct(t.at_gain)}${from}) or better`;
   }
   const exchange = onExchange === true
     ? { text: "A stop order is resting at Angel.", ok: true }
@@ -62,6 +65,27 @@ export function describePlan(plan: ExitPlan, live: number | null, currentStop: n
       : null;
   return { stage: plan.stage, stop: rupees(stopPrice), stopNote, next, nextDistance, late, exchange,
     close: `Sells by ${plan.force_close} at the latest` };
+}
+
+/**
+ * The lots a program buys later in the same trade, in a sentence and a note under it. Null for a program without such a
+ * plan, or a server older than the field.
+ */
+export function describeAdded(a: AddedLots | null | undefined, live: number | null): { text: string; note: string | null } | null {
+  if (!a) return null;
+  const more = (n: number) => `${n} more lot${n === 1 ? "" : "s"}`;
+  if (a.state === "bought") {
+    return { text: `${more(a.lots)} bought${a.price != null ? ` at ${rupees(a.price)}` : ""}`,
+      note: a.stop != null ? `One stop for all the lots from here on, never under ${rupees(a.stop)}.` : null };
+  }
+  if (a.state === "sent") return { text: `The order for ${more(a.planned)} is at Angel`, note: "Not confirmed yet." };
+  if (a.state === "due") return { text: `Buys up to ${more(a.planned)} as soon as this minute has closed`, note: a.why };
+  if (a.state === "none") return { text: "No more lots in this trade", note: a.why };
+  const away = a.at_price != null && live != null && live > 0 ? a.at_price - live : null;
+  return {
+    text: `Buys up to ${more(a.planned)}${a.at_price != null ? ` at ${rupees(a.at_price)}` : ""}${a.until ? `, if it gets there before ${a.until}` : ""}`,
+    note: away != null && away > 0 ? `${rupees(away)} away (${pct(away / (live as number))})` : null,
+  };
 }
 
 export interface NiftyLineView {

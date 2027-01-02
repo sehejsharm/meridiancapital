@@ -187,12 +187,26 @@ def _result(rs: RuleSet, entry: float, hhmm: str, price: float, reason: str, pea
             "gross": round(gross, 2), "charges": round(ch, 2), "net": round(gross - ch, 2)}
 
 
-def plan(rs: RuleSet, entry: float, peak: float, held_min: float) -> dict:
+def plan(rs: RuleSet, entry: float, peak: float, held_min: float, paid: float | None = None,
+         floor: float | None = None) -> dict:
     """What the exit will do next on an open trade, for the deck's card.
 
     ``peak`` is the best gain so far as a fraction (the program's own figure).
+
+    A trade whose lots were bought at two prices (v25): the rules go by the first price, ``entry``, and ``paid`` is the
+    average of all lots. Every level is then worked out from the first price; what the stop is worth and the best gain
+    are said against the average, which is what the trade makes or loses. ``floor`` is the price the stop of all the
+    lots never goes under once the added ones are in.
     """
     level = rs.level(peak, held_min)
+    raised = bool(floor) and floor / entry - 1.0 > level + 1e-9
+    if raised:
+        level = floor / entry - 1.0
+
+    def on_paid(gain: float) -> float:
+        return entry * (1.0 + gain) / paid - 1.0 if paid else gain
+
+    worth = on_paid(level)
     w = rs.width(held_min)
     if rs.trail_start is not None and rs.narrow_min:
         follows = (f"follows the best price, {w * 100:.1f}% of the entry price behind it now "
@@ -226,12 +240,13 @@ def plan(rs: RuleSet, entry: float, peak: float, held_min: float) -> dict:
                 "minutes_left": round(left, 0), "on": left <= 0}
     return {
         "rule": {k: v for k, v in asdict(rs).items() if v is not None},
-        "stage": rs.stage(peak, held_min),
+        "stage": "stop for all lots" if raised else rs.stage(peak, held_min),
         "trail_now": round(w, 4),
-        "stop_gain": round(level, 4),
+        "stop_gain": round(worth, 4),
         "stop_price": round(entry * (1.0 + level), 2),
-        "locked_in": round(level, 4) if level > 0 else 0.0,
-        "peak_gain": round(peak, 4),
+        "locked_in": round(worth, 4) if worth > 0 else 0.0,
+        "peak_gain": round(on_paid(peak), 4),
+        "first_price": round(entry, 2) if paid else None,
         "steps": steps,
         "next": nxt,
         "late_tp": late,

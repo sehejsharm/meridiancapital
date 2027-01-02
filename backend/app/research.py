@@ -270,6 +270,29 @@ _DIGESTS_LOCK = threading.Lock()   # reports run on worker threads; two may fill
 DIGEST_CACHE_TRADES = 800          # about three years of trades; ~130 readings each
 
 
+ADDED_GAP = 0.02      # an average this far from the first price: lots were added later (a corrected fill is a few paise)
+_FIRST: dict[tuple, float | None] = {}
+
+
+def first_price(db, trade: dict) -> float | None:
+    """What the first lots of a trade cost, when more were added later at another price (v25). None for a trade bought
+    at one price. Its recorded entry is the average of all lots, which nobody paid in its entry minute: whatever starts
+    from "bought at this price at this time" has to start from this one, or leave the trade out."""
+    entry, algo, opened = trade.get("entry_prem"), trade.get("algo_id") or "", str(trade.get("entry_ts") or "")
+    if not entry or not opened:
+        return None
+    key = (str(getattr(db, "path", id(db))), algo, opened, float(entry))
+    if trade.get("exit_ts") and key in _FIRST:            # a closed trade's readings never change
+        return _FIRST[key]
+    first = db.first_tick_entry(algo, opened)
+    out = first if first and abs(float(entry) / first - 1.0) > ADDED_GAP else None
+    if trade.get("exit_ts"):
+        if len(_FIRST) >= DIGEST_CACHE_TRADES:
+            _FIRST.clear()
+        _FIRST[key] = out
+    return out
+
+
 def _digest(rows: list[tuple], exit_ts: str) -> list[tuple]:
     """The readings the reports can tell apart: the last of each minute, and the last at or before the exit.
     minute_closes() and execution() give exactly the same answers on this as on every reading."""
@@ -382,7 +405,8 @@ def execution(db, trade: dict, ticks: list[dict] | None = None, day: Closes | No
     if minute_close is not None:
         d = fill - minute_close
         out["vs_minute_close"], out["vs_minute_close_rs"] = round(d, 2), round(d * qty, 2)
-    if entry_close is not None and trade.get("entry_prem") is not None:
+    # Lots added later (v25): their average price has nothing to do with the minute the first ones were bought in.
+    if entry_close is not None and trade.get("entry_prem") is not None and first_price(db, trade) is None:
         # Paying more than the minute's close is worse: shown negative, like the exit.
         d = entry_close - float(trade["entry_prem"])
         out["entry_vs_minute_close"], out["entry_vs_minute_close_rs"] = round(d, 2), round(d * qty, 2)
@@ -455,9 +479,9 @@ def rules_on_trade(db, trade: dict, rulesets=(*exit_rules.STANDARD, exit_rules.V
            "actual": {"exit": trade.get("exit_prem"), "reason": trade.get("reason"),
                       "exit_time": _minute(trade.get("exit_ts")), "net": trade.get("net")},
            "path": {"source": p["source"], "complete": p["complete"], "minutes": len(p["bars"])},
-           "rules": {}}
-    if not p["bars"] or entry <= 0:
-        return out
+           "first_price": first_price(db, trade), "rules": {}}
+    if not p["bars"] or entry <= 0 or out["first_price"]:
+        return out                       # the rule sets know one buy at one price: a trade with added lots is left out
     last_min = p["bars"][-1][0]
     for rs, r in zip(rulesets, _replays(rulesets, entry, out["entry_time"], p["bars"]), strict=True):
         if r is None:

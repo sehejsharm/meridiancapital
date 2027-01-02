@@ -92,6 +92,23 @@ export interface PositionGreeks {
   dte: number;
 }
 
+/** Lots a program buys later in the same trade, if it goes its way (Ganesh Kavach v25: 1 lot, then 3 more at +18%). */
+export interface AddedLots {
+  state: "waiting" | "due" | "sent" | "bought" | "none";
+  planned: number;
+  /** How many were added; 0 until they are bought. */
+  lots: number;
+  /** The price at which they are bought, and the price they were bought at. */
+  at_price: number | null;
+  price: number | null;
+  /** Once bought: the price the stop of all the lots never goes under. */
+  stop: number | null;
+  /** "14:00": not bought after this time. */
+  until: string | null;
+  /** Why not, or what it is waiting for, in the program's own words. */
+  why: string | null;
+}
+
 export interface Position {
   greeks?: PositionGreeks | null;
   tsym: string;
@@ -105,6 +122,11 @@ export interface Position {
   live_premium: number | null;
   gain_pct: number | null;
   peak_pct: number;
+  /** Only when lots were added at another price: the first price, which the exit rules count from (entry_premium is
+   *  then the average paid), and the best gain on it. Null otherwise; absent from an older server. */
+  rule_entry?: number | null;
+  rule_peak_pct?: number | null;
+  added?: AddedLots | null;
   unrealised: number | null;
   notional: number;
   stop_price: number;
@@ -1096,6 +1118,9 @@ export interface ExitPlan {
   late_tp: { after_min: number; at_gain: number; at_price: number; minutes_left: number; on: boolean } | null;
   index_target_pts?: number | null;
   force_close: string;
+  /** Set when lots were added at another price: the rules' gains (`at_gain`) count from this one, while `stop_gain`,
+   *  `locked_in` and `peak_gain` are on the average paid. */
+  first_price?: number | null;
   /** The trail's distance behind the best price right now, of the entry price (v18: narrows with time). */
   trail_now?: number;
   /** The program's exit settings as the API restated them (v18 adds trail_start and narrow_min). */
@@ -1173,6 +1198,8 @@ export interface TradeRules {
   tsym: string | null;
   actual: { exit: number | null; reason: string | null; exit_time: string; net: number | null };
   path: { source: string | null; complete: boolean; minutes: number };
+  /** Set when lots were added later: what the first ones cost. The rule sets are then not replayed. */
+  first_price?: number | null;
   rules: Record<string, RuleReplay>;
 }
 export interface TradeExecution {

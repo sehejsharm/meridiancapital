@@ -39,7 +39,9 @@ for _p in tuning.PARAMS:
     if _p.key == "TRAIL_FRAC":
         KINDS.update({"TRAIL_START": "pct", "TRAIL_NARROW_MIN": "int"})
     if _p.key == "PER_TRADE_RISK_RS":  # v21: the cap grows with the lot ladder; both sit beside it
-        KINDS.update({"PER_LOT_RISK_RS": "money", "RS_PER_LOT": "money"})
+        KINDS.update({"PER_LOT_RISK_RS": "money", "RS_PER_LOT": "money", "PLAN_LOTS": "int", "FIRST_PART": "int"})
+    if _p.key == "BE_TRIGGER":         # v25: the other lots of the trade, bought when it goes its way
+        KINDS.update({"ADD_AT": "pct", "ADD_CUTOFF": "time", "ADD_STOP_SHARE": "pct"})
 KINDS.update({"LATE_TP_AFTER_MIN": "int", "LATE_TP_FRAC": "pct", "RUNNER_AT": "pct", "RUNNER_FRAC": "pct",
               "FAILED_BRK_K": "float", "PDAY_K": "float", "PDAY_MIN_HELD": "int"})
 LABELS: dict[str, str] = {p.key: p.label for p in tuning.PARAMS}
@@ -60,8 +62,16 @@ LABELS.update({"LATE_TP_AFTER_MIN": "Late take-profit after (min)", "LATE_TP_FRA
                # v21: one lot per RS_PER_LOT of balance; the per-trade rupee risk cap is PER_LOT_RISK_RS for each
                # lot of that ladder, never below PER_TRADE_RISK_RS
                "PER_LOT_RISK_RS": "Risk cap per ladder lot (v21; never below the per-trade cap)",
-               "RS_PER_LOT": "Balance per lot (lot ladder)"})
-_TIMES = ("ENTRY_START", "ENTRY_CUTOFF", "FORCE_CLOSE")
+               "RS_PER_LOT": "Balance per lot (lot ladder)",
+               # v25, "1 then 4": PLAN_LOTS lots per RS_PER_LOT in all, one in FIRST_PART of them bought first and the
+               # others at +ADD_AT, at the next minute's open and not after ADD_CUTOFF. The stop for all of them then
+               # never goes under this share of the way from the first price to the added one.
+               "PLAN_LOTS": "Lots per step of the ladder, both buys (1 then 4)",
+               "FIRST_PART": "First buy: one in this many of them (1 then 4)",
+               "ADD_AT": "Other lots are bought at (1 then 4)",
+               "ADD_CUTOFF": "Other lots: not after (1 then 4)",
+               "ADD_STOP_SHARE": "Stop for all lots: share of the way to the added price (1 then 4)"})
+_TIMES = ("ENTRY_START", "ENTRY_CUTOFF", "FORCE_CLOSE", "ADD_CUTOFF")
 
 _PREFIX = re.compile(r"^\[\d{2}:\d{2}(?::\d{2})?\]\s*")
 BLOCK_START = "PROFIT LADDER"
@@ -99,6 +109,13 @@ _LOG_RULES: list[tuple[re.Pattern, Any]] = [
     (re.compile(r"rupee cap\s*:\s*v21:\s*Rs ([\d,]+(?:\.\d+)?) per ladder lot, never below Rs ([\d,]+(?:\.\d+)?)"),
      lambda m: {"PER_LOT_RISK_RS": _rs(m.group(1)), "PER_TRADE_RISK_RS": _rs(m.group(2))}),
     (re.compile(r"lot ladder\s*:\s*1 lot per Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"RS_PER_LOT": _rs(m.group(1))}),
+    # v25: "lot ladder : v25: 2 lots per Rs 100,000 of balance in all (at least 2), 1 in 4 of them first | strike ..."
+    (re.compile(r"lot ladder\s*:\s*v25:\s*(\d+) lots per Rs ([\d,]+(?:\.\d+)?) of balance in all.*?, 1 in (\d+) of them first"),
+     lambda m: {"PLAN_LOTS": int(m.group(1)), "RS_PER_LOT": _rs(m.group(2)), "FIRST_PART": int(m.group(3))}),
+    # v25: "added lots : v25: at +18% before 14:00 the other lots are bought at the next minute; the stop for all is
+    # then at least 37.5% of the way from the first price to the added one"
+    (re.compile(r"added lots\s*:\s*v25: at \+(\d+(?:\.\d+)?)% before (\d{2}:\d{2}) .*?at least (\d+(?:\.\d+)?)% of the way"),
+     lambda m: {"ADD_AT": float(m.group(1)) / 100, "ADD_CUTOFF": m.group(2), "ADD_STOP_SHARE": float(m.group(3)) / 100}),
     (re.compile(r"daily kill\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"DAILY_LOSS_LIMIT_RS": _rs(m.group(1))}),
     (re.compile(r"weekly kill\s*:.*?Rs ([\d,]+(?:\.\d+)?)"), lambda m: {"WEEKLY_LOSS_LIMIT_RS": _rs(m.group(1))}),
     (re.compile(r"streak halt\s*:.*?after (\d+)"), lambda m: {"CONSEC_LOSS_HALT": int(m.group(1))}),
@@ -315,6 +332,8 @@ def config_report(db, algo: dict, running_now: bool | None = None, since: str | 
         absent |= {"PDAY_K", "PDAY_MIN_HELD"}
     if "PER_TRADE_RISK_RS" in rv and "PER_LOT_RISK_RS" not in rv:
         absent.add("PER_LOT_RISK_RS")
+    if "RS_PER_LOT" in rv and "PLAN_LOTS" not in rv:
+        absent |= {"PLAN_LOTS", "FIRST_PART", "ADD_AT", "ADD_CUTOFF", "ADD_STOP_SHARE"}
     for k in keys:
         r = running["values"].get(k, _MISSING) if running else _MISSING
         if r is _MISSING and k in absent:
